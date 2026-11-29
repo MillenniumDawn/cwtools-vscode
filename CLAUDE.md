@@ -69,6 +69,7 @@ Run as `npm run build -- <command>` or `./build.sh <command>`:
 - `publish-prebuilt`: Publish the vsixes `package-prebuilt` produced
 - `release`: Push a `v*` tag; `publish.yml` picks it up through its tag trigger and builds, smoke-tests, and publishes
 - `release-prebuilt`: `package-prebuilt` followed by `publish-prebuilt`
+- `clean`: remove the Rust target directories and stale VS Code test downloads (`-- --dry-run` to size them first). Host test runs prune their own downloads
 
 ### Testing
 

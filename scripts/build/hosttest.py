@@ -7,10 +7,15 @@ import sys
 from argparse import ArgumentParser
 from typing import NamedTuple
 
+from cleanup import DEFAULT_KEEP_DAYS, human, prune_stale_downloads
 from executables import require_executable
 from paths import REPO_ROOT
 
 TEST_CLI = REPO_ROOT / "node_modules" / "@vscode" / "test-cli" / "out" / "bin.mjs"
+# @vscode/test-electron keeps every VS Code build it has downloaded, so the
+# host tests are where that cache grows. Pruning here, rather than in a command
+# someone has to remember, is what keeps it from reaching tens of gigabytes.
+VSCODE_TEST_DIR = REPO_ROOT / ".vscode-test"
 
 BACKENDS = ("xvfb", "ozone", "native")
 DEFAULT_LABEL = "smoke"
@@ -120,6 +125,17 @@ def test_cli_command(
     return command + list(extra or [])
 
 
+def prune_downloads() -> None:
+    removals = prune_stale_downloads(VSCODE_TEST_DIR, keep_days=DEFAULT_KEEP_DAYS)
+    if not removals:
+        return
+    freed = human(sum(removal.size for removal in removals))
+    sys.stderr.write(
+        f"Removed {len(removals)} VS Code test download(s) unused for "
+        f"{DEFAULT_KEEP_DAYS} days, reclaiming {freed}.\n"
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = ArgumentParser(
         prog="hosttest.py",
@@ -143,6 +159,7 @@ def main(argv: list[str] | None = None) -> int:
         watch=args.watch,
         extra=extra,
     )
+    prune_downloads()
     result = subprocess.run(command, cwd=REPO_ROOT, check=False, env=display.env())
     return result.returncode
 
