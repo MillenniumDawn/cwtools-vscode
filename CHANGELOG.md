@@ -1,5 +1,7 @@
 ### Unreleased
 
+### 4.0.12
+
 #### Engine
 
 * Resolve HOI4 file references against installed `integrated_dlc` packs at the game root. Mods no longer get false CW113 errors for voice lines and models they reference without the pack directory.
