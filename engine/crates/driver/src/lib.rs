@@ -746,7 +746,7 @@ impl Session {
                 &parent_roots,
                 ignore_files,
                 ignore_dirs,
-                VanillaFiles::Cached(Cow::Owned(aux.file_paths)),
+                VanillaFiles::Cached(game, Cow::Owned(aux.file_paths)),
                 case_sensitive_files,
                 Some(&vanilla_shadow),
             ) {
@@ -875,7 +875,7 @@ impl Session {
                         &parent_roots,
                         ignore_files,
                         ignore_dirs,
-                        VanillaFiles::Install(vanilla_dir),
+                        VanillaFiles::Install(game, vanilla_dir),
                         case_sensitive_files,
                         Some(&vanilla_shadow),
                     ) {
@@ -1587,8 +1587,8 @@ pub fn default_cache_dir() -> Option<PathBuf> {
 
 pub enum VanillaFiles<'a> {
     /// Owned moves into the index; borrowed spares a retaining caller a copy (#1154).
-    Cached(Cow<'a, [String]>),
-    Install(&'a Path),
+    Cached(Game, Cow<'a, [String]>),
+    Install(Game, &'a Path),
 }
 
 /// Build the index a `filepath` reference (CW113) resolves against. Both front ends build it
@@ -1640,28 +1640,52 @@ pub fn build_file_index_with_vanilla_shadow(
         return Err(error);
     }
     index.add_paths(parent_paths);
-    match vanilla {
-        VanillaFiles::Cached(Cow::Owned(paths)) => index.add_paths(
-            paths
-                .into_iter()
-                .filter(|path| !shadow.is_some_and(|shadow| shadow.hides(path))),
+    add_vanilla_file_paths(&mut index, vanilla, shadow)?;
+    Ok(index)
+}
+
+fn add_vanilla_file_paths(
+    index: &mut FileIndex,
+    vanilla: VanillaFiles<'_>,
+    shadow: Option<&LayerShadow>,
+) -> Result<(), FileError> {
+    let (game, paths) = match vanilla {
+        VanillaFiles::Cached(game, paths) => (game, paths),
+        VanillaFiles::Install(game, dir) => (
+            game,
+            Cow::Owned(discover_file_index_paths(
+                dir,
+                &[],
+                &[],
+                DiscoveryPolicy::Vanilla,
+            )?),
         ),
-        VanillaFiles::Cached(Cow::Borrowed(paths)) => index.add_paths(
-            paths
-                .iter()
-                .filter(|path| !shadow.is_some_and(|shadow| shadow.hides(path)))
-                .map(String::as_str),
-        ),
-        VanillaFiles::Install(dir) => {
-            let paths = discover_file_index_paths(dir, &[], &[], DiscoveryPolicy::Vanilla)?;
-            index.add_paths(
-                paths
-                    .into_iter()
-                    .filter(|path| !shadow.is_some_and(|shadow| shadow.hides(path))),
-            );
+    };
+    let visible = |path: &str| !shadow.is_some_and(|shadow| shadow.hides(path));
+    // HOI4 mounts each integrated pack at the game root. Keep physical spellings in the cache.
+    let mut mounted = Vec::new();
+    if game == Game::Hoi4 {
+        for path in paths.iter() {
+            if let Some((pack, relative)) = path
+                .strip_prefix("integrated_dlc/")
+                .and_then(|p| p.split_once('/'))
+                && !pack.is_empty()
+                && !relative.is_empty()
+                && visible(path)
+                && visible(relative)
+            {
+                mounted.push(relative.to_owned());
+            }
         }
     }
-    Ok(index)
+    match paths {
+        Cow::Owned(paths) => index.add_paths(paths.into_iter().filter(|p| visible(p))),
+        Cow::Borrowed(paths) => {
+            index.add_paths(paths.iter().map(String::as_str).filter(|p| visible(p)))
+        }
+    }
+    index.add_paths(mounted);
+    Ok(())
 }
 
 fn discover_file_index_paths_with_budget(

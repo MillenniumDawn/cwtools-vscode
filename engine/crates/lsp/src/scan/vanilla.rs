@@ -280,12 +280,18 @@ impl Backend {
         }
         self.merge_pending_vanilla_index_with_revision(
             |workspace_root, parent_roots, ignore_files, ignore_dirs, vanilla_paths, shadow| {
+                let game = self
+                    .state
+                    .config
+                    .read()
+                    .game()
+                    .unwrap_or(cwtools_game::constants::Game::Custom);
                 cwtools_driver::build_file_index_with_vanilla_shadow(
                     workspace_root,
                     parent_roots,
                     ignore_files,
                     ignore_dirs,
-                    cwtools_driver::VanillaFiles::Cached(Cow::Borrowed(vanilla_paths)),
+                    cwtools_driver::VanillaFiles::Cached(game, Cow::Borrowed(vanilla_paths)),
                     false,
                     shadow,
                 )

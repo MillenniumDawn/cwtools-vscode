@@ -4,7 +4,7 @@
 //! file_paths, var_names, scripted_loc_names and scripted_gui_names on every
 //! invocation before consuming them. It now reads the retained payload through
 //! borrows (`Arc<Vec<String>>` snapshots, `set_vanilla_names(&[String])`,
-//! `VanillaFiles::Cached(Cow<'a, [String]>)`). The payload cannot be rebuilt
+//! `VanillaFiles::Cached(Game, Cow<'a, [String]>)`). The payload cannot be rebuilt
 //! per merge, since a workspace scan stages it once, so the whole-payload clone
 //! was overhead.
 //!
@@ -25,6 +25,7 @@ use std::path::Path;
 
 use criterion::{BatchSize, BenchmarkId, Criterion, criterion_group, criterion_main};
 use cwtools_driver::{VanillaFiles, build_file_index_with_vanilla_shadow};
+use cwtools_game::constants::Game;
 use cwtools_index::{FileIndex, TypeIndex};
 use tempfile::TempDir;
 
@@ -109,7 +110,7 @@ fn consume_old_clone(
         &[],
         &[],
         &[],
-        VanillaFiles::Cached(Cow::Owned(file_paths)),
+        VanillaFiles::Cached(Game::Hoi4, Cow::Owned(file_paths)),
         case_sensitive,
         None,
     )
@@ -135,7 +136,7 @@ fn consume_new_borrow(
         &[],
         &[],
         &[],
-        VanillaFiles::Cached(Cow::Borrowed(&payload.file_paths)),
+        VanillaFiles::Cached(Game::Hoi4, Cow::Borrowed(&payload.file_paths)),
         case_sensitive,
         None,
     )
