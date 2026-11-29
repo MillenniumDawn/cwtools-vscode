@@ -45,6 +45,7 @@ def repo_tree_fixture(
     stale = make_download(vscode_test_dir, "vscode-linux-x64-1.91.0", modified=OLD)
     make_download(vscode_test_dir, "vscode-linux-x64-1.145.2", modified=RECENT)
     monkeypatch.setenv("CWTOOLS_RUST_WORKSPACE", str(engine))
+    monkeypatch.setattr(cleanup, "REPO_ROOT", tmp_path)
     monkeypatch.setattr(cleanup, "VSCODE_TEST_DIR", vscode_test_dir)
     return [engine / "target", engine / "fuzz" / "target", stale]
 
@@ -99,8 +100,14 @@ def test_a_missing_directory_is_a_no_op(
     assert not call(tmp_path / ABSENT)
 
 
-def test_label_is_repository_relative(tmp_path: Path) -> None:
-    assert cleanup.label(REPO_ROOT / "engine" / "target") == "engine/target"
+def test_label_is_repository_relative(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    root = tmp_path / "checkout"
+    target = Path("engine") / "target"
+    monkeypatch.setattr(cleanup, "REPO_ROOT", root)
+
+    assert cleanup.label(root / target) == str(target)
     assert cleanup.label(tmp_path / "target") == str(tmp_path / "target")
 
 
@@ -208,7 +215,7 @@ def test_main_reports_a_dry_run(
 
     out = capsys.readouterr().out
     assert "Would reclaim" in out
-    assert "engine/target" in out
+    assert out.startswith(f"{Path('engine') / 'target'} ")
     assert repo_tree[0].is_dir()
 
 
