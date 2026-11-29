@@ -1,5 +1,9 @@
 ### Unreleased
 
+#### Tooling
+
+* Reclaim build disk space with `npm run clean`, which removes the Rust target directories and stale VS Code test downloads. Host test runs now prune VS Code builds unused for 30 days instead of keeping every version, which had grown a long-lived checkout's `.vscode-test` to tens of gigabytes.
+
 ### 4.0.11
 
 #### Engine

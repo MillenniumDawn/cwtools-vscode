@@ -35,6 +35,17 @@ CWTOOLS_RUST_WORKSPACE=../some-other-cwtools/engine ./build.sh quick
 
 Other commands: `package` packages a vsix without publishing, `package-prebuilt` packages the binaries already staged by CI (one vsix per platform plus a universal fallback), `publish-prebuilt` publishes what `package-prebuilt` produced, `publish-marketplace` and `publish-github` are its two halves (CI runs each as its own job so one registry cannot cancel the other; the Marketplace half uploads one vsix per `vsce publish` call with `--skip-duplicate` and retries, because a batched upload of every platform times out on the gallery often enough to matter), and `release-prebuilt` does package plus publish.
 
+### Reclaiming disk space
+
+Two things here grow without a bound. Cargo keeps every hash variant of every artifact it has ever built, and `@vscode/test-electron` downloads one VS Code build per version without ever removing an old one.
+
+```bash
+npm run clean -- --dry-run   # sizes only, deletes nothing
+npm run clean                # engine/target, engine/fuzz/target, stale VS Code downloads
+```
+
+Host test runs prune their own downloads: `scripts/build/hosttest.py` removes any VS Code build unused for 30 days before it launches, and keeps the newest whatever its age. That is where the cache grows, so nothing depends on remembering the command. Rust target directories are only reclaimed by an explicit run, because deleting them mid-session costs a full rebuild. `--keep-days` moves the download cutoff.
+
 ### The two channels
 
 Publishing is automatic on both channels; neither needs anything run from your machine. It is one workflow, `.github/workflows/publish.yml`, with one run per push to `main` (and on a `v*` tag). Its `check` job decides the channel once, `verify` fails the run before the 45-minute matrix if a release is missing a publish token, and then three jobs publish whatever `check` picked, in parallel: `Publish: VS Code Marketplace`, `Publish: Open VSX`, `Publish: GitHub`.

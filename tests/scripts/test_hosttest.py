@@ -5,10 +5,12 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Callable
+from pathlib import Path
 from typing import NamedTuple
 
 import pytest
 
+import cleanup  # pyright: ignore[reportMissingImports]
 import hosttest  # pyright: ignore[reportMissingImports]
 from paths import REPO_ROOT  # pyright: ignore[reportMissingImports]
 
@@ -281,7 +283,9 @@ class Run(NamedTuple):
 
 @pytest.fixture(name="run_main")
 def run_main_fixture(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
 ) -> Callable[..., Run]:
     def run(argv: list[str], *, returncode: int = 0, platform: str = "linux") -> Run:
         commands: list[list[str]] = []
@@ -297,6 +301,8 @@ def run_main_fixture(
         monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
         monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
         monkeypatch.setattr(hosttest, "TEST_CLI", INSTALLED_CLI)
+        # Pruning is a real deletion, so it never sees the checkout's cache.
+        monkeypatch.setattr(hosttest, "VSCODE_TEST_DIR", tmp_path / ".vscode-test")
         monkeypatch.setattr(subprocess, "run", fake_run)
         monkeypatch.setattr(sys, "platform", platform)
 
@@ -364,3 +370,26 @@ def test_reports_the_missing_backend_on_other_platforms(
 
 def test_says_nothing_when_a_backend_was_found(run_main: Callable[..., Run]) -> None:
     assert run_main([]).stderr == ""
+
+
+def test_prunes_stale_downloads_before_launching(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    removal = cleanup.Removal(Path("vscode-linux-x64-1.91.0"), 2048)
+    monkeypatch.setattr(hosttest, "prune_stale_downloads", lambda *_a, **_k: [removal])
+
+    hosttest.prune_downloads()
+
+    err = capsys.readouterr().err
+    assert "Removed 1 VS Code test download(s)" in err
+    assert "2.0 KiB" in err
+
+
+def test_says_nothing_when_no_download_needed_pruning(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(hosttest, "prune_stale_downloads", lambda *_a, **_k: [])
+
+    hosttest.prune_downloads()
+
+    assert capsys.readouterr().err == ""
