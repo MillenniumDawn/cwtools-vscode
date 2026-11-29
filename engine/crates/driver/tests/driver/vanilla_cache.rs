@@ -84,6 +84,68 @@ fn cw113_case_mismatch_on_cache_restored_vanilla_flagged_in_case_sensitive_mode(
 }
 
 #[test]
+fn integrated_dlc_filepaths_resolve_live_and_from_cache() {
+    let ws = write_tree(&[
+        ("rules/gfx.cwt", FILEPATH_RULES),
+        (
+            "rules/sound.cwt",
+            "types = { type[sound] = { path = \"game/sound\" } }\nsound = { file = filepath[sound/] }",
+        ),
+        (
+            "mod/sound/voice.asset",
+            "sound = { file = \"cze/idle.wav\" }\n",
+        ),
+        ("mod/descriptor.mod", "replace_path = \"gfx/replaced\"\n"),
+        (
+            "mod/gfx/ref.gfx",
+            "spriteType = { texturefile = \"gfx/models/Unit.mesh\" }\n",
+        ),
+        ("vanilla/integrated_dlc/pack1/gfx/models/Unit.mesh", ""),
+        ("vanilla/integrated_dlc/pack2/sound/cze/idle.wav", ""),
+        ("vanilla/integrated_dlc/pack2/gfx/replaced/old.dds", ""),
+        ("vanilla/dlc/optional/gfx/optional.dds", ""),
+        ("mod/integrated_dlc/local/gfx/mod.dds", ""),
+    ]);
+    let vanilla = ws.path().join("vanilla");
+    for cached in [false, true] {
+        let mut config = workspace_config(ws.path());
+        config.case_sensitive_files = true;
+        if cached {
+            config.vanilla_cache = Some(cwtools_index::vanilla_cache::VanillaCacheData {
+                per_type: Default::default(),
+                aux: build_vanilla_cache_aux(&vanilla, &Default::default()).unwrap(),
+            });
+        } else {
+            config.vanilla = Some(vanilla.clone());
+        }
+        let session = Session::load(config);
+        let errors = session.validate_all();
+        assert!(
+            !errors
+                .iter()
+                .flat_map(|(_, errs)| errs)
+                .any(|e| e.code == Some("CW113")),
+            "cached={cached}: {errors:?}"
+        );
+        let index = &session.type_index().file_index;
+        assert!(index.contains("integrated_dlc/pack1/gfx/models/Unit.mesh"));
+        for absent in [
+            "gfx/models/unit.mesh",
+            "gfx/replaced/old.dds",
+            "gfx/optional.dds",
+            "gfx/mod.dds",
+        ] {
+            assert!(!index.contains(absent), "cached={cached}: {absent}");
+        }
+    }
+    let mut other_game = workspace_config(ws.path());
+    other_game.game = cwtools_game::constants::Game::Stellaris;
+    other_game.vanilla = Some(vanilla);
+    let other = Session::load(other_game);
+    assert!(!other.type_index().file_index.contains("sound/cze/idle.wav"));
+}
+
+#[test]
 fn vanilla_cache_aux_preserves_original_case_file_paths() {
     // The cache must store on-disk case so a later case-sensitive run can enforce
     // it against base-game files too.

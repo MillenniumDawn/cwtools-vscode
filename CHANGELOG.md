@@ -1,5 +1,9 @@
 ### Unreleased
 
+#### Engine
+
+* Resolve HOI4 file references against installed `integrated_dlc` packs at the game root. Mods no longer get false CW113 errors for voice lines and models they reference without the pack directory.
+
 #### Tooling
 
 * Reclaim build disk space with `npm run clean`, which removes the Rust target directories and stale VS Code test downloads. Host test runs now prune VS Code builds unused for 30 days instead of keeping every version, which had grown a long-lived checkout's `.vscode-test` to tens of gigabytes.

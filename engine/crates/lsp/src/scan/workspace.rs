@@ -2098,7 +2098,10 @@ mod tests {
                 parents,
                 ignore_files,
                 ignore_dirs,
-                cwtools_driver::VanillaFiles::Cached(Cow::Borrowed(vanilla_paths)),
+                cwtools_driver::VanillaFiles::Cached(
+                    cwtools_game::constants::Game::Hoi4,
+                    Cow::Borrowed(vanilla_paths),
+                ),
                 false,
                 shadow,
             )

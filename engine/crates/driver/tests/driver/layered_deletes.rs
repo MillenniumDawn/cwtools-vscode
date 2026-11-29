@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use cwtools_driver::{VanillaFiles, build_file_index_with_vanilla_shadow};
+use cwtools_game::constants::Game;
 use cwtools_index::FileIndex;
 
 use crate::common::write_tree;
@@ -110,12 +111,15 @@ fn build(primary: &Path, parents: &[PathBuf], case: &Case) -> FileIndex {
         parents,
         &ignore_files,
         &[],
-        VanillaFiles::Cached(Cow::Owned(
-            case.vanilla
-                .iter()
-                .map(|s| s.to_string())
-                .collect::<Vec<_>>(),
-        )),
+        VanillaFiles::Cached(
+            Game::Hoi4,
+            Cow::Owned(
+                case.vanilla
+                    .iter()
+                    .map(|s| s.to_string())
+                    .collect::<Vec<_>>(),
+            ),
+        ),
         false,
         Some(&cwtools_driver::vanilla_replacement_shadow(
             primary, parents,
@@ -154,7 +158,7 @@ fn case_sensitive_build_keeps_the_workspace_spelling() {
         &[],
         &[],
         &[],
-        VanillaFiles::Cached(Cow::Borrowed(&["gfx/shared.dds".to_string()])),
+        VanillaFiles::Cached(Game::Hoi4, Cow::Borrowed(&["gfx/shared.dds".to_string()])),
         true,
         None,
     )
@@ -185,7 +189,7 @@ fn owned_cached_spellings_move_without_copying() {
         &[],
         &[],
         &[],
-        VanillaFiles::Cached(Cow::Owned(originals)),
+        VanillaFiles::Cached(Game::Hoi4, Cow::Owned(originals)),
         true,
         None,
     )

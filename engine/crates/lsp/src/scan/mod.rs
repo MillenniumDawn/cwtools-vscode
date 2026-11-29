@@ -1481,18 +1481,26 @@ mod tests {
         let root = tmp.path().join("mod");
         std::fs::create_dir_all(root.join("gfx")).unwrap();
         std::fs::write(root.join("gfx").join("mod_icon.dds"), b"").unwrap();
-        backend.state.config.write().workspace_roots = vec![root];
+        {
+            let mut config = backend.state.config.write();
+            config.language = "hoi4".into();
+            config.workspace_roots = vec![root];
+        }
 
         backend.stage_vanilla_payload(cwtools_info::vanilla_cache::VanillaCacheData {
             per_type: std::collections::HashMap::new(),
             aux: cwtools_info::vanilla_cache::VanillaCacheAux {
-                file_paths: vec!["gfx/vanilla_icon.dds".to_string()],
+                file_paths: vec![
+                    "gfx/vanilla_icon.dds".into(),
+                    "integrated_dlc/pack/sound/cze/idle.wav".into(),
+                ],
                 ..Default::default()
             },
         });
         backend.merge_pending_vanilla_index().unwrap();
 
         let info = backend.state.info_service.read();
+        assert!(info.type_index.file_index.contains("sound/cze/idle.wav"));
         assert!(
             info.type_index.file_index.contains("gfx/vanilla_icon.dds"),
             "cached base-game paths must reach the file index"
