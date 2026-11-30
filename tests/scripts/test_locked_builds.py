@@ -34,7 +34,7 @@ def test_workflows_lock_engine_compilation() -> None:
     identity_check = 'test "$(git rev-parse HEAD)" = "$CWTOOLS_BUILD_COMMIT"'
     build_command = "cargo build --locked --release -p cwtools_lsp"
     assert "shell: bash" in server_step
-    assert "CWTOOLS_BUILD_COMMIT: ${{ github.sha }}" in server_step
+    assert "CWTOOLS_BUILD_COMMIT: ${{ needs.check.outputs.sha }}" in server_step
     assert identity_check in server_step
     assert build_command in server_step
     assert server_step.index(identity_check) < server_step.index(build_command)

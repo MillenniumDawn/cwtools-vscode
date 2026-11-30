@@ -81,6 +81,7 @@ def test_pr_gate_requires_all_pr_jobs_including_aggregate_producers() -> None:
     gate = job_scope(workflow, "pr-gate")
     assert set(re.findall(r"^      - ([\w-]+)$", gate, re.M)) == jobs - {
         "pr-gate",
+        "notify-publish",  # main pushes only
         "npm-audit",  # schedule and manual dispatch only
     }
     assert "always() && github.event_name == 'pull_request'" in gate

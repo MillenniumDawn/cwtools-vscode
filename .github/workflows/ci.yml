@@ -841,7 +841,7 @@ jobs:
   pr-gate:
     name: PR checks
     if: always() && github.event_name == 'pull_request'
-    needs:
+    needs: &ci-jobs
       - python
       - non-ui-native
       - dependency-review
@@ -865,3 +865,21 @@ jobs:
         env:
           RESULTS: ${{ toJSON(needs) }}
         run: jq -e 'all(.[]; .result == "success")' <<< "$RESULTS"
+
+  notify-publish:
+    # Notify on failure too so a failed stable release gets its recovery PR.
+    if: >-
+      !cancelled() && github.event_name == 'push'
+      && github.ref == 'refs/heads/main'
+    needs: *ci-jobs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Start Publish for this CI run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: >-
+          gh workflow run publish.yml --ref main -f ci_run_id="$GITHUB_RUN_ID"

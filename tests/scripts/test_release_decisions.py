@@ -124,8 +124,20 @@ def test_cli_rejects_malformed_json_and_error_payload(
     os.name == "nt",
     reason="the Linux-only publish step's stubbed commands hang under Windows bash",
 )
-def test_publish_polling_retries_and_remains_bounded(tmp_path: Path) -> None:
-    """Run the actual workflow shell with fake API, checker, and clock."""
+@pytest.mark.parametrize(
+    ("payload", "api_code", "success"),
+    [
+        (_pages(_run()), 0, True),
+        (_pages(_run(head_sha=OTHER)), 0, False),
+        (_pages(_run(status="queued", conclusion=None)), 0, False),
+        (_pages(_run(conclusion="failure")), 0, False),
+        (_pages(_run()), 1, False),
+    ],
+)
+def test_publish_checks_ci_once_for_the_tested_sha(
+    tmp_path: Path, payload: object, api_code: int, success: bool
+) -> None:
+    """Run the workflow step and real decision helper against one API response."""
     bash = shutil.which("bash")
     if bash is None:
         pytest.skip("bash is not available")
@@ -138,40 +150,151 @@ def test_publish_polling_retries_and_remains_bounded(tmp_path: Path) -> None:
     script = textwrap.dedent(step.split("        run: |\n", 1)[1])
     bindir = tmp_path / "bin"
     bindir.mkdir()
-    state = tmp_path / "attempts"
-    for name, body in {
-        "gh": '#!/bin/sh\ncat "$STATE" 2>/dev/null || echo 0\n',
-        "python3": (
-            '#!/bin/sh\nread n\nn=$((n+1))\necho "$n" > "$STATE"\n'
-            'if [ "$n" -ge "$SUCCEED_AT" ]; then exit 0; fi\n'
-            'exit "${FAIL_CODE:-2}"\n'
-        ),
-        "sleep": "#!/bin/sh\nexit 0\n",
-    }.items():
-        executable = bindir / name
-        executable.write_text(body, encoding="utf-8")
-        executable.chmod(0o755)
+    calls = tmp_path / "calls"
+    gh = bindir / "gh"
+    gh.write_text(
+        '#!/bin/sh\necho "$*" >> "$CALLS"\necho "$PAYLOAD"\nexit "$API_CODE"\n',
+        encoding="utf-8",
+    )
+    gh.chmod(0o755)
     env = {
         **os.environ,
         "PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}",
-        "STATE": str(state),
+        "CALLS": str(calls),
+        "PAYLOAD": json.dumps(payload),
+        "API_CODE": str(api_code),
+        "RUNNER_TEMP": str(tmp_path),
         "GITHUB_REPOSITORY": "test/repo",
-        "GITHUB_SHA": SHA,
+        "GITHUB_SHA": OTHER,  # main can advance before dispatch
+        "SOURCE_SHA": SHA,
     }
-    for succeed_at, fail_code, expected, attempts in [
-        (3, 2, 0, 3),
-        (999, 2, 1, 90),
-        (999, 1, 1, 1),
-    ]:
-        state.unlink(missing_ok=True)
-        result = subprocess.run(
-            [bash, "-o", "pipefail", "-c", script],
-            env={**env, "SUCCEED_AT": str(succeed_at), "FAIL_CODE": str(fail_code)},
-            capture_output=True,
-            check=False,
+    result = subprocess.run(
+        [bash, "-eo", "pipefail", "-c", script], env=env, check=False
+    )
+    assert (result.returncode == 0) is success
+    assert calls.read_text(encoding="utf-8").splitlines() == [
+        "api --paginate --slurp repos/test/repo/actions/workflows/ci.yml/runs"
+        f"?head_sha={SHA}&event=push&branch=main&per_page=100"
+    ]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="publish uses a Linux shell")
+@pytest.mark.parametrize(
+    ("ref_type", "ref", "tagged", "expected"),
+    [
+        ("branch", "main", "", ("true", "stable")),
+        ("branch", "main", SHA, ("true", "stable")),
+        ("branch", "main", OTHER, ("false", "pre")),
+        ("tag", "stable", SHA, ("true", "stable")),
+        ("tag", "pre", SHA, ("false", "pre")),
+        ("tag", "v1.2", SHA, None),
+        ("tag", "v2.0.0-pre.1", SHA, None),
+    ],
+)
+def test_channel_for_tag_recovery_and_main_retries(
+    tmp_path: Path,
+    ref_type: str,
+    ref: str,
+    tagged: str,
+    expected: tuple[str, str] | None,
+) -> None:
+    root = Path(__file__).resolve().parents[2]
+    workflow = (root / ".github/workflows/publish.yml").read_text(encoding="utf-8")
+    step = workflow_step(job_scope(workflow, "check"), "Decide the publish channel")
+    script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+    # The checkout and its tags are fixture inputs, not the developer's HEAD.
+    package = tmp_path / "extension/package"
+    package.mkdir(parents=True)
+    (package / "package.json").write_text('{"version":"2.0.0"}', encoding="utf-8")
+    (tmp_path / "CHANGELOG.md").write_text("### 2.0.0\n", encoding="utf-8")
+    scripts = tmp_path / "scripts/build"
+    scripts.mkdir(parents=True)
+    for name in ("build.py", "changelog.py", "paths.py"):
+        shutil.copyfile(root / "scripts/build" / name, scripts / name)
+    git = tmp_path / "git"
+    git.write_text('#!/bin/sh\nprintf "%s" "$TAGGED"\n', encoding="utf-8")
+    git.chmod(0o755)
+    tags = {"stable": "v2.0.0", "pre": "v2.1.42-pre.1"}
+    out = tmp_path / "out"
+    env = {
+        **os.environ,
+        "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+        "SOURCE_SHA": SHA,
+        "TAGGED": tagged,
+        "GITHUB_REF_TYPE": ref_type,
+        "GITHUB_REF_NAME": tags.get(ref, ref),
+        "GITHUB_EVENT_NAME": "workflow_dispatch",
+        "CI_NUMBER": "42",
+        "GITHUB_RUN_NUMBER": "57",  # Publish and CI number different runs
+        "GITHUB_RUN_ATTEMPT": "1",
+        "GITHUB_OUTPUT": str(out),
+    }
+    result = subprocess.run(["bash", "-ec", script], cwd=tmp_path, env=env, check=False)
+    if expected is None:
+        assert result.returncode != 0
+        assert not out.exists()
+        return
+    assert result.returncode == 0
+    release, channel = expected
+    tag = tags[channel]
+    assert set(out.read_text(encoding="utf-8").splitlines()) == {
+        f"release={release}",
+        f"tag={tag}",
+        f"version={tag[1:].split('-')[0]}",
+    }
+
+
+@pytest.mark.skipif(os.name == "nt", reason="publish uses a Linux shell")
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {},
+        {"path": ".github/workflows/publish.yml"},
+        {"event": "pull_request"},
+        {"head_branch": "topic"},
+        {"head_repository": {"full_name": "fork/repo"}},
+        {"head_sha": "bad"},
+    ],
+)
+def test_dispatch_source_accepts_only_this_repos_main_push_before_checkout(
+    tmp_path: Path, changes: dict[str, object]
+) -> None:
+    workflow = (
+        Path(__file__).resolve().parents[2] / ".github/workflows/publish.yml"
+    ).read_text(encoding="utf-8")
+    step = workflow_step(
+        job_scope(workflow, "check"), "Resolve the source commit before checkout"
+    )
+    script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+    gh = tmp_path / "gh"
+    gh.write_text('#!/bin/sh\nprintf "%s" "$PAYLOAD"\n', encoding="utf-8")
+    gh.chmod(0o755)
+    payload = (
+        _run(
+            path=".github/workflows/ci.yml",
+            head_repository={"full_name": "test/repo"},
+            run_number=42,
         )
-        assert result.returncode == expected, result.stderr
-        assert int(state.read_text(encoding="utf-8")) == attempts
+        | changes
+    )
+    output = tmp_path / "out"
+    env = {
+        **os.environ,
+        "CI_RUN": "12345",
+        "GITHUB_REF": "refs/heads/main",
+        "GITHUB_REPOSITORY": "test/repo",
+        "GITHUB_SHA": OTHER,
+        "GITHUB_OUTPUT": str(output),
+        "PAYLOAD": json.dumps(payload),
+        "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+    }
+    result = subprocess.run(
+        ["bash", "-eo", "pipefail", "-c", script], env=env, check=False
+    )
+    assert (result.returncode == 0) is (not changes)
+    assert output.read_text(encoding="utf-8") == (
+        "" if changes else f"sha={SHA}\nnumber=42\n"
+    )
 
 
 def test_ci_status_distinguishes_pending_from_terminal_and_invalid() -> None:
