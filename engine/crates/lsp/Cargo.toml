@@ -37,6 +37,10 @@ name = "completion_md"
 harness = false
 
 [[bench]]
+name = "scan_memory"
+harness = false
+
+[[bench]]
 name = "validate"
 harness = false
 

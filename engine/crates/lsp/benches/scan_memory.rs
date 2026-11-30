@@ -1,0 +1,213 @@
+//! Workspace-scan memory at Millennium Dawn scale, through the real server.
+//!
+//! Spawns `cwtools-server` with `CWTOOLS_PROFILE=1` against a Millennium-Dawn
+//! checkout and the hoi4 rules on a cold cache, waits for the startup scan, then
+//! fetches the server's profiling log and prints the scan wall time and one line
+//! per `rss sample` event, in order. That is a table, not a timed closure, so
+//! this is a plain `main` rather than a criterion group.
+//!
+//!   CWTOOLS_CORPUS=/path/to/Millennium-Dawn \
+//!   CWTOOLS_RULES=/path/to/cwtools-hoi4-config/Config \
+//!     cargo bench -p cwtools_lsp --bench scan_memory
+//!
+//! Both are also found under `CWTOOLS_PROJECTS`, or beside this repo (one folder
+//! above a linked worktree's folder too). When either is missing it prints why and
+//! measures nothing. No base game is configured. A run takes a few minutes, most
+//! of it the workspace scan.
+
+use std::io::BufReader;
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use cwtools_test_support::checkout;
+use serde_json::{Value, json};
+
+#[path = "support/wire.rs"]
+mod wire;
+
+use wire::{Reader, file_uri, notification, read_response, request, send, wait_for_scan_done};
+
+const NAME: &str = "scan_memory";
+
+/// A cold MD scan takes well under this; it only bounds a wedged server.
+const SCAN_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// The server's profiling buffer (`PROFILE_BUFFER_CAP` in `cwtools_profiling`).
+const PROFILE_BUFFER_CAP: usize = 4 * 1024 * 1024;
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|arg| arg == "--list") {
+        println!("{NAME}: bench");
+        return;
+    }
+    // `cargo test --benches` runs this binary without `--bench`; do nothing then.
+    let selected = args
+        .iter()
+        .filter(|arg| !arg.starts_with('-'))
+        .all(|filter| NAME.contains(filter.as_str()));
+    if args.iter().any(|arg| arg == "--bench") && selected {
+        run();
+    }
+}
+
+fn run() {
+    let (Some(mod_path), Some(rules_dir)) = (
+        checkout("CWTOOLS_CORPUS", "Millennium-Dawn"),
+        checkout("CWTOOLS_RULES", "cwtools-hoi4-config/Config"),
+    ) else {
+        eprintln!(
+            "{NAME}: no corpus. Set CWTOOLS_CORPUS to a Millennium-Dawn checkout and \
+             CWTOOLS_RULES to a cwtools-hoi4-config/Config checkout (or CWTOOLS_PROJECTS \
+             to the folder holding both)"
+        );
+        return;
+    };
+
+    // Both fresh, so the scan starts cold and the server finds no base game and
+    // never writes the real cache.
+    let cache_dir = tempfile::tempdir().expect("cache dir");
+    let home = tempfile::tempdir().expect("scratch home");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_cwtools-server"))
+        // The plain `info` filter buffers a span line per file, which overflows the
+        // 4 MiB log at this scale and drops the scan's first samples.
+        .env("RUST_LOG", "cwtools::profile=info")
+        .env("CWTOOLS_PROFILE", "1")
+        .env("HOME", home.path())
+        .env("XDG_CACHE_HOME", home.path().join("cache"))
+        .env("LOCALAPPDATA", home.path().join("localappdata"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .expect("failed to spawn cwtools-server");
+    let mut reader = BufReader::new(child.stdout.take().expect("server stdout"));
+
+    send(
+        &mut child,
+        &request(
+            1,
+            "initialize",
+            json!({
+                "processId": std::process::id(),
+                "rootUri": file_uri(&mod_path),
+                "capabilities": {},
+                "initializationOptions": {
+                    "language": "hoi4",
+                    "rulesCache": rules_dir.to_string_lossy(),
+                    "cacheDir": cache_dir.path().to_string_lossy(),
+                },
+            }),
+        ),
+    );
+    read_response(&mut reader).expect("no init response");
+
+    eprintln!("{NAME}: waiting for workspace scan to finish...");
+    let started = Instant::now();
+    send(&mut child, &notification("initialized", json!({})));
+    wait_for_scan_done(&mut reader, SCAN_TIMEOUT);
+    let scan_time = started.elapsed();
+
+    let log = export_profiling_log(&mut child, &mut reader);
+    shutdown(&mut child, &mut reader);
+
+    let samples: Vec<RssSample> = log.lines().filter_map(parse_rss_sample).collect();
+    assert!(
+        samples
+            .first()
+            .is_some_and(|sample| sample.phase == "workspace_scan_start"),
+        "the profiling log does not open with the scan's first sample ({} of {PROFILE_BUFFER_CAP} \
+         bytes; a full buffer has dropped its oldest lines): {:?}",
+        log.len(),
+        samples.first().map(|sample| sample.phase),
+    );
+
+    println!("\ncorpus: {} @ {}", mod_path.display(), revision(&mod_path));
+    println!("rules:  {} @ {}", rules_dir.display(), revision(&rules_dir));
+    println!("cache:  cold (fresh cacheDir and scratch HOME)");
+    println!(
+        "scan:   {:.2} s, `initialized` sent to the closing loadingBar",
+        scan_time.as_secs_f64()
+    );
+    println!("\n{:<24} {:>14} {:>18}", "phase", "rss", "process_peak_rss");
+    for RssSample {
+        phase,
+        rss,
+        process_peak_rss,
+    } in samples
+    {
+        println!("{phase:<24} {rss:>14} {process_peak_rss:>18}");
+    }
+    println!("\nprocess_peak_rss is the process-lifetime high-water mark, not a phase peak.");
+}
+
+/// The server's in-memory profiling log, which `CWTOOLS_PROFILE` routes tracing
+/// into instead of stderr.
+fn export_profiling_log(child: &mut Child, reader: &mut Reader) -> String {
+    const ID: i64 = 100;
+    send(
+        child,
+        &request(
+            ID,
+            "workspace/executeCommand",
+            json!({ "command": "exportProfilingLog", "arguments": [] }),
+        ),
+    );
+    let raw = read_response(reader).expect("no exportProfilingLog response");
+    let response: Value = serde_json::from_str(&raw).expect("exportProfilingLog response");
+    assert_eq!(response["id"], ID, "got: {raw}");
+    response["result"]
+        .as_str()
+        .unwrap_or_else(|| panic!("exportProfilingLog returned a non-string: {raw}"))
+        .to_owned()
+}
+
+fn shutdown(child: &mut Child, reader: &mut Reader) {
+    send(
+        child,
+        &json!({ "jsonrpc": "2.0", "id": 999, "method": "shutdown" }),
+    );
+    read_response(reader).ok();
+    send(child, &notification("exit", json!({})));
+    drop(child.stdin.take());
+    child.wait().ok();
+}
+
+/// The checkout's `HEAD`, or `unknown` when git cannot read it.
+fn revision(dir: &Path) -> String {
+    Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map_or_else(
+            || "unknown".to_owned(),
+            |output| String::from_utf8_lossy(&output.stdout).trim().to_owned(),
+        )
+}
+
+/// One `rss sample` event, with `rss` and `process_peak_rss` as the server wrote
+/// them, so `unavailable` stays `unavailable`.
+struct RssSample<'log> {
+    phase: &'log str,
+    rss: &'log str,
+    process_peak_rss: &'log str,
+}
+
+/// Parse one profiling-log line (`log_rss` in `cwtools_profiling`); `None` for any
+/// other line. Whatever the subscriber puts before the message is ignored.
+fn parse_rss_sample(line: &str) -> Option<RssSample<'_>> {
+    let (_, fields) = line.split_once("rss sample phase=\"")?;
+    let (phase, fields) = fields.split_once('"')?;
+    let (rss, process_peak_rss) = fields
+        .strip_prefix(" rss=")?
+        .split_once(" process_peak_rss=")?;
+    Some(RssSample {
+        phase,
+        rss,
+        process_peak_rss: process_peak_rss.trim_end(),
+    })
+}

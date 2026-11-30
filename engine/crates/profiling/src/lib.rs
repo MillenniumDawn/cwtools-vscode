@@ -117,7 +117,8 @@ pub fn trim_memory() {
 }
 
 /// Log current RSS and the process-lifetime high-water RSS under `phase`, when
-/// profiling is on. The high-water mark never falls, so it is not a phase peak.
+/// profiling is on. The high-water mark covers the whole process, so it is not a
+/// phase peak, and the kernel updates it lazily, so it can read slightly lower later.
 pub fn log_rss(phase: &str) {
     if !profile_enabled() {
         return;
