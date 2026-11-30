@@ -50,10 +50,11 @@ instrumented hot path, with its busy/idle time. The instrumented paths today:
 - `TypeIndex::merge` (index) — one span per file merged into the type index
 - `load` (index, `vanilla_cache`) — the vanilla cache read at startup
 - `post_process` (rules) — the single ruleset post-processing pass
-- `validate_ast_with_loc` / `validate_prepared` (validation) — one span per file validated
+- `validate_ast_with_loc` / `validate_prepared` (validation) — one span per file validated. `validate_prepared` also covers the cancellable and use-tracking runs, with a `tracked` flag and an `outcome` of `complete` or `cancelled`
 - `count_and_validate_children` / `validate_leaf` / `validate_alias_usage` (validation, TRACE) — one span per block, leaf, or alias usage. Off under `RUST_LOG=info`. Set `RUST_LOG=cwtools_validation=trace` to attribute time to a phase inside the file.
 - `merged_rules_for_type` (validation) — one span per typed definition's subtype merge
-- `parse_and_validate` / `index_parsed_file` (lsp) — one span per file the server validates
+- `parse_and_validate` (lsp): one span per validation of an edit, open, save, close or watched file, whichever entry point runs it. It carries the `trigger` and an `outcome` of `complete`, `cancelled` or `superseded` (a newer version, or an open buffer, took over). A cancelled or superseded run still closes its span, so read `outcome` before counting it as work done. A span with no `outcome` was dropped before it returned
+- `index_parsed_file` (lsp): one span per file index replacement, from a scan or an edit. Under an edit it nests inside `parse_and_validate`
 - `semantic_tokens_full_impl` / `semantic_tokens_full_delta_impl` / `semantic_tokens_range_impl` (lsp) — one span per semantic-tokens request
 - the other request and scan entry points (lsp) — `did_open`/`did_change`/`did_close`, `completion_impl` and the completion builders under it, `debounced_validate`, `validate_entire_workspace_inner`, `rebuild_and_publish_loc`, `did_change_watched_files_impl`
 

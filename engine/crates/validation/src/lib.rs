@@ -284,7 +284,6 @@ pub(crate) fn initial_scope_context(
     registry.map(|r| ScopeContext::from_registry(std::sync::Arc::clone(r), initial_scope))
 }
 
-#[tracing::instrument(skip_all)]
 pub fn validate_prepared(
     ast: &ParsedFile,
     file_path: &str,
@@ -372,6 +371,19 @@ fn append_inline_script_expansion_budget_error(
     errors.push(error);
 }
 
+/// Records on `span` whether the traversal ran to its end or a cancel cut it short.
+fn record_outcome(span: &tracing::Span, ctx: &ValidationCtx) {
+    if span.is_disabled() {
+        return;
+    }
+    let outcome = if ctx.cancelled() {
+        "cancelled"
+    } else {
+        "complete"
+    };
+    span.record("outcome", outcome);
+}
+
 fn validate_prepared_inner(
     ast: &ParsedFile,
     file_path: &str,
@@ -379,6 +391,13 @@ fn validate_prepared_inner(
     type_uses: Option<&std::cell::RefCell<references::UsedInstances>>,
     cancel: Option<&CancelFlag>,
 ) -> (Vec<ValidationError>, usize) {
+    // The one span for every variant above, so each run is attributed once.
+    let span = tracing::info_span!(
+        "validate_prepared",
+        tracked = type_uses.is_some(),
+        outcome = tracing::field::Empty
+    );
+    let _entered = span.enter();
     let Prepared {
         ruleset,
         table,
@@ -453,6 +472,7 @@ fn validate_prepared_inner(
         }
         append_alias_branch_budget_error(&ctx, &mut errors);
         append_inline_script_expansion_budget_error(&ctx, &mut errors);
+        record_outcome(&span, &ctx);
         return (errors, ctx.alias_branches_evaluated());
     }
 
@@ -516,6 +536,7 @@ fn validate_prepared_inner(
 
     append_alias_branch_budget_error(&ctx, &mut errors);
     append_inline_script_expansion_budget_error(&ctx, &mut errors);
+    record_outcome(&span, &ctx);
     let branches = ctx.alias_branches_evaluated();
     (errors, branches)
 }
