@@ -33,7 +33,7 @@ The Rust server builds from the in-repo `engine` workspace. To build from anothe
 CWTOOLS_RUST_WORKSPACE=../some-other-cwtools/engine ./build.sh quick
 ```
 
-Other commands: `package` packages a vsix without publishing, `package-prebuilt` packages the binaries already staged by CI (one vsix per platform plus a universal fallback), `publish-prebuilt` publishes what `package-prebuilt` produced, `publish-marketplace` and `publish-github` are its two halves (CI runs each as its own job so one registry cannot cancel the other; the Marketplace half uploads one vsix per `vsce publish` call with `--skip-duplicate` and retries, because a batched upload of every platform times out on the gallery often enough to matter), and `release-prebuilt` does package plus publish.
+For a local install, `npm run build -- package` creates a VSIX without publishing it. To ship a release, [merge the release PR](#releasing).
 
 ### Reclaiming disk space
 
@@ -46,36 +46,17 @@ npm run clean                # engine/target, engine/fuzz/target, stale VS Code 
 
 Host test runs prune their own downloads: `scripts/build/hosttest.py` removes any VS Code build unused for 30 days before it launches, and keeps the newest whatever its age. That is where the cache grows, so nothing depends on remembering the command. Rust target directories are only reclaimed by an explicit run, because deleting them mid-session costs a full rebuild. `--keep-days` moves the download cutoff.
 
-### The two channels
+## Releasing
 
-Publishing is automatic on both channels; neither needs anything run from your machine. It is one workflow, `.github/workflows/publish.yml`, dispatched by the last CI job on a push to `main` (or triggered by a `v*` tag). Publish resolves the commit from that repository's main push CI run before checkout. It requires successful CI for that exact commit before building. If the dispatch itself fails, rerun the failed CI job. Its `check` job decides the channel once, `verify` fails the run before the 45-minute matrix if a release is missing a publish token, and then three jobs publish whatever `check` picked, in parallel: `Publish: VS Code Marketplace`, `Publish: Open VSX`, `Publish: GitHub`.
+**Merge the release PR.** Review the version and notes on `release/version-bump`. To correct the notes, change `### Unreleased` on `main`; the [release PR workflow](../.github/workflows/release-pr.yml) regenerates the branch. It proposes a patch by default. For a minor or major bump, select `release_type` in that workflow before merging.
 
-That fan-out is the point. They used to be sequential steps in one job, so a Marketplace timeout aborted the job before Open VSX was reached and the extension never appeared there at all. Now one registry failing leaves the others alone, every target publishes the same smoke-tested bytes from a single `package` job, and re-running one red job re-publishes one target (`--skip-duplicate` on both registries, and a GitHub release that already exists is skipped rather than recreated, so a re-run never destroys the first attempt's release).
+You do not need to build, tag, or publish locally. After CI passes on the merged commit, [Publish](../.github/workflows/publish.yml) builds and smoke-tests the packages, then publishes to VS Code Marketplace, Open VSX, and GitHub independently. Other successful pushes to `main` normally publish a pre-release instead.
 
-Only those three jobs serialize, each on a concurrency group keyed on the channel (`publish-marketplace-release`, `publish-marketplace-pre-release`, and so on). The build and package jobs of two runs may overlap; they only produce artifacts. It used to be one workflow-level group, and GitHub keeps one running plus one *pending* run per group and cancels the older pending one — so with pushes to `main` landing minutes apart, a release run queued behind a pre-release build was cancelled by the next push, silently, since `release-failed` ignores cancels on purpose. Per-channel groups mean a release never shares a queue with a pre-release; pre-release publishes still supersede one another, which is what you want from them.
+### If publishing fails
 
-**Pre-release**, on every push to `main` that is not a release commit. Versions follow VS Code's convention: stable takes the even minors, pre-release the odd minor directly above. With stable at `3.4.0`, pre-releases are `3.5.<CI run number>` — the extension version stays numeric because VS Code rejects SemVer prerelease suffixes, and only the Git tag carries the `-pre.<attempt>` suffix so reruns stay unique. `prerelease_identity_from` in [`scripts/build/build.py`](../scripts/build/build.py) is where that lives; it refuses to run when the stable minor is odd.
-
-**Release**, by merging the release PR. `.github/workflows/release-pr.yml` keeps a `release/version-bump` branch and PR up to date on every push to `main`: [`scripts/build/release_pr.py`](../scripts/build/release_pr.py) promotes the changelog's `### Unreleased` section to a version heading and moves `extension/package/package.json` to match. The bump defaults to `patch`; dispatch the workflow with `release_type: minor|major` for anything else. A minor bump skips the odd line (`3.4.0` → `3.6.0`) so releases stay on even minors.
-
-That branch is regenerated from `origin/main` and force-pushed on every push, so edits made on it are discarded — correct the release notes in `main`'s `### Unreleased` section instead.
-
-Two runs of it can race the merge button. The run for the push *before* a release merge checks out a `main` that still has the Unreleased bullets; by the time it looks for an open PR, the release PR has merged, so it used to open a second "Release x.y.z" for a release that was already out. Two guards close that: the push step re-fetches `origin/main` and yields when it moved since checkout (the newer run is queued behind it on the same concurrency group and takes over), and the "nothing to release" path — the one the release merge itself lands on — closes whatever PR is still open on `release/version-bump` and deletes the branch.
-
-The PR is opened by `cwtools-release-bot`, an org-owned GitHub App, so no individual is its author and it still gets real checks on the merge commit — an App installation token triggers workflows where `GITHUB_TOKEN` does not. It needs `Contents` and `Pull requests` write on this repo, plus the `RELEASE_PR_APP_ID` and `RELEASE_PR_APP_PRIVATE_KEY` secrets; without them the job fails at the token step rather than falling back to anything. `publish.yml` uses the same App to open a fix PR when a release fails.
-
-Merging the release PR is what cuts the release: `check` sees the manifest version matching the top changelog heading with no tag for it yet, and the run publishes the release instead of a pre-release. The tag is created by `Publish: GitHub`, not before it — so a tag means *published*, and a release that failed to publish is simply retried by the next push to `main`.
-
-Be clear about what that retry is: it builds the commit that *retried*, not the release commit. Any PRs merged between the failed release and the retry ship under the release's version and notes. That is the trade for never needing a hand-run step, and it only comes up after a genuine publish failure — when it does, the fix PR's "bump the version if the fix changes shipped code" rule is the way out.
-
-When a release-channel job fails, `release-failed` opens a draft `fix/release-v<x.y.z>` pull request off the release commit, listing which jobs went red with links to their logs. Merging it re-runs the release. Two things it will tell you, and both are worth knowing in advance:
-
-* If `Publish: GitHub` succeeded and only a registry failed, a later commit will not retry it. A rerun of the tagged commit retains the release channel. Re-run that one job, or dispatch `publish.yml` against the tag (`gh workflow run publish.yml --ref v<x.y.z>`): it rebuilds from the tag and every target publishes with skip-duplicate, so the ones that already went out are left alone.
-* If the fix changes shipped code, bump the version rather than reusing it. Publishes are idempotent, so a registry that already accepted the version silently keeps the broken upload.
-
-A `check` job that itself errors skips everything downstream, `release-failed` included: the run is red on the Actions tab and no pull request appears.
-
-`npm run build -- release` still works as the manual fallback: it checks the CHANGELOG has a section for the top version, refuses a dirty tree or an existing tag, then pushes `v<x.y.z>`, which `publish.yml` picks up through its tag trigger.
+- **One publisher failed:** rerun that job in the original Publish run. Successful publishers do not need a retry. If the GitHub release already exists and the original run is no longer usable, dispatch Publish against its existing tag, not `main`.
+- **CI did not start Publish:** rerun the failed dispatch job in the original CI run. Publish still requires successful CI for that exact commit.
+- **The release needs a fix:** check the failed run and its draft `fix/release-v<x.y.z>` PR, if present. Without a tag, the next push to `main` can retry the version with the *new* commit. If the fix changes shipped code, bump the version; registries will not replace an upload they already accepted.
 
 ## Syntax highlighting
 
