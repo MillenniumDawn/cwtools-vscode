@@ -76,7 +76,7 @@ assert_cmd = { workspace = true }
 criterion = { workspace = true }
 cwtools_test_support = { workspace = true }
 tempfile = { workspace = true }
-# The transport tests install a capturing layer to check which spans are open.
+# The span capture in `src/testing.rs` is a layer on its registry.
 tracing-subscriber = { workspace = true }
 futures-util = { version = "0.3", default-features = false, features = [
     "std",

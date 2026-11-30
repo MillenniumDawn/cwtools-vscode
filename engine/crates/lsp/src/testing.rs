@@ -6,18 +6,24 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use tracing::Subscriber;
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
-use tracing::subscriber::{DefaultGuard, Interest};
-use tracing::{Dispatch, Event, Level, Metadata, Subscriber};
+use tracing::subscriber::DefaultGuard;
+use tracing_subscriber::Layer;
+use tracing_subscriber::filter::LevelFilter;
+use tracing_subscriber::layer::{Context, SubscriberExt as _};
+use tracing_subscriber::registry::LookupSpan;
 
 use crate::state::{Backend, DocumentState, HoldGate, HoldPoint};
 
-/// A span the capture saw: its name and each field's latest value as text.
+/// One span opening or closing, as the capture saw it, with its fields as text.
 #[derive(Clone, Debug)]
 pub(crate) struct CapturedSpan {
-    name: &'static str,
-    fields: BTreeMap<&'static str, String>,
+    pub(crate) opened: bool,
+    pub(crate) name: &'static str,
+    pub(crate) parent: Option<&'static str>,
+    pub(crate) fields: BTreeMap<&'static str, String>,
 }
 
 impl CapturedSpan {
@@ -26,76 +32,150 @@ impl CapturedSpan {
     }
 }
 
-/// The spans a `RUST_LOG=info` profile would print, kept for one test thread.
+/// The spans a `RUST_LOG=info` profile would print, logged as they open and
+/// close, for one test thread.
 ///
 /// Await the code under test on the test thread: the dispatcher is thread-local.
 #[derive(Clone, Default)]
-pub(crate) struct SpanLog {
-    spans: Arc<parking_lot::Mutex<Vec<CapturedSpan>>>,
-}
+pub(crate) struct SpanLog(Arc<parking_lot::Mutex<Vec<CapturedSpan>>>);
 
 impl SpanLog {
     /// Capture this thread's spans until the guard drops.
     pub(crate) fn capture() -> (Self, DefaultGuard) {
         let log = Self::default();
-        let dispatch = Dispatch::new(log.clone());
-        let guard = tracing::dispatcher::set_default(&dispatch);
+        let subscriber =
+            tracing_subscriber::registry().with(log.clone().with_filter(LevelFilter::INFO));
+        let guard = tracing::subscriber::set_default(subscriber);
         tracing::callsite::rebuild_interest_cache();
         (log, guard)
     }
 
-    /// Every span called `name`, in the order it opened.
+    /// Every span called `name` that has closed, in close order, with the
+    /// fields it closed with.
     pub(crate) fn named(&self, name: &str) -> Vec<CapturedSpan> {
-        let spans = self.spans.lock();
-        spans
+        self.0
+            .lock()
             .iter()
-            .filter(|span| span.name == name)
+            .filter(|span| span.name == name && !span.opened)
             .cloned()
             .collect()
     }
 
-    /// Where the span `id` sits in `spans`: ids are one more than the index.
-    fn slot(id: &Id) -> Option<usize> {
-        usize::try_from(id.into_u64() - 1).ok()
+    /// Every open and close seen so far, in order.
+    pub(crate) fn events(&self) -> Vec<CapturedSpan> {
+        self.0.lock().clone()
+    }
+
+    pub(crate) fn clear(&self) {
+        self.0.lock().clear();
+    }
+
+    fn count(&self, name: &str, opened: bool) -> usize {
+        self.0
+            .lock()
+            .iter()
+            .filter(|span| span.name == name && span.opened == opened)
+            .count()
+    }
+
+    pub(crate) fn opened(&self, name: &str) -> usize {
+        self.count(name, true)
+    }
+
+    pub(crate) fn closed(&self, name: &str) -> usize {
+        self.count(name, false)
+    }
+
+    pub(crate) fn is_open(&self, name: &str) -> bool {
+        self.opened(name) > self.closed(name)
+    }
+
+    /// Where in the log the `nth` span called `name` opened or closed.
+    pub(crate) fn position(&self, name: &str, opened: bool, nth: usize) -> usize {
+        self.0
+            .lock()
+            .iter()
+            .enumerate()
+            .filter(|(_, span)| span.name == name && span.opened == opened)
+            .nth(nth)
+            .map(|(position, _)| position)
+            .unwrap_or_else(|| panic!("no #{nth} {name} span with opened={opened}"))
+    }
+
+    /// The `outcome` the `nth` span called `name` closed with.
+    pub(crate) fn outcome(&self, name: &str, nth: usize) -> Option<String> {
+        self.named(name)
+            .get(nth)
+            .and_then(|span| span.field("outcome").map(str::to_owned))
+    }
+
+    pub(crate) fn parent_of(&self, name: &str) -> Option<&'static str> {
+        self.0
+            .lock()
+            .iter()
+            .find(|span| span.name == name && span.opened)
+            .and_then(|span| span.parent)
+    }
+
+    /// Yield until `ready` holds, failing after five seconds.
+    pub(crate) async fn until(&self, what: &str, ready: impl Fn(&Self) -> bool) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !ready(self) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("timed out waiting for {what}"));
+    }
+
+    fn push<S>(&self, span: &tracing_subscriber::registry::SpanRef<'_, S>, opened: bool)
+    where
+        S: for<'a> LookupSpan<'a>,
+    {
+        let fields = span
+            .extensions()
+            .get::<FieldMap>()
+            .map(|fields| fields.0.clone())
+            .unwrap_or_default();
+        self.0.lock().push(CapturedSpan {
+            opened,
+            name: span.name(),
+            parent: span.parent().map(|parent| parent.name()),
+            fields,
+        });
     }
 }
 
-impl Subscriber for SpanLog {
-    fn register_callsite(&self, _: &'static Metadata<'static>) -> Interest {
-        Interest::sometimes()
+impl<S> Layer<S> for SpanLog
+where
+    S: Subscriber + for<'a> LookupSpan<'a>,
+{
+    fn on_new_span(&self, attrs: &Attributes<'_>, id: &Id, ctx: Context<'_, S>) {
+        let span = ctx.span(id).expect("a new span is registered");
+        let mut fields = FieldMap::default();
+        attrs.record(&mut fields);
+        span.extensions_mut().insert(fields);
+        self.push(&span, true);
     }
 
-    fn enabled(&self, metadata: &Metadata<'_>) -> bool {
-        metadata.is_span() && *metadata.level() <= Level::INFO
-    }
-
-    fn new_span(&self, attributes: &Attributes<'_>) -> Id {
-        let mut fields = BTreeMap::new();
-        attributes.record(&mut FieldText(&mut fields));
-        let mut spans = self.spans.lock();
-        spans.push(CapturedSpan {
-            name: attributes.metadata().name(),
-            fields,
-        });
-        Id::from_u64(spans.len() as u64)
-    }
-
-    fn record(&self, id: &Id, values: &Record<'_>) {
-        let mut spans = self.spans.lock();
-        if let Some(span) = Self::slot(id).and_then(|slot| spans.get_mut(slot)) {
-            values.record(&mut FieldText(&mut span.fields));
+    fn on_record(&self, id: &Id, values: &Record<'_>, ctx: Context<'_, S>) {
+        let span = ctx.span(id).expect("a recorded span is registered");
+        if let Some(fields) = span.extensions_mut().get_mut::<FieldMap>() {
+            values.record(fields);
         }
     }
 
-    fn record_follows_from(&self, _: &Id, _: &Id) {}
-    fn event(&self, _: &Event<'_>) {}
-    fn enter(&self, _: &Id) {}
-    fn exit(&self, _: &Id) {}
+    fn on_close(&self, id: Id, ctx: Context<'_, S>) {
+        let span = ctx.span(&id).expect("a closing span is registered");
+        self.push(&span, false);
+    }
 }
 
-struct FieldText<'a>(&'a mut BTreeMap<&'static str, String>);
+/// A span's fields as text, kept in its extensions until it closes.
+#[derive(Default)]
+struct FieldMap(BTreeMap<&'static str, String>);
 
-impl Visit for FieldText<'_> {
+impl Visit for FieldMap {
     fn record_str(&mut self, field: &Field, value: &str) {
         self.0.insert(field.name(), value.to_string());
     }

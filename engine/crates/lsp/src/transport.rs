@@ -443,6 +443,7 @@ mod tests {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
     use crate::state::NotificationJob;
+    use crate::testing::SpanLog;
 
     use super::*;
 
@@ -1150,163 +1151,21 @@ mod tests {
 
     const SECRET_URI: &str = "file:///private/SENTINEL.txt";
 
-    struct Seen {
-        opened: bool,
-        name: &'static str,
-        parent: Option<&'static str>,
-        fields: std::collections::BTreeMap<&'static str, String>,
-    }
-
-    #[derive(Default)]
-    struct Fields(std::collections::BTreeMap<&'static str, String>);
-
-    impl tracing::field::Visit for Fields {
-        fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
-            self.0.insert(field.name(), value.to_string());
-        }
-
-        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
-            self.0.insert(field.name(), format!("{value:?}"));
-        }
-    }
-
-    /// Logs each span as it opens and closes, with the fields it ended with.
-    #[derive(Clone, Default)]
-    struct Capture(std::sync::Arc<parking_lot::Mutex<Vec<Seen>>>);
-
-    impl<S> tracing_subscriber::Layer<S> for Capture
-    where
-        S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'a>,
-    {
-        fn on_new_span(
-            &self,
-            attrs: &tracing::span::Attributes<'_>,
-            id: &tracing::span::Id,
-            ctx: tracing_subscriber::layer::Context<'_, S>,
-        ) {
-            let span = ctx.span(id).expect("a new span is registered");
-            let mut fields = Fields::default();
-            attrs.record(&mut fields);
-            self.0.lock().push(Seen {
-                opened: true,
-                name: span.name(),
-                parent: span.parent().map(|parent| parent.name()),
-                fields: fields.0.clone(),
-            });
-            span.extensions_mut().insert(fields);
-        }
-
-        fn on_record(
-            &self,
-            id: &tracing::span::Id,
-            values: &tracing::span::Record<'_>,
-            ctx: tracing_subscriber::layer::Context<'_, S>,
-        ) {
-            let span = ctx.span(id).expect("a recorded span is registered");
-            if let Some(fields) = span.extensions_mut().get_mut::<Fields>() {
-                values.record(fields);
+    /// Spans carry the method name and the outcome, nothing from the params.
+    fn assert_records_no_payload(log: &SpanLog) {
+        for span in log.events() {
+            for (name, value) in &span.fields {
+                assert!(
+                    matches!(*name, "method" | "outcome"),
+                    "{} span recorded a {name} field",
+                    span.name
+                );
+                assert!(
+                    !value.contains("SENTINEL"),
+                    "{} span recorded request params: {value}",
+                    span.name
+                );
             }
-        }
-
-        fn on_close(&self, id: tracing::span::Id, ctx: tracing_subscriber::layer::Context<'_, S>) {
-            let span = ctx.span(&id).expect("a closing span is registered");
-            let fields = span
-                .extensions()
-                .get::<Fields>()
-                .map(|fields| fields.0.clone())
-                .unwrap_or_default();
-            self.0.lock().push(Seen {
-                opened: false,
-                name: span.name(),
-                parent: span.parent().map(|parent| parent.name()),
-                fields,
-            });
-        }
-    }
-
-    impl Capture {
-        fn install(&self) -> tracing::subscriber::DefaultGuard {
-            use tracing_subscriber::layer::SubscriberExt as _;
-            tracing::subscriber::set_default(tracing_subscriber::registry().with(self.clone()))
-        }
-
-        fn clear(&self) {
-            self.0.lock().clear();
-        }
-
-        fn count(&self, name: &str, opened: bool) -> usize {
-            let log = self.0.lock();
-            log.iter()
-                .filter(|seen| seen.name == name && seen.opened == opened)
-                .count()
-        }
-
-        fn opened(&self, name: &str) -> usize {
-            self.count(name, true)
-        }
-
-        fn closed(&self, name: &str) -> usize {
-            self.count(name, false)
-        }
-
-        fn is_open(&self, name: &str) -> bool {
-            self.opened(name) > self.closed(name)
-        }
-
-        /// Where in the log the `nth` span called `name` opened or closed.
-        fn position(&self, name: &str, opened: bool, nth: usize) -> usize {
-            let log = self.0.lock();
-            log.iter()
-                .enumerate()
-                .filter(|(_, seen)| seen.name == name && seen.opened == opened)
-                .nth(nth)
-                .map(|(position, _)| position)
-                .unwrap_or_else(|| panic!("no #{nth} {name} span with opened={opened}"))
-        }
-
-        /// The `outcome` the `nth` span called `name` closed with.
-        fn outcome(&self, name: &str, nth: usize) -> Option<String> {
-            let log = self.0.lock();
-            log.iter()
-                .filter(|seen| seen.name == name && !seen.opened)
-                .nth(nth)
-                .and_then(|seen| seen.fields.get("outcome").cloned())
-        }
-
-        fn parent_of(&self, name: &str) -> Option<&'static str> {
-            let log = self.0.lock();
-            log.iter()
-                .find(|seen| seen.name == name && seen.opened)
-                .and_then(|seen| seen.parent)
-        }
-
-        /// Spans carry the method name and the outcome, nothing from the params.
-        fn assert_records_no_payload(&self) {
-            let log = self.0.lock();
-            for seen in log.iter() {
-                for (name, value) in &seen.fields {
-                    assert!(
-                        matches!(*name, "method" | "outcome"),
-                        "{} span recorded a {name} field",
-                        seen.name
-                    );
-                    assert!(
-                        !value.contains("SENTINEL"),
-                        "{} span recorded request params: {value}",
-                        seen.name
-                    );
-                }
-            }
-        }
-
-        async fn until(&self, what: &str, ready: impl Fn(&Self) -> bool) {
-            tokio::time::timeout(std::time::Duration::from_secs(5), async {
-                while !ready(self) {
-                    tokio::task::yield_now().await;
-                }
-            })
-            .await
-            .unwrap_or_else(|_| panic!("timed out waiting for {what}"));
         }
     }
 
@@ -1389,7 +1248,7 @@ mod tests {
     struct ProfileRig {
         service: SpawnRequests<tower_lsp::LspService<Profiled>>,
         probe: Profiled,
-        capture: Capture,
+        capture: SpanLog,
         worker: tokio::task::JoinHandle<()>,
         _default: tracing::subscriber::DefaultGuard,
     }
@@ -1398,8 +1257,7 @@ mod tests {
         /// Serves the handlers, then forgets the spans of the `initialize`
         /// request that got the service going.
         async fn start() -> Self {
-            let capture = Capture::default();
-            let default = capture.install();
+            let (capture, default) = SpanLog::capture();
             let queue = NotificationQueue::new();
             let receiver = queue.take_receiver().expect("one worker");
             let worker = tokio::spawn(run_notification_worker(receiver));
@@ -1522,7 +1380,7 @@ mod tests {
         );
         assert_eq!(capture.outcome("lsp_request", 0).as_deref(), Some("ok"));
         assert_eq!(capture.parent_of("handler"), Some("lsp_request"));
-        capture.assert_records_no_payload();
+        assert_records_no_payload(capture);
     }
 
     /// Control for the test above: with nothing queued the request never stops
@@ -1650,6 +1508,6 @@ mod tests {
                 < capture.position("lsp_notification", false, 1)
         );
         assert_eq!(capture.parent_of("work"), Some("notification_body"));
-        capture.assert_records_no_payload();
+        assert_records_no_payload(capture);
     }
 }
