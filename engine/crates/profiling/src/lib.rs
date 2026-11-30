@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::sync::{Mutex, OnceLock};
 
 use tracing_subscriber::fmt::MakeWriter;
@@ -54,7 +54,20 @@ pub fn profile_enabled() -> bool {
     )
 }
 
-pub fn init_tracing() {
+/// Where `CWTOOLS_PROFILE` output goes. `RUST_LOG` alone always writes to stderr.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProfileSink {
+    /// For a binary whose stderr someone reads, such as the CLI.
+    Stderr,
+    /// The bounded log behind [`export_profiling_log`], for a server whose
+    /// stdout carries JSON-RPC and whose stderr nobody drains.
+    Buffer,
+}
+
+/// Install the tracing subscriber when `RUST_LOG` or `CWTOOLS_PROFILE` asks for
+/// one, and do nothing otherwise. `RUST_LOG` picks the filter, `info` is the
+/// default under `CWTOOLS_PROFILE`, and `profile_sink` picks where profiling goes.
+pub fn init_tracing(profile_sink: ProfileSink) {
     let rust_log = std::env::var("RUST_LOG").ok();
     let profile = profile_enabled();
     if rust_log.is_none() && !profile {
@@ -71,13 +84,17 @@ pub fn init_tracing() {
         .with_target(true)
         .with_span_events(FmtSpan::CLOSE);
 
-    let _ = if profile {
+    let _ = if profile && profile_sink == ProfileSink::Buffer {
         builder
             .with_ansi(false)
             .with_writer(BufferWriter)
             .try_init()
     } else {
-        builder.with_writer(std::io::stderr).try_init()
+        // No color codes in a `2> trace.log` capture.
+        builder
+            .with_ansi(io::stderr().is_terminal())
+            .with_writer(io::stderr)
+            .try_init()
     };
 }
 

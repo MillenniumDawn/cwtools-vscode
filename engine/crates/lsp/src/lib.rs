@@ -120,7 +120,7 @@ pub mod bench_support {
 /// Serve LSP over stdin/stdout until the client closes stdin. `src/main.rs`
 /// does nothing but argument handling and a call to this.
 pub fn run() {
-    cwtools_profiling::init_tracing();
+    cwtools_profiling::init_tracing(cwtools_profiling::ProfileSink::Buffer);
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()

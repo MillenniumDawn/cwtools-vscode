@@ -3,6 +3,7 @@
 #### Engine
 
 * Log current and process-lifetime peak memory at each workspace scan phase under `CWTOOLS_PROFILE`, including quiet scans and both sides of the parsed-tree release. A value the platform does not report reads `unavailable` instead of zero. (#1385)
+* `CWTOOLS_PROFILE` now writes span timings to stderr in the CLI, so `cwtools validate` shows them next to its `[profile]` memory report. The language server still keeps them in its exportable log. `RUST_LOG` still picks the filter. Trace output on a piped stderr no longer carries color codes. (#1394)
 
 #### Tooling
 
