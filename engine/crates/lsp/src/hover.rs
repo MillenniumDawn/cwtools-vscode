@@ -68,15 +68,7 @@ impl Backend {
                 if let ReferenceHint::Variable { name, .. } = &hint {
                     let info_guard = self.state.info_service.read();
                     let (values, more) = info_guard.variable_values(name, 5);
-                    if !values.is_empty() {
-                        let joined = values
-                            .iter()
-                            .map(|v| format!("`{}`", v))
-                            .collect::<Vec<_>>()
-                            .join(", ");
-                        let suffix = if more { ", +more" } else { "" };
-                        md.push_str(&format!("\n\nSet to: {}{}", joined, suffix));
-                    }
+                    append_indexed_variable_values(&mut md, &values, more);
                 }
                 let type_ref = match &hint {
                     ReferenceHint::TypeRef { type_name, value } => {
@@ -265,6 +257,25 @@ impl Backend {
             })
             .map(|(type_name, instance)| (type_name.to_string(), instance.name.clone()))
     }
+}
+
+/// Values are collected from static script assignments, not evaluated game state.
+fn append_indexed_variable_values(md: &mut String, values: &[String], more: bool) {
+    if values.is_empty() {
+        return;
+    }
+    let joined = values
+        .iter()
+        .map(|value| format!("`{}`", value))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let count = values.len();
+    let detail = if more {
+        format!("{count} shown; more indexed values exist")
+    } else {
+        format!("{count} indexed")
+    };
+    md.push_str(&format!("\n\nIndexed assignment values ({detail}): {joined}"));
 }
 
 /// One line per language: the first translation, which is the mod's own over the
@@ -1357,5 +1368,42 @@ goal = {
             Some(("building", "arms_factory")),
         );
         assert_eq!(md.matches("Military Factory").count(), 1, "got: {md}");
+    }
+}
+
+#[cfg(test)]
+mod indexed_assignment_hover_tests {
+    use super::append_indexed_variable_values;
+
+    #[test]
+    fn labels_multiple_assignments_as_indexed_candidates() {
+        let mut md = String::from("Variable");
+        append_indexed_variable_values(&mut md, &["1".into(), "2".into()], false);
+        assert_eq!(
+            md,
+            "Variable\n\nIndexed assignment values (2 indexed): `1`, `2`"
+        );
+        assert!(!md.contains("Set to:"));
+    }
+
+    #[test]
+    fn labels_truncated_values_without_claiming_an_exact_total() {
+        let mut md = String::new();
+        append_indexed_variable_values(
+            &mut md,
+            &["1".into(), "2".into(), "3".into(), "4".into(), "5".into()],
+            true,
+        );
+        assert_eq!(
+            md,
+            "\n\nIndexed assignment values (5 shown; more indexed values exist): `1`, `2`, `3`, `4`, `5`"
+        );
+    }
+
+    #[test]
+    fn empty_values_do_not_add_a_section() {
+        let mut md = String::from("Variable");
+        append_indexed_variable_values(&mut md, &[], false);
+        assert_eq!(md, "Variable");
     }
 }
