@@ -5,7 +5,8 @@ use std::task::{Context, Poll, ready};
 
 use tokio::io::{AsyncBufRead, AsyncRead, BufReader, ReadBuf};
 use tower::Service;
-use tower_lsp::jsonrpc::{Error, Request, Response};
+use tower_lsp::jsonrpc::{Error, ErrorCode, Request, Response};
+use tracing::Instrument as _;
 
 use crate::state::{
     NotificationCompletion, NotificationJobReservation, NotificationQueue, NotificationReservation,
@@ -33,7 +34,12 @@ pub(crate) async fn wait_for_notifications(queue: &NotificationQueue) {
         .ok()
         .flatten()
         .unwrap_or_else(|| queue.barrier());
-    barrier.wait().await;
+    // The span is the timer: a request held here shows the wait as this span's
+    // time, apart from its handler's own spans.
+    let span = tracing::info_span!("notification_wait", outcome = tracing::field::Empty);
+    let mut outcome = Outcome::new(&span);
+    barrier.wait().instrument(span).await;
+    outcome.set("released");
 }
 
 pub(crate) fn claim_notification(queue: &NotificationQueue) -> NotificationJobReservation {
@@ -309,6 +315,46 @@ impl Drop for AbortOnDrop {
     }
 }
 
+/// Stamps `outcome` on a profiling span when dropped. It starts as `cancelled`,
+/// so a future dropped before it finishes is recorded as such; the owner calls
+/// `set` once the work completes.
+struct Outcome {
+    span: tracing::Span,
+    value: &'static str,
+}
+
+impl Outcome {
+    fn new(span: &tracing::Span) -> Self {
+        Self {
+            span: span.clone(),
+            value: "cancelled",
+        }
+    }
+
+    // A method, not a field write: an `async move` block would otherwise
+    // capture only the copied field and leave the guard behind in `call`.
+    fn set(&mut self, value: &'static str) {
+        self.value = value;
+    }
+}
+
+impl Drop for Outcome {
+    fn drop(&mut self) {
+        self.span.record("outcome", self.value);
+    }
+}
+
+/// How a request ended. tower-lsp answers `$/cancelRequest` inside the handler
+/// task with a `RequestCancelled` error, so the answer is the only place that
+/// shows it.
+fn response_outcome(response: Option<&Response>) -> &'static str {
+    match response.and_then(Response::error) {
+        Some(error) if error.code == ErrorCode::RequestCancelled => "cancelled",
+        Some(_) => "error",
+        None => "ok",
+    }
+}
+
 fn notification_is_ordered(method: &str) -> bool {
     // These notifications are deliberately not put behind document work. In
     // particular, tower-lsp's $/cancelRequest must reach Pending immediately,
@@ -348,16 +394,34 @@ where
         if let Some(context) = context {
             let handler = MESSAGE_CONTEXT.scope(context, handler);
             if let Some(id) = id {
+                // Opened here, not on the first poll, so its total runs from
+                // dispatch and includes any wait at the barrier. The method
+                // name is the only thing it records, never the params.
+                let span = tracing::info_span!(
+                    parent: None,
+                    "lsp_request",
+                    %method,
+                    outcome = tracing::field::Empty
+                );
+                let mut outcome = Outcome::new(&span);
                 return Box::pin(async move {
-                    let handle = tokio::spawn(handler);
+                    // `tokio::spawn` does not carry the current span over.
+                    let handle = tokio::spawn(handler.instrument(span));
                     let _abort = AbortOnDrop(handle.abort_handle());
                     match handle.await {
-                        Ok(response) => response,
+                        Ok(response) => {
+                            outcome.set(match &response {
+                                Ok(response) => response_outcome(response.as_ref()),
+                                Err(_) => "error",
+                            });
+                            response
+                        }
                         // Only reachable through `_abort`, which fires when nobody is
                         // left to read this value; answering with nothing is right
                         // either way.
                         Err(error) if error.is_cancelled() => Ok(None),
                         Err(error) => {
+                            outcome.set("panicked");
                             // On the pump a panicking handler unwound into `serve()` and
                             // took the process with it. Off it, it is one failed request.
                             tracing::error!(%error, %method, "request handler panicked");
@@ -366,7 +430,8 @@ where
                     }
                 });
             }
-            return Box::pin(handler);
+            let span = tracing::info_span!(parent: None, "lsp_notification", %method);
+            return Box::pin(handler.instrument(span));
         }
 
         Box::pin(handler)
@@ -1077,5 +1142,514 @@ mod tests {
             response.is_error(),
             "a panicking handler must answer with an error: {response:?}"
         );
+    }
+
+    // The profiling tests below assert on which spans are open at a point the
+    // test controls, never on how long they were open: a held notification or
+    // handler is a coordination point, not a stopwatch.
+
+    const SECRET_URI: &str = "file:///private/SENTINEL.txt";
+
+    struct Seen {
+        opened: bool,
+        name: &'static str,
+        parent: Option<&'static str>,
+        fields: std::collections::BTreeMap<&'static str, String>,
+    }
+
+    #[derive(Default)]
+    struct Fields(std::collections::BTreeMap<&'static str, String>);
+
+    impl tracing::field::Visit for Fields {
+        fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+            self.0.insert(field.name(), value.to_string());
+        }
+
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            self.0.insert(field.name(), format!("{value:?}"));
+        }
+    }
+
+    /// Logs each span as it opens and closes, with the fields it ended with.
+    #[derive(Clone, Default)]
+    struct Capture(std::sync::Arc<parking_lot::Mutex<Vec<Seen>>>);
+
+    impl<S> tracing_subscriber::Layer<S> for Capture
+    where
+        S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'a>,
+    {
+        fn on_new_span(
+            &self,
+            attrs: &tracing::span::Attributes<'_>,
+            id: &tracing::span::Id,
+            ctx: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            let span = ctx.span(id).expect("a new span is registered");
+            let mut fields = Fields::default();
+            attrs.record(&mut fields);
+            self.0.lock().push(Seen {
+                opened: true,
+                name: span.name(),
+                parent: span.parent().map(|parent| parent.name()),
+                fields: fields.0.clone(),
+            });
+            span.extensions_mut().insert(fields);
+        }
+
+        fn on_record(
+            &self,
+            id: &tracing::span::Id,
+            values: &tracing::span::Record<'_>,
+            ctx: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            let span = ctx.span(id).expect("a recorded span is registered");
+            if let Some(fields) = span.extensions_mut().get_mut::<Fields>() {
+                values.record(fields);
+            }
+        }
+
+        fn on_close(&self, id: tracing::span::Id, ctx: tracing_subscriber::layer::Context<'_, S>) {
+            let span = ctx.span(&id).expect("a closing span is registered");
+            let fields = span
+                .extensions()
+                .get::<Fields>()
+                .map(|fields| fields.0.clone())
+                .unwrap_or_default();
+            self.0.lock().push(Seen {
+                opened: false,
+                name: span.name(),
+                parent: span.parent().map(|parent| parent.name()),
+                fields,
+            });
+        }
+    }
+
+    impl Capture {
+        fn install(&self) -> tracing::subscriber::DefaultGuard {
+            use tracing_subscriber::layer::SubscriberExt as _;
+            tracing::subscriber::set_default(tracing_subscriber::registry().with(self.clone()))
+        }
+
+        fn clear(&self) {
+            self.0.lock().clear();
+        }
+
+        fn count(&self, name: &str, opened: bool) -> usize {
+            let log = self.0.lock();
+            log.iter()
+                .filter(|seen| seen.name == name && seen.opened == opened)
+                .count()
+        }
+
+        fn opened(&self, name: &str) -> usize {
+            self.count(name, true)
+        }
+
+        fn closed(&self, name: &str) -> usize {
+            self.count(name, false)
+        }
+
+        fn is_open(&self, name: &str) -> bool {
+            self.opened(name) > self.closed(name)
+        }
+
+        /// Where in the log the `nth` span called `name` opened or closed.
+        fn position(&self, name: &str, opened: bool, nth: usize) -> usize {
+            let log = self.0.lock();
+            log.iter()
+                .enumerate()
+                .filter(|(_, seen)| seen.name == name && seen.opened == opened)
+                .nth(nth)
+                .map(|(position, _)| position)
+                .unwrap_or_else(|| panic!("no #{nth} {name} span with opened={opened}"))
+        }
+
+        /// The `outcome` the `nth` span called `name` closed with.
+        fn outcome(&self, name: &str, nth: usize) -> Option<String> {
+            let log = self.0.lock();
+            log.iter()
+                .filter(|seen| seen.name == name && !seen.opened)
+                .nth(nth)
+                .and_then(|seen| seen.fields.get("outcome").cloned())
+        }
+
+        fn parent_of(&self, name: &str) -> Option<&'static str> {
+            let log = self.0.lock();
+            log.iter()
+                .find(|seen| seen.name == name && seen.opened)
+                .and_then(|seen| seen.parent)
+        }
+
+        /// Spans carry the method name and the outcome, nothing from the params.
+        fn assert_records_no_payload(&self) {
+            let log = self.0.lock();
+            for seen in log.iter() {
+                for (name, value) in &seen.fields {
+                    assert!(
+                        matches!(*name, "method" | "outcome"),
+                        "{} span recorded a {name} field",
+                        seen.name
+                    );
+                    assert!(
+                        !value.contains("SENTINEL"),
+                        "{} span recorded request params: {value}",
+                        seen.name
+                    );
+                }
+            }
+        }
+
+        async fn until(&self, what: &str, ready: impl Fn(&Self) -> bool) {
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                while !ready(self) {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap_or_else(|_| panic!("timed out waiting for {what}"));
+        }
+    }
+
+    async fn finish<T>(task: tokio::task::JoinHandle<T>) -> T {
+        tokio::time::timeout(std::time::Duration::from_secs(5), task)
+            .await
+            .expect("task did not finish")
+            .expect("task panicked")
+    }
+
+    /// Handlers behind a real `LspService`, so `$/cancelRequest` takes the path
+    /// it takes in production. The `handler` span stands in for the work a
+    /// request does once it is past the barrier.
+    #[derive(Clone)]
+    struct Profiled {
+        queue: NotificationQueue,
+        notification_started: std::sync::Arc<tokio::sync::Notify>,
+        notification_gate: std::sync::Arc<tokio::sync::Semaphore>,
+        handler_gate: std::sync::Arc<tokio::sync::Semaphore>,
+    }
+
+    impl Profiled {
+        /// A notification whose body holds until the test adds a gate permit.
+        async fn hold(&self) {
+            let started = self.notification_started.clone();
+            let gate = self.notification_gate.clone();
+            claim_notification(&self.queue)
+                .send_background(Box::pin(async move {
+                    started.notify_one();
+                    gate.acquire().await.expect("gate open").forget();
+                }))
+                .await;
+        }
+
+        /// Its body opens a `work` span, to show where the body's own spans nest.
+        async fn quick(&self) {
+            claim_notification(&self.queue)
+                .send_background(Box::pin(async {
+                    drop(tracing::info_span!("work"));
+                }))
+                .await;
+        }
+
+        async fn fast(&self, _: serde_json::Value) -> tower_lsp::jsonrpc::Result<i32> {
+            wait_for_notifications(&self.queue).await;
+            async {}.instrument(tracing::info_span!("handler")).await;
+            Ok(1)
+        }
+
+        /// Keeps its `handler` span open until the test adds a gate permit.
+        async fn slow(&self, _: serde_json::Value) -> tower_lsp::jsonrpc::Result<i32> {
+            wait_for_notifications(&self.queue).await;
+            async {
+                self.handler_gate
+                    .acquire()
+                    .await
+                    .expect("gate open")
+                    .forget()
+            }
+            .instrument(tracing::info_span!("handler"))
+            .await;
+            Ok(1)
+        }
+    }
+
+    #[tower_lsp::async_trait]
+    impl tower_lsp::LanguageServer for Profiled {
+        async fn initialize(
+            &self,
+            _: tower_lsp::lsp_types::InitializeParams,
+        ) -> tower_lsp::jsonrpc::Result<tower_lsp::lsp_types::InitializeResult> {
+            Ok(tower_lsp::lsp_types::InitializeResult::default())
+        }
+
+        async fn shutdown(&self) -> tower_lsp::jsonrpc::Result<()> {
+            Ok(())
+        }
+    }
+
+    struct ProfileRig {
+        service: SpawnRequests<tower_lsp::LspService<Profiled>>,
+        probe: Profiled,
+        capture: Capture,
+        worker: tokio::task::JoinHandle<()>,
+        _default: tracing::subscriber::DefaultGuard,
+    }
+
+    impl ProfileRig {
+        /// Serves the handlers, then forgets the spans of the `initialize`
+        /// request that got the service going.
+        async fn start() -> Self {
+            let capture = Capture::default();
+            let default = capture.install();
+            let queue = NotificationQueue::new();
+            let receiver = queue.take_receiver().expect("one worker");
+            let worker = tokio::spawn(run_notification_worker(receiver));
+            let probe = Profiled {
+                queue: queue.clone(),
+                notification_started: std::sync::Arc::new(tokio::sync::Notify::new()),
+                notification_gate: std::sync::Arc::new(tokio::sync::Semaphore::new(0)),
+                handler_gate: std::sync::Arc::new(tokio::sync::Semaphore::new(0)),
+            };
+            let (service, _) = tower_lsp::LspService::build({
+                let probe = probe.clone();
+                move |_| probe
+            })
+            .custom_method("profile/hold", Profiled::hold)
+            .custom_method("profile/quick", Profiled::quick)
+            .custom_method("profile/fast", Profiled::fast)
+            .custom_method("profile/slow", Profiled::slow)
+            .finish();
+            let mut service = SpawnRequests::with_notifications(service, queue);
+            service
+                .call(
+                    Request::build("initialize")
+                        .id(0)
+                        .params(serde_json::json!({"capabilities": {}}))
+                        .finish(),
+                )
+                .await
+                .expect("initialize transport error")
+                .expect("initialize response");
+            capture
+                .until("initialize to close", |capture| {
+                    capture.closed("lsp_request") == 1
+                })
+                .await;
+            capture.clear();
+            Self {
+                service,
+                probe,
+                capture,
+                worker,
+                _default: default,
+            }
+        }
+
+        fn request(&mut self, id: i64, method: &'static str) -> tokio::task::JoinHandle<Response> {
+            let call = self.service.call(
+                Request::build(method)
+                    .id(id)
+                    .params(serde_json::json!({"textDocument": {"uri": SECRET_URI}}))
+                    .finish(),
+            );
+            tokio::spawn(async move {
+                call.await
+                    .expect("request transport error")
+                    .expect("request response")
+            })
+        }
+
+        fn notify(&mut self, method: &'static str) -> tokio::task::JoinHandle<()> {
+            let call = self.service.call(Request::build(method).finish());
+            tokio::spawn(async move {
+                call.await.expect("notification transport error");
+            })
+        }
+
+        async fn cancel(&mut self, id: i64) {
+            let call = self.service.call(
+                Request::build("$/cancelRequest")
+                    .params(serde_json::json!({ "id": id }))
+                    .finish(),
+            );
+            call.await.expect("cancel transport error");
+        }
+    }
+
+    impl Drop for ProfileRig {
+        fn drop(&mut self) {
+            self.worker.abort();
+        }
+    }
+
+    /// The case the issue is about: the request's own time is the wait for a
+    /// notification, and its handler has not started.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_request_behind_a_held_notification_waits_at_the_barrier_not_in_its_handler() {
+        let mut rig = ProfileRig::start().await;
+        let held = rig.notify("profile/hold");
+        rig.probe.notification_started.notified().await;
+        let request = rig.request(10, "profile/fast");
+        rig.capture
+            .until("the request to reach the barrier", |capture| {
+                capture.is_open("notification_wait")
+            })
+            .await;
+
+        assert!(rig.capture.is_open("lsp_request"));
+        assert_eq!(
+            rig.capture.parent_of("notification_wait"),
+            Some("lsp_request")
+        );
+        assert_eq!(
+            rig.capture.opened("handler"),
+            0,
+            "handler ran before the barrier"
+        );
+
+        rig.probe.notification_gate.add_permits(1);
+        let response = finish(request).await;
+        finish(held).await;
+
+        assert!(response.is_ok(), "{response:?}");
+        let capture = &rig.capture;
+        assert!(
+            capture.position("notification_wait", false, 0) < capture.position("handler", true, 0)
+        );
+        assert!(capture.position("handler", false, 0) < capture.position("lsp_request", false, 0));
+        assert_eq!(
+            capture.outcome("notification_wait", 0).as_deref(),
+            Some("released")
+        );
+        assert_eq!(capture.outcome("lsp_request", 0).as_deref(), Some("ok"));
+        assert_eq!(capture.parent_of("handler"), Some("lsp_request"));
+        capture.assert_records_no_payload();
+    }
+
+    /// Control for the test above: with nothing queued the request never stops
+    /// at the barrier. Nobody releases anything, so a wait would hang the test.
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_uncontended_request_clears_the_barrier_at_once() {
+        let mut rig = ProfileRig::start().await;
+        let request = rig.request(11, "profile/fast");
+        let response = finish(request).await;
+
+        assert!(response.is_ok(), "{response:?}");
+        let capture = &rig.capture;
+        assert_eq!(
+            capture.outcome("notification_wait", 0).as_deref(),
+            Some("released")
+        );
+        assert!(
+            capture.position("notification_wait", false, 0) < capture.position("handler", true, 0)
+        );
+        assert_eq!(capture.outcome("lsp_request", 0).as_deref(), Some("ok"));
+    }
+
+    /// The other half of the distinction: a slow handler is open after the
+    /// barrier closed, where a request held at the barrier has no handler yet.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_slow_handler_stays_open_after_the_barrier_has_closed() {
+        let mut rig = ProfileRig::start().await;
+        let request = rig.request(12, "profile/slow");
+        rig.capture
+            .until("the handler to start", |capture| capture.is_open("handler"))
+            .await;
+
+        assert!(!rig.capture.is_open("notification_wait"));
+        assert_eq!(
+            rig.capture.outcome("notification_wait", 0).as_deref(),
+            Some("released")
+        );
+        assert!(rig.capture.is_open("lsp_request"));
+
+        rig.probe.handler_gate.add_permits(1);
+        let response = finish(request).await;
+
+        assert!(response.is_ok(), "{response:?}");
+        assert_eq!(rig.capture.outcome("lsp_request", 0).as_deref(), Some("ok"));
+    }
+
+    /// tower-lsp answers a cancel from inside the handler task, so the request
+    /// finishes with an error response while its notification is still held.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_request_cancelled_at_the_barrier_is_recorded_as_cancelled() {
+        let mut rig = ProfileRig::start().await;
+        let held = rig.notify("profile/hold");
+        rig.probe.notification_started.notified().await;
+        let request = rig.request(13, "profile/fast");
+        rig.capture
+            .until("the request to reach the barrier", |capture| {
+                capture.is_open("notification_wait")
+            })
+            .await;
+
+        rig.cancel(13).await;
+        let response = finish(request).await;
+
+        assert!(response.is_error(), "{response:?}");
+        let capture = &rig.capture;
+        assert_eq!(
+            capture.outcome("notification_wait", 0).as_deref(),
+            Some("cancelled")
+        );
+        assert_eq!(
+            capture.outcome("lsp_request", 0).as_deref(),
+            Some("cancelled")
+        );
+        assert_eq!(capture.opened("handler"), 0);
+        assert!(
+            capture.is_open("notification_body"),
+            "the notification was released, so this is not a cancellation at the barrier"
+        );
+
+        rig.probe.notification_gate.add_permits(1);
+        finish(held).await;
+    }
+
+    /// A notification's queue wait ends when the worker starts its body, and a
+    /// held body is time in the body, not in the queue.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_queued_notification_waits_before_its_body_opens() {
+        let mut rig = ProfileRig::start().await;
+        let first = rig.notify("profile/hold");
+        rig.probe.notification_started.notified().await;
+        let second = rig.notify("profile/quick");
+        rig.capture
+            .until("the second notification to queue", |capture| {
+                capture.opened("notification_queued") == 2
+            })
+            .await;
+
+        let capture = &rig.capture;
+        // The first is past its queue wait and held in its body; the second
+        // is still queued behind it, with no body yet.
+        assert_eq!(capture.closed("notification_queued"), 1);
+        assert_eq!(capture.opened("notification_body"), 1);
+        assert_eq!(capture.closed("notification_body"), 0);
+        assert_eq!(
+            capture.parent_of("notification_queued"),
+            Some("lsp_notification")
+        );
+
+        rig.probe.notification_gate.add_permits(1);
+        finish(first).await;
+        finish(second).await;
+        rig.capture
+            .until("both notifications to close", |capture| {
+                capture.closed("lsp_notification") == 2
+            })
+            .await;
+
+        let capture = &rig.capture;
+        assert!(
+            capture.position("notification_queued", false, 1)
+                < capture.position("notification_body", true, 1)
+        );
+        assert!(
+            capture.position("notification_body", false, 1)
+                < capture.position("lsp_notification", false, 1)
+        );
+        assert_eq!(capture.parent_of("work"), Some("notification_body"));
+        capture.assert_records_no_payload();
     }
 }
