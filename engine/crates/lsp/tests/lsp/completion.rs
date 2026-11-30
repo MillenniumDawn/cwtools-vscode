@@ -467,6 +467,22 @@ fn test_localisation_completion_range_uses_utf16_columns() {
 }
 
 #[test]
+fn test_localisation_completion_range_holds_on_crlf_lines() {
+    let text = "l_english:\r\n KNOWN_KEY:0 \"known\"\r\n TEST:0 \"😀 $key\"";
+    let response = completion_response("localisation/test_l_english.yml", text, 2, 16);
+    let items = response["result"]
+        .as_array()
+        .or_else(|| response["result"]["items"].as_array())
+        .unwrap_or_else(|| panic!("missing completion items: {response}"));
+    let item = items
+        .iter()
+        .find(|item| item["label"] == "known_key")
+        .unwrap_or_else(|| panic!("missing loc key: {response}"));
+    assert_eq!(item["textEdit"]["range"]["start"]["character"], 13);
+    assert_eq!(item["textEdit"]["range"]["end"]["character"], 16);
+}
+
+#[test]
 fn test_localisation_completion_range_uses_utf32_columns() {
     let text = "l_english:\n KNOWN_KEY:0 \"known\"\n TEST:0 \"😀 $key\"";
     let files = &[("localisation/test_l_english.yml", text)];

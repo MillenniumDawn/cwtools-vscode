@@ -2,6 +2,7 @@
 
 #### Engine
 
+* Find the cursor line once per completion request, from the open document's line index, instead of scanning the document from the top several times. Completions and their ranges are unchanged, including on CRLF files, lines with emoji and a last line that ends in a lone `\r`. (#1430)
 * Record how long an LSP request waits at the notification barrier separately from its handler, and how long a queued notification waits before its body starts. The profiling spans carry the method name and an outcome, never request params, and a request cancelled at the barrier is marked cancelled. Ordering and scheduling are unchanged. (#1392)
 * Show every editor validation path in the profile once. Debounced edits, watched localization, cancellable runs and use-tracking validation now each get a `parse_and_validate`, `index_parsed_file` or `validate_prepared` span. `parse_and_validate` carries the trigger, and a cancelled or superseded run records its `outcome` instead of looking finished. (#1391)
 * Share one walk of the base-game install between the cache payload, the file index and the session's localization on a cold batch load, and read each localization file once instead of twice. They used to walk it separately three times. A language filter now narrows the one read, and the cache payload is built only when a cache will be written. (#1369)

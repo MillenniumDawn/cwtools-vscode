@@ -69,6 +69,42 @@ pub mod bench_support {
     pub use crate::paths::{logical_path_from_uri, workspace_prefix_of};
     pub use crate::scan::{resolve_source_uris, source_uri, stat_signature_for};
     pub use crate::state::LineIndex;
+
+    /// What a completion request works out about the cursor before it reads any rules.
+    #[derive(Debug, PartialEq)]
+    pub struct CursorContext {
+        pub source: (u32, u16),
+        pub range: tower_lsp::lsp_types::Range,
+        pub token: String,
+        pub value_key: Option<String>,
+    }
+
+    /// The cursor context at `pos`, with its line found through the open document's `index`
+    /// as `completion_impl_sync` does.
+    pub fn completion_cursor_context(
+        text: &str,
+        index: &LineIndex,
+        pos: tower_lsp::lsp_types::Position,
+        encoding: &tower_lsp::lsp_types::PositionEncodingKind,
+    ) -> CursorContext {
+        use crate::paths::{
+            current_token_range_in_line, current_token_text_in_line, line_at,
+            lsp_pos_to_source_in_line, value_key_in_line,
+        };
+        let line = line_at(text, Some(index), pos.line);
+        let source = lsp_pos_to_source_in_line(line, pos, encoding);
+        let range = current_token_range_in_line(line, pos.line, pos.character, encoding);
+        let token =
+            current_token_text_in_line(line, pos.character, range.start.character, encoding);
+        let value_key = value_key_in_line(line, pos.character, encoding);
+        CursorContext {
+            source,
+            range,
+            token,
+            value_key,
+        }
+    }
+
     pub fn semantic_tokens(
         file: &cwtools_parser::ast::ParsedFile,
         table: &cwtools_string_table::string_table::StringTable,
