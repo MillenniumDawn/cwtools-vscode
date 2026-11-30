@@ -298,6 +298,54 @@ fn test_background_reindex_survives_a_panicking_pass() {
 }
 
 #[test]
+fn test_quiet_scan_samples_memory_at_each_phase() {
+    // The background pass runs quiet, with no progress token, and must still log one
+    // sample per phase boundary. A pass skipped on an unchanged fingerprint logs none
+    // of them, so the counts only move when the pass really scans.
+    const SAMPLES: [&str; 8] = [
+        "parse_collect_start",
+        "parse_collect_done",
+        "index_merge_done",
+        "vanilla_done",
+        "localisation_done",
+        "validation_done",
+        "publication_done",
+        "parsed_files_dropped",
+    ];
+    let mut server = storm_start(
+        storm_builder()
+            .file(B_REL, B_TEXT)
+            .env("CWTOOLS_REINDEX_INTERVAL_SECS", "1")
+            .env("CWTOOLS_REINDEX_IDLE_SECS", "0"),
+    );
+    server.open(B_REL, B_TEXT);
+    let before = server.diag_codes_for("b.txt", 1);
+    assert!(
+        before.contains(&"CW263".to_string()),
+        "expected CW263 before the definition exists, got: {before:?}"
+    );
+    let log = server.profiling_log();
+    let counts_before = SAMPLES.map(|label| log.matches(label).count());
+
+    server.write_file(A_REL, A_TEXT);
+    wait_for_cleared_diag_quiet(&mut server, "b.txt", "CW263", Duration::from_secs(30));
+    let log = server.profiling_log();
+    server.stop();
+
+    for (label, count_before) in SAMPLES.into_iter().zip(counts_before) {
+        assert!(
+            log.matches(label).count() > count_before,
+            "the quiet pass logged no `{label}` sample: {log}"
+        );
+        let line = log.lines().rev().find(|line| line.contains(label));
+        assert!(
+            line.is_some_and(|line| line.contains(" rss=") && line.contains(" process_peak_rss=")),
+            "`{label}` sample lacks its memory fields: {line:?}"
+        );
+    }
+}
+
+#[test]
 fn test_background_reindex_idle_window_from_init_option() {
     // `backgroundReindexIdleSeconds` in initializationOptions must drive the
     // idle gate — here 0, so the pass fires as soon as the 1s interval
