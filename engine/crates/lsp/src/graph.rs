@@ -2034,9 +2034,9 @@ mod tests {
             u32::try_from(self.next() % u64::from(bound)).expect("below a u32 bound")
         }
 
-        fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
+        fn pick<T: Copy>(&mut self, items: &[T]) -> T {
             let len = u32::try_from(items.len()).expect("a short list");
-            &items[usize::try_from(self.below(len)).expect("an index")]
+            items[usize::try_from(self.below(len)).expect("an index")]
         }
     }
 
@@ -2084,14 +2084,14 @@ mod tests {
             req.root_instance = match rng.below(6) {
                 0 => None,
                 1 => Some("absent".to_string()),
-                _ => Some((*rng.pick(&NAMES)).to_string()),
+                _ => Some(rng.pick(&NAMES).to_string()),
             };
             if rng.below(2) == 0 {
                 req.related_types = vec!["decision".to_string()];
             }
-            req.max_nodes = *rng.pick(&[1, 2, 3, MAX_GRAPH_NODES]);
-            req.max_edges = *rng.pick(&[1, 2, MAX_GRAPH_EDGES]);
-            req.max_use_sites_per_node = *rng.pick(&[1, 2, MAX_GRAPH_USE_SITES_PER_NODE]);
+            req.max_nodes = rng.pick(&[1, 2, 3, MAX_GRAPH_NODES]);
+            req.max_edges = rng.pick(&[1, 2, MAX_GRAPH_EDGES]);
+            req.max_use_sites_per_node = rng.pick(&[1, 2, MAX_GRAPH_USE_SITES_PER_NODE]);
 
             if let Some(root) = &req.root_instance {
                 rooted_builds += 1;
