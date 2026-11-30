@@ -4,6 +4,7 @@
 
 * Document one release path: merge the release PR and retry only a failed publisher. Start Publish from the last main CI job, check the source commit, build each release server from scratch, and compile the release client once for all packages.
 * Reuse the Node install for client checks and compilation. Run the Linux vanilla guard where the CLI is built and share that binary with the Millennium Dawn and Stellaris guards. Host tests cache VS Code downloads without restoring old profiles, and coverage jobs no longer cache instrumented Rust builds.
+* Publish a pre-release once a day, at 04:00 UTC, for the newest commit that passed CI and has no tag yet, instead of one per push to `main`. A push still publishes a release when it merges the release PR, and every other push's Publish run stops at its first job.
 
 ### 4.0.12
 

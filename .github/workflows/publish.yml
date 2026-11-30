@@ -1,9 +1,14 @@
 ---
-# One workflow, one run per push. `check` decides the channel once -- a commit
-# whose manifest matches the top changelog heading with no tag for it yet is a
-# release, everything else is a pre-release -- and the three publish jobs below
-# serve whichever channel it picked. They fan out in parallel from `package`, so
-# one registry timing out no longer cancels the others.
+# One workflow. CI dispatches a run after every push to main and a daily
+# schedule starts another. `check` decides the channel once -- a commit whose
+# manifest matches the top changelog heading with no tag for it yet is a
+# release, everything else is a pre-release -- and whether this run publishes
+# at all. A run dispatched by CI publishes only a release, so a release goes out
+# as soon as its PR merges. The schedule publishes only a pre-release, and only
+# when no tag points at the newest tested commit yet. Every other run ends at
+# `check`. The three publish jobs below serve whichever channel it picked. They
+# fan out in parallel from `package`, so one registry timing out no longer
+# cancels the others.
 #
 # Serialization is per channel and per publish job, not per workflow. A
 # workflow-level group keeps one running and one pending run and cancels the
@@ -18,6 +23,9 @@
     # `npm run build -- release` pushes a tag by hand; it lands here too.
     tags:
       - "v*"
+  # An hour after prune-prereleases.yml.
+  schedule:
+    - cron: "0 4 * * *"
   workflow_dispatch:
     inputs:
       ci_run_id:
@@ -43,6 +51,7 @@ jobs:
       contents: read
     outputs:
       sha: ${{ steps.source.outputs.sha }}
+      publish: ${{ steps.check.outputs.publish }}
       release: ${{ steps.check.outputs.release }}
       version: ${{ steps.check.outputs.version }}
       tag: ${{ steps.check.outputs.tag }}
@@ -54,6 +63,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
+          # The schedule publishes the newest commit CI passed, not main's tip.
+          if [[ $GITHUB_EVENT_NAME == schedule ]]; then
+            CI_RUN=$(gh run list --repo "$GITHUB_REPOSITORY" \
+              --workflow ci.yml --branch main --event push --status success \
+              --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          fi
           if [[ -z $CI_RUN ]]; then
             echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
             exit 0
@@ -107,9 +122,19 @@ jobs:
             fi
             {
               echo "release=$release"
+              echo "publish=true"
               echo "tag=$GITHUB_REF_NAME"
               echo "version=$version"
             } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          skip() {
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "Nothing published: $1" >> "$GITHUB_STEP_SUMMARY"
+          }
+          # CI_NUMBER is set for a CI dispatch and for the schedule's pick.
+          if [[ $GITHUB_EVENT_NAME == schedule && -z $CI_NUMBER ]]; then
+            skip "no successful CI run on main yet."
             exit 0
           fi
           version=$(jq -er '.version' extension/package/package.json)
@@ -123,12 +148,29 @@ jobs:
           tagged=$(git rev-parse -q --verify "$tagref" || :)
           if [[ $version == "$top" ]] &&
              [[ -z $tagged || $tagged == "$SOURCE_SHA" ]]; then
+            # Releases ship from the push that merged them, never the schedule.
+            if [[ $GITHUB_EVENT_NAME == schedule ]]; then
+              skip "releases publish when the release PR merges."
+              exit 0
+            fi
             echo "This push cuts release v$version."
             {
               echo "release=true"
+              echo "publish=true"
               echo "version=$version"
               echo "tag=v$version"
             } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Pre-releases come from the schedule, once per commit. A manual
+          # dispatch (no CI run) still publishes one on request.
+          if [[ -n $CI_NUMBER && $GITHUB_EVENT_NAME != schedule ]]; then
+            skip "pre-releases publish from the daily schedule, not each push."
+            exit 0
+          fi
+          if [[ $GITHUB_EVENT_NAME == schedule ]] &&
+             [[ -n $(git tag --list 'v*' --points-at "$SOURCE_SHA") ]]; then
+            skip "a tag already points at ${SOURCE_SHA:0:7}."
             exit 0
           fi
           # CI run numbers follow pushes, even if newer commits finish first.
@@ -139,6 +181,7 @@ jobs:
           fi
           {
             echo "release=false"
+            echo "publish=true"
             GITHUB_RUN_NUMBER="$CI_NUMBER" \
               python3 scripts/build/build.py prerelease-identity
           } >> "$GITHUB_OUTPUT"
@@ -153,10 +196,12 @@ jobs:
 
   # Fails the run before the 45-minute matrix rather than after it, and before
   # any target has published. A pre-release skips a registry it has no token
-  # for; a release refuses to go out half-published.
+  # for; a release refuses to go out half-published. Every build and publish job
+  # needs this one, so a run `check` decided not to publish skips them all.
   verify:
     name: Verify publish inputs
     needs: check
+    if: needs.check.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -475,9 +520,11 @@ jobs:
           GITHUB_SHA="$SOURCE_SHA" python3 scripts/build/build.py publish-github
 
   # A failed release gets a branch and a draft pull request to fix it on. A
-  # failed pre-release is a red job and nothing more: the next push supersedes
-  # it. `cancelled` is excluded on purpose -- someone stopping a run by hand
-  # should not open a pull request.
+  # failed pre-release is a red job and nothing more: the next scheduled run
+  # retries or supersedes it. A run `check` decided not to publish skips every
+  # job it waits on, and a skip is not a failure, so it opens nothing.
+  # `cancelled` is excluded on purpose -- someone stopping a run by hand should
+  # not open a pull request.
   release-failed:
     name: "Release: open a fix pull request"
     needs:

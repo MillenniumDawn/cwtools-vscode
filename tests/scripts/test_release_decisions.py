@@ -178,26 +178,17 @@ def test_publish_checks_ci_once_for_the_tested_sha(
     ]
 
 
-@pytest.mark.skipif(os.name == "nt", reason="publish uses a Linux shell")
-@pytest.mark.parametrize(
-    ("ref_type", "ref", "tagged", "expected"),
-    [
-        ("branch", "main", "", ("true", "stable")),
-        ("branch", "main", SHA, ("true", "stable")),
-        ("branch", "main", OTHER, ("false", "pre")),
-        ("tag", "stable", SHA, ("true", "stable")),
-        ("tag", "pre", SHA, ("false", "pre")),
-        ("tag", "v1.2", SHA, None),
-        ("tag", "v2.0.0-pre.1", SHA, None),
-    ],
-)
-def test_channel_for_tag_recovery_and_main_retries(
-    tmp_path: Path,
-    ref_type: str,
-    ref: str,
-    tagged: str,
-    expected: tuple[str, str] | None,
-) -> None:
+STABLE = {"release=true", "publish=true", "tag=v2.0.0", "version=2.0.0"}
+PRE = {"release=false", "publish=true", "tag=v2.1.42-pre.1", "version=2.1.42"}
+NOTHING = {"publish=false"}
+
+
+def _decide(tmp_path: Path, **overrides: str) -> tuple[int, set[str] | None, str]:
+    """Run the check job's decision step against a fixture checkout.
+
+    Returns its exit code, the lines it wrote to GITHUB_OUTPUT (None if it wrote
+    none) and what it wrote to the step summary.
+    """
     root = Path(__file__).resolve().parents[2]
     workflow = (root / ".github/workflows/publish.yml").read_text(encoding="utf-8")
     step = workflow_step(job_scope(workflow, "check"), "Decide the publish channel")
@@ -212,36 +203,115 @@ def test_channel_for_tag_recovery_and_main_retries(
     for name in ("build.py", "changelog.py", "paths.py"):
         shutil.copyfile(root / "scripts/build" / name, scripts / name)
     git = tmp_path / "git"
-    git.write_text('#!/bin/sh\nprintf "%s" "$TAGGED"\n', encoding="utf-8")
+    git.write_text(
+        '#!/bin/sh\ncase "$1" in tag) printf "%s" "$ON_COMMIT" ;;'
+        ' *) printf "%s" "$TAGGED" ;; esac\n',
+        encoding="utf-8",
+    )
     git.chmod(0o755)
-    tags = {"stable": "v2.0.0", "pre": "v2.1.42-pre.1"}
+    # The lookup a manual dispatch makes for the CI run that tested the commit.
+    gh = tmp_path / "gh"
+    gh.write_text("#!/bin/sh\necho 42\n", encoding="utf-8")
+    gh.chmod(0o755)
     out = tmp_path / "out"
+    summary = tmp_path / "summary"
     env = {
         **os.environ,
         "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
         "SOURCE_SHA": SHA,
-        "TAGGED": tagged,
-        "GITHUB_REF_TYPE": ref_type,
-        "GITHUB_REF_NAME": tags.get(ref, ref),
+        "TAGGED": "",
+        "ON_COMMIT": "",
+        "GITHUB_REF_TYPE": "branch",
+        "GITHUB_REF_NAME": "main",
         "GITHUB_EVENT_NAME": "workflow_dispatch",
         "CI_NUMBER": "42",
         "GITHUB_RUN_NUMBER": "57",  # Publish and CI number different runs
         "GITHUB_RUN_ATTEMPT": "1",
         "GITHUB_OUTPUT": str(out),
+        "GITHUB_STEP_SUMMARY": str(summary),
+        **overrides,
     }
     result = subprocess.run(["bash", "-ec", script], cwd=tmp_path, env=env, check=False)
-    if expected is None:
-        assert result.returncode != 0
-        assert not out.exists()
-        return
-    assert result.returncode == 0
-    release, channel = expected
-    tag = tags[channel]
-    assert set(out.read_text(encoding="utf-8").splitlines()) == {
-        f"release={release}",
-        f"tag={tag}",
-        f"version={tag[1:].split('-')[0]}",
-    }
+    lines = set(out.read_text(encoding="utf-8").splitlines()) if out.exists() else None
+    text = summary.read_text(encoding="utf-8") if summary.exists() else ""
+    return result.returncode, lines, text
+
+
+@pytest.mark.skipif(os.name == "nt", reason="publish uses a Linux shell")
+@pytest.mark.parametrize(
+    ("ref_type", "ref", "tagged", "expected"),
+    [
+        ("branch", "main", "", STABLE),
+        ("branch", "main", SHA, STABLE),
+        ("branch", "main", OTHER, PRE),
+        ("tag", "v2.0.0", SHA, STABLE),
+        ("tag", "v2.1.42-pre.1", SHA, PRE),
+        ("tag", "v1.2", SHA, None),
+        ("tag", "v2.0.0-pre.1", SHA, None),
+    ],
+)
+def test_channel_for_tag_recovery_and_main_retries(
+    tmp_path: Path,
+    ref_type: str,
+    ref: str,
+    tagged: str,
+    expected: set[str] | None,
+) -> None:
+    # A manual dispatch, so a pre-release on main publishes without a CI run;
+    # the number comes from the lookup, not from this run.
+    code, lines, summary = _decide(
+        tmp_path,
+        TAGGED=tagged,
+        GITHUB_REF_TYPE=ref_type,
+        GITHUB_REF_NAME=ref,
+        CI_NUMBER="",
+    )
+    assert (code == 0) is (expected is not None)
+    assert lines == expected
+    assert summary == ""
+
+
+@pytest.mark.skipif(os.name == "nt", reason="publish uses a Linux shell")
+@pytest.mark.parametrize(
+    ("event", "ci_number", "tagged", "on_commit", "expected"),
+    [
+        # A dispatch from CI publishes a release and nothing else.
+        ("workflow_dispatch", "42", "", "", STABLE),
+        ("workflow_dispatch", "42", OTHER, "", NOTHING),
+        ("workflow_dispatch", "42", OTHER, "v2.1.41-pre.1", NOTHING),
+        # A manual dispatch with no CI run publishes whatever it decides.
+        ("workflow_dispatch", "", "", "", STABLE),
+        ("workflow_dispatch", "", OTHER, "", PRE),
+        # The schedule publishes a pre-release for a commit no tag points at.
+        ("schedule", "42", OTHER, "", PRE),
+        ("schedule", "42", OTHER, "v2.1.41-pre.1", NOTHING),
+        ("schedule", "42", OTHER, "v2.0.0", NOTHING),
+        # It never publishes a release, nor anything without a passing CI run.
+        ("schedule", "42", "", "", NOTHING),
+        ("schedule", "42", SHA, "v2.0.0", NOTHING),
+        ("schedule", "", OTHER, "", NOTHING),
+    ],
+)
+def test_publish_decision_follows_the_trigger(
+    tmp_path: Path,
+    *,
+    event: str,
+    ci_number: str,
+    tagged: str,
+    on_commit: str,
+    expected: set[str],
+) -> None:
+    code, lines, summary = _decide(
+        tmp_path,
+        GITHUB_EVENT_NAME=event,
+        CI_NUMBER=ci_number,
+        TAGGED=tagged,
+        ON_COMMIT=on_commit,
+    )
+    assert code == 0
+    assert lines == expected
+    # A run that publishes nothing says why; one that publishes stays quiet.
+    assert ("Nothing published: " in summary) is (expected == NOTHING)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="publish uses a Linux shell")
@@ -281,6 +351,7 @@ def test_dispatch_source_accepts_only_this_repos_main_push_before_checkout(
     env = {
         **os.environ,
         "CI_RUN": "12345",
+        "GITHUB_EVENT_NAME": "workflow_dispatch",
         "GITHUB_REF": "refs/heads/main",
         "GITHUB_REPOSITORY": "test/repo",
         "GITHUB_SHA": OTHER,
@@ -294,6 +365,67 @@ def test_dispatch_source_accepts_only_this_repos_main_push_before_checkout(
     assert (result.returncode == 0) is (not changes)
     assert output.read_text(encoding="utf-8") == (
         "" if changes else f"sha={SHA}\nnumber=42\n"
+    )
+
+
+@pytest.mark.skipif(os.name == "nt", reason="publish uses a Linux shell")
+@pytest.mark.parametrize(
+    ("latest", "expected"),
+    [
+        ("12345", f"sha={SHA}\nnumber=42\n"),
+        # No passing run: fall back to the trigger commit and no CI number, the
+        # sign the decision step reads as nothing to publish.
+        ("", f"sha={OTHER}\n"),
+    ],
+)
+def test_schedule_resolves_the_newest_passing_main_push(
+    tmp_path: Path, latest: str, expected: str
+) -> None:
+    workflow = (
+        Path(__file__).resolve().parents[2] / ".github/workflows/publish.yml"
+    ).read_text(encoding="utf-8")
+    step = workflow_step(
+        job_scope(workflow, "check"), "Resolve the source commit before checkout"
+    )
+    script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+    gh = tmp_path / "gh"
+    gh.write_text(
+        '#!/bin/sh\necho "$*" >> "$CALLS"\n'
+        'case "$1" in run) printf "%s" "$LATEST" ;;'
+        ' *) printf "%s" "$PAYLOAD" ;; esac\n',
+        encoding="utf-8",
+    )
+    gh.chmod(0o755)
+    payload = _run(
+        path=".github/workflows/ci.yml",
+        head_repository={"full_name": "test/repo"},
+        run_number=42,
+    )
+    output = tmp_path / "out"
+    calls = tmp_path / "calls"
+    env = {
+        **os.environ,
+        "CI_RUN": "",
+        "CALLS": str(calls),
+        "GITHUB_EVENT_NAME": "schedule",
+        "GITHUB_REF": "refs/heads/main",
+        "GITHUB_REPOSITORY": "test/repo",
+        "GITHUB_SHA": OTHER,
+        "GITHUB_OUTPUT": str(output),
+        "LATEST": latest,
+        "PAYLOAD": json.dumps(payload),
+        "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+    }
+    result = subprocess.run(
+        ["bash", "-eo", "pipefail", "-c", script], env=env, check=False
+    )
+    assert result.returncode == 0
+    assert output.read_text(encoding="utf-8") == expected
+    # The first call is the lookup; before checkout it must name the repo.
+    assert calls.read_text(encoding="utf-8").splitlines()[0] == (
+        "run list --repo test/repo --workflow ci.yml --branch main --event push"
+        " --status success --limit 1 --json databaseId"
+        " --jq .[0].databaseId // empty"
     )
 
 

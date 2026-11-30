@@ -208,6 +208,41 @@ def test_release_failed_guards_every_job_it_waits_on() -> None:
     assert "cancelled" not in guard
 
 
+def test_pre_releases_publish_from_the_daily_schedule() -> None:
+    # CI dispatches Publish after every push to main, which put seven
+    # pre-releases out in half an hour. `check` now decides whether the run
+    # publishes at all; test_release_decisions.py runs its three trigger rules
+    # (CI dispatch: release only, schedule: untagged pre-release only, tag push
+    # and manual dispatch: as before).
+    workflow = PUBLISH.read_text(encoding="utf-8")
+    triggers = workflow.split("\njobs:", maxsplit=1)[0]
+    assert '  schedule:\n    - cron: "0 4 * * *"\n' in triggers
+
+    check = job_scope(workflow, "check")
+    assert "publish: ${{ steps.check.outputs.publish }}" in check
+    source = workflow_step(check, "Resolve the source commit before checkout")
+    assert "--branch main --event push --status success" in source
+    decide = workflow_step(check, "Decide the publish channel")
+    assert "git tag --list 'v*' --points-at \"$SOURCE_SHA\"" in decide
+    assert 'echo "Nothing published: $1" >> "$GITHUB_STEP_SUMMARY"' in decide
+
+    # Everything that builds or publishes hangs off `verify`, so one gate skips
+    # the whole run, and a skip never reads as a release that failed.
+    verify = job_scope(workflow, "verify")
+    header = verify.split("    steps:", maxsplit=1)[0]
+    assert "needs: check\n    if: needs.check.outputs.publish == 'true'\n" in header
+    for job in ("build-server", "package", *PUBLISH_JOBS):
+        header = job_scope(workflow, job).split("    steps:", maxsplit=1)[0]
+        assert "verify" in header or "package" in header, job
+    assert workflow.count("always()") == 1
+    guard = workflow.split("release-failed:", maxsplit=1)[1].split("runs-on:")[0]
+    assert guard.count("result ==") == guard.count("result == 'failure'")
+
+    # Releases still start from the CI dispatch on the push that merged them.
+    ci = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+    assert "gh workflow run publish.yml --ref main" in job_scope(ci, "notify-publish")
+
+
 def test_published_binary_identity_is_checked_before_compilation() -> None:
     workflow = PUBLISH.read_text(encoding="utf-8")
     step = workflow_step(workflow, "Build server")
@@ -221,7 +256,10 @@ def test_published_binary_identity_is_checked_before_compilation() -> None:
 def test_publish_requires_exact_source_ci_before_any_registry() -> None:
     workflow = PUBLISH.read_text(encoding="utf-8")
     verify = job_scope(workflow, "verify")
-    assert "    if:" not in verify.split("    steps:", maxsplit=1)[0]
+    # The publish gate is the only condition on the job that checks CI.
+    verify_header = verify.split("    steps:", maxsplit=1)[0]
+    assert verify_header.count("    if:") == 1
+    assert "    if: needs.check.outputs.publish == 'true'\n" in verify_header
     assert "actions: read" in verify
     assert "actions/workflows/ci.yml/runs" in verify
     assert "head_sha=$SOURCE_SHA&event=push&branch=main" in verify
