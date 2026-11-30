@@ -91,18 +91,23 @@ def test_pr_gate_requires_all_pr_jobs_including_aggregate_producers() -> None:
 def test_linux_guards_consume_one_cli_without_a_cross_run_cache() -> None:
     workflow = CI.read_text(encoding="utf-8")
     producer = job_scope(workflow, "guard-cli")
-    assert "cargo build --locked --release -p cwtools_cli" in producer
-    assert "path: engine/target/release/cwtools" in producer
+    build = producer.index("cargo build --locked --release -p cwtools_cli")
+    upload = producer.index("path: engine/target/release/cwtools")
+    vanilla = producer.index("run: python3 scripts/guard.py vanilla --no-build")
+    assert build < upload < vanilla
     assert "name: linux-guard-cli" in producer
-    vanilla = job_scope(workflow, "vanilla-linux")
-    assert "needs: guard-cli" in vanilla
-    assert "&download-guard-cli" in vanilla and "name: linux-guard-cli" in vanilla
-    assert "&chmod-guard-cli" in vanilla
-    assert "chmod +x engine/target/release/cwtools" in vanilla
-    for job in ("millennium-dawn", "stellaris"):
-        consumer = job_scope(workflow, job)
+    assert "artifact: ${{ steps.upload.outputs.artifact-id }}" in producer
+    assert "actions/download-artifact" not in producer
+    md = job_scope(workflow, "millennium-dawn")
+    stellaris = job_scope(workflow, "stellaris")
+    assert "if: &corpus-ready" in md and "if: *corpus-ready" in stellaris
+    assert "!cancelled() && needs.pins.result == 'success'" in md
+    assert "needs.guard-cli.outputs.artifact != ''" in md
+    assert "&download-guard-cli" in md and "name: linux-guard-cli" in md
+    assert "&chmod-guard-cli" in md and "chmod +x engine/target/release/cwtools" in md
+    assert "*download-guard-cli" in stellaris and "*chmod-guard-cli" in stellaris
+    for consumer in (md, stellaris):
         assert "needs: [pins, guard-cli]" in consumer
-        assert "*download-guard-cli" in consumer and "*chmod-guard-cli" in consumer
         assert "setup-rust" not in consumer and "actions/cache" not in consumer
 
 

@@ -544,7 +544,8 @@ jobs:
           COVERAGE_THRESHOLD: 94.4
         run: python3 ../scripts/coverage.py
       - name: Upload rust coverage
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        # v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: rust-coverage
@@ -586,9 +587,11 @@ jobs:
 
   guard-cli:
     if: github.event_name != 'schedule'
-    name: Build Linux guard CLI
+    name: Build guard CLI and run Linux vanilla tier
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -598,34 +601,20 @@ jobs:
           cache-prefix: cargo-release-target
       - working-directory: engine
         run: cargo build --locked --release -p cwtools_cli
-      # v7.0.2
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - id: upload
+        # v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: linux-guard-cli
           path: engine/target/release/cwtools
           if-no-files-found: error
           retention-days: 5
           overwrite: true
-
-  vanilla-linux:
-    needs: guard-cli
-    name: Vanilla tier (ubuntu-latest)
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - &download-guard-cli
-        # v8.0.2
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: linux-guard-cli
-          path: engine/target/release
-      # Artifact downloads do not retain the executable bit.
-      - &chmod-guard-cli
-        run: chmod +x engine/target/release/cwtools
-      - run: python3 scripts/guard.py vanilla --no-build
+      - name: Run vanilla guard
+        timeout-minutes: 10
+        env:
+          XDG_CACHE_HOME: ${{ runner.temp }}/cwtools-cache
+        run: python3 scripts/guard.py vanilla --no-build
 
   # Reads the pinned revisions out of the committed baseline and resolves
   # them to full SHAs, because git cannot fetch an abbreviated one.
@@ -657,7 +646,10 @@ jobs:
   # a fork's pull request gets a real mod checked rather than the fixture
   # alone.
   millennium-dawn:
-    if: github.event_name != 'schedule'
+    # Vanilla drift must not hide results for either pinned corpus.
+    if: &corpus-ready >-
+      !cancelled() && needs.pins.result == 'success'
+      && needs.guard-cli.outputs.artifact != ''
     name: Millennium Dawn tier
     needs: [pins, guard-cli]
     runs-on: ubuntu-latest
@@ -666,8 +658,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - *download-guard-cli
-      - *chmod-guard-cli
+      - &download-guard-cli
+        # v8.0.2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: linux-guard-cli
+          path: engine/target/release
+      # Artifact downloads do not retain the executable bit.
+      - &chmod-guard-cli
+        run: chmod +x engine/target/release/cwtools
       # After the build, so a compile error costs no checkout. Most of that
       # working tree is art the guard never opens, and there is no trimming
       # it down: the run indexes whatever is on disk, so a narrower checkout
@@ -715,7 +714,7 @@ jobs:
 
   # Pinned real Stellaris corpus and rules, without a game installation.
   stellaris:
-    if: github.event_name != 'schedule'
+    if: *corpus-ready
     name: Stellaris tier
     needs: [pins, guard-cli]
     runs-on: ubuntu-latest
@@ -810,7 +809,8 @@ jobs:
           path: coverage-node
       - name: Download rust coverage
         if: needs.coverage-rs.result == 'success'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        # v8.0.2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: rust-coverage
           path: engine/target/coverage
@@ -854,7 +854,6 @@ jobs:
       - coverage-rs
       - vanilla
       - guard-cli
-      - vanilla-linux
       - pins
       - millennium-dawn
       - stellaris
