@@ -33,6 +33,10 @@ name = "completion"
 harness = false
 
 [[bench]]
+name = "graph_seed"
+harness = false
+
+[[bench]]
 name = "completion_md"
 harness = false
 

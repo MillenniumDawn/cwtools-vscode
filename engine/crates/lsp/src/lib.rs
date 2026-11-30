@@ -64,6 +64,7 @@ pub mod bench_support {
         completions_from_rules, expanded_modifier_scopes, prepare_context_items, select_loc_keys,
         value_completions,
     };
+    pub use crate::graph::BenchGraph;
     pub use crate::lines::DocLines;
     pub use crate::navigation::build_doc_symbols;
     pub use crate::paths::{logical_path_from_uri, workspace_prefix_of};

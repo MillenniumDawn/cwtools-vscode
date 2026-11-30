@@ -1,3 +1,4 @@
+use std::cmp::Ordering as CmpOrdering;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -137,6 +138,8 @@ pub(crate) struct GraphEntity {
 
 pub(crate) trait GraphSource {
     fn instances(&self, type_name: &str) -> Vec<GraphEntity>;
+    /// Instances of `type_name` named `name`, ignoring ASCII case, filtered before any copy.
+    fn instances_named(&self, type_name: &str, name: &str) -> Vec<GraphEntity>;
     fn use_sites(&self, type_name: &str, name: &str, limit: usize) -> GraphUseSites;
     fn instances_in_file(&self, file_uri: &str) -> Vec<GraphEntity>;
 }
@@ -411,24 +414,16 @@ pub(crate) fn build_graph<S: GraphSource + ?Sized>(src: &S, req: &GraphRequest) 
     }
 
     for type_name in &seed_types {
-        let mut instances = src.instances(type_name);
-        instances.sort_by(|a, b| {
-            (&a.file_uri, a.location.line, a.location.col, &a.name).cmp(&(
-                &b.file_uri,
-                b.location.line,
-                b.location.col,
-                &b.name,
-            ))
-        });
-        if type_name.eq_ignore_ascii_case(&req.entity_type)
-            && let Some(root) = &req.root_instance
-        {
-            instances = instances
-                .into_iter()
-                .find(|entity| entity.name.eq_ignore_ascii_case(root))
-                .into_iter()
-                .collect();
-        }
+        let instances: Vec<GraphEntity> = match &req.root_instance {
+            Some(root) if type_name.eq_ignore_ascii_case(&req.entity_type) => {
+                rooted_seed(src, type_name, root).into_iter().collect()
+            }
+            _ => {
+                let mut instances = src.instances(type_name);
+                instances.sort_by(seed_order);
+                instances
+            }
+        };
         seed_total += instances.len();
         for entity in instances {
             if let Slot::New(idx) = builder.push(entity, req, seed_budget) {
@@ -495,6 +490,26 @@ pub(crate) fn build_graph<S: GraphSource + ?Sized>(src: &S, req: &GraphRequest) 
         edge_cap_reached: builder.edge_cap_reached,
         edge_cap: req.max_edges,
     }
+}
+
+fn seed_order(a: &GraphEntity, b: &GraphEntity) -> CmpOrdering {
+    (&a.file_uri, a.location.line, a.location.col, &a.name).cmp(&(
+        &b.file_uri,
+        b.location.line,
+        b.location.col,
+        &b.name,
+    ))
+}
+
+/// The first match in `seed_order`, ties in source order, as sort-then-find picked.
+fn rooted_seed<S: GraphSource + ?Sized>(
+    src: &S,
+    type_name: &str,
+    root: &str,
+) -> Option<GraphEntity> {
+    src.instances_named(type_name, root)
+        .into_iter()
+        .min_by(seed_order)
 }
 
 fn type_allowed(req: &GraphRequest, type_name: &str) -> bool {
@@ -578,6 +593,21 @@ impl GraphSource for BackendGraphSource<'_> {
             .collect()
     }
 
+    fn instances_named(&self, type_name: &str, name: &str) -> Vec<GraphEntity> {
+        let info = self.backend.state.info_service.read();
+        info.type_index
+            .instances(type_name)
+            .iter()
+            .filter(|(_, inst)| inst.name.eq_ignore_ascii_case(name))
+            .map(|(file_uri, inst)| GraphEntity {
+                type_name: type_name.to_string(),
+                name: inst.name.clone(),
+                file_uri: file_uri.to_string(),
+                location: inst.location,
+            })
+            .collect()
+    }
+
     fn use_sites(&self, type_name: &str, name: &str, limit: usize) -> GraphUseSites {
         let (sites, omitted) = self
             .backend
@@ -602,6 +632,87 @@ impl GraphSource for BackendGraphSource<'_> {
                 file_uri: file_uri.to_string(),
                 location: inst.location,
             })
+            .collect()
+    }
+}
+
+/// Flat, use-site-free source of one type, for `benches/` to time seeding alone.
+#[doc(hidden)]
+pub struct BenchGraph {
+    type_name: String,
+    entities: Vec<GraphEntity>,
+}
+
+impl BenchGraph {
+    /// `instances` are `(name, file_uri, line, col)`, kept in the order given.
+    pub fn new(
+        type_name: &str,
+        instances: impl IntoIterator<Item = (String, String, u32, u16)>,
+    ) -> Self {
+        let entities = instances
+            .into_iter()
+            .map(|(name, file_uri, line, col)| GraphEntity {
+                type_name: type_name.to_string(),
+                name,
+                file_uri,
+                location: SourceLocation {
+                    line,
+                    col,
+                    end: (line, col),
+                },
+            })
+            .collect();
+        Self {
+            type_name: type_name.to_string(),
+            entities,
+        }
+    }
+
+    /// Build the graph, rooted at `root` if given; returns `(nodes, seed total)`.
+    pub fn build(&self, root: Option<&str>) -> (usize, usize) {
+        let req = GraphRequest {
+            entity_type: self.type_name.clone(),
+            root_instance: root.map(str::to_string),
+            depth: 1,
+            related_types: Vec::new(),
+            max_nodes: MAX_GRAPH_NODES,
+            max_edges: MAX_GRAPH_EDGES,
+            max_use_sites_per_node: MAX_GRAPH_USE_SITES_PER_NODE,
+            workspace_prefix: None,
+        };
+        let build = build_graph(self, &req);
+        (build.nodes.len(), build.seed_total)
+    }
+}
+
+impl GraphSource for BenchGraph {
+    fn instances(&self, type_name: &str) -> Vec<GraphEntity> {
+        if type_name != self.type_name {
+            return Vec::new();
+        }
+        self.entities.clone()
+    }
+
+    fn instances_named(&self, type_name: &str, name: &str) -> Vec<GraphEntity> {
+        if type_name != self.type_name {
+            return Vec::new();
+        }
+        self.entities
+            .iter()
+            .filter(|entity| entity.name.eq_ignore_ascii_case(name))
+            .cloned()
+            .collect()
+    }
+
+    fn use_sites(&self, _type_name: &str, _name: &str, _limit: usize) -> GraphUseSites {
+        GraphUseSites::default()
+    }
+
+    fn instances_in_file(&self, file_uri: &str) -> Vec<GraphEntity> {
+        self.entities
+            .iter()
+            .filter(|entity| entity.file_uri == file_uri)
+            .cloned()
             .collect()
     }
 }
@@ -940,6 +1051,14 @@ mod tests {
             self.entities
                 .iter()
                 .filter(|e| e.type_name == type_name)
+                .cloned()
+                .collect()
+        }
+
+        fn instances_named(&self, type_name: &str, name: &str) -> Vec<GraphEntity> {
+            self.entities
+                .iter()
+                .filter(|e| e.type_name == type_name && e.name.eq_ignore_ascii_case(name))
                 .cloned()
                 .collect()
         }
@@ -1547,5 +1666,550 @@ mod tests {
         assert_eq!(abbreviate_type_name("_leading"), "L");
         assert_eq!(humanize_type_name("a__b"), "A B");
         assert_eq!(abbreviate_type_name(""), "");
+    }
+
+    /// Rooted seeding as it was before #1434, kept as the oracle: copy every
+    /// instance, sort them all, keep the first case-insensitive match.
+    fn legacy_rooted_seed(mut instances: Vec<GraphEntity>, root: &str) -> Option<GraphEntity> {
+        instances.sort_by(|a, b| {
+            (&a.file_uri, a.location.line, a.location.col, &a.name).cmp(&(
+                &b.file_uri,
+                b.location.line,
+                b.location.col,
+                &b.name,
+            ))
+        });
+        instances
+            .into_iter()
+            .find(|entity| entity.name.eq_ignore_ascii_case(root))
+    }
+
+    /// Seeds a rooted request from the oracle and delegates the rest, so
+    /// `build_graph` walks the same way over either seed.
+    struct LegacySource<'a, S: GraphSource + ?Sized>(&'a S);
+
+    impl<S: GraphSource + ?Sized> GraphSource for LegacySource<'_, S> {
+        fn instances(&self, type_name: &str) -> Vec<GraphEntity> {
+            self.0.instances(type_name)
+        }
+
+        fn instances_named(&self, type_name: &str, name: &str) -> Vec<GraphEntity> {
+            legacy_rooted_seed(self.0.instances(type_name), name)
+                .into_iter()
+                .collect()
+        }
+
+        fn use_sites(&self, type_name: &str, name: &str, limit: usize) -> GraphUseSites {
+            self.0.use_sites(type_name, name, limit)
+        }
+
+        fn instances_in_file(&self, file_uri: &str) -> Vec<GraphEntity> {
+            self.0.instances_in_file(file_uri)
+        }
+    }
+
+    type EntityKey = (String, String, String, u32, u16, (u32, u16));
+
+    fn entity_key(entity: &GraphEntity) -> EntityKey {
+        let GraphEntity {
+            type_name,
+            name,
+            file_uri,
+            location,
+        } = entity;
+        let SourceLocation { line, col, end } = *location;
+        (
+            type_name.clone(),
+            name.clone(),
+            file_uri.clone(),
+            line,
+            col,
+            end,
+        )
+    }
+
+    fn assert_same_build(label: &str, actual: &GraphBuild, expected: &GraphBuild) {
+        let GraphBuild {
+            nodes,
+            seed_total,
+            omitted,
+            cap,
+            omitted_use_sites,
+            use_site_cap,
+            edge_cap_reached,
+            edge_cap,
+        } = actual;
+        assert_eq!(nodes, &expected.nodes, "{label}: nodes");
+        assert_eq!(*seed_total, expected.seed_total, "{label}: seed_total");
+        assert_eq!(*omitted, expected.omitted, "{label}: omitted");
+        assert_eq!(*cap, expected.cap, "{label}: cap");
+        assert_eq!(
+            *omitted_use_sites, expected.omitted_use_sites,
+            "{label}: omitted_use_sites"
+        );
+        assert_eq!(
+            *use_site_cap, expected.use_site_cap,
+            "{label}: use_site_cap"
+        );
+        assert_eq!(
+            *edge_cap_reached, expected.edge_cap_reached,
+            "{label}: edge_cap_reached"
+        );
+        assert_eq!(*edge_cap, expected.edge_cap, "{label}: edge_cap");
+    }
+
+    /// The new build, the oracle-seeded build and (for a rooted request) the
+    /// selected entity itself, `end` included, must all agree.
+    fn assert_matches_legacy<S: GraphSource + ?Sized>(label: &str, src: &S, req: &GraphRequest) {
+        let actual = build_graph(src, req);
+        let expected = build_graph(&LegacySource(src), req);
+        assert_same_build(label, &actual, &expected);
+
+        if let Some(root) = &req.root_instance {
+            let seed = rooted_seed(src, &req.entity_type, root);
+            let legacy = legacy_rooted_seed(src.instances(&req.entity_type), root);
+            assert_eq!(
+                seed.as_ref().map(entity_key),
+                legacy.as_ref().map(entity_key),
+                "{label}: selected seed"
+            );
+            assert_eq!(actual.seed_total, usize::from(seed.is_some()), "{label}");
+        }
+    }
+
+    fn rooted(entity_type: &str, root: &str) -> GraphRequest {
+        let mut req = request(entity_type, 3);
+        req.root_instance = Some(root.to_string());
+        req
+    }
+
+    fn focus(name: &str, file: &str, line: u32, col: u16) -> GraphEntity {
+        entity("focus", name, file, loc(line, col, line + 5, 1))
+    }
+
+    /// The only node a rooted build over `entities` seeds, as `(id, file, line, column)`.
+    fn seeded(entities: Vec<GraphEntity>, root: &str) -> (String, String, u32, u32) {
+        let src = FakeSource::with_entities(entities);
+        let req = rooted("focus", root);
+        assert_matches_legacy(root, &src, &req);
+        let build = build_graph(&src, &req);
+        assert_eq!(build.seed_total, 1);
+        let node = &build.nodes[0];
+        let location = node.location.as_ref().expect("a seed has a location");
+        (
+            node.id.clone(),
+            location.filename.clone(),
+            location.line,
+            location.column,
+        )
+    }
+
+    fn display(uri: &str) -> String {
+        uri_to_display_path(uri)
+    }
+
+    #[test]
+    fn test_rooted_seed_is_empty_when_the_root_is_absent() {
+        let mut src = FakeSource::with_entities(vec![
+            focus("focus_a", "file:///f.txt", 1, 0),
+            entity("decision", "missing", "file:///d.txt", loc(1, 0, 5, 1)),
+        ]);
+        src.add_site("focus", "focus_a", "file:///f.txt", loc(3, 0, 3, 4));
+        let req = rooted("focus", "missing");
+        assert_matches_legacy("absent", &src, &req);
+
+        let build = build_graph(&src, &req);
+        assert!(build.nodes.is_empty());
+        assert_eq!(build.seed_total, 0);
+        assert!(!build.truncated());
+    }
+
+    #[test]
+    fn test_rooted_seed_with_one_match_keeps_the_stored_case() {
+        let (id, file, line, column) = seeded(
+            vec![
+                focus("focus_a", "file:///f.txt", 4, 2),
+                focus("focus_b", "file:///f.txt", 20, 0),
+            ],
+            "FOCUS_A",
+        );
+        assert_eq!(id, "focus_a");
+        assert_eq!(file, display("file:///f.txt"));
+        assert_eq!((line, column), (4, 3));
+    }
+
+    #[test]
+    fn test_rooted_seed_picks_the_smallest_file_not_the_first_inserted() {
+        let (id, file, line, column) = seeded(
+            vec![
+                focus("focus_a", "file:///z.txt", 1, 0),
+                focus("focus_a", "file:///m.txt", 50, 4),
+                focus("focus_a", "file:///b.txt", 9, 2),
+            ],
+            "focus_a",
+        );
+        assert_eq!(id, "focus_a");
+        assert_eq!(file, display("file:///b.txt"));
+        assert_eq!((line, column), (9, 3));
+    }
+
+    #[test]
+    fn test_rooted_seed_picks_the_smallest_file_across_case_variants() {
+        let entities = vec![
+            focus("FOCUS_A", "file:///z.txt", 1, 0),
+            focus("focus_a", "file:///m.txt", 50, 4),
+            focus("Focus_A", "file:///b.txt", 9, 2),
+        ];
+        for root in ["focus_a", "FOCUS_A", "Focus_A", "fOCUS_a"] {
+            let (id, file, line, column) = seeded(entities.clone(), root);
+            assert_eq!(id, "Focus_A", "root {root}");
+            assert_eq!(file, display("file:///b.txt"), "root {root}");
+            assert_eq!((line, column), (9, 3), "root {root}");
+        }
+    }
+
+    #[test]
+    fn test_rooted_seed_picks_the_smallest_line_in_one_file() {
+        let (id, _, line, column) = seeded(
+            vec![
+                focus("focus_a", "file:///f.txt", 30, 0),
+                focus("FOCUS_A", "file:///f.txt", 5, 0),
+                focus("Focus_A", "file:///f.txt", 12, 0),
+            ],
+            "focus_a",
+        );
+        assert_eq!(id, "FOCUS_A");
+        assert_eq!((line, column), (5, 1));
+    }
+
+    #[test]
+    fn test_rooted_seed_picks_the_smallest_column_on_one_line() {
+        let (id, _, line, column) = seeded(
+            vec![
+                focus("focus_a", "file:///f.txt", 5, 9),
+                focus("FOCUS_A", "file:///f.txt", 5, 2),
+                focus("Focus_A", "file:///f.txt", 5, 4),
+            ],
+            "focus_a",
+        );
+        assert_eq!(id, "FOCUS_A");
+        assert_eq!((line, column), (5, 3));
+    }
+
+    #[test]
+    fn test_rooted_seed_breaks_a_position_tie_by_case_sensitive_name() {
+        let entities = vec![
+            focus("focus_a", "file:///f.txt", 5, 0),
+            focus("FOCUS_A", "file:///f.txt", 5, 0),
+            focus("Focus_A", "file:///f.txt", 5, 0),
+        ];
+        // Byte order puts upper case first: "FOCUS_A" < "Focus_A" < "focus_a".
+        let mut reversed = entities.clone();
+        reversed.reverse();
+        for order in [entities, reversed] {
+            let (id, ..) = seeded(order, "focus_A");
+            assert_eq!(id, "FOCUS_A");
+        }
+    }
+
+    #[test]
+    fn test_rooted_seed_keeps_the_first_of_identical_keys() {
+        let first = entity("focus", "focus_a", "file:///f.txt", loc(5, 0, 9, 1));
+        let second = entity("focus", "focus_a", "file:///f.txt", loc(5, 0, 40, 1));
+        for order in [vec![first.clone(), second.clone()], vec![second, first]] {
+            let src = FakeSource::with_entities(order.clone());
+            assert_matches_legacy("identical", &src, &rooted("focus", "focus_a"));
+            let seed = rooted_seed(&src, "focus", "focus_a").expect("a seed");
+            assert_eq!(entity_key(&seed), entity_key(&order[0]));
+        }
+    }
+
+    #[test]
+    fn test_rooted_seed_folds_only_ascii_case() {
+        let entities = vec![
+            focus("Ünï_a", "file:///b.txt", 1, 0),
+            focus("ünï_a", "file:///a.txt", 1, 0),
+            focus("Ünï_A", "file:///c.txt", 1, 0),
+        ];
+        // `Ü` and `ü` stay distinct, so only the ASCII letters fold.
+        let (id, file, ..) = seeded(entities.clone(), "Ünï_a");
+        assert_eq!((id.as_str(), file), ("Ünï_a", display("file:///b.txt")));
+        let (id, file, ..) = seeded(entities.clone(), "ÜNï_A");
+        assert_eq!((id.as_str(), file), ("Ünï_a", display("file:///b.txt")));
+        let (id, file, ..) = seeded(entities.clone(), "ünï_A");
+        assert_eq!((id.as_str(), file), ("ünï_a", display("file:///a.txt")));
+
+        let src = FakeSource::with_entities(entities);
+        let build = build_graph(&src, &rooted("focus", "ÜNÏ_A"));
+        assert_eq!(build.seed_total, 0);
+        assert!(build.nodes.is_empty());
+    }
+
+    #[test]
+    fn test_rooted_seed_ignores_other_types_with_the_same_name() {
+        let mut src = FakeSource::with_entities(vec![
+            entity("decision", "focus_a", "file:///a.txt", loc(1, 0, 5, 1)),
+            focus("focus_a", "file:///z.txt", 1, 0),
+            entity("event", "focus_a", "file:///b.txt", loc(1, 0, 5, 1)),
+            entity("decision", "dec_x", "file:///d.txt", loc(1, 0, 5, 1)),
+        ]);
+        // `dec_x` uses the focus, so it joins through the walk, not the seed.
+        src.add_site("focus", "focus_a", "file:///d.txt", loc(3, 0, 3, 4));
+        let mut req = rooted("focus", "FOCUS_A");
+        req.related_types = vec!["decision".to_string(), "event".to_string()];
+        assert_matches_legacy("related", &src, &req);
+
+        let build = build_graph(&src, &req);
+        assert_eq!(build.seed_total, 1);
+        assert_eq!(build.nodes[0].entity_type, "focus");
+        assert!(build.nodes[0].is_primary);
+        assert_eq!(build.nodes.len(), 2);
+        assert!(!build.nodes[1].is_primary);
+    }
+
+    #[test]
+    fn test_rooted_seed_matches_the_oracle_under_node_edge_and_use_site_caps() {
+        let mut src = FakeSource::with_entities(vec![
+            focus("FOCUS_A", "file:///z.txt", 1, 0),
+            focus("focus_a", "file:///m.txt", 1, 0),
+            focus("Focus_A", "file:///b.txt", 1, 0),
+            focus("focus_b", "file:///b.txt", 20, 0),
+            focus("focus_c", "file:///b.txt", 40, 0),
+            entity("decision", "dec_d", "file:///d.txt", loc(1, 0, 9, 1)),
+        ]);
+        src.add_site("focus", "focus_a", "file:///b.txt", loc(22, 0, 22, 4));
+        src.add_site("focus", "focus_a", "file:///b.txt", loc(42, 0, 42, 4));
+        src.add_site("focus", "focus_a", "file:///d.txt", loc(3, 0, 3, 4));
+        src.add_site("focus", "focus_b", "file:///b.txt", loc(41, 0, 41, 4));
+        src.add_site("decision", "dec_d", "file:///b.txt", loc(2, 0, 2, 4));
+
+        for max_nodes in [1, 2, 3, MAX_GRAPH_NODES] {
+            for max_edges in [1, 2, MAX_GRAPH_EDGES] {
+                for max_use_sites_per_node in [1, 2, MAX_GRAPH_USE_SITES_PER_NODE] {
+                    for depth in [1, 2, 5] {
+                        for root in ["focus_a", "FOCUS_B", "absent"] {
+                            let mut req = rooted("focus", root);
+                            req.depth = depth;
+                            req.max_nodes = max_nodes;
+                            req.max_edges = max_edges;
+                            req.max_use_sites_per_node = max_use_sites_per_node;
+                            req.related_types = vec!["decision".to_string()];
+                            let label = format!(
+                                "{root} nodes {max_nodes} edges {max_edges} sites \
+                                 {max_use_sites_per_node} depth {depth}"
+                            );
+                            assert_matches_legacy(&label, &src, &req);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_unrooted_seeding_still_sorts_every_instance() {
+        let src = FakeSource::with_entities(vec![
+            focus("focus_c", "file:///b.txt", 1, 0),
+            focus("focus_b", "file:///a.txt", 9, 0),
+            focus("focus_a", "file:///a.txt", 1, 0),
+        ]);
+        let build = build_graph(&src, &request("focus", 1));
+        let ids: Vec<&str> = build.nodes.iter().map(|node| node.id.as_str()).collect();
+        assert_eq!(ids, ["focus_a", "focus_b", "focus_c"]);
+        assert_eq!(build.seed_total, 3);
+    }
+
+    /// xorshift64: enough spread for a reproducible fuzz without a dependency.
+    struct XorShift(u64);
+
+    impl XorShift {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn below(&mut self, bound: u32) -> u32 {
+            u32::try_from(self.next() % u64::from(bound)).expect("below a u32 bound")
+        }
+
+        fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
+            let len = u32::try_from(items.len()).expect("a short list");
+            &items[usize::try_from(self.below(len)).expect("an index")]
+        }
+    }
+
+    #[test]
+    fn test_rooted_seed_matches_the_oracle_on_random_fixtures() {
+        const NAMES: [&str; 8] = [
+            "focus_a", "FOCUS_A", "Focus_A", "focus_b", "Focus_B", "ünï", "Ünï", "ÜNï",
+        ];
+        const URIS: [&str; 5] = [
+            "file:///c.txt",
+            "file:///a.txt",
+            "file:///b.txt",
+            "file:///a/x.txt",
+            "file:///B.txt",
+        ];
+        const TYPES: [&str; 2] = ["focus", "decision"];
+
+        let mut rng = XorShift(0x9e37_79b9_7f4a_7c15);
+        let mut contested = 0;
+        let mut rooted_builds = 0;
+        for case in 0..4000 {
+            let mut src = FakeSource::default();
+            for _ in 0..rng.below(15) {
+                let line = 1 + rng.below(3);
+                let col = u16::try_from(rng.below(3)).expect("a small column");
+                let end_line = line + rng.below(30);
+                src.entities.push(entity(
+                    rng.pick(&TYPES),
+                    rng.pick(&NAMES),
+                    rng.pick(&URIS),
+                    loc(line, col, end_line, 1),
+                ));
+            }
+            for _ in 0..rng.below(8) {
+                let line = 1 + rng.below(30);
+                src.add_site(
+                    rng.pick(&TYPES),
+                    rng.pick(&NAMES),
+                    rng.pick(&URIS),
+                    loc(line, 0, line, 4),
+                );
+            }
+
+            let mut req = request("focus", 1 + rng.below(3));
+            req.root_instance = match rng.below(6) {
+                0 => None,
+                1 => Some("absent".to_string()),
+                _ => Some((*rng.pick(&NAMES)).to_string()),
+            };
+            if rng.below(2) == 0 {
+                req.related_types = vec!["decision".to_string()];
+            }
+            req.max_nodes = *rng.pick(&[1, 2, 3, MAX_GRAPH_NODES]);
+            req.max_edges = *rng.pick(&[1, 2, MAX_GRAPH_EDGES]);
+            req.max_use_sites_per_node = *rng.pick(&[1, 2, MAX_GRAPH_USE_SITES_PER_NODE]);
+
+            if let Some(root) = &req.root_instance {
+                rooted_builds += 1;
+                if src.instances_named("focus", root).len() > 1 {
+                    contested += 1;
+                }
+            }
+            assert_matches_legacy(&format!("case {case}"), &src, &req);
+        }
+        // A fixture set that never picks among several matches proves nothing.
+        assert!(rooted_builds > 2500, "{rooted_builds} rooted builds");
+        assert!(contested > 500, "{contested} builds with several matches");
+    }
+
+    #[test]
+    fn bench_graph_seeds_like_the_oracle() {
+        let graph = BenchGraph::new(
+            "focus",
+            [
+                ("focus_a", "file:///z.txt", 1, 0),
+                ("FOCUS_A", "file:///b.txt", 9, 2),
+                ("Focus_A", "file:///b.txt", 3, 5),
+                ("focus_b", "file:///a.txt", 1, 0),
+            ]
+            .map(|(name, file, line, col)| (name.to_string(), file.to_string(), line, col)),
+        );
+
+        assert_matches_legacy("bench rooted", &graph, &rooted("focus", "FOCUS_a"));
+        assert_matches_legacy("bench unrooted", &graph, &request("focus", 1));
+        let seed = rooted_seed(&graph, "focus", "focus_a").expect("a seed");
+        assert_eq!(
+            (
+                seed.name.as_str(),
+                seed.file_uri.as_str(),
+                seed.location.line
+            ),
+            ("Focus_A", "file:///b.txt", 3)
+        );
+        assert_eq!(graph.build(Some("FOCUS_A")), (1, 1));
+        assert_eq!(graph.build(Some("absent")), (0, 0));
+        assert_eq!(graph.build(None), (2, 4));
+        assert!(graph.instances("decision").is_empty());
+        assert!(graph.instances_named("decision", "focus_a").is_empty());
+    }
+
+    #[test]
+    fn backend_graph_source_roots_on_the_first_case_insensitive_match() {
+        use crate::navigation::test_rules::type_ref_ruleset;
+        use crate::testing::test_backend;
+        use cwtools_parser::parser::parse_string;
+
+        let backend = test_backend();
+        let state = backend.state.clone();
+        let rules = type_ref_ruleset();
+        state.rules.write().ruleset = Some(Arc::new(rules.clone()));
+        {
+            let mut info = state.info_service.write();
+            // Inserted in the order that makes the winner neither first nor last.
+            for (uri, text) in [
+                (
+                    "file:///zeta.txt",
+                    "my_type = { id = MY_INSTANCE kind = alpha }\n",
+                ),
+                (
+                    "file:///mid.txt",
+                    "my_type = { id = other }\nmy_type = { id = my_instance kind = alpha }\n",
+                ),
+                (
+                    "file:///alpha.txt",
+                    "my_type = { id = unrelated }\n\nmy_type = { id = My_Instance kind = alpha }\n\
+                     my_type = { id = other_instance }\n",
+                ),
+            ] {
+                let parsed = parse_string(text, &state.string_table);
+                info.index_file_with_path(
+                    uri,
+                    &parsed,
+                    &state.string_table,
+                    &rules,
+                    "events/seed.txt",
+                );
+            }
+        }
+
+        let source = BackendGraphSource { backend: &backend };
+        let mut named: Vec<(String, String)> = source
+            .instances_named("my_type", "mY_iNsTaNcE")
+            .into_iter()
+            .map(|entity| (entity.name, entity.file_uri))
+            .collect();
+        named.sort();
+        assert_eq!(
+            named,
+            [
+                ("MY_INSTANCE".to_string(), "file:///zeta.txt".to_string()),
+                ("My_Instance".to_string(), "file:///alpha.txt".to_string()),
+                ("my_instance".to_string(), "file:///mid.txt".to_string()),
+            ]
+        );
+        assert!(source.instances_named("my_type", "absent").is_empty());
+        assert!(
+            source
+                .instances_named("other_type", "my_instance")
+                .is_empty()
+        );
+
+        let req = rooted("my_type", "MY_instance");
+        assert_matches_legacy("backend", &source, &req);
+        let build = build_graph(&source, &req);
+        assert_eq!(build.seed_total, 1);
+        let node = &build.nodes[0];
+        assert_eq!(node.id, "My_Instance");
+        let location = node.location.as_ref().expect("a seed has a location");
+        assert_eq!(location.filename, display("file:///alpha.txt"));
+        assert_eq!(location.line, 3);
+
+        let absent = build_graph(&source, &rooted("my_type", "absent"));
+        assert!(absent.nodes.is_empty());
+        assert_eq!(absent.seed_total, 0);
     }
 }
