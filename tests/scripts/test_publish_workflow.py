@@ -230,9 +230,16 @@ def test_publish_requires_exact_source_ci_before_any_registry() -> None:
     assert check.index("Resolve the source commit") < check.index("actions/checkout")
     assert 'gh run watch "$CI_RUN" --exit-status' in verify
     assert 'GITHUB_SHA="$SOURCE_SHA"' in job_scope(workflow, "github")
-    for job in ("build-server", "package", *PUBLISH_JOBS):
-        assert "*checkout-source" in job_scope(workflow, job)
-    assert "ref: ${{ needs.check.outputs.sha }}" in verify
+    assert "ref: main" in check
+    assert check.index('git merge-base --is-ancestor "$SOURCE_SHA"') < check.index(
+        'git switch --detach "$SOURCE_SHA"'
+    )
+    assert "refs/remotes/origin/main" in check
+    for job in ("build-server", "package", *PUBLISH_JOBS, "release-failed"):
+        body = job_scope(workflow, job)
+        assert body.index("*checkout-main") < body.index("*checkout-source")
+    assert "run: *select-source" in verify
+    assert "SOURCE_SHA: ${{ needs.check.outputs.sha }}" in verify
     assert "gh api --paginate --slurp" in verify
     assert "scripts/build/release_decisions.py" in verify
     assert verify.index("Check the publish tokens") < verify.index(
