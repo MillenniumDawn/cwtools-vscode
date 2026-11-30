@@ -3,6 +3,7 @@ import * as path from "path";
 import { writeFile } from "fs/promises";
 import * as crypto from "crypto";
 import { graphTruncationNotice, type GraphData, type GraphPanelState } from "../common/graphTypes";
+import { parseGraphLayoutTiming, webviewTimings } from "./hostTimings";
 import { errorMessage, logError, logWarn } from "./logger";
 import { confirmOpen } from "./trustedPaths";
 
@@ -12,17 +13,22 @@ export enum State {
 	ClientReady,
 	Done,
 }
+// `profiling` turns on the webview's layout timing for the graph it receives.
+interface GraphSettings {
+	wheelSensitivity: number;
+	profiling: boolean;
+}
 type GraphMessage =
 	| {
 			command: "importJson";
 			json: string;
-			settings: { wheelSensitivity: number };
+			settings: GraphSettings;
 			persist?: GraphPanelState;
 	  }
 	| {
 			command: "go";
 			data: GraphData;
-			settings: { wheelSensitivity: number };
+			settings: GraphSettings;
 			persist?: GraphPanelState;
 			notice?: string;
 	  };
@@ -31,6 +37,7 @@ type WebviewMessage =
 	| { command: "saveImage"; image: string }
 	| { command: "saveJson"; json: string }
 	| { command: "showError"; message: string }
+	| { command: "graphLayoutTiming" }
 	| { command: "ready" }
 	| { command: "cytoscapeRenderedResult"; rendered: boolean; id: number };
 export class GraphPanel {
@@ -231,6 +238,15 @@ export class GraphPanel {
 				case "showError":
 					vscode.window.showErrorMessage(message.message);
 					return;
+				case "graphLayoutTiming": {
+					const timing = parseGraphLayoutTiming(message);
+					if (timing) {
+						webviewTimings.record(timing);
+					} else {
+						logWarn("Ignoring a graph layout timing with out-of-range fields.");
+					}
+					return;
+				}
 				case "ready":
 					if (this._state === State.DataReady) {
 						this._state = State.Done;
@@ -266,8 +282,11 @@ export class GraphPanel {
 		wheelSensitivity: number,
 		persist?: GraphPanelState,
 	) {
-		const settings = {
+		const settings: GraphSettings = {
 			wheelSensitivity: wheelSensitivity,
+			profiling:
+				vscode.workspace.getConfiguration("cwtools").get<boolean>("profiling") ===
+				true,
 		};
 		const msg: GraphMessage =
 			typeof data === "string"
