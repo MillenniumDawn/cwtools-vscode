@@ -394,7 +394,10 @@ def validate_release_metadata(
 
 def cmd_validate_release_metadata() -> None:
     manifest_path = EXTENSION_PACKAGE_ROOT / "package.json"
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise RuntimeError(f"could not read {manifest_path}: {error}") from error
     if not isinstance(manifest, dict):
         raise RuntimeError(f"invalid extension manifest: {manifest_path}")
     validate_release_metadata(
@@ -615,7 +618,7 @@ def cmd_package() -> None:
 
 
 def cmd_package_prebuilt() -> list[str]:
-    build_client(release=True)
+    assemble_client(release=True)
     set_release_version(resolve_version()["version"])
     return package_all_vsixes()
 

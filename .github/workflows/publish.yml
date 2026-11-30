@@ -15,12 +15,15 @@
 # another release.
 "on":
   push:
-    branches:
-      - main
     # `npm run build -- release` pushes a tag by hand; it lands here too.
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      ci_run_id:
+        description: Main push CI run (set by CI; omit for manual recovery)
+        type: string
+        required: false
 
 name: Publish
 
@@ -35,46 +38,84 @@ jobs:
       || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
     outputs:
+      sha: ${{ steps.source.outputs.sha }}
       release: ${{ steps.check.outputs.release }}
       version: ${{ steps.check.outputs.version }}
       tag: ${{ steps.check.outputs.tag }}
     steps:
+      - name: Resolve the source commit before checkout
+        id: source
+        env:
+          CI_RUN: ${{ inputs.ci_run_id }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          if [[ -z $CI_RUN ]]; then
+            echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [[ $GITHUB_REF == refs/heads/main && $CI_RUN =~ ^[1-9][0-9]*$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CI_RUN" |
+            jq -er --arg repo "$GITHUB_REPOSITORY" '
+              select(.path == ".github/workflows/ci.yml" and .event == "push"
+                and .head_branch == "main" and .head_repository.full_name==$repo
+                and (.head_sha | test("^[0-9a-f]{40}$"))) |
+              "sha=\(.head_sha)\nnumber=\(.run_number)"' >> "$GITHUB_OUTPUT"
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Full history so the existing tags are present to check against.
+          ref: ${{ steps.source.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Decide the publish channel
         id: check
+        env:
+          CI_NUMBER: ${{ steps.source.outputs.number }}
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then
-            echo "A v* tag was pushed by hand; publishing it as a release."
+            version=${GITHUB_REF_NAME#v}
+            numeric='[0-9]+\.[0-9]+\.[0-9]+'
+            if [[ $version =~ ^($numeric)-pre\.([1-9][0-9]*)$ ]]; then
+              version=${BASH_REMATCH[1]}
+              attempt=${BASH_REMATCH[2]}
+              # Only recover a generated pre-release, never a new tag push.
+              [[ $GITHUB_EVENT_NAME == workflow_dispatch ]] || exit 1
+              identity=$(GITHUB_RUN_NUMBER="${version##*.}" \
+                GITHUB_RUN_ATTEMPT="$attempt" \
+                python3 scripts/build/build.py prerelease-identity)
+              grep -Fxq "tag=$GITHUB_REF_NAME" <<< "$identity" || exit 1
+              release=false
+            elif [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              release=true
+            else
+              echo "::error::Unsupported publish tag"
+              exit 1
+            fi
             {
-              echo "release=true"
+              echo "release=$release"
               echo "tag=$GITHUB_REF_NAME"
-              echo "version=${GITHUB_REF_NAME#v}"
+              echo "version=$version"
             } >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          version=$(python3 <<'PY'
-          import json
-          from pathlib import Path
-
-          manifest = Path("extension/package/package.json")
-          print(json.loads(manifest.read_text(encoding="utf-8"))["version"])
-          PY
-          )
+          version=$(jq -er '.version' extension/package/package.json)
           top=$(grep -m1 -oE '^#+ +v?[0-9]+\.[0-9]+\.[0-9]+' CHANGELOG.md \
             | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')
           echo "manifest=$version changelog=$top"
           # Only the commit that merged the release PR has these agreeing with
           # no tag yet. The tag is created by the GitHub publish job, so a
           # release that failed to publish is retried by the next push.
-          if [ "$version" = "$top" ] \
-            && ! git rev-parse -q \
-              --verify "refs/tags/v$version" >/dev/null; then
+          tagref="refs/tags/v$version^{commit}"
+          tagged=$(git rev-parse -q --verify "$tagref" || :)
+          if [[ $version == "$top" ]] &&
+             [[ -z $tagged || $tagged == "$SOURCE_SHA" ]]; then
             echo "This push cuts release v$version."
             {
               echo "release=true"
@@ -83,10 +124,16 @@ jobs:
             } >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          echo "Not a release commit; publishing a pre-release."
+          # CI run numbers follow pushes, even if newer commits finish first.
+          if [[ -z $CI_NUMBER ]]; then
+            CI_NUMBER=$(gh run list --workflow ci.yml --event push \
+              --branch main --commit "$SOURCE_SHA" --limit 1 \
+              --json number --jq '.[0].number // empty')
+          fi
           {
             echo "release=false"
-            python3 scripts/build/build.py prerelease-identity
+            GITHUB_RUN_NUMBER="$CI_NUMBER" \
+              python3 scripts/build/build.py prerelease-identity
           } >> "$GITHUB_OUTPUT"
       # After the outputs are written, so a failure here still tells
       # `release-failed` which release to open the fix pull request for. Every
@@ -104,17 +151,18 @@ jobs:
     name: Verify publish inputs
     needs: check
     runs-on: ubuntu-latest
-    # CI and Publish start together. Allow up to 90 minutes for CI.
-    timeout-minutes: 95
+    timeout-minutes: 10
     permissions:
       contents: read
       actions: read
+      checks: read
     outputs:
       has_vsce: ${{ steps.tokens.outputs.has_vsce }}
       has_open_vsx: ${{ steps.tokens.outputs.has_open_vsx }}
     env:
       # `secrets` is unavailable in a job-level `if:`, so their presence is
       # lifted into plain booleans the publish jobs can read through `needs`.
+      SOURCE_SHA: ${{ needs.check.outputs.sha }}
       HAS_VSCE: ${{ secrets.VSCE_TOKEN != '' }}
       HAS_OPEN_VSX: ${{ secrets.OPEN_VSX_TOKEN != '' }}
       RELEASE: ${{ needs.check.outputs.release }}
@@ -148,45 +196,34 @@ jobs:
             echo "::error::cannot publish release $TAG: $missing not set."
             exit 1
           fi
-      - name: Checkout
+      - &checkout-source
+        name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.check.outputs.sha }}
           persist-credentials: false
+      - name: Require dispatching CI to finish successfully
+        if: inputs.ci_run_id != ''
+        timeout-minutes: 2
+        env:
+          CI_RUN: ${{ inputs.ci_run_id }}
+          GH_TOKEN: ${{ github.token }}
+        run: gh run watch "$CI_RUN" --exit-status --interval 5
       - name: Require successful CI for the source commit
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # CI can still be queued, running, or not yet visible when Publish starts.
-          # Retry only missing or pending CI, never errors or failed CI.
-          retry="re-run CI for $GITHUB_SHA, then re-run the failed Publish jobs"
-          for attempt in $(seq 1 90); do
-            if ! response=$(gh api --paginate --slurp \
-              "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push&branch=main&per_page=100"); then
-              echo "::error::Unable to retrieve CI results for $GITHUB_SHA."
-              exit 1
-            fi
-            if printf '%s' "$response" | python3 scripts/build/release_decisions.py; then
-              exit 0
-            else
-              result=$?
-            fi
-            if [ "$result" -ne 2 ]; then
-              echo "::error::CI for $GITHUB_SHA failed, was cancelled, or returned invalid results; $retry."
-              exit 1
-            fi
-            if [ "$attempt" -lt 90 ]; then
-              echo "CI not yet successful; retrying in 60 seconds ($attempt/90)."
-              sleep 60
-            fi
-          done
-          echo "::error::CI for $GITHUB_SHA did not finish within the polling window; $retry."
-          exit 1
+          url="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs"
+          query="head_sha=$SOURCE_SHA&event=push&branch=main&per_page=100"
+          gh api --paginate --slurp "$url?$query" > "$RUNNER_TEMP/ci-runs.json"
+          GITHUB_SHA="$SOURCE_SHA" python3 scripts/build/release_decisions.py \
+            < "$RUNNER_TEMP/ci-runs.json"
 
   # Build the Rust server natively on each platform. To add or remove a
   # platform, edit the matrix below -- the staging step is platform-agnostic.
   build-server:
     name: Build server (${{ matrix.platform }})
-    needs: verify
+    needs: [check, verify]
     strategy:
       fail-fast: false
       matrix:
@@ -222,24 +259,18 @@ jobs:
     steps:
       # The engine lives in-repo at engine/, so one checkout names both halves:
       # the commit being published is the engine being bundled.
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout-source
       - name: Setup Rust
         # stable branch, 2026-03-27
         uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8
         with:
           targets: ${{ matrix.target }}
-      - name: Cache Rust build
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: engine
+      # Do not restore executable build products into a release binary.
       - name: Build server
         working-directory: engine
         shell: bash
         env:
-          CWTOOLS_BUILD_COMMIT: ${{ github.sha }}
+          CWTOOLS_BUILD_COMMIT: ${{ needs.check.outputs.sha }}
         run: |
           test "$(git rev-parse HEAD)" = "$CWTOOLS_BUILD_COMMIT"
           cargo build --locked --release -p cwtools_lsp --target ${{ matrix.target }}
@@ -265,18 +296,13 @@ jobs:
       CWTOOLS_BUILD_VERSION: ${{ needs.check.outputs.version }}
       CWTOOLS_RELEASE_TAG: ${{ needs.check.outputs.tag }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout-source
       - name: Download server binaries
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: server-*
           path: artifacts/server
       - uses: ./.github/actions/setup-node-npm
-      - name: Assemble extension
-        run: npm run compile:release
       - name: Stage binaries into dist/extension
         run: >-
           python3 scripts/stage_release_binaries.py
@@ -303,6 +329,8 @@ jobs:
       - name: Upload the packaged VSIX files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
+          # A rerun of the package job can retain the same version and tag.
+          overwrite: true
           name: vsix-${{ needs.check.outputs.tag }}
           path: artifacts/vsix/*
           if-no-files-found: error
@@ -328,10 +356,7 @@ jobs:
       CWTOOLS_RELEASE_TAG: ${{ needs.check.outputs.tag }}
       TAG_RELEASE: ${{ needs.check.outputs.release }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout-source
       # @vscode/vsce is a devDependency, so `npx --no-install` needs the tree.
       # The publisher only uploads prebuilt VSIX files, so no dependency
       # lifecycle script needs to run in this publisher job.
@@ -378,10 +403,7 @@ jobs:
       CWTOOLS_BUILD_VERSION: ${{ needs.check.outputs.version }}
       CWTOOLS_RELEASE_TAG: ${{ needs.check.outputs.tag }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout-source
       # ovsx is a devDependency, so `npx --no-install` needs the tree.
       # Keep dependency install scripts disabled here too; this job only uploads
       # the already packaged VSIX and needs no native package build steps.
@@ -420,11 +442,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # publish-github reads CHANGELOG.md for a release's notes.
-          persist-credentials: false
+      - *checkout-source
       - name: Download the packaged VSIX files
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -436,10 +454,12 @@ jobs:
       # left alone, which is what makes re-running this job safe.
       - name: Publish the GitHub release
         env:
+          SOURCE_SHA: ${{ needs.check.outputs.sha }}
           GH_TOKEN: ${{ github.token }}
           CWTOOLS_BUILD_VERSION: ${{ needs.check.outputs.version }}
           CWTOOLS_RELEASE_TAG: ${{ needs.check.outputs.tag }}
-        run: python3 scripts/build/build.py publish-github
+        run: >-
+          GITHUB_SHA="$SOURCE_SHA" python3 scripts/build/build.py publish-github
 
   # A failed release gets a branch and a draft pull request to fix it on. A
   # failed pre-release is a red job and nothing more: the next push supersedes
@@ -470,6 +490,7 @@ jobs:
       contents: read
       actions: read
     env:
+      SOURCE_SHA: ${{ needs.check.outputs.sha }}
       BRANCH: fix/release-${{ needs.check.outputs.tag }}
       TAG: ${{ needs.check.outputs.tag }}
       VERSION: ${{ needs.check.outputs.version }}
@@ -487,12 +508,14 @@ jobs:
             ${{ secrets.RELEASE_PR_APP_CLIENT_ID ||
             secrets.RELEASE_PR_APP_ID }}
           private-key: ${{ secrets.RELEASE_PR_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.check.outputs.sha }}
           fetch-depth: 0
-          # Credentials are kept on purpose: this job pushes the fix branch.
-          token: ${{ steps.app-token.outputs.token }}
+          persist-credentials: false
       # The per-attempt endpoint, so a re-run lists this attempt's failures
       # rather than every failure the run has ever had.
       - name: Collect the failed jobs
@@ -510,8 +533,11 @@ jobs:
       # One empty commit: all the detail is in the pull request body, so there
       # is nothing to delete before merging the fix.
       - name: Push the fix branch
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
-          git checkout -B "$BRANCH" "$GITHUB_SHA"
+          gh auth setup-git
+          git checkout -B "$BRANCH" "$SOURCE_SHA"
           git config user.name "github-actions[bot]"
           git config user.email \
             "41898282+github-actions[bot]@users.noreply.github.com"
@@ -541,7 +567,7 @@ jobs:
               echo "$TAG\`): every target publishes with skip-duplicate, so"
               echo "the ones that already went out are left alone."
             else
-              echo "No \`$TAG\` tag exists, so nothing published anywhere."
+              echo "The GitHub publish job did not complete successfully."
               echo "Merging this pull request re-runs \`Publish\` on \`main\`,"
               echo "which retries the whole release."
             fi

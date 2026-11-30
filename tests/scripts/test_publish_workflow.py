@@ -116,7 +116,7 @@ def test_no_workflow_calls_another_workflow() -> None:
 def test_only_the_github_job_writes() -> None:
     workflow = PUBLISH.read_text(encoding="utf-8")
 
-    assert workflow.count("contents: write") == 1
+    assert workflow.splitlines().count("      contents: write") == 1
     github_job = workflow.split('name: "Publish: GitHub"', maxsplit=1)[1]
     assert "contents: write" in github_job.split("release-failed:", maxsplit=1)[0]
 
@@ -211,7 +211,8 @@ def test_release_failed_guards_every_job_it_waits_on() -> None:
 def test_published_binary_identity_is_checked_before_compilation() -> None:
     workflow = PUBLISH.read_text(encoding="utf-8")
     step = workflow_step(workflow, "Build server")
-    assert "CWTOOLS_BUILD_COMMIT: ${{ github.sha }}" in step
+    assert "sha: ${{ steps.source.outputs.sha }}" in job_scope(workflow, "check")
+    assert "CWTOOLS_BUILD_COMMIT: ${{ needs.check.outputs.sha }}" in step
     assert 'test "$(git rev-parse HEAD)" = "$CWTOOLS_BUILD_COMMIT"' in step
     assert "cargo build --locked --release -p cwtools_lsp" in step
     assert step.index("git rev-parse HEAD") < step.index("cargo build")
@@ -222,17 +223,30 @@ def test_publish_requires_exact_source_ci_before_any_registry() -> None:
     verify = job_scope(workflow, "verify")
     assert "    if:" not in verify.split("    steps:", maxsplit=1)[0]
     assert "actions: read" in verify
-    assert "actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push" in verify
-    assert "branch=main" in verify
+    assert "actions/workflows/ci.yml/runs" in verify
+    assert "head_sha=$SOURCE_SHA&event=push&branch=main" in verify
+    assert 'GITHUB_SHA="$SOURCE_SHA" python3' in verify
+    check = job_scope(workflow, "check")
+    assert check.index("Resolve the source commit") < check.index("actions/checkout")
+    assert 'gh run watch "$CI_RUN" --exit-status' in verify
+    assert 'GITHUB_SHA="$SOURCE_SHA"' in job_scope(workflow, "github")
+    for job in ("build-server", "package", *PUBLISH_JOBS):
+        assert "*checkout-source" in job_scope(workflow, job)
+    assert "ref: ${{ needs.check.outputs.sha }}" in verify
     assert "gh api --paginate --slurp" in verify
     assert "scripts/build/release_decisions.py" in verify
     assert verify.index("Check the publish tokens") < verify.index(
         "Require successful CI"
     )
-    assert "needs: verify" in job_scope(workflow, "build-server")
+    assert "needs: [check, verify]" in job_scope(workflow, "build-server")
     assert "needs: [check, verify, build-server]" in job_scope(workflow, "package")
     for job in PUBLISH_JOBS:
         assert "package" in job_scope(workflow, job).split("    steps:", maxsplit=1)[0]
     # A cancelled CI run on main would fail the gate for that commit.
     ci = (PUBLISH.parent / "ci.yml").read_text(encoding="utf-8")
     assert "github.event_name == 'push' && github.sha" in ci
+    dispatch = job_scope(ci, "notify-publish")
+    assert "needs: *ci-jobs" in dispatch
+    assert "github.event_name == 'push'" in dispatch and "refs/heads/main" in dispatch
+    assert 'ci_run_id="$GITHUB_RUN_ID"' in dispatch
+    assert "checkout" not in dispatch

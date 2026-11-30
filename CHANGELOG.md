@@ -2,6 +2,7 @@
 
 #### Tooling
 
+* Start Publish from the last main CI job rather than allocating a runner while tests run. Check the source commit before building each release server from scratch, and compile the release client once for all packages.
 * Reuse the Node install for client checks and compilation. The Linux diagnostics guards now test one CLI artifact. Host tests cache VS Code downloads without restoring old profiles, and coverage jobs no longer cache instrumented Rust builds.
 
 ### 4.0.12
