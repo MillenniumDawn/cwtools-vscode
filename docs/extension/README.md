@@ -168,7 +168,7 @@ The graph view draws entity references as a node graph you can pan, zoom, and cl
 
 ### Reporting a slow session
 
-If the editor feels slow, turn on `cwtools.profiling`, reload the window, reproduce the slowdown, then run **cwtools: Export profiling log** and attach the file to an issue. It records per-phase timing and memory for the language server, and the export ends with a separate section of extension-host timings for file-list updates. Leave it off the rest of the time.
+If the editor feels slow, turn on `cwtools.profiling`, reload the window, reproduce the slowdown, then run **cwtools: Export profiling log** and attach the file to an issue. It records per-phase timing and memory for the language server, and the export ends with separate sections of extension-host timings for file-list updates and graph view timings for layout completion. Leave it off the rest of the time.
 
 ## Theming
 

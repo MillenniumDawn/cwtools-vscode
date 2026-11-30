@@ -16,6 +16,7 @@
 #### Extension
 
 * With `cwtools.profiling` on, record how long the extension host takes to handle each file-list update, with the file count and whether an unchanged list skipped the tree rebuild. **Export profiling log** appends the records under a separate extension-host heading. The time ends when the tree create or refresh call returns, not at UI paint. Refresh and deduplication are unchanged. (#1395)
+* With `cwtools.profiling` on, the graph view times each graph on its own clock from receipt to layout completion, with node and edge counts and whether the layout completed, was replaced by a newer graph, timed out, or failed. **Export profiling log** adds the records under a separate graph webview heading. Layout completion is not first paint, and layout behavior is unchanged. (#1396)
 
 ### 4.0.12
 

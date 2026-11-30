@@ -99,6 +99,24 @@ export interface GraphPanelState {
 	rootInstance?: string;
 }
 
+/** How one webview layout run ended. */
+export type GraphLayoutOutcome =
+	| "completed"
+	| "superseded"
+	| "timeout"
+	| "failed";
+
+/**
+ * One graph's elapsed time on the webview's own clock, from receiving the graph
+ * to layout completion. The host never compares it with a host timestamp.
+ */
+export interface GraphLayoutTiming {
+	readonly nodes: number;
+	readonly edges: number;
+	readonly outcome: GraphLayoutOutcome;
+	readonly ms: number;
+}
+
 /**
  * Wrapper function for getGraphData command
  * @param entityType The type of entity to get graph data for
