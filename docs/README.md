@@ -19,6 +19,7 @@ code.
 - [Overview](engine/README.md)
 - [Architecture](engine/ARCHITECTURE.md)
 - [Build guide](engine/BUILD.md)
+- [Standalone HOI4 LSP and read-only audit](engine/STANDALONE.md)
 - [Engine contributor guide](engine/CONTRIBUTING.md)
 - [Diagnostic code reference](engine/ERROR_CODES.md)
 - [Math expressions](engine/MATH_EXPRESSIONS.md)

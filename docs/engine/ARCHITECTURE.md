@@ -1,6 +1,6 @@
 # Architecture
 
-The engine is a Rust workspace under `engine/` with 16 crates: a parser, a
+The engine is a Rust workspace under `engine/`, with crates for a parser, a
 rule engine, per-game validators, a localisation subsystem, and two front ends
 (the `cwtools` CLI and the `cwtools-server` LSP). This doc maps the crates, the
 load pipeline, and the lockstep sites for adding a game or an error code. For the
