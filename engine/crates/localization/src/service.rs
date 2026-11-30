@@ -2,7 +2,7 @@ use crate::commands::{Lang, LocFile};
 use crate::csv_parser::parse_csv_loc_per_lang;
 use crate::yaml_parser::{LocFileParseError, parse_loc_text};
 use cwtools_file_manager::{FileEncoding, ScanBudget, ScanBytes, read_text_capped_with_encoding};
-use rustc_hash::{FxHashMap, FxHasher};
+use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use std::hash::Hasher;
 use std::path::{Path, PathBuf};
 
@@ -148,6 +148,25 @@ impl LocService {
         self.files.append(&mut other.files);
         self.errors.append(&mut other.errors);
         self.sources.extend(other.sources);
+    }
+
+    /// Narrow a service that read every language to `langs`, without reading the files
+    /// again. The result holds what `from_paths` would have kept for the same `langs`.
+    ///
+    /// CSV files stay, as `from_paths` never skips them, and so do YAML files whose
+    /// header names no known language. A file that failed to read or parse has no
+    /// language to select on, so its entry in [`LocService::errors`] stays, and so
+    /// does the source fingerprint of one that failed to parse.
+    pub fn retain_languages(&mut self, langs: &[Lang]) {
+        let mut dropped = FxHashSet::default();
+        self.files.retain(|file| {
+            let keep = file.is_csv || file.lang.is_none_or(|lang| langs.contains(&lang));
+            if !keep {
+                dropped.insert(file.path.clone());
+            }
+            keep
+        });
+        self.sources.retain(|path, _| !dropped.contains(path));
     }
 
     pub fn files(&self) -> &[LocFile] {
@@ -496,6 +515,51 @@ mod tests {
                 .any(|file| file.path.ends_with("fr.yml"))
         );
         assert!(service.files().iter().any(|file| file.is_csv));
+    }
+
+    #[test]
+    fn retain_languages_keeps_what_a_filtered_read_keeps() {
+        let tmp = tempfile::tempdir().unwrap();
+        let loc = tmp.path().join("localisation");
+        std::fs::create_dir_all(&loc).unwrap();
+        std::fs::write(loc.join("en.yml"), "l_english:\n en:0 \"English\"\n").unwrap();
+        std::fs::write(loc.join("fr.yml"), "l_french:\n fr:0 \"French\"\n").unwrap();
+        std::fs::write(loc.join("kl.yml"), "l_klingon:\n kl:0 \"Klingon\"\n").unwrap();
+        std::fs::write(loc.join("names.csv"), "key;english;french\nname;Name;Nom\n").unwrap();
+        let paths: Vec<PathBuf> = ["en.yml", "fr.yml", "kl.yml", "names.csv"]
+            .iter()
+            .map(|name| loc.join(name))
+            .collect();
+        let sorted = |service: &LocService| {
+            let mut files: Vec<_> = service.files().to_vec();
+            files.sort_by(|a, b| (&a.path, &a.language_prefix).cmp(&(&b.path, &b.language_prefix)));
+            files
+        };
+
+        let langs = [Lang::English];
+        let mut narrowed = LocService::from_paths(paths.clone(), ScanBudget::default(), None);
+        assert!(
+            narrowed
+                .files()
+                .iter()
+                .any(|file| file.lang == Some(Lang::French))
+        );
+        narrowed.retain_languages(&langs);
+        let filtered = LocService::from_paths(paths.clone(), ScanBudget::default(), Some(&langs));
+
+        assert_eq!(sorted(&narrowed), sorted(&filtered));
+        for path in &paths {
+            let key = path.to_string_lossy();
+            assert_eq!(
+                narrowed.source_len(&key),
+                filtered.source_len(&key),
+                "{key}"
+            );
+        }
+        assert_eq!(
+            narrowed.source_len(&loc.join("fr.yml").to_string_lossy()),
+            None
+        );
     }
 
     #[test]

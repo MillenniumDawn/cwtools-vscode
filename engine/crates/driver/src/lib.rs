@@ -722,6 +722,7 @@ impl Session {
         let mut vanilla_discovery_failed = false;
         let mut has_vanilla_data = vanilla_cache.is_some();
         let mut cached_loc_keys: Option<Vec<(String, Vec<String>)>> = None;
+        let mut base_game_loc: Option<LocService> = None;
         if let Some(cache) = vanilla_cache {
             if let Some(vanilla_dir) = &missing_vanilla {
                 vanilla_discovery_failed = true;
@@ -798,19 +799,10 @@ impl Session {
             };
             match vanilla_index {
                 Ok(vanilla_index) => {
-                    let aux = build_vanilla_cache_aux_with_shadow(
-                        vanilla_dir,
-                        &vanilla_index,
-                        &vanilla_shadow,
-                    );
-                    match &aux {
-                        Ok(_) => has_vanilla_data = true,
-                        Err(error) => {
-                            vanilla_discovery_failed = true;
-                            eprintln!("error: base-game auxiliary discovery incomplete: {error}");
-                        }
-                    }
-                    if let Some((path, fingerprint)) = &cache_write_target {
+                    let write_cache = |aux| {
+                        let Some((path, fingerprint)) = &cache_write_target else {
+                            return;
+                        };
                         match write_vanilla_cache_checked(
                             &vanilla_index,
                             &game_id,
@@ -829,6 +821,44 @@ impl Session {
                                 path.display(),
                                 e
                             ),
+                        }
+                    };
+                    // One walk and one localisation read feed the cache, the file index and
+                    // the session (#1369).
+                    let mut walked_paths = None;
+                    match vanilla_walk(vanilla_dir, ScanBudget::default()) {
+                        Ok(report) => {
+                            has_vanilla_data = true;
+                            let loc_paths =
+                                vanilla_loc_paths(&report, vanilla_dir, Some(&vanilla_shadow));
+                            base_game_loc = Some(if cache_write_target.is_some() {
+                                // The cache keeps every language; the session narrows its copy.
+                                let mut loc = read_vanilla_loc(loc_paths, None);
+                                write_cache(Ok(vanilla_cache_aux(
+                                    &report,
+                                    &loc,
+                                    &vanilla_index,
+                                    Some(&vanilla_shadow),
+                                )));
+                                if let Some(langs) = &loc_languages {
+                                    loc.retain_languages(langs);
+                                }
+                                loc
+                            } else {
+                                read_vanilla_loc(loc_paths, loc_languages.as_deref())
+                            });
+                            walked_paths = Some(
+                                report
+                                    .files
+                                    .into_iter()
+                                    .map(|file| file.root_relative_path)
+                                    .collect(),
+                            );
+                        }
+                        Err(error) => {
+                            vanilla_discovery_failed = true;
+                            eprintln!("error: base-game auxiliary discovery incomplete: {error}");
+                            write_cache(Err(error));
                         }
                     }
                     type_index.var_index.merge(&vanilla_index.var_index);
@@ -870,12 +900,17 @@ impl Session {
                         &vanilla_shadow,
                     );
                     type_index.merge_base_game_with_uris(vanilla_per_type);
+                    // A failed walk goes back to the install, which reports its own failure.
+                    let vanilla_files = match walked_paths {
+                        Some(paths) => VanillaFiles::Cached(game, Cow::Owned(paths)),
+                        None => VanillaFiles::Install(game, vanilla_dir),
+                    };
                     match build_file_index_with_vanilla_shadow(
                         &directory,
                         &parent_roots,
                         ignore_files,
                         ignore_dirs,
-                        VanillaFiles::Install(game, vanilla_dir),
+                        vanilla_files,
                         case_sensitive_files,
                         Some(&vanilla_shadow),
                     ) {
@@ -914,27 +949,30 @@ impl Session {
         if cached_loc_keys.is_none()
             && let Some(v) = &vanilla
         {
-            let vanilla_paths: Vec<_> = match localisation_paths(
-                std::slice::from_ref(v),
-                &[],
-                &[],
-                DiscoveryPolicy::Vanilla,
-            ) {
-                Ok(paths) => paths
-                    .into_iter()
-                    .filter(|path| !vanilla_shadow.hides_file_under(v, path))
-                    .collect(),
-                Err(error) => {
-                    eprintln!("error: base-game localisation discovery incomplete: {error}");
-                    vanilla_discovery_failed = true;
-                    Vec::new()
+            let vanilla_loc = match base_game_loc {
+                Some(loc) => loc,
+                None => {
+                    let vanilla_paths: Vec<_> = match localisation_paths(
+                        std::slice::from_ref(v),
+                        &[],
+                        &[],
+                        DiscoveryPolicy::Vanilla,
+                    ) {
+                        Ok(paths) => paths
+                            .into_iter()
+                            .filter(|path| !vanilla_shadow.hides_file_under(v, path))
+                            .collect(),
+                        Err(error) => {
+                            eprintln!(
+                                "error: base-game localisation discovery incomplete: {error}"
+                            );
+                            vanilla_discovery_failed = true;
+                            Vec::new()
+                        }
+                    };
+                    read_vanilla_loc(vanilla_paths, loc_languages.as_deref())
                 }
             };
-            let vanilla_loc = LocService::from_paths(
-                vanilla_paths,
-                ScanBudget::default(),
-                loc_languages.as_deref(),
-            );
             let vanilla_index = LocIndex::build_scoped(&vanilla_loc, None);
             loc_index.merge_from(&vanilla_index, loc_languages.as_deref());
             loc_service.merge_from(vanilla_loc);
@@ -1447,6 +1485,12 @@ fn localisation_paths(
     )
 }
 
+fn read_vanilla_loc(paths: Vec<PathBuf>, langs: Option<&[Lang]>) -> LocService {
+    #[cfg(test)]
+    probe::LOC_READS.with_borrow_mut(|reads| reads.extend(paths.iter().cloned()));
+    LocService::from_paths(paths, ScanBudget::default(), langs)
+}
+
 pub fn load_loc_service(
     dirs: &[&Path],
     langs: Option<&[Lang]>,
@@ -1796,8 +1840,15 @@ fn build_vanilla_cache_aux_with_budget(
     shadow: Option<&LayerShadow>,
     budget: ScanBudget,
 ) -> Result<cwtools_index::vanilla_cache::VanillaCacheAux, FileError> {
-    // One report so script and loc files share the file cap with the file-index paths.
-    let report = file_index_report(
+    let report = vanilla_walk(vanilla_dir, budget)?;
+    let loc = read_vanilla_loc(vanilla_loc_paths(&report, vanilla_dir, shadow), None);
+    Ok(vanilla_cache_aux(&report, &loc, index, shadow))
+}
+
+/// Walk a base-game install for its file index, script and localisation files. One report
+/// so script and loc files share the file cap with the file-index paths.
+fn vanilla_walk(vanilla_dir: &Path, budget: ScanBudget) -> Result<DiscoveryReport, FileError> {
+    file_index_report(
         vanilla_dir,
         FileManagerConfig {
             include_dirs: vec![".".to_string()],
@@ -1805,26 +1856,42 @@ fn build_vanilla_cache_aux_with_budget(
             ..Default::default()
         },
         DiscoveryPolicy::Vanilla,
-    )?;
-    let loc_paths: Vec<_> = report
+    )
+}
+
+/// The localisation files of a walked install that no `replace_path` hides.
+fn vanilla_loc_paths(
+    report: &DiscoveryReport,
+    vanilla_dir: &Path,
+    shadow: Option<&LayerShadow>,
+) -> Vec<PathBuf> {
+    report
         .files
         .iter()
         .filter(|file| file.kind == FileKind::Localisation)
         .map(|file| file.path.clone())
         .filter(|path| !shadow.is_some_and(|shadow| shadow.hides_file_under(vanilla_dir, path)))
-        .collect();
-    let loc_service = LocService::from_paths(loc_paths, ScanBudget::default(), None);
-    let loc_keys = cwtools_localization::loc_index::per_language_keys(&loc_service);
+        .collect()
+}
+
+/// The cache payload for a walked install. `loc` must hold every language.
+fn vanilla_cache_aux(
+    report: &DiscoveryReport,
+    loc: &LocService,
+    index: &TypeIndex,
+    shadow: Option<&LayerShadow>,
+) -> cwtools_index::vanilla_cache::VanillaCacheAux {
+    let loc_keys = cwtools_localization::loc_index::per_language_keys(loc);
     let mut file_index = cwtools_index::FileIndex::new();
     // Preserve disk spelling so a case-sensitive run can check vanilla references.
     file_index.set_case_sensitive(true);
     let file_paths = report
         .files
         .iter()
-        .map(|file| file.root_relative_path.clone())
+        .map(|file| file.root_relative_path.as_str())
         .filter(|path| !shadow.is_some_and(|shadow| shadow.hides(path)));
     file_index.add_paths(file_paths);
-    Ok(cwtools_index::vanilla_cache::VanillaCacheAux {
+    cwtools_index::vanilla_cache::VanillaCacheAux {
         loc_keys,
         file_paths: file_index.paths_exact().cloned().collect(),
         var_names: index.var_index.names().cloned().collect(),
@@ -1840,7 +1907,7 @@ fn build_vanilla_cache_aux_with_budget(
             .names()
             .map(str::to_string)
             .collect(),
-    })
+    }
 }
 
 pub fn index_game_dir(
@@ -2322,6 +2389,8 @@ pub fn discover_workspace(
     if roots.is_empty() {
         roots.push(config.root.clone());
     }
+    #[cfg(test)]
+    probe::WALKS.with_borrow_mut(|walks| walks.extend(roots.iter().cloned()));
     if policy == DiscoveryPolicy::Vanilla {
         let defaults = FileManagerConfig::default();
         config.exclude_patterns = defaults.exclude_patterns;
@@ -2528,6 +2597,19 @@ pub fn load_rules(
 
 #[cfg(test)]
 static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Per-thread record of the root walks and base-game localisation reads a load makes.
+/// `Session::load` runs both on the calling thread, so parallel tests do not mix.
+#[cfg(test)]
+mod probe {
+    use std::cell::RefCell;
+    use std::path::PathBuf;
+
+    thread_local! {
+        pub(crate) static WALKS: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
+        pub(crate) static LOC_READS: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -3364,5 +3446,239 @@ mod tests {
 
         assert!(workspace.files.is_empty());
         assert_eq!(vanilla.files.len(), 1);
+    }
+
+    // A cold load walks the base game and reads its localisation once, with or without
+    // a cache to write (#1369).
+
+    const COLD_RULES: &str = "types = { type[thing] = { path = \"game/common/things\" } }\n";
+
+    /// Paths and whether the case-sensitive file index resolves each one.
+    const COLD_FILE_PROBES: [(&str, bool); 8] = [
+        ("gfx/Plain.DDS", true),
+        ("gfx/plain.dds", false),
+        ("gfx/replaced/old.dds", false),
+        ("integrated_dlc/pack/gfx/models/Unit.mesh", true),
+        ("gfx/models/Unit.mesh", true),
+        ("gfx/models/unit.mesh", false),
+        ("localisation/a_l_english.yml", true),
+        ("localisation/replaced/r_l_english.yml", false),
+    ];
+
+    fn cold_workspace() -> tempfile::TempDir {
+        let tmp = cwtools_test_support::write_tree(&[
+            ("rules/things.cwt", COLD_RULES),
+            (
+                "mod/descriptor.mod",
+                "replace_path = \"gfx/replaced\"\nreplace_path = \"localisation/replaced\"\n",
+            ),
+            ("mod/common/things/m.txt", "mod_thing = { }\n"),
+            (
+                "mod/localisation/m_l_english.yml",
+                "l_english:\n mod_key:0 \"m\"\n",
+            ),
+            ("vanilla/common/things/v.txt", "vanilla_thing = { }\n"),
+            ("vanilla/gfx/Plain.DDS", ""),
+            ("vanilla/gfx/replaced/old.dds", ""),
+            ("vanilla/integrated_dlc/pack/gfx/models/Unit.mesh", ""),
+            (
+                "vanilla/localisation/a_l_english.yml",
+                "l_english:\n vanilla_en:0 \"e\"\n",
+            ),
+            (
+                "vanilla/localisation/b_l_french.yml",
+                "l_french:\n vanilla_fr:0 \"f\"\n",
+            ),
+            (
+                "vanilla/localisation/c_l_klingon.yml",
+                "l_klingon:\n vanilla_other:0 \"k\"\n",
+            ),
+            (
+                "vanilla/localisation/names.csv",
+                "key;english;french\nvanilla_csv;Name;Nom\n",
+            ),
+            (
+                "vanilla/localisation/replaced/r_l_english.yml",
+                "l_english:\n replaced_key:0 \"r\"\n",
+            ),
+        ]);
+        std::fs::create_dir_all(tmp.path().join("cache")).unwrap();
+        tmp
+    }
+
+    /// What a load makes of the base game, in a form two loads compare on.
+    #[derive(Debug, PartialEq)]
+    struct BaseGameView {
+        files: Vec<(&'static str, bool)>,
+        loc_keys: Vec<String>,
+        languages: Vec<String>,
+        failed: bool,
+        incomplete: bool,
+        complete: bool,
+        loc_diagnostics: Vec<String>,
+    }
+
+    fn base_game_view(session: &SessionWithFiles) -> BaseGameView {
+        let mut loc_keys: Vec<String> = session
+            .loc_index()
+            .union()
+            .iter()
+            .map(|key| key.to_string())
+            .collect();
+        loc_keys.sort();
+        let mut languages: Vec<String> = session
+            .loc_index()
+            .languages_with_data()
+            .iter()
+            .map(|lang| lang.to_string())
+            .collect();
+        languages.sort();
+        let mut loc_diagnostics: Vec<String> = session
+            .loc_project_diagnostics()
+            .iter()
+            .map(|d| {
+                let name = Path::new(&d.file).file_name().unwrap_or_default();
+                let name = name.to_string_lossy();
+                format!("{name} {}:{} {} {}", d.line, d.col, d.code, d.message)
+            })
+            .collect();
+        loc_diagnostics.sort();
+        BaseGameView {
+            files: COLD_FILE_PROBES
+                .iter()
+                .map(|&(path, _)| (path, session.type_index().file_index.contains(path)))
+                .collect(),
+            loc_keys,
+            languages,
+            failed: session.discovery_failed,
+            incomplete: session.discovery_incomplete,
+            complete: session.type_index().complete,
+            loc_diagnostics,
+        }
+    }
+
+    /// Load `ws` and count the discovery passes over its base game and the base-game
+    /// localisation files handed to a read. With `cache`, the load writes the base-game
+    /// cache, or reads it when an earlier load wrote one.
+    fn load_counted(
+        ws: &Path,
+        cache: bool,
+        langs: Option<Vec<Lang>>,
+    ) -> (SessionWithFiles, usize, usize) {
+        let vanilla = ws.join("vanilla");
+        let config = SessionConfig {
+            game: Game::Hoi4,
+            rules: RulesInput::Dir(ws.join("rules")),
+            directory: ws.join("mod"),
+            parent_roots: Vec::new(),
+            vanilla: Some(vanilla.clone()),
+            vanilla_cache: None,
+            vanilla_cache_auto: cache.then(|| VanillaCacheAuto {
+                dir: ws.join("cache"),
+                refresh: false,
+            }),
+            ignore_files: &[],
+            ignore_dirs: &[],
+            loc_languages: langs,
+            case_sensitive_files: true,
+            on_rules_diagnostic: None,
+        };
+        probe::WALKS.with_borrow_mut(Vec::clear);
+        probe::LOC_READS.with_borrow_mut(Vec::clear);
+        let session = Session::load(config);
+        let walks =
+            probe::WALKS.with_borrow(|walks| walks.iter().filter(|root| **root == vanilla).count());
+        let reads = probe::LOC_READS.with_borrow(Vec::len);
+        (session, walks, reads)
+    }
+
+    #[test]
+    fn cold_load_walks_and_reads_the_base_game_once() {
+        for langs in [None, Some(vec![Lang::English])] {
+            let ws = cold_workspace();
+            let root = ws.path();
+            // One walk is two passes: scripts, then localisation and resources. Four
+            // localisation files: a fifth sits under a `replace_path`.
+            let (plain, walks, reads) = load_counted(root, false, langs.clone());
+            assert_eq!((walks, reads), (2, 4), "no cache, {langs:?}");
+            let (written, walks, reads) = load_counted(root, true, langs.clone());
+            assert_eq!((walks, reads), (2, 4), "cache write, {langs:?}");
+            let (warm, walks, reads) = load_counted(root, true, langs.clone());
+            assert_eq!((walks, reads), (0, 0), "warm cache, {langs:?}");
+            let (all, _, _) = load_counted(root, true, None);
+
+            let plain = base_game_view(&plain);
+            assert_eq!(plain, base_game_view(&written), "cache write, {langs:?}");
+            assert_eq!(plain.files, COLD_FILE_PROBES, "{langs:?}");
+            assert_eq!(
+                (plain.failed, plain.incomplete, plain.complete),
+                (false, false, true),
+                "{langs:?}"
+            );
+            let warm = base_game_view(&warm);
+            assert_eq!(warm.files, plain.files, "warm cache, {langs:?}");
+            assert_eq!(warm.loc_keys, plain.loc_keys, "warm cache, {langs:?}");
+            assert_eq!(warm.languages, plain.languages, "warm cache, {langs:?}");
+            assert_eq!(
+                (warm.failed, warm.incomplete, warm.complete),
+                (false, false, true),
+                "warm cache, {langs:?}"
+            );
+
+            let has_key = |key: &str| plain.loc_keys.iter().any(|k| k == key);
+            let has_diagnostic = |file: &str, code: &str| {
+                plain
+                    .loc_diagnostics
+                    .iter()
+                    .any(|d| d.starts_with(&format!("{file} ")) && d.contains(code))
+            };
+            assert!(has_key("mod_key") && has_key("vanilla_en") && has_key("vanilla_csv"));
+            assert!(
+                !has_key("replaced_key"),
+                "replace_path hides base-game localisation"
+            );
+            assert_eq!(has_key("vanilla_fr"), langs.is_none(), "{langs:?}");
+            assert_eq!(has_diagnostic("b_l_french.yml", "CW254"), langs.is_none());
+            assert!(
+                has_diagnostic("c_l_klingon.yml", "CW256"),
+                "a header naming no language stays loaded, {langs:?}"
+            );
+            assert!(
+                base_game_view(&all)
+                    .loc_keys
+                    .iter()
+                    .any(|k| k == "vanilla_fr"),
+                "the cache keeps every language, {langs:?}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_base_game_walk_fails_the_load_and_writes_no_cache() {
+        use std::os::unix::fs::PermissionsExt;
+        let ws = cold_workspace();
+        // Outside the script folders, so only the whole-install walk reaches it.
+        let locked = ws.path().join("vanilla/assets/locked");
+        std::fs::create_dir_all(&locked).unwrap();
+        let original = std::fs::metadata(&locked).unwrap().permissions();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read_dir(&locked).is_ok() {
+            std::fs::set_permissions(&locked, original).unwrap();
+            return;
+        }
+        let (session, _, reads) = load_counted(ws.path(), true, None);
+        std::fs::set_permissions(&locked, original).unwrap();
+
+        assert!(
+            session.type_index().contains("thing", "vanilla_thing"),
+            "the script index still loads, so the walk is what failed"
+        );
+        assert!(session.discovery_failed);
+        assert!(session.discovery_incomplete);
+        assert!(!session.type_index().complete);
+        assert_eq!(reads, 0);
+        let cache = std::fs::read_dir(ws.path().join("cache")).unwrap();
+        assert_eq!(cache.count(), 0, "an incomplete walk writes no cache");
     }
 }
