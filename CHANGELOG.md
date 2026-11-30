@@ -10,6 +10,10 @@
 * Reuse the Node install for client checks and compilation. Run the Linux vanilla guard where the CLI is built and share that binary with the Millennium Dawn and Stellaris guards. Host tests cache VS Code downloads without restoring old profiles, and coverage jobs no longer cache instrumented Rust builds.
 * Publish a pre-release once a day, at 04:00 UTC, for the newest commit that passed CI and has no tag yet, instead of one per push to `main`. A push still publishes a release when it merges the release PR, and every other push's Publish run stops at its first job.
 
+#### Extension
+
+* With `cwtools.profiling` on, record how long the extension host takes to handle each file-list update, with the file count and whether an unchanged list skipped the tree rebuild. **Export profiling log** appends the records under a separate extension-host heading. The time ends when the tree create or refresh call returns, not at UI paint. Refresh and deduplication are unchanged. (#1395)
+
 ### 4.0.12
 
 #### Engine

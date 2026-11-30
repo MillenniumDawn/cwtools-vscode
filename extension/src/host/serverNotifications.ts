@@ -1,6 +1,14 @@
 import type { ExtensionContext } from "vscode";
 import * as path from "node:path";
-import { window, l10n, commands, StatusBarAlignment, Uri } from "vscode";
+import { performance } from "node:perf_hooks";
+import {
+	window,
+	l10n,
+	commands,
+	StatusBarAlignment,
+	Uri,
+	workspace,
+} from "vscode";
 import type {
 	LanguageClient,
 	StateChangeEvent,
@@ -15,6 +23,7 @@ import {
 import type { FileListItem } from "./fileExplorer";
 import { FileExplorer } from "./fileExplorer";
 import { fileListSignature } from "./fileListSignature";
+import { type FileListOutcome, hostTimings } from "./hostTimings";
 import { logError } from "./logger";
 
 interface LoadingBarParams {
@@ -60,6 +69,9 @@ export function registerServerNotifications(
 ): ServerNotifications {
 	const loadingBarNotification = "loadingBar";
 	const updateFileList = "updateFileList";
+	// Read once, like the server launch: changing it takes effect on reload.
+	const profiling =
+		workspace.getConfiguration("cwtools").get<boolean>("profiling") ?? false;
 	let fileExplorer: FileExplorer;
 	let lastFileListSignature: string | undefined;
 	let initialScanStarted = false;
@@ -197,6 +209,7 @@ export function registerServerNotifications(
 	}));
 	const updateFileListListener = client.onNotification(updateFileList, (params: UpdateFileList) => {
 		if (!acceptFileList) return;
+		const startedAt = profiling ? performance.now() : 0;
 		const parseRoots = (rootList: unknown): string[] => {
 			const roots: string[] = [];
 			if (!Array.isArray(rootList)) return roots;
@@ -218,15 +231,25 @@ export function registerServerNotifications(
 			parseRoots(params.vanillaRoots),
 		);
 		const signature = fileListSignature(params.fileList);
+		let outcome: FileListOutcome = "unchanged";
 		if (!fileExplorer) {
 			fileExplorer = new FileExplorer(context, params.fileList);
 			// The explorer owns the tree provider's EventEmitter; dispose it with
 			// the extension like every other emitter in the codebase.
 			context.subscriptions.push(fileExplorer);
 			lastFileListSignature = signature;
+			outcome = "created";
 		} else if (lastFileListSignature !== signature) {
 			fileExplorer.refresh(params.fileList);
 			lastFileListSignature = signature;
+			outcome = "refreshed";
+		}
+		if (profiling) {
+			hostTimings.record({
+				files: params.fileList.length,
+				outcome,
+				ms: performance.now() - startedAt,
+			});
 		}
 	});
 	// The library wraps each onNotification in a Disposable; hooking these off
