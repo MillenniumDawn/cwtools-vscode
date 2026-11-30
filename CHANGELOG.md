@@ -5,6 +5,7 @@
 * Show every editor validation path in the profile once. Debounced edits, watched localization, cancellable runs and use-tracking validation now each get a `parse_and_validate`, `index_parsed_file` or `validate_prepared` span. `parse_and_validate` carries the trigger, and a cancelled or superseded run records its `outcome` instead of looking finished. (#1391)
 * Log current and process-lifetime peak memory at each workspace scan phase under `CWTOOLS_PROFILE`, including quiet scans and both sides of the parsed-tree release. A value the platform does not report reads `unavailable` instead of zero. (#1385)
 * `CWTOOLS_PROFILE` now writes span timings to stderr in the CLI, so `cwtools validate` shows them next to its `[profile]` memory report. The language server still keeps them in its exportable log. `RUST_LOG` still picks the filter. Trace output on a piped stderr no longer carries color codes. (#1394)
+* Add a span summary to the language server's profiling export, ahead of the raw log. It keeps the close count, total time and longest time for each span name, plus the ten slowest closes, so an early slow startup or edit survives after the 4 MB raw log rolls over. (#1393)
 
 #### Tooling
 

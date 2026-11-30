@@ -45,18 +45,30 @@ pub fn storm_server() -> TestServer {
 }
 
 impl TestServer {
-    /// Fetch the server's in-memory profiling log (requires `CWTOOLS_PROFILE`,
-    /// which [`storm_builder`] sets). The buffer is cumulative and non-draining,
-    /// so callers compare CUMULATIVE `[validate]` counts across successive
-    /// windows.
-    pub fn profiling_log(&mut self) -> String {
-        let log = self.request(
+    /// Fetch the server's whole profiling export (requires `CWTOOLS_PROFILE`,
+    /// which [`storm_builder`] sets): the span summary, then the raw log tail.
+    pub fn profiling_export(&mut self) -> String {
+        let export = self.request(
             "workspace/executeCommand",
             json!({ "command": "exportProfilingLog", "arguments": [] }),
         );
-        log.as_str()
-            .unwrap_or_else(|| panic!("exportProfilingLog returned a non-string: {log}"))
+        export
+            .as_str()
+            .unwrap_or_else(|| panic!("exportProfilingLog returned a non-string: {export}"))
             .to_string()
+    }
+
+    /// The raw log tail of [`TestServer::profiling_export`], without the span
+    /// summary ahead of it. The tail is cumulative and non-draining, so callers
+    /// compare CUMULATIVE `[validate]` counts across successive windows, and a
+    /// later fetch starts with an earlier one. The summary changes with every
+    /// span close, so it would break both.
+    pub fn profiling_log(&mut self) -> String {
+        let export = self.profiling_export();
+        let tail = export
+            .find("== raw log tail")
+            .and_then(|at| export[at..].split_once('\n'));
+        tail.map_or_else(String::new, |(_header, log)| log.to_string())
     }
 
     /// Write a file under the workspace (not opened) and return its URI.
