@@ -24,7 +24,8 @@ default and turns on when either of these is set, so normal runs stay quiet:
   `process_peak_rss`, both in MiB. A value the platform does not report reads
   `unavailable`, never `0.0 MiB`; only Linux
   reports them today. `process_peak_rss` is the process-lifetime high-water mark
-  (`VmHWM`), not a peak for the phase, so it never falls. A rise between two
+  (`VmHWM`), not a peak for the phase. The kernel updates it lazily, so a later
+  sample can read a few MiB below an earlier one; read it as approximate. A rise between two
   consecutive samples places a new peak in the step between them. A workspace
   scan that runs to the end, quiet or not, logs `workspace_scan_start`,
   `parse_collect_start`, `parse_collect_done`, `index_merge_done`,
@@ -33,6 +34,26 @@ default and turns on when either of these is set, so normal runs stay quiet:
   Each `*_done` sample also starts the next step, and `publication_done` and
   `parsed_files_dropped` bracket the release of the parsed trees. A quiet scan
   skipped on an unchanged fingerprint logs only `workspace_scan_start`.
+
+## Scan memory by phase
+
+From `engine/`, with the corpus and rules checkouts found the way the other
+benches find them:
+
+```sh
+cargo bench -p cwtools_lsp --bench scan_memory
+```
+
+It starts the real server with `CWTOOLS_PROFILE=1` on a fresh cache and scratch
+home, so the scan is cold. After the scan it fetches the profiling log and prints
+the scan wall time, the corpus and rules git revisions, and one line per
+`rss sample` in order. Compare runs only when the revisions and the cache state
+match.
+
+It also sets `RUST_LOG=cwtools::profile=info`. Without it, the `info` default
+buffers a span line for every file, which overflowed the 4 MB log on a cold
+Millennium Dawn scan and dropped everything before `validation_done`. The bench
+stops with an error when the log does not open with `workspace_scan_start`.
 
 ## Run a profiled validate
 
