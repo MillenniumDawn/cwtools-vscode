@@ -1,5 +1,7 @@
 use tower_lsp::lsp_types::Url;
 
+use crate::state::LineIndex;
+
 #[cfg(test)]
 use tower_lsp::lsp_types::PositionEncodingKind;
 
@@ -97,7 +99,16 @@ pub(crate) fn lsp_pos_to_source_in_text(
     pos: tower_lsp::lsp_types::Position,
     encoding: &tower_lsp::lsp_types::PositionEncodingKind,
 ) -> (u32, u16) {
-    let column = line_prefix_with_encoding(text, pos.line, pos.character, encoding)
+    lsp_pos_to_source_in_line(line_at(text, None, pos.line), pos, encoding)
+}
+
+/// [`lsp_pos_to_source_in_text`] for a caller that already holds the cursor line.
+pub(crate) fn lsp_pos_to_source_in_line(
+    line: &str,
+    pos: tower_lsp::lsp_types::Position,
+    encoding: &tower_lsp::lsp_types::PositionEncodingKind,
+) -> (u32, u16) {
+    let column = prefix_in_line(line, pos.character, encoding)
         .chars()
         .count();
     (pos.line + 1, column.min(u16::MAX as usize) as u16)
@@ -163,15 +174,32 @@ pub(crate) fn source_column_to_lsp(
     }
 }
 
+/// The text of line `line0` without its terminator, or `""` past the end. With the open
+/// document's `index` it is a lookup; without one it walks `text` from the start.
+pub(crate) fn line_at<'a>(text: &'a str, index: Option<&LineIndex>, line0: u32) -> &'a str {
+    let line = match index {
+        Some(index) => index.line_as_lines(text, line0),
+        None => text.lines().nth(line0 as usize),
+    };
+    line.unwrap_or("")
+}
+
 pub(crate) fn line_prefix_with_encoding<'a>(
     text: &'a str,
     line0: u32,
     char0: u32,
     encoding: &tower_lsp::lsp_types::PositionEncodingKind,
 ) -> &'a str {
-    let line = text.lines().nth(line0 as usize).unwrap_or("");
-    let byte = position_byte_index(line, char0, encoding);
-    &line[..byte]
+    prefix_in_line(line_at(text, None, line0), char0, encoding)
+}
+
+/// The part of `line` before column `char0`, for a caller that already holds the line.
+pub(crate) fn prefix_in_line<'a>(
+    line: &'a str,
+    char0: u32,
+    encoding: &tower_lsp::lsp_types::PositionEncodingKind,
+) -> &'a str {
+    &line[..position_byte_index(line, char0, encoding)]
 }
 
 pub(crate) fn position_byte_index(
@@ -186,14 +214,13 @@ pub(crate) fn position_byte_index(
     }
 }
 
-pub(crate) fn line_value_key_with_encoding(
-    text: &str,
-    line0: u32,
+/// The key whose value the cursor is about to type, when `line` up to the cursor ends in an operator.
+pub(crate) fn value_key_in_line(
+    line: &str,
     char0: u32,
     encoding: &tower_lsp::lsp_types::PositionEncodingKind,
 ) -> Option<String> {
-    text.lines().nth(line0 as usize)?;
-    let upto = line_prefix_with_encoding(text, line0, char0, encoding);
+    let upto = prefix_in_line(line, char0, encoding);
     let trimmed = upto.trim_end();
     if !trimmed.ends_with(['=', '<', '>', '!', '?']) {
         return None;
@@ -209,14 +236,15 @@ pub(crate) fn line_value_key_with_encoding(
     Some(key.to_string())
 }
 
-pub(crate) fn current_token_range_with_encoding(
-    text: &str,
+/// The range of the identifier ending at column `char0` of `line`, which is line `line0`.
+pub(crate) fn current_token_range_in_line(
+    line: &str,
     line0: u32,
     char0: u32,
     encoding: &tower_lsp::lsp_types::PositionEncodingKind,
 ) -> tower_lsp::lsp_types::Range {
     use tower_lsp::lsp_types::{Position, Range};
-    let prefix = line_prefix_with_encoding(text, line0, char0, encoding);
+    let prefix = prefix_in_line(line, char0, encoding);
     let start_byte = prefix
         .char_indices()
         .rev()
@@ -241,7 +269,16 @@ pub(crate) fn current_token_text_with_encoding(
     start_char: u32,
     encoding: &tower_lsp::lsp_types::PositionEncodingKind,
 ) -> String {
-    let line = text.lines().nth(line0 as usize).unwrap_or("");
+    current_token_text_in_line(line_at(text, None, line0), char0, start_char, encoding)
+}
+
+/// [`current_token_text_with_encoding`] for a caller that already holds the cursor line.
+pub(crate) fn current_token_text_in_line(
+    line: &str,
+    char0: u32,
+    start_char: u32,
+    encoding: &tower_lsp::lsp_types::PositionEncodingKind,
+) -> String {
     let index = |column| position_byte_index(line, column, encoding);
     let start = index(start_char);
     let end = index(char0);
@@ -480,6 +517,15 @@ pub(crate) fn lang_display_name(lang: cwtools_localization::Lang) -> &'static st
 mod tests {
     use super::*;
 
+    fn value_key(
+        text: &str,
+        line0: u32,
+        char0: u32,
+        encoding: &PositionEncodingKind,
+    ) -> Option<String> {
+        value_key_in_line(line_at(text, None, line0), char0, encoding)
+    }
+
     #[test]
     fn default_cache_dir_agrees_with_the_driver_copy() {
         let ours = default_cache_dir().expect("the LSP copy always answers");
@@ -628,16 +674,13 @@ mod tests {
     fn test_line_value_key() {
         let text = "decision = {\n    has_completed_focus = \n}\n";
         assert_eq!(
-            line_value_key_with_encoding(text, 1, 26, &PositionEncodingKind::UTF16).as_deref(),
+            value_key(text, 1, 26, &PositionEncodingKind::UTF16).as_deref(),
             Some("has_completed_focus")
         );
-        assert_eq!(
-            line_value_key_with_encoding(text, 1, 10, &PositionEncodingKind::UTF16),
-            None
-        );
+        assert_eq!(value_key(text, 1, 10, &PositionEncodingKind::UTF16), None);
         let text2 = "block = {\n    num > \n}\n";
         assert_eq!(
-            line_value_key_with_encoding(text2, 1, 10, &PositionEncodingKind::UTF16).as_deref(),
+            value_key(text2, 1, 10, &PositionEncodingKind::UTF16).as_deref(),
             Some("num")
         );
     }
@@ -645,29 +688,27 @@ mod tests {
     #[test]
     fn test_line_value_key_handles_comparison_operators_in_value() {
         assert_eq!(
-            line_value_key_with_encoding("has_idea = ==", 0, 12, &PositionEncodingKind::UTF16)
-                .as_deref(),
+            value_key("has_idea = ==", 0, 12, &PositionEncodingKind::UTF16).as_deref(),
             Some("has_idea"),
             "trailing `==` must still resolve to the key"
         );
         assert_eq!(
-            line_value_key_with_encoding("has_idea = =", 0, 11, &PositionEncodingKind::UTF16)
-                .as_deref(),
+            value_key("has_idea = =", 0, 11, &PositionEncodingKind::UTF16).as_deref(),
             Some("has_idea"),
             "trailing `= =` (space, single =) must still resolve to the key"
         );
         assert_eq!(
-            line_value_key_with_encoding("num >= ", 0, 6, &PositionEncodingKind::UTF16).as_deref(),
+            value_key("num >= ", 0, 6, &PositionEncodingKind::UTF16).as_deref(),
             Some("num"),
             "comparison `>=` must still resolve to the key"
         );
         assert_eq!(
-            line_value_key_with_encoding("flag != ", 0, 8, &PositionEncodingKind::UTF16).as_deref(),
+            value_key("flag != ", 0, 8, &PositionEncodingKind::UTF16).as_deref(),
             Some("flag"),
             "comparison `!=` must still resolve to the key"
         );
         assert_eq!(
-            line_value_key_with_encoding("my_block = {", 0, 12, &PositionEncodingKind::UTF16),
+            value_key("my_block = {", 0, 12, &PositionEncodingKind::UTF16),
             None,
             "`my_block = {{` is an insert position, not a value position"
         );
@@ -677,7 +718,7 @@ mod tests {
     fn test_current_token_range() {
         let line = "\tset_variable = { gdpc_conv }";
         let cur = "\tset_variable = { gdpc_conv".chars().count() as u32;
-        let r = current_token_range_with_encoding(line, 0, cur, &PositionEncodingKind::UTF16);
+        let r = current_token_range_in_line(line, 0, cur, &PositionEncodingKind::UTF16);
         assert_eq!(
             r.start.character,
             "\tset_variable = { ".chars().count() as u32
@@ -686,13 +727,13 @@ mod tests {
 
         let line2 = "\tvar = ";
         let cur2 = line2.chars().count() as u32;
-        let r2 = current_token_range_with_encoding(line2, 0, cur2, &PositionEncodingKind::UTF16);
+        let r2 = current_token_range_in_line(line2, 0, cur2, &PositionEncodingKind::UTF16);
         assert_eq!(r2.start.character, cur2, "no token → empty range at cursor");
         assert_eq!(r2.end.character, cur2);
 
         let line3 = "value = event_target:foo";
         let cur3 = line3.chars().count() as u32;
-        let r3 = current_token_range_with_encoding(line3, 0, cur3, &PositionEncodingKind::UTF16);
+        let r3 = current_token_range_in_line(line3, 0, cur3, &PositionEncodingKind::UTF16);
         assert_eq!(
             r3.start.character,
             "value = event_target:".chars().count() as u32,
@@ -704,7 +745,7 @@ mod tests {
     fn current_token_helpers_use_utf16_columns() {
         let line = "😀 value";
         let cursor = utf16_len(line);
-        let range = current_token_range_with_encoding(
+        let range = current_token_range_in_line(
             line,
             0,
             cursor,
@@ -735,7 +776,7 @@ mod tests {
         let line = "😀 value";
         let encoding = tower_lsp::lsp_types::PositionEncodingKind::UTF32;
         let cursor = line.chars().count() as u32;
-        let range = current_token_range_with_encoding(line, 0, cursor, &encoding);
+        let range = current_token_range_in_line(line, 0, cursor, &encoding);
         assert_eq!(range.start.character, 2);
         assert_eq!(range.end.character, 7);
         assert_eq!(
@@ -1100,5 +1141,324 @@ mod tests {
     #[test]
     fn loc_display_text_empty_quoted_value_with_comment() {
         assert_eq!(loc_display_text(r#""" # comment"#), "");
+    }
+}
+
+/// The completion path finds its cursor line once, through the open document's `LineIndex`
+/// when it has one. These tests hold that to the helpers it replaced, which walked
+/// `text.lines()` once each.
+#[cfg(test)]
+pub(crate) mod cursor_line_parity {
+    use tower_lsp::lsp_types::Position;
+
+    use super::*;
+
+    /// The helpers as they were before the line was resolved once: verbatim bodies, with the
+    /// byte-index helpers copied too, so nothing here can be satisfied by the code under test.
+    /// The completion request tests take their expected values from here.
+    pub(crate) mod oracle {
+        use tower_lsp::lsp_types::{Position, PositionEncodingKind, Range};
+
+        fn utf16_byte_index(text: &str, column: u32) -> usize {
+            let mut utf16 = 0_u32;
+            for (byte, ch) in text.char_indices() {
+                let next = utf16 + ch.len_utf16() as u32;
+                if next > column {
+                    return byte;
+                }
+                utf16 = next;
+            }
+            text.len()
+        }
+
+        fn utf32_byte_index(text: &str, column: u32) -> usize {
+            text.char_indices()
+                .nth(column as usize)
+                .map_or(text.len(), |(byte, _)| byte)
+        }
+
+        fn position_byte_index(text: &str, column: u32, encoding: &PositionEncodingKind) -> usize {
+            if encoding == &PositionEncodingKind::UTF32 {
+                utf32_byte_index(text, column)
+            } else {
+                utf16_byte_index(text, column)
+            }
+        }
+
+        fn encoded_position_len(text: &str, encoding: &PositionEncodingKind) -> u32 {
+            if encoding == &PositionEncodingKind::UTF32 {
+                text.chars().count() as u32
+            } else {
+                text.encode_utf16().count() as u32
+            }
+        }
+
+        pub(crate) fn line_prefix<'a>(
+            text: &'a str,
+            line0: u32,
+            char0: u32,
+            encoding: &PositionEncodingKind,
+        ) -> &'a str {
+            let line = text.lines().nth(line0 as usize).unwrap_or("");
+            let byte = position_byte_index(line, char0, encoding);
+            &line[..byte]
+        }
+
+        pub(crate) fn lsp_pos_to_source(
+            text: &str,
+            pos: Position,
+            encoding: &PositionEncodingKind,
+        ) -> (u32, u16) {
+            let column = line_prefix(text, pos.line, pos.character, encoding)
+                .chars()
+                .count();
+            (pos.line + 1, column.min(u16::MAX as usize) as u16)
+        }
+
+        pub(crate) fn value_key(
+            text: &str,
+            line0: u32,
+            char0: u32,
+            encoding: &PositionEncodingKind,
+        ) -> Option<String> {
+            text.lines().nth(line0 as usize)?;
+            let upto = line_prefix(text, line0, char0, encoding);
+            let trimmed = upto.trim_end();
+            if !trimmed.ends_with(['=', '<', '>', '!', '?']) {
+                return None;
+            }
+            let op_pos = trimmed.find(['=', '<', '>', '!', '?'])?;
+            let key_part = &trimmed[..op_pos];
+            let key = key_part
+                .rsplit(|c: char| c.is_whitespace() || c == '{')
+                .find(|s| !s.is_empty())?;
+            if key.is_empty() || key.contains('}') || key.contains('"') {
+                return None;
+            }
+            Some(key.to_string())
+        }
+
+        pub(crate) fn token_range(
+            text: &str,
+            line0: u32,
+            char0: u32,
+            encoding: &PositionEncodingKind,
+        ) -> Range {
+            let prefix = line_prefix(text, line0, char0, encoding);
+            let start_byte = prefix
+                .char_indices()
+                .rev()
+                .find_map(|(byte, c)| {
+                    (!(c.is_alphanumeric() || c == '_')).then_some(byte + c.len_utf8())
+                })
+                .unwrap_or(0);
+            Range {
+                start: Position {
+                    line: line0,
+                    character: encoded_position_len(&prefix[..start_byte], encoding),
+                },
+                end: Position {
+                    line: line0,
+                    character: encoded_position_len(prefix, encoding),
+                },
+            }
+        }
+
+        pub(crate) fn token_text(
+            text: &str,
+            line0: u32,
+            char0: u32,
+            start_char: u32,
+            encoding: &PositionEncodingKind,
+        ) -> String {
+            let line = text.lines().nth(line0 as usize).unwrap_or("");
+            let index = |column| position_byte_index(line, column, encoding);
+            let start = index(start_char);
+            let end = index(char0);
+            line.get(start..end).unwrap_or("").to_string()
+        }
+    }
+
+    /// Every helper, over every position of `text` from column 0 to past the end of each line
+    /// and from line 0 to past the last, in both encodings, once through the `LineIndex` and
+    /// once through the text walk. `all_starts` also sweeps the token start over every column
+    /// instead of the four that completion passes or could pass.
+    fn assert_parity(text: &str, all_starts: bool) {
+        let index = LineIndex::new(text);
+        let widest = text.lines().map(utf16_len).max().unwrap_or(0);
+        let line_count = text.lines().count() as u32;
+        for encoding in [PositionEncodingKind::UTF16, PositionEncodingKind::UTF32] {
+            for line0 in 0..line_count + 2 {
+                let want_line = text.lines().nth(line0 as usize).unwrap_or("");
+                let lines = [
+                    ("indexed", line_at(text, Some(&index), line0)),
+                    ("walked", line_at(text, None, line0)),
+                ];
+                for (how, line) in lines {
+                    assert_eq!(line, want_line, "{how} {text:?} line {line0}");
+                }
+                for char0 in 0..widest + 3 {
+                    let pos = Position::new(line0, char0);
+                    let at = format!("{text:?} {encoding:?} line {line0} col {char0}");
+                    let want_source = oracle::lsp_pos_to_source(text, pos, &encoding);
+                    let want_range = oracle::token_range(text, line0, char0, &encoding);
+                    let want_key = oracle::value_key(text, line0, char0, &encoding);
+                    let want_prefix = oracle::line_prefix(text, line0, char0, &encoding);
+                    let starts: Vec<u32> = if all_starts {
+                        (0..widest + 3).collect()
+                    } else {
+                        vec![0, want_range.start.character, char0, char0 + 1]
+                    };
+                    for (how, line) in lines {
+                        assert_eq!(
+                            lsp_pos_to_source_in_line(line, pos, &encoding),
+                            want_source,
+                            "source {how} {at}"
+                        );
+                        assert_eq!(
+                            current_token_range_in_line(line, line0, char0, &encoding),
+                            want_range,
+                            "range {how} {at}"
+                        );
+                        assert_eq!(
+                            value_key_in_line(line, char0, &encoding),
+                            want_key,
+                            "value key {how} {at}"
+                        );
+                        assert_eq!(
+                            prefix_in_line(line, char0, &encoding),
+                            want_prefix,
+                            "prefix {how} {at}"
+                        );
+                        for &start in &starts {
+                            assert_eq!(
+                                current_token_text_in_line(line, char0, start, &encoding),
+                                oracle::token_text(text, line0, char0, start, &encoding),
+                                "token {how} {at} start {start}"
+                            );
+                        }
+                    }
+                    assert_eq!(
+                        lsp_pos_to_source_in_text(text, pos, &encoding),
+                        want_source,
+                        "source wrapper {at}"
+                    );
+                    assert_eq!(
+                        line_prefix_with_encoding(text, line0, char0, &encoding),
+                        want_prefix,
+                        "prefix wrapper {at}"
+                    );
+                    for &start in &starts {
+                        assert_eq!(
+                            current_token_text_with_encoding(text, line0, char0, start, &encoding),
+                            oracle::token_text(text, line0, char0, start, &encoding),
+                            "token wrapper {at} start {start}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Every string over `alphabet` up to `max_len` characters, the empty one included.
+    fn strings_up_to(alphabet: &[char], max_len: usize) -> Vec<String> {
+        let mut all = vec![String::new()];
+        let mut layer = all.clone();
+        for _ in 0..max_len {
+            layer = layer
+                .iter()
+                .flat_map(|text| alphabet.iter().map(move |ch| format!("{text}{ch}")))
+                .collect();
+            all.extend(layer.iter().cloned());
+        }
+        all
+    }
+
+    #[test]
+    fn hand_picked_texts_agree_with_the_walking_oracle() {
+        for text in [
+            "",
+            "single line, no newline",
+            "lf\nlines\nhere",
+            "crlf\r\nlines\r\nhere",
+            "mixed\nlf\r\ncrlf\nend",
+            "trailing newline\n",
+            "trailing crlf\r\n",
+            "final line ends in a lone cr\r",
+            "a\nfinal line ends in a lone cr\r",
+            "key =\r",
+            "lone cr\rmid line\rhere",
+            "double cr\r\r\nline",
+            "\r\r\n",
+            "\n\n\n",
+            "\r\n\r\n",
+            "blank\n\nlines\n\n\nafter",
+            "😀 value = ",
+            "\t😀😀 key = 😀x",
+            "k = \"😀\" other = ",
+            "e\u{301}x = y\r\nz\u{301} = ",
+            "has_idea = ",
+            "num >= ",
+            "flag != ",
+            "maybe ? ",
+            "x <",
+            "a_1 = {",
+            "foo{bar = ",
+            "{k = ",
+            "k = }",
+            "\"quoted key\" = ",
+            "if = {\r\n\tlimit = {\r\n\t\thas_idea = \r\n\t}\r\n}",
+            "a = b\r\n\r\n\r\n   \t \r\nlast_token_ab",
+        ] {
+            assert_parity(text, true);
+        }
+    }
+
+    #[test]
+    fn every_short_text_over_the_line_break_alphabet_agrees_with_the_walking_oracle() {
+        for text in strings_up_to(&['a', '_', '=', '{', ' ', '\r', '\n', '😀'], 4) {
+            assert_parity(&text, false);
+        }
+    }
+
+    #[test]
+    fn every_short_text_over_the_operator_alphabet_agrees_with_the_walking_oracle() {
+        for text in strings_up_to(&['a', '<', '>', '!', '?', '}', '"', ' ', '\n'], 4) {
+            assert_parity(&text, false);
+        }
+    }
+
+    #[test]
+    fn pseudo_random_texts_agree_with_the_walking_oracle() {
+        const ALPHABET: [char; 18] = [
+            'a', 'Z', '_', '7', '=', '<', '>', '!', '?', '{', '}', ' ', '\t', '\r', '\n', '😀',
+            'é', '\u{301}',
+        ];
+        // A fixed LCG: no dependency, and a failure reproduces.
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut next = || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (state >> 33) as usize
+        };
+        for _ in 0..1_500 {
+            let len = next() % 31;
+            let text: String = (0..len)
+                .map(|_| ALPHABET[next() % ALPHABET.len()])
+                .collect();
+            assert_parity(&text, false);
+        }
+    }
+
+    #[test]
+    fn the_last_line_of_a_long_crlf_document_resolves_without_walking() {
+        let text = format!("{}last = {{ fi", "idea = { field_0 = a }\r\n".repeat(5_000));
+        let index = LineIndex::new(&text);
+        let line0 = 5_000;
+        assert_eq!(line_at(&text, Some(&index), line0), "last = { fi");
+        assert_eq!(line_at(&text, None, line0), "last = { fi");
+        assert_eq!(line_at(&text, Some(&index), line0 + 1), "");
+        assert_eq!(line_at(&text, Some(&index), 0), "idea = { field_0 = a }");
     }
 }

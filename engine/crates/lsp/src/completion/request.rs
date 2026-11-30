@@ -10,9 +10,10 @@ use cwtools_rules::rules_types::{RootRule, RuleSet, RuleType};
 use cwtools_validation::position::{rules_at_pos, value_rules_for_key};
 
 use crate::paths::{
-    current_token_range_with_encoding, current_token_text_with_encoding,
-    line_value_key_with_encoding, logical_path_from_uri, lsp_pos_to_source_in_text,
+    current_token_range_in_line, current_token_text_in_line, current_token_text_with_encoding,
+    line_at, logical_path_from_uri, lsp_pos_to_source_in_line, value_key_in_line,
 };
+use crate::state::LineIndex;
 use crate::{AstSource, Backend, CompletionCacheEntry};
 
 use super::{
@@ -251,20 +252,18 @@ impl Backend {
         };
         let logical_path = logical_path_from_uri(&uri, &ws_prefix);
 
-        let doc_text: Arc<str> = {
+        let (doc_text, line_index): (Arc<str>, Option<Arc<LineIndex>>) = {
             let docs = self.state.documents.lock();
-            docs.get(&uri).map(|d| d.text.clone()).unwrap_or_default()
+            let text = docs.text_of(&uri).unwrap_or_default();
+            let index = docs.line_index_for_text(&uri, &text);
+            (text, index)
         };
-        let (lsp_line, lsp_col) = lsp_pos_to_source_in_text(&doc_text, pos, &position_encoding);
-        let replace_range = current_token_range_with_encoding(
-            &doc_text,
-            pos.line,
-            pos.character,
-            &position_encoding,
-        );
-        let token = current_token_text_with_encoding(
-            &doc_text,
-            pos.line,
+        let cursor_line = line_at(&doc_text, line_index.as_deref(), pos.line);
+        let (lsp_line, lsp_col) = lsp_pos_to_source_in_line(cursor_line, pos, &position_encoding);
+        let replace_range =
+            current_token_range_in_line(cursor_line, pos.line, pos.character, &position_encoding);
+        let token = current_token_text_in_line(
+            cursor_line,
             pos.character,
             replace_range.start.character,
             &position_encoding,
@@ -340,9 +339,8 @@ impl Backend {
             let context = scope_names::loc_completion_context(&doc_text, pos, &position_encoding);
             let loc_range =
                 scope_names::loc_completion_range(&doc_text, pos, context, &position_encoding);
-            let loc_token = current_token_text_with_encoding(
-                &doc_text,
-                pos.line,
+            let loc_token = current_token_text_in_line(
+                cursor_line,
                 pos.character,
                 loc_range.start.character,
                 &position_encoding,
@@ -425,91 +423,15 @@ impl Backend {
                     let items = match rctx_opt {
                         None => Some((root_type_snippets(rs, &logical_path), 0, false)),
                         Some(rctx) => {
-                            let ((items, built_dropped), resolved_value_pos) =
-                                if rctx.leaf.as_ref().is_some_and(|l| l.in_value) {
-                                    let is_bare_key = rctx.leaf.as_ref().is_some_and(|l| {
-                                        l.key.is_empty() && rctx.value_rules.is_empty()
-                                    });
-                                    if is_bare_key {
-                                        (
-                                            completions_from_rules(
-                                                &rctx.child_rules,
-                                                rs,
-                                                &info_guard,
-                                                &language,
-                                                &modifier_keys_arc,
-                                                &modifier_scopes_arc,
-                                                scope_registry_arc.as_deref(),
-                                                rctx.scope.as_ref().map(|s| s.current()),
-                                                &token,
-                                            ),
-                                            false,
-                                        )
-                                    } else {
-                                        let loc_keys =
-                                            if value_rules_need_loc_keys(&rctx.value_rules) {
-                                                self.completion_loc_keys(&token)
-                                            } else {
-                                                Default::default()
-                                            };
-                                        (
-                                            value_completions(
-                                                &rctx.value_rules,
-                                                rs,
-                                                &info_guard,
-                                                scope_registry_arc.as_deref(),
-                                                &language,
-                                                ValueCompletionSets {
-                                                    modifier_keys: &modifier_keys_arc,
-                                                    modifier_scopes: &modifier_scopes_arc,
-                                                    loc_keys: &loc_keys,
-                                                },
-                                                rctx.scope.as_ref().map(|s| s.current()),
-                                                &token,
-                                            ),
-                                            !rctx.value_rules.is_empty(),
-                                        )
-                                    }
-                                } else if let Some(key) = line_value_key_with_encoding(
-                                    &doc_text,
-                                    pos.line,
-                                    pos.character,
-                                    &position_encoding,
-                                ) {
-                                    let vr: Vec<cwtools_rules::rules_types::NewRule> =
-                                        value_rules_for_key(
-                                            rs,
-                                            Some(&info_guard.type_index),
-                                            &rctx.child_rules,
-                                            &key,
-                                        )
-                                        .into_iter()
-                                        .cloned()
-                                        .collect();
-                                    let resolved = !vr.is_empty();
-                                    let loc_keys = if value_rules_need_loc_keys(&vr) {
-                                        self.completion_loc_keys(&token)
-                                    } else {
-                                        Default::default()
-                                    };
-                                    (
-                                        value_completions(
-                                            &vr,
-                                            rs,
-                                            &info_guard,
-                                            scope_registry_arc.as_deref(),
-                                            &language,
-                                            ValueCompletionSets {
-                                                modifier_keys: &modifier_keys_arc,
-                                                modifier_scopes: &modifier_scopes_arc,
-                                                loc_keys: &loc_keys,
-                                            },
-                                            rctx.scope.as_ref().map(|s| s.current()),
-                                            &token,
-                                        ),
-                                        resolved,
-                                    )
-                                } else {
+                            let ((items, built_dropped), resolved_value_pos) = if rctx
+                                .leaf
+                                .as_ref()
+                                .is_some_and(|l| l.in_value)
+                            {
+                                let is_bare_key = rctx.leaf.as_ref().is_some_and(|l| {
+                                    l.key.is_empty() && rctx.value_rules.is_empty()
+                                });
+                                if is_bare_key {
                                     (
                                         completions_from_rules(
                                             &rctx.child_rules,
@@ -524,7 +446,82 @@ impl Backend {
                                         ),
                                         false,
                                     )
+                                } else {
+                                    let loc_keys = if value_rules_need_loc_keys(&rctx.value_rules) {
+                                        self.completion_loc_keys(&token)
+                                    } else {
+                                        Default::default()
+                                    };
+                                    (
+                                        value_completions(
+                                            &rctx.value_rules,
+                                            rs,
+                                            &info_guard,
+                                            scope_registry_arc.as_deref(),
+                                            &language,
+                                            ValueCompletionSets {
+                                                modifier_keys: &modifier_keys_arc,
+                                                modifier_scopes: &modifier_scopes_arc,
+                                                loc_keys: &loc_keys,
+                                            },
+                                            rctx.scope.as_ref().map(|s| s.current()),
+                                            &token,
+                                        ),
+                                        !rctx.value_rules.is_empty(),
+                                    )
+                                }
+                            } else if let Some(key) =
+                                value_key_in_line(cursor_line, pos.character, &position_encoding)
+                            {
+                                let vr: Vec<cwtools_rules::rules_types::NewRule> =
+                                    value_rules_for_key(
+                                        rs,
+                                        Some(&info_guard.type_index),
+                                        &rctx.child_rules,
+                                        &key,
+                                    )
+                                    .into_iter()
+                                    .cloned()
+                                    .collect();
+                                let resolved = !vr.is_empty();
+                                let loc_keys = if value_rules_need_loc_keys(&vr) {
+                                    self.completion_loc_keys(&token)
+                                } else {
+                                    Default::default()
                                 };
+                                (
+                                    value_completions(
+                                        &vr,
+                                        rs,
+                                        &info_guard,
+                                        scope_registry_arc.as_deref(),
+                                        &language,
+                                        ValueCompletionSets {
+                                            modifier_keys: &modifier_keys_arc,
+                                            modifier_scopes: &modifier_scopes_arc,
+                                            loc_keys: &loc_keys,
+                                        },
+                                        rctx.scope.as_ref().map(|s| s.current()),
+                                        &token,
+                                    ),
+                                    resolved,
+                                )
+                            } else {
+                                (
+                                    completions_from_rules(
+                                        &rctx.child_rules,
+                                        rs,
+                                        &info_guard,
+                                        &language,
+                                        &modifier_keys_arc,
+                                        &modifier_scopes_arc,
+                                        scope_registry_arc.as_deref(),
+                                        rctx.scope.as_ref().map(|s| s.current()),
+                                        &token,
+                                    ),
+                                    false,
+                                )
+                            };
                             Some((items, built_dropped, resolved_value_pos))
                         }
                     };
@@ -829,5 +826,172 @@ mod tests {
             CHILDREN,
             "the request must still answer from the rule traversal"
         );
+    }
+
+    const IDEA_RULES: &str = "types = {\n    type[idea] = {\n        path = \"common/ideas\"\n    }\n}\n\
+        enums = {\n    enum[modes] = {\n        fast\n        slow\n        steady\n    }\n}\n\
+        idea = {\n    alpha_key = scalar\n    alpha_other = scalar\n    beta_key = scalar\n    \
+        mode = enum[modes]\n}\n";
+    const IDEA_KEYS: [&str; 4] = ["alpha_key", "alpha_other", "beta_key", "mode"];
+    const MODES: [&str; 3] = ["fast", "slow", "steady"];
+
+    /// Completion at `(line0, char0)` of `text`, as an idea file in the encoding `encoding`.
+    /// The expected replace range and token come from the helpers the request used to call,
+    /// which walked the text for the line each time. `labels`, when given, are the candidates
+    /// the position offers: all of them in a complete list, those the token leaves in an
+    /// incomplete one. Returns the items, which must not be empty.
+    fn complete_like_before(
+        text: &str,
+        line0: u32,
+        char0: u32,
+        encoding: &PositionEncodingKind,
+        labels: Option<&[&str]>,
+    ) -> Vec<CompletionItem> {
+        use crate::paths::cursor_line_parity::oracle;
+
+        let tmp = tempfile::TempDir::new().expect("tmpdir");
+        let ws_uri = Url::from_file_path(tmp.path())
+            .expect("workspace url")
+            .to_string();
+        let backend = crate::testing::test_backend();
+        {
+            let mut config = backend.state.config.write();
+            config.workspace_prefix = Some(crate::paths::workspace_prefix_of(&ws_uri));
+            config.position_encoding = encoding.clone();
+        }
+        let table = StringTable::new();
+        let rules = parse_string(IDEA_RULES, &table);
+        assert!(rules.errors.is_empty(), "rules fixture must parse");
+        backend.state.rules.write().ruleset = Some(Arc::new(
+            cwtools_rules::rules_converter::ast_to_ruleset(&rules, &table),
+        ));
+        let doc_url = Url::from_file_path(tmp.path().join("common/ideas/fixtures.txt"))
+            .expect("document url");
+        let ast = parse_string(text, &backend.state.string_table);
+        backend
+            .state
+            .documents
+            .lock()
+            .open(
+                doc_url.to_string(),
+                crate::state::ParsedDoc {
+                    version: 1,
+                    text: text.into(),
+                    ast: Some(Arc::new(ast)),
+                    ast_version: Some(1),
+                    ast_source_bytes: 0,
+                    loc_cache: None,
+                },
+            )
+            .expect("open document");
+
+        let response = backend.completion_impl_sync(CompletionParams {
+            text_document_position: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier { uri: doc_url },
+                position: Position {
+                    line: line0,
+                    character: char0,
+                },
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+            context: None,
+        });
+        let Some(CompletionResponse::List(CompletionList {
+            items,
+            is_incomplete,
+        })) = response.expect("completion request failed")
+        else {
+            panic!("expected a completion list for {encoding:?} {line0}:{char0}");
+        };
+        assert!(!items.is_empty(), "{encoding:?} {line0}:{char0}");
+
+        let want_range = oracle::token_range(text, line0, char0, encoding);
+        for item in &items {
+            let Some(CompletionTextEdit::Edit(edit)) = &item.text_edit else {
+                panic!("{} has no text edit", item.label);
+            };
+            assert_eq!(edit.range, want_range, "{encoding:?} {}", item.label);
+        }
+        if let Some(labels) = labels {
+            let token =
+                oracle::token_text(text, line0, char0, want_range.start.character, encoding);
+            let want: Vec<&str> = labels
+                .iter()
+                .copied()
+                .filter(|label| {
+                    !is_incomplete || crate::completion::subsequence_match(label, &token)
+                })
+                .collect();
+            let mut got: Vec<&str> = items.iter().map(|item| item.label.as_str()).collect();
+            got.sort_unstable();
+            assert_eq!(got, want, "{encoding:?} token {token:?}");
+        }
+        items
+    }
+
+    const ENCODINGS: [PositionEncodingKind; 2] =
+        [PositionEncodingKind::UTF16, PositionEncodingKind::UTF32];
+
+    /// A clean document answers with every key; one with a parse error answers with the keys
+    /// the token leaves, which is what makes the token visible in the result. The unclosed
+    /// quote is the error and takes the first line.
+    const DOCUMENT_HEADS: [(&str, u32, usize); 2] = [("", 0, 4), ("junk = \"oops\r\n", 1, 2)];
+
+    #[test]
+    fn completion_on_the_last_line_of_a_long_crlf_document_matches_the_walking_helpers() {
+        for (head, head_lines, want_items) in DOCUMENT_HEADS {
+            let text = format!(
+                "{head}{}idea = {{ alp }}",
+                "idea = { alpha_key = x }\r\n".repeat(3_000)
+            );
+            for encoding in &ENCODINGS {
+                let items =
+                    complete_like_before(&text, head_lines + 3_000, 12, encoding, Some(&IDEA_KEYS));
+                assert_eq!(items.len(), want_items, "{encoding:?} head {head:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn completion_on_a_line_with_astral_characters_matches_the_walking_helpers() {
+        let line = "\talpha_key = \"😀\" alp";
+        for (head, head_lines, want_items) in DOCUMENT_HEADS {
+            let text = format!(
+                "{head}{}idea = {{\r\n{line}\r\n}}\r\n",
+                "idea = { alpha_key = x }\r\n".repeat(500)
+            );
+            for encoding in &ENCODINGS {
+                let col = crate::paths::encoded_position_len(line, encoding);
+                let items =
+                    complete_like_before(&text, head_lines + 501, col, encoding, Some(&IDEA_KEYS));
+                assert_eq!(items.len(), want_items, "{encoding:?} head {head:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn completion_after_an_operator_on_an_astral_line_matches_the_walking_helpers() {
+        let line = "\t😀 mode = ";
+        let text = format!(
+            "{}idea = {{\r\n{line}\r\n}}\r\n",
+            "idea = { alpha_key = x }\r\n".repeat(500)
+        );
+        for encoding in &ENCODINGS {
+            let col = crate::paths::encoded_position_len(line, encoding);
+            let items = complete_like_before(&text, 501, col, encoding, Some(&MODES));
+            assert_eq!(items.len(), MODES.len());
+        }
+    }
+
+    #[test]
+    fn completion_after_a_final_lone_carriage_return_matches_the_walking_helpers() {
+        // The cursor sits after the `\r`, which `str::lines` keeps on the last line.
+        let line = "idea = { alp }\r";
+        let text = format!("{}{line}", "idea = { alpha_key = x }\r\n".repeat(50));
+        for encoding in &ENCODINGS {
+            let col = crate::paths::encoded_position_len(line, encoding);
+            complete_like_before(&text, 50, col, encoding, None);
+        }
     }
 }

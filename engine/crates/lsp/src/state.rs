@@ -782,6 +782,20 @@ impl LineIndex {
         }
         &text[start as usize..end]
     }
+
+    /// `text.lines().nth(line)` without the walk from the start of the text. Unlike
+    /// [`Self::line`], a `\r` goes only with its `\n`, so a lone `\r` ending the text stays.
+    pub(crate) fn line_as_lines<'a>(&self, text: &'a str, line: u32) -> Option<&'a str> {
+        let line = line as usize;
+        let start = *self.starts.get(line)? as usize;
+        match self.starts.get(line + 1) {
+            Some(&next) => {
+                let body = &text[start..next as usize - 1];
+                Some(body.strip_suffix('\r').unwrap_or(body))
+            }
+            None => (start < text.len()).then(|| &text[start..]),
+        }
+    }
 }
 
 impl DocumentStore {
@@ -1239,6 +1253,40 @@ mod semantic_line_index_tests {
                 assert_eq!(index.line(text, text.lines().count() as u32), "");
             }
         }
+    }
+
+    /// Every string up to five characters over the characters that decide a line break,
+    /// so each `\r` and `\n` placement (lone, `\r\n`, `\r\r\n`, trailing) is covered.
+    #[test]
+    fn line_as_lines_matches_str_lines_for_every_short_text() {
+        const ALPHABET: [char; 7] = ['a', '_', '=', ' ', '\r', '\n', '😀'];
+        let mut texts = vec![String::new()];
+        let mut layer = texts.clone();
+        for _ in 0..5 {
+            layer = layer
+                .iter()
+                .flat_map(|text| ALPHABET.iter().map(move |ch| format!("{text}{ch}")))
+                .collect();
+            texts.extend(layer.iter().cloned());
+        }
+        for text in &texts {
+            let index = LineIndex::new(text);
+            for line in 0..index.line_count() + 2 {
+                assert_eq!(
+                    index.line_as_lines(text, line),
+                    text.lines().nth(line as usize),
+                    "{text:?} line {line}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn line_as_lines_keeps_the_lone_carriage_return_that_line_drops() {
+        let text = "a\nb\r";
+        let index = LineIndex::new(text);
+        assert_eq!(index.line(text, 1), "b");
+        assert_eq!(index.line_as_lines(text, 1), Some("b\r"));
     }
 
     #[test]

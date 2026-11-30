@@ -15,6 +15,14 @@
 //! `select_loc_keys`, and `indexed` is `LocKeyIndex::select`. The bench asserts
 //! all three return the same set before timing them. `index_build` is the
 //! once-per-workspace-scan cost of building the index.
+//!
+//! `completion_cursor_context` times what a request works out about the cursor
+//! before it reads any rules (source position, replace range, token, value key)
+//! on a 50,000 line CRLF file, at its first, middle and last line. `text_walk`
+//! is the original path, which finds the line by walking `text.lines()` once per
+//! helper; `indexed` finds it once through the open document's `LineIndex`,
+//! which is built on each edit and not per request, so `index_build` times it
+//! on its own. The bench asserts both paths agree before timing them.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -23,13 +31,14 @@ use criterion::{Criterion, criterion_group, criterion_main};
 use cwtools_game::constants::Game;
 use cwtools_game::scope_registry::{ScopeInput, ScopeRegistry};
 use cwtools_lsp::bench_support::{
-    CONTEXT_CAP, CONTEXT_COMPLETE_THRESHOLD, LocKeyIndex, ValueCompletionSets,
-    completions_from_rules, expanded_modifier_scopes, prepare_context_items, select_loc_keys,
-    value_completions,
+    CONTEXT_CAP, CONTEXT_COMPLETE_THRESHOLD, LineIndex, LocKeyIndex, ValueCompletionSets,
+    completion_cursor_context, completions_from_rules, expanded_modifier_scopes,
+    prepare_context_items, select_loc_keys, value_completions,
 };
 use cwtools_rules::rules_types::{
     EnumDefinition, NewField, NewRule, Options, RuleSet, RuleType, TypeType, ValueType,
 };
+use tower_lsp::lsp_types::{Position, PositionEncodingKind};
 
 const EXACT_EFFECTS: usize = 600;
 const SCRIPTED_EFFECTS: usize = 8_000;
@@ -421,6 +430,188 @@ fn bench_loc_completion_keys(c: &mut Criterion) {
     group.finish();
 }
 
+fn bench_completion_cursor_context(c: &mut Criterion) {
+    const LINES: u32 = 50_000;
+    // Each line ends at an operator, so the value key has something to find, and the
+    // cursor sits right after it.
+    let line_prefix = |i: u32| format!("\thas_country_flag_{i:05} = ");
+    let text: String = (0..LINES)
+        .map(|i| format!("{}flag_{i:05}\r\n", line_prefix(i)))
+        .collect();
+    eprintln!(
+        "completion_cursor_context: {LINES} CRLF lines, {} KiB",
+        text.len() / 1024
+    );
+    let index = LineIndex::new(&text);
+    let encoding = PositionEncodingKind::UTF16;
+
+    let mut group = c.benchmark_group("completion_cursor_context");
+    group.sample_size(30);
+    group.bench_function("index_build", |b| b.iter(|| LineIndex::new(&text)));
+    for (label, line) in [("first", 0), ("middle", LINES / 2), ("last", LINES - 1)] {
+        let pos = Position::new(line, line_prefix(line).chars().count() as u32);
+        let walked = text_walk::cursor_context(&text, pos, &encoding);
+        let indexed = completion_cursor_context(&text, &index, pos, &encoding);
+        assert_eq!(walked.source, indexed.source, "{label} source");
+        assert_eq!(walked.range, indexed.range, "{label} range");
+        assert_eq!(walked.token, indexed.token, "{label} token");
+        assert_eq!(walked.value_key, indexed.value_key, "{label} value key");
+        assert_eq!(
+            indexed.value_key.as_deref(),
+            Some(format!("has_country_flag_{line:05}").as_str()),
+            "{label} must hit the value key path"
+        );
+
+        group.bench_function(format!("text_walk/{label}"), |b| {
+            b.iter(|| text_walk::cursor_context(&text, pos, &encoding))
+        });
+        group.bench_function(format!("indexed/{label}"), |b| {
+            b.iter(|| completion_cursor_context(&text, &index, pos, &encoding))
+        });
+    }
+    group.finish();
+}
+
+/// The cursor helpers as they were before the line was resolved once, kept as the baseline:
+/// each one walks `text.lines()` to find the line, and the value key walks twice.
+mod text_walk {
+    use cwtools_lsp::bench_support::CursorContext;
+    use tower_lsp::lsp_types::{Position, PositionEncodingKind, Range};
+
+    fn utf16_byte_index(text: &str, column: u32) -> usize {
+        let mut utf16 = 0_u32;
+        for (byte, ch) in text.char_indices() {
+            let next = utf16 + ch.len_utf16() as u32;
+            if next > column {
+                return byte;
+            }
+            utf16 = next;
+        }
+        text.len()
+    }
+
+    fn utf32_byte_index(text: &str, column: u32) -> usize {
+        text.char_indices()
+            .nth(column as usize)
+            .map_or(text.len(), |(byte, _)| byte)
+    }
+
+    fn position_byte_index(text: &str, column: u32, encoding: &PositionEncodingKind) -> usize {
+        if encoding == &PositionEncodingKind::UTF32 {
+            utf32_byte_index(text, column)
+        } else {
+            utf16_byte_index(text, column)
+        }
+    }
+
+    fn encoded_position_len(text: &str, encoding: &PositionEncodingKind) -> u32 {
+        if encoding == &PositionEncodingKind::UTF32 {
+            text.chars().count() as u32
+        } else {
+            text.encode_utf16().count() as u32
+        }
+    }
+
+    fn line_prefix<'a>(
+        text: &'a str,
+        line0: u32,
+        char0: u32,
+        encoding: &PositionEncodingKind,
+    ) -> &'a str {
+        let line = text.lines().nth(line0 as usize).unwrap_or("");
+        let byte = position_byte_index(line, char0, encoding);
+        &line[..byte]
+    }
+
+    fn lsp_pos_to_source(text: &str, pos: Position, encoding: &PositionEncodingKind) -> (u32, u16) {
+        let column = line_prefix(text, pos.line, pos.character, encoding)
+            .chars()
+            .count();
+        (pos.line + 1, column.min(u16::MAX as usize) as u16)
+    }
+
+    fn value_key(
+        text: &str,
+        line0: u32,
+        char0: u32,
+        encoding: &PositionEncodingKind,
+    ) -> Option<String> {
+        text.lines().nth(line0 as usize)?;
+        let upto = line_prefix(text, line0, char0, encoding);
+        let trimmed = upto.trim_end();
+        if !trimmed.ends_with(['=', '<', '>', '!', '?']) {
+            return None;
+        }
+        let op_pos = trimmed.find(['=', '<', '>', '!', '?'])?;
+        let key_part = &trimmed[..op_pos];
+        let key = key_part
+            .rsplit(|c: char| c.is_whitespace() || c == '{')
+            .find(|s| !s.is_empty())?;
+        if key.is_empty() || key.contains('}') || key.contains('"') {
+            return None;
+        }
+        Some(key.to_string())
+    }
+
+    fn token_range(text: &str, line0: u32, char0: u32, encoding: &PositionEncodingKind) -> Range {
+        let prefix = line_prefix(text, line0, char0, encoding);
+        let start_byte = prefix
+            .char_indices()
+            .rev()
+            .find_map(|(byte, c)| {
+                (!(c.is_alphanumeric() || c == '_')).then_some(byte + c.len_utf8())
+            })
+            .unwrap_or(0);
+        Range {
+            start: Position {
+                line: line0,
+                character: encoded_position_len(&prefix[..start_byte], encoding),
+            },
+            end: Position {
+                line: line0,
+                character: encoded_position_len(prefix, encoding),
+            },
+        }
+    }
+
+    fn token_text(
+        text: &str,
+        line0: u32,
+        char0: u32,
+        start_char: u32,
+        encoding: &PositionEncodingKind,
+    ) -> String {
+        let line = text.lines().nth(line0 as usize).unwrap_or("");
+        let index = |column| position_byte_index(line, column, encoding);
+        let start = index(start_char);
+        let end = index(char0);
+        line.get(start..end).unwrap_or("").to_string()
+    }
+
+    pub fn cursor_context(
+        text: &str,
+        pos: Position,
+        encoding: &PositionEncodingKind,
+    ) -> CursorContext {
+        let source = lsp_pos_to_source(text, pos, encoding);
+        let range = token_range(text, pos.line, pos.character, encoding);
+        let token = token_text(
+            text,
+            pos.line,
+            pos.character,
+            range.start.character,
+            encoding,
+        );
+        let value_key = value_key(text, pos.line, pos.character, encoding);
+        CursorContext {
+            source,
+            range,
+            token,
+            value_key,
+        }
+    }
+}
+
 /// The selection as it was before `select_loc_keys`, kept as the baseline.
 mod reference {
     use std::collections::{BTreeSet, HashSet};
@@ -469,6 +660,7 @@ criterion_group!(
     benches,
     bench_completion_synthetic,
     bench_completion_candidate_filtering,
-    bench_loc_completion_keys
+    bench_loc_completion_keys,
+    bench_completion_cursor_context
 );
 criterion_main!(benches);
