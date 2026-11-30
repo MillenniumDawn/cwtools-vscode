@@ -33,7 +33,7 @@ runs:
     # vscode-test resolves "stable" (.vscode-test.mjs) through this same
     # update API, so keying the cache on the resolved version writes a new
     # entry only when stable moves. Restore-keys seed the newest prior cache
-    # if the resolve hiccups, costing a top-up instead of a full download.
+    # if the resolve hiccups. Cache downloads, never the mutable host profiles.
     - name: Resolve VS Code stable version
       if: inputs.cache-vscode == 'true'
       id: vscode-version
@@ -49,7 +49,7 @@ runs:
       if: inputs.cache-vscode == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: .vscode-test
+        path: .vscode-test/vscode-*
         key: >-
           ${{ runner.os }}-vscode-test-${{
           steps.vscode-version.outputs.version }}

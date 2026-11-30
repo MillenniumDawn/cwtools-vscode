@@ -34,11 +34,10 @@
 // (added for #185, unrelated to detection) is Stellaris's content marker (see
 // extension/src/host/games.ts), so it already detects as `stellaris` and fetches
 // real rules in the background on activation. `host` needs the built server
-// binary, so it is gated in ci.yml's `build` job rather than `check`.
+// binary, so CI runs it after the build under coverage.
 //
-// The multi-root fixture needs a staged server, so CI runs it alongside watched
-// and the gate labels after the build step has produced one, and locally it runs
-// with smoke under test:smoke. Every label needs the server: the gate labels
+// Multi-root runs under host coverage in CI and locally with test:smoke.
+// Every label needs the server: the gate labels
 // assert that none starts, which proves nothing without a binary to refuse. The
 // server-free tests are the vitest suites under extension/test/unit.
 //
