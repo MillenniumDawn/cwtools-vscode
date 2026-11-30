@@ -4,8 +4,10 @@
 
 * Record how long an LSP request waits at the notification barrier separately from its handler, and how long a queued notification waits before its body starts. The profiling spans carry the method name and an outcome, never request params, and a request cancelled at the barrier is marked cancelled. Ordering and scheduling are unchanged. (#1392)
 * Show every editor validation path in the profile once. Debounced edits, watched localization, cancellable runs and use-tracking validation now each get a `parse_and_validate`, `index_parsed_file` or `validate_prepared` span. `parse_and_validate` carries the trigger, and a cancelled or superseded run records its `outcome` instead of looking finished. (#1391)
+* Share one walk of the base-game install between the cache payload, the file index and the session's localization on a cold batch load, and read each localization file once instead of twice. They used to walk it separately three times. A language filter now narrows the one read, and the cache payload is built only when a cache will be written. (#1369)
 * Log current and process-lifetime peak memory at each workspace scan phase under `CWTOOLS_PROFILE`, including quiet scans and both sides of the parsed-tree release. A value the platform does not report reads `unavailable` instead of zero. (#1385)
 * `CWTOOLS_PROFILE` now writes span timings to stderr in the CLI, so `cwtools validate` shows them next to its `[profile]` memory report. The language server still keeps them in its exportable log. `RUST_LOG` still picks the filter. Trace output on a piped stderr no longer carries color codes. (#1394)
+* Add a span summary to the language server's profiling export, ahead of the raw log. It keeps the close count, total time and longest time for each span name, plus the ten slowest closes, so an early slow startup or edit survives after the 4 MB raw log rolls over. (#1393)
 
 #### Tooling
 
@@ -17,6 +19,7 @@
 #### Extension
 
 * With `cwtools.profiling` on, record how long the extension host takes to handle each file-list update, with the file count and whether an unchanged list skipped the tree rebuild. **Export profiling log** appends the records under a separate extension-host heading. The time ends when the tree create or refresh call returns, not at UI paint. Refresh and deduplication are unchanged. (#1395)
+* With `cwtools.profiling` on, the graph view times each graph on its own clock from receipt to layout completion, with node and edge counts and whether the layout completed, was replaced by a newer graph, timed out, or failed. **Export profiling log** adds the records under a separate graph webview heading. Layout completion is not first paint, and layout behavior is unchanged. (#1396)
 
 ### 4.0.12
 

@@ -16,8 +16,9 @@ default and turns on when either of these is set, so normal runs stay quiet:
   RSS samples at phase boundaries) without spelling out a filter. Truthy values:
   `1`, `true`, `yes`, `on`. The LSP owns stdout for JSON-RPC and the VS Code
   client never drains the server's stderr, so in the LSP the output is routed to
-  a bounded in-memory ring buffer (4 MB, oldest bytes dropped) instead of stderr;
-  the client fetches it with the export-profiling-log command. The CLI writes it
+  a bounded in-memory ring buffer (4 MB, oldest bytes dropped) and a span summary
+  instead of stderr; the client fetches both with the export-profiling-log
+  command (see below). The CLI writes it
   to stderr, next to its `[profile]` RSS report. With both variables set,
   `RUST_LOG` picks the filter and each binary keeps its own destination. Each
   `rss sample` event in the LSP log has a `phase`, the current `rss` and
@@ -34,6 +35,25 @@ default and turns on when either of these is set, so normal runs stay quiet:
   Each `*_done` sample also starts the next step, and `publication_done` and
   `parsed_files_dropped` bracket the release of the parsed trees. A quiet scan
   skipped on an unchanged fingerprint logs only `workspace_scan_start`.
+
+### The exported log
+
+In the LSP the export has two parts, each with a header line. First comes a span
+summary. It lists, for each span name, how many times the span closed, the total
+time it was open and the longest single close. Below that are the ten slowest
+single closes, each with the span's fields (cut to 160 bytes) and the seconds
+since profiling started when it closed. Then comes the raw log tail, the newest
+4 MB, with a count of the older bytes it dropped.
+
+The summary does not roll over, so a slow startup or edit is still reported hours
+later, after its raw lines are gone. It has one row per span name in the code and
+never keys on a file, URI or request, so it stays small however long the session
+runs. Times are open time: span creation to close, busy plus idle, so a span that
+waits at an `.await` counts that wait. The raw lines still give the busy and idle
+split. A span that has not closed by the time of the export is not counted. The
+summary is only kept in the LSP under `CWTOOLS_PROFILE`; the CLI writes straight
+to stderr. Each close costs one lock and a map update, and the fields text is
+copied only for a close among the ten slowest.
 
 ## Scan memory by phase
 

@@ -168,8 +168,8 @@ export function send(message: unknown) {
 	state.listener!({ data: message });
 }
 
-export function render(nodes: GraphNode[], options: { completeLayouts?: boolean } = {}): cytoscape.Core {
-	send({ command: "go", data: nodes, settings: { wheelSensitivity: 1 } });
+export function render(nodes: GraphNode[], options: { completeLayouts?: boolean; profiling?: boolean } = {}): cytoscape.Core {
+	send({ command: "go", data: nodes, settings: { wheelSensitivity: 1, profiling: options.profiling } });
 	if (options.completeLayouts !== false) completeLayout("elk");
 	return state.cores[state.cores.length - 1];
 }

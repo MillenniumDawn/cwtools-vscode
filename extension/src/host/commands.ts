@@ -17,7 +17,7 @@ import {
 } from "./graphAvailability";
 import type { EditorTracker } from "./documentLanguage";
 import { errorMessage, logError, outputChannel } from "./logger";
-import { hostTimings, profilingReport } from "./hostTimings";
+import { hostTimings, profilingReport, webviewTimings } from "./hostTimings";
 import { runCancellableExecuteCommand } from "./commandProgress";
 import { showServerBlockedDialog } from "./serverBlockedDialog";
 import { GAMES } from "./games";
@@ -647,11 +647,12 @@ export function registerCommands(
 				);
 				return;
 			}
-			// Host records only exist with profiling on, so an empty server log
-			// beside them still gets saved.
+			// Host and webview records only exist with profiling on, so an empty
+			// server log beside them still gets saved.
 			const report = profilingReport(
 				typeof log === "string" ? log : "",
 				hostTimings.snapshot(),
+				webviewTimings.snapshot(),
 			);
 			if (report.length === 0) {
 				window.showWarningMessage(

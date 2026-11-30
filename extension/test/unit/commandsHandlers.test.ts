@@ -118,7 +118,7 @@ import {
 	registerCommands,
 } from "../../src/host/commands";
 import { GraphPanel } from "../../src/host/graphPanel";
-import { hostTimings } from "../../src/host/hostTimings";
+import { hostTimings, webviewTimings } from "../../src/host/hostTimings";
 import { initializeLogger } from "../../src/host/logger";
 
 const createPanel = vi.spyOn(GraphPanel, "create").mockImplementation(() => {
@@ -1001,6 +1001,25 @@ suite("registered workspace commands", () => {
 
 			const [, written] = state.writeFile.mock.calls[0] as [unknown, Buffer];
 			assert.ok(written.toString("utf8").startsWith("=== Extension-host timings"));
+			assert.deepStrictEqual(state.showWarningMessage.mock.calls, []);
+		});
+
+		test("saves the webview timings under their own heading when only they exist", async () => {
+			const client = fakeClient(["exportProfilingLog"]);
+			client.sendRequest.mockResolvedValue("");
+			state.showSaveDialog.mockResolvedValue({ fsPath: "/tmp/prof.log" });
+			vi.spyOn(webviewTimings, "snapshot").mockReturnValueOnce([
+				{ nodes: 500, edges: 1200, outcome: "completed", ms: 812.5 },
+			]);
+			register(client);
+
+			await handler("cwtools.exportProfilingLog")();
+
+			const [, written] = state.writeFile.mock.calls[0] as [unknown, Buffer];
+			const text = written.toString("utf8");
+			assert.ok(text.startsWith("=== Graph webview timings"));
+			assert.ok(!text.includes("Extension-host timings"));
+			assert.ok(text.endsWith("graphLayout outcome=completed nodes=500 edges=1200 ms=812.500\n"));
 			assert.deepStrictEqual(state.showWarningMessage.mock.calls, []);
 		});
 

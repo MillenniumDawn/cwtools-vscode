@@ -12,6 +12,8 @@ import tippy, { type Instance } from "tippy.js";
 import "tippy.js/dist/tippy.css";
 import mergeimages from "merge-images";
 import type {
+	GraphLayoutOutcome,
+	GraphLayoutTiming,
 	GraphLocation,
 	GraphPanelState,
 	GraphReference,
@@ -167,17 +169,40 @@ let _cy: cytoscape.Core | undefined;
 let _tips: Instance[] = [];
 const _hoverTimers = new Set<NodeJS.Timeout>();
 let _themeObserver: MutationObserver | undefined;
+type TimingReporter = (outcome: GraphLayoutOutcome) => void;
 let _pendingGraphLayout: {
 	layout?: ReturnType<CollectionReturnValue["layout"]>;
 	timeout?: NodeJS.Timeout;
 	onStop?: () => void;
 	timedOut?: boolean;
+	reportTiming?: TimingReporter;
 } | undefined;
+
+// Times one layout run with the webview's own clock and posts it once. The
+// counts and start time belong to this run, so a replacement graph cannot
+// inherit them, and a later outcome for the same run is dropped.
+function timingReporter(cy: cytoscape.Core, receivedAt: number): TimingReporter {
+	const nodes = cy.nodes().length;
+	const edges = cy.edges().length;
+	let reported = false;
+	return (outcome) => {
+		if (reported) return;
+		reported = true;
+		const timing: GraphLayoutTiming = {
+			nodes,
+			edges,
+			outcome,
+			ms: performance.now() - receivedAt,
+		};
+		vscode.postMessage({ command: "graphLayoutTiming", ...timing });
+	};
+}
 
 function cancelPendingGraphLayout() {
 	const pending = _pendingGraphLayout;
 	if (!pending) return;
 	_pendingGraphLayout = undefined;
+	pending.reportTiming?.("superseded");
 	if (pending.timeout) clearTimeout(pending.timeout);
 	if (pending.layout && pending.onStop) {
 		pending.layout.removeListener("layoutstop", pending.onStop);
@@ -406,7 +431,9 @@ function setupTooltips(cy: cytoscape.Core) {
 	});
 }
 
-function runLayout(cy: cytoscape.Core) {
+function runLayout(cy: cytoscape.Core, receivedAt?: number) {
+	const reportTiming =
+		receivedAt === undefined ? undefined : timingReporter(cy, receivedAt);
 	const opts = {
 		name: "elk",
 		nodeDimensionsIncludeLabels: true,
@@ -431,7 +458,7 @@ function runLayout(cy: cytoscape.Core) {
 		condense: true,
 		nodeDimensionsIncludeLabels: true,
 	};
-	const layoutSingles = () => {
+	const layoutSingles = (): boolean => {
 		try {
 			if (singles2.length > 0) {
 				const lsingles = singles2.layout(opts2);
@@ -439,17 +466,25 @@ function runLayout(cy: cytoscape.Core) {
 				singles2.shift("y", (singles2.boundingBox({}).y2 + 10) * -1);
 			}
 			cy.fit();
+			return true;
 		} catch (error) {
 			reportLayoutError(error);
+			return false;
 		}
 	};
 
+	// Layout completion: the isolated nodes are placed and the view is fitted.
+	const completeLayout = () => {
+		const placed = layoutSingles();
+		reportTiming?.(placed ? "completed" : "failed");
+	};
+
 	if (rest2.length === 0) {
-		layoutSingles();
+		completeLayout();
 		return;
 	}
 
-	const pending: NonNullable<typeof _pendingGraphLayout> = {};
+	const pending: NonNullable<typeof _pendingGraphLayout> = { reportTiming };
 	_pendingGraphLayout = pending;
 	const isActive = () => _pendingGraphLayout === pending && _cy === cy && !cy.destroyed();
 	const detach = () => {
@@ -464,12 +499,13 @@ function runLayout(cy: cytoscape.Core) {
 		const timedOut = pending.timedOut === true;
 		detach();
 		if (timedOut) cy.fit();
-		else layoutSingles();
+		else completeLayout();
 	};
 	pending.timeout = setTimeout(() => {
 		if (!isActive()) return;
 		pending.timeout = undefined;
 		pending.timedOut = true;
+		reportTiming?.("timeout");
 		reportLayoutError(new Error("ELK layout did not finish within 60 seconds"));
 		layoutSingles();
 	}, GRAPH_LAYOUT_TIMEOUT_MS);
@@ -479,6 +515,8 @@ function runLayout(cy: cytoscape.Core) {
 		pending.layout.run();
 	} catch (error) {
 		if (!isActive()) return;
+		// Before the cancel below, which would otherwise report this run as superseded.
+		reportTiming?.("failed");
 		cancelPendingGraphLayout();
 		reportLayoutError(error);
 		layoutSingles();
@@ -682,6 +720,7 @@ function tech(
 	edges: Array<EdgeInput>,
 	settings: settings,
 	json?: CytoscapeJson,
+	receivedAt?: number,
 ) {
 	const importingJson = json !== undefined;
 	const cy = initCytoscape(settings);
@@ -706,7 +745,7 @@ function tech(
 		setupTooltips(cy);
 
 		if (!importingJson) {
-			runLayout(cy);
+			runLayout(cy, receivedAt);
 		}
 
 		setupInteraction(cy, layer, ctx);
@@ -823,6 +862,8 @@ interface techNode {
 }
 interface settings {
 	wheelSensitivity: number;
+	/** Time each layout run and post it to the host. */
+	profiling?: boolean;
 }
 interface EdgeInput {
 	source: string;
@@ -830,7 +871,11 @@ interface EdgeInput {
 	label: string;
 }
 
-export function go(nodesJ: Array<techNode>, settings: settings) {
+export function go(
+	nodesJ: Array<techNode>,
+	settings: settings,
+	receivedAt?: number,
+) {
 	const seen = new Set<string>();
 	const edgesfin: EdgeInput[] = [];
 	for (const a of nodesJ) {
@@ -849,7 +894,7 @@ export function go(nodesJ: Array<techNode>, settings: settings) {
 			}
 		}
 	}
-	tech(nodesJ, edgesfin, settings);
+	tech(nodesJ, edgesfin, settings, undefined, receivedAt);
 }
 
 type InboundMessage =
@@ -882,12 +927,14 @@ window.addEventListener("message", (event) => {
 	const message = event.data as InboundMessage; // The JSON data our extension sent
 	switch (message.command) {
 		case "go": {
+			const receivedAt =
+				message.settings.profiling === true ? performance.now() : undefined;
 			const banner = document.getElementById("graph-notice");
 			if (banner) {
 				banner.textContent = message.notice ?? "";
 				banner.hidden = !message.notice;
 			}
-			go(message.data, message.settings);
+			go(message.data, message.settings, receivedAt);
 			persistState(message.persist);
 			break;
 		}
