@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use tower_lsp::lsp_types::*;
+use tracing::Instrument;
 
 use cwtools_parser::ast::{ParseError, ParsedFile};
 use cwtools_parser::parser::{parse_string, parse_string_without_comments};
@@ -838,7 +839,6 @@ impl Backend {
     /// mod's file sits outside the workspace root, and `base_game` keeps its
     /// definitions out of the workspace's own counts (#786).
     /// Returns the overlay-refresh flag and references from this versioned replacement.
-    #[tracing::instrument(skip_all, fields(uri = %uri))]
     pub(crate) fn index_parsed_file_as(
         &self,
         uri: &str,
@@ -857,6 +857,8 @@ impl Backend {
         )
     }
 
+    // The span lives here so an edit's indexing is attributed like a scan's.
+    #[tracing::instrument(name = "index_parsed_file", skip_all, fields(uri = %uri))]
     fn index_parsed_file_as_checked(
         &self,
         uri: &str,
@@ -2096,7 +2098,6 @@ impl Backend {
         self.sweep_pending_exports(generation).await;
     }
 
-    #[tracing::instrument(skip_all, fields(uri = %uri, bytes = text.len(), trigger = trigger.as_str()))]
     pub(crate) async fn parse_and_validate(
         &self,
         uri: &str,
@@ -2147,7 +2148,42 @@ impl Backend {
         Some((diagnostics, changed))
     }
 
+    /// The one span for every validation entry point above, so each run is
+    /// attributed once with its trigger and how it ended.
     async fn parse_and_validate_inner(
+        &self,
+        uri: &str,
+        text: &str,
+        trigger: crate::ValidateTrigger,
+        parsed_version: Option<i32>,
+        cancel: Option<&CancelFlag>,
+        watched_changed: Option<&mut HashSet<String>>,
+    ) -> Option<(Vec<Diagnostic>, Option<ValidatedScript>)> {
+        let span = tracing::info_span!(
+            "parse_and_validate",
+            uri = %uri,
+            bytes = text.len(),
+            trigger = trigger.as_str(),
+            outcome = tracing::field::Empty
+        );
+        let validated = self
+            .parse_and_validate_body(uri, text, trigger, parsed_version, cancel, watched_changed)
+            .instrument(span.clone())
+            .await;
+        if span.is_disabled() {
+            return validated;
+        }
+        // `None` without a cancel is a stale version or a watched read an open buffer took over.
+        let outcome = match (&validated, cancel.is_some_and(CancelFlag::is_cancelled)) {
+            (_, true) => "cancelled",
+            (None, false) => "superseded",
+            (Some(_), false) => "complete",
+        };
+        span.record("outcome", outcome);
+        validated
+    }
+
+    async fn parse_and_validate_body(
         &self,
         uri: &str,
         text: &str,
@@ -2506,7 +2542,7 @@ impl Backend {
 #[cfg(test)]
 mod info_revision_tests {
     use super::*;
-    use crate::testing::test_backend;
+    use crate::testing::{CapturedSpan, SpanLog, test_backend};
     use crate::{Backend, CompletionCacheEntry};
     use cwtools_rules::rules_types::{PathOptions, TypeDefinition};
     use std::sync::atomic::Ordering;
@@ -4056,6 +4092,169 @@ mod info_revision_tests {
             .revalidate_open_dependents("", 0, Some(&scope))
             .await;
         assert!(backend.state.pending_changed_names.lock().is_empty());
+    }
+
+    /// `idea_backend` with a `should_be_used` type, so validation tracks `<thing>` uses.
+    fn tracking_backend() -> Backend {
+        let backend = idea_backend();
+        let table = cwtools_string_table::string_table::StringTable::new();
+        let rules = cwtools_test_support::unused_rules(true);
+        backend.state.rules.write().ruleset = Some(Arc::new(
+            cwtools_rules::rules_converter::ast_to_ruleset(&parse_string(&rules, &table), &table),
+        ));
+        backend
+    }
+
+    /// Validate the open `uri` (version 1) as the editor would, and return the spans it opened.
+    async fn profile_edit(
+        backend: &Backend,
+        uri: &str,
+        text: &str,
+        cancel: Option<&CancelFlag>,
+    ) -> SpanLog {
+        let (log, _guard) = SpanLog::capture();
+        let trigger = crate::ValidateTrigger::DidChange;
+        match cancel {
+            Some(flag) => {
+                backend
+                    .parse_and_validate_cancellable(uri, text, trigger, Some(1), flag)
+                    .await;
+            }
+            None => {
+                backend
+                    .parse_and_validate(uri, text, trigger, Some(1))
+                    .await;
+            }
+        }
+        log
+    }
+
+    /// The one span called `name`: an entry point that opened none, or two, is a bug.
+    fn only(log: &SpanLog, name: &str) -> CapturedSpan {
+        let mut spans = log.named(name);
+        assert_eq!(spans.len(), 1, "{name} must be attributed once: {spans:?}");
+        spans.remove(0)
+    }
+
+    /// #1391: the debounced entry point is attributed like `parse_and_validate`.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_debounced_script_edit_is_profiled_once_per_stage() {
+        let backend = idea_backend();
+        let uri = ideas_uri();
+        let text = "idea_a = { cost = 1 }";
+        open_loc_doc(&backend, &uri, text);
+
+        let log = profile_edit(&backend, &uri, text, Some(&CancelFlag::default())).await;
+
+        let edit = only(&log, "parse_and_validate");
+        assert_eq!(edit.field("trigger"), Some("didChange"));
+        assert_eq!(edit.field("outcome"), Some("complete"));
+        assert_eq!(edit.field("bytes"), Some("21"));
+        only(&log, "index_parsed_file");
+        let validated = only(&log, "validate_prepared");
+        assert_eq!(validated.field("tracked"), Some("false"));
+        assert_eq!(validated.field("outcome"), Some("complete"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_cancelled_script_edit_is_not_profiled_as_complete() {
+        let backend = idea_backend();
+        let uri = ideas_uri();
+        let text = "idea_a = { cost = 1 }";
+        open_loc_doc(&backend, &uri, text);
+        let cancel = CancelFlag::default();
+        cancel.cancel();
+
+        let log = profile_edit(&backend, &uri, text, Some(&cancel)).await;
+
+        assert_eq!(
+            only(&log, "parse_and_validate").field("outcome"),
+            Some("cancelled")
+        );
+        assert_eq!(
+            only(&log, "validate_prepared").field("outcome"),
+            Some("cancelled")
+        );
+    }
+
+    /// The use-tracking variants used to bypass the `validate_prepared` span.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn use_tracking_validation_is_profiled_once_per_run() {
+        let backend = tracking_backend();
+        let uri = format!("{WORKSPACE_URI}/common/users/u.txt");
+        let text = "u = { uses = t1 }";
+        open_loc_doc(&backend, &uri, text);
+        let cancelled = CancelFlag::default();
+        cancelled.cancel();
+
+        let uncancellable = profile_edit(&backend, &uri, text, None).await;
+        let debounced = profile_edit(&backend, &uri, text, Some(&CancelFlag::default())).await;
+        let cut_short = profile_edit(&backend, &uri, text, Some(&cancelled)).await;
+
+        for (log, outcome) in [
+            (uncancellable, "complete"),
+            (debounced, "complete"),
+            (cut_short, "cancelled"),
+        ] {
+            let validated = only(&log, "validate_prepared");
+            assert_eq!(validated.field("tracked"), Some("true"));
+            assert_eq!(validated.field("outcome"), Some(outcome));
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_superseded_loc_validation_is_not_profiled_as_complete() {
+        let backend = idea_backend();
+        let uri = format!("{WORKSPACE_URI}/localisation/test_l_english.yml");
+        let old = "l_english:\n old_key:0 \"Old\"\n";
+        open_loc_doc(&backend, &uri, old);
+        // The editor is on version 2 by the time version 1's validation installs.
+        backend
+            .state
+            .documents
+            .lock()
+            .change(&uri, 2, Arc::from("l_english:\n new_key:0 \"New\"\n"))
+            .unwrap();
+
+        let log = profile_edit(&backend, &uri, old, None).await;
+
+        let edit = only(&log, "parse_and_validate");
+        assert_eq!(edit.field("trigger"), Some("didChange"));
+        assert_eq!(edit.field("outcome"), Some("superseded"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn watched_loc_validation_is_profiled_once_and_only_as_a_loc_stage() {
+        let backend = idea_backend();
+        let uri = format!("{WORKSPACE_URI}/localisation/test_l_english.yml");
+        let disk = "l_english:\n watched_key:0 \"Watched\"\n";
+        let (log, _guard) = SpanLog::capture();
+
+        let read = backend.parse_and_validate_watched_loc(&uri, disk).await;
+        let cancel = CancelFlag::default();
+        cancel.cancel();
+        let cancelled = backend
+            .parse_and_validate_cancellable(
+                &uri,
+                disk,
+                crate::ValidateTrigger::Watched,
+                None,
+                &cancel,
+            )
+            .await;
+
+        assert!(read.is_some());
+        assert!(cancelled.is_none());
+        let runs = log.named("parse_and_validate");
+        let outcomes: Vec<_> = runs.iter().map(|run| run.field("outcome")).collect();
+        assert_eq!(outcomes, [Some("complete"), Some("cancelled")], "{runs:?}");
+        assert!(
+            runs.iter()
+                .all(|run| run.field("trigger") == Some("watched"))
+        );
+        // A localisation file is neither indexed as script nor run through the rule engine.
+        assert!(log.named("index_parsed_file").is_empty());
+        assert!(log.named("validate_prepared").is_empty());
     }
 }
 

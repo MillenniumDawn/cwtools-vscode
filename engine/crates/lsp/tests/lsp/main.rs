@@ -17,6 +17,7 @@ mod loc_navigation;
 mod localisation;
 mod navigation;
 mod parent_mods;
+mod profile_spans;
 mod progress_and_cancel;
 mod reindex_and_caches;
 mod rules_reload;

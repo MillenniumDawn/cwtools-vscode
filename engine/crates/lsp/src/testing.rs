@@ -1,10 +1,109 @@
 //! Fixtures shared by the unit tests in this crate's modules.
 
+use std::collections::BTreeMap;
+use std::fmt::Debug;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use tracing::field::{Field, Visit};
+use tracing::span::{Attributes, Id, Record};
+use tracing::subscriber::{DefaultGuard, Interest};
+use tracing::{Dispatch, Event, Level, Metadata, Subscriber};
+
 use crate::state::{Backend, DocumentState, HoldGate, HoldPoint};
+
+/// A span the capture saw: its name and each field's latest value as text.
+#[derive(Clone, Debug)]
+pub(crate) struct CapturedSpan {
+    name: &'static str,
+    fields: BTreeMap<&'static str, String>,
+}
+
+impl CapturedSpan {
+    pub(crate) fn field(&self, name: &str) -> Option<&str> {
+        self.fields.get(name).map(String::as_str)
+    }
+}
+
+/// The spans a `RUST_LOG=info` profile would print, kept for one test thread.
+///
+/// Await the code under test on the test thread: the dispatcher is thread-local.
+#[derive(Clone, Default)]
+pub(crate) struct SpanLog {
+    spans: Arc<parking_lot::Mutex<Vec<CapturedSpan>>>,
+}
+
+impl SpanLog {
+    /// Capture this thread's spans until the guard drops.
+    pub(crate) fn capture() -> (Self, DefaultGuard) {
+        let log = Self::default();
+        let dispatch = Dispatch::new(log.clone());
+        let guard = tracing::dispatcher::set_default(&dispatch);
+        tracing::callsite::rebuild_interest_cache();
+        (log, guard)
+    }
+
+    /// Every span called `name`, in the order it opened.
+    pub(crate) fn named(&self, name: &str) -> Vec<CapturedSpan> {
+        let spans = self.spans.lock();
+        spans
+            .iter()
+            .filter(|span| span.name == name)
+            .cloned()
+            .collect()
+    }
+
+    /// Where the span `id` sits in `spans`: ids are one more than the index.
+    fn slot(id: &Id) -> Option<usize> {
+        usize::try_from(id.into_u64() - 1).ok()
+    }
+}
+
+impl Subscriber for SpanLog {
+    fn register_callsite(&self, _: &'static Metadata<'static>) -> Interest {
+        Interest::sometimes()
+    }
+
+    fn enabled(&self, metadata: &Metadata<'_>) -> bool {
+        metadata.is_span() && *metadata.level() <= Level::INFO
+    }
+
+    fn new_span(&self, attributes: &Attributes<'_>) -> Id {
+        let mut fields = BTreeMap::new();
+        attributes.record(&mut FieldText(&mut fields));
+        let mut spans = self.spans.lock();
+        spans.push(CapturedSpan {
+            name: attributes.metadata().name(),
+            fields,
+        });
+        Id::from_u64(spans.len() as u64)
+    }
+
+    fn record(&self, id: &Id, values: &Record<'_>) {
+        let mut spans = self.spans.lock();
+        if let Some(span) = Self::slot(id).and_then(|slot| spans.get_mut(slot)) {
+            values.record(&mut FieldText(&mut span.fields));
+        }
+    }
+
+    fn record_follows_from(&self, _: &Id, _: &Id) {}
+    fn event(&self, _: &Event<'_>) {}
+    fn enter(&self, _: &Id) {}
+    fn exit(&self, _: &Id) {}
+}
+
+struct FieldText<'a>(&'a mut BTreeMap<&'static str, String>);
+
+impl Visit for FieldText<'_> {
+    fn record_str(&mut self, field: &Field, value: &str) {
+        self.0.insert(field.name(), value.to_string());
+    }
+
+    fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
+        self.0.insert(field.name(), format!("{value:?}"));
+    }
+}
 
 /// Fails unless the only async worker stays free to run other tasks while
 /// the `request` is parked at `point`. Use it on a
