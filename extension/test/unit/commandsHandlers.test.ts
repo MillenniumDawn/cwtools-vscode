@@ -118,6 +118,7 @@ import {
 	registerCommands,
 } from "../../src/host/commands";
 import { GraphPanel } from "../../src/host/graphPanel";
+import { hostTimings } from "../../src/host/hostTimings";
 import { initializeLogger } from "../../src/host/logger";
 
 const createPanel = vi.spyOn(GraphPanel, "create").mockImplementation(() => {
@@ -968,6 +969,39 @@ suite("registered workspace commands", () => {
 			assert.deepStrictEqual(state.showInformationMessage.mock.calls, [
 				["CWTools: profiling log written to /tmp/prof.log"],
 			]);
+		});
+
+		test("appends the extension-host timings after the server log", async () => {
+			const client = fakeClient(["exportProfilingLog"]);
+			client.sendRequest.mockResolvedValue("phase=parse 12ms\n");
+			state.showSaveDialog.mockResolvedValue({ fsPath: "/tmp/prof.log" });
+			vi.spyOn(hostTimings, "snapshot").mockReturnValueOnce([
+				{ files: 7400, outcome: "unchanged", ms: 0.5 },
+			]);
+			register(client);
+
+			await handler("cwtools.exportProfilingLog")();
+
+			const [, written] = state.writeFile.mock.calls[0] as [unknown, Buffer];
+			const text = written.toString("utf8");
+			assert.ok(text.startsWith("phase=parse 12ms\n\n=== Extension-host timings"));
+			assert.ok(text.endsWith("updateFileList outcome=unchanged files=7400 ms=0.500\n"));
+		});
+
+		test("saves the host timings when the server log is empty", async () => {
+			const client = fakeClient(["exportProfilingLog"]);
+			client.sendRequest.mockResolvedValue("");
+			state.showSaveDialog.mockResolvedValue({ fsPath: "/tmp/prof.log" });
+			vi.spyOn(hostTimings, "snapshot").mockReturnValueOnce([
+				{ files: 3, outcome: "created", ms: 1 },
+			]);
+			register(client);
+
+			await handler("cwtools.exportProfilingLog")();
+
+			const [, written] = state.writeFile.mock.calls[0] as [unknown, Buffer];
+			assert.ok(written.toString("utf8").startsWith("=== Extension-host timings"));
+			assert.deepStrictEqual(state.showWarningMessage.mock.calls, []);
 		});
 
 		test("warns instead of saving an empty log", async () => {

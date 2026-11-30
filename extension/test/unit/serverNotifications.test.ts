@@ -14,6 +14,10 @@ const state = vi.hoisted(() => ({
 	},
 	registerCommand: vi.fn(() => ({ dispose: () => {} })),
 	executeCommand: vi.fn(),
+	// What the cwtools.profiling setting reads as; set before setup().
+	profiling: false,
+	explorerCreated: vi.fn(),
+	explorerRefreshed: vi.fn(),
 }));
 
 vi.mock("vscode", async (importOriginal) => {
@@ -31,6 +35,15 @@ vi.mock("vscode", async (importOriginal) => {
 				return state.statusBarItem;
 			},
 			showQuickPick: vi.fn(),
+		},
+		workspace: {
+			...original.workspace,
+			getConfiguration: (section?: string) => ({
+				get: (key: string, defaultValue?: unknown) =>
+					section === "cwtools" && key === "profiling"
+						? state.profiling
+						: defaultValue,
+			}),
 		},
 		commands: {
 			registerCommand: state.registerCommand,
@@ -50,6 +63,12 @@ vi.mock("../../src/host/commandProgress", () => ({
 
 vi.mock("../../src/host/fileExplorer", () => ({
 	FileExplorer: class {
+		constructor(_context: unknown, files: unknown) {
+			state.explorerCreated(files);
+		}
+		refresh(files: unknown): void {
+			state.explorerRefreshed(files);
+		}
 		dispose(): void {}
 	},
 }));
@@ -63,6 +82,8 @@ vi.mock("vscode-languageclient/node", () => ({
 	State: { Starting: 1, Running: 2, Stopped: 3, StartFailed: 4 },
 }));
 
+import { performance } from "node:perf_hooks";
+import { hostTimings } from "../../src/host/hostTimings";
 import { registerServerNotifications } from "../../src/host/serverNotifications";
 type NotificationHandler = (params: never) => void;
 
@@ -109,6 +130,7 @@ function setup() {
 suite("serverNotifications", () => {
 	beforeEach(() => {
 		state.statusBarItem.text = "";
+		state.profiling = false;
 	});
 
 	test("dispatching a loadingBar notification updates the status text and disposing the context unsubscribes both listeners", () => {
@@ -258,5 +280,89 @@ suite("serverNotifications", () => {
 			false,
 			"the replacement must not inherit the ready outcome",
 		);
+	});
+
+	suite("updateFileList timing", () => {
+		// An MD-sized list.
+		const fileList = (tag: string) =>
+			Array.from({ length: 7400 }, (_, i) => ({
+				scope: "mod",
+				logicalpath: `common/${tag}${i}.txt`,
+				uri: `file:///mod/common/${tag}${i}.txt`,
+			}));
+
+		test("profiling on records created, refreshed and unchanged lists without changing the refresh calls", () => {
+			state.profiling = true;
+			const now = vi.spyOn(performance, "now");
+			const record = vi.spyOn(hostTimings, "record");
+			try {
+				now
+					.mockReturnValueOnce(10)
+					.mockReturnValueOnce(14.5)
+					.mockReturnValueOnce(20)
+					.mockReturnValueOnce(23)
+					.mockReturnValueOnce(30)
+					.mockReturnValueOnce(30.25);
+				const { handlers } = setup();
+				const send = (fileList: unknown) =>
+					handlers.get("updateFileList")!({ fileList } as never);
+				const first = fileList("a");
+				const second = fileList("b");
+
+				send(first);
+				send(second);
+				send(second.map((f) => ({ ...f })));
+
+				assert.deepStrictEqual(record.mock.calls, [
+					[{ files: 7400, outcome: "created", ms: 4.5 }],
+					[{ files: 7400, outcome: "refreshed", ms: 3 }],
+					[{ files: 7400, outcome: "unchanged", ms: 0.25 }],
+				]);
+				assert.deepStrictEqual(state.explorerCreated.mock.calls, [[first]]);
+				assert.deepStrictEqual(state.explorerRefreshed.mock.calls, [[second]]);
+			} finally {
+				now.mockRestore();
+				record.mockRestore();
+			}
+		});
+
+		test("profiling off records nothing, reads no clock, and refreshes the same way", () => {
+			const now = vi.spyOn(performance, "now");
+			const record = vi.spyOn(hostTimings, "record");
+			try {
+				const { handlers } = setup();
+				const send = (fileList: unknown) =>
+					handlers.get("updateFileList")!({ fileList } as never);
+				const first = fileList("a");
+				const second = fileList("b");
+
+				send(first);
+				send(second);
+				send(second.map((f) => ({ ...f })));
+
+				assert.strictEqual(now.mock.calls.length, 0);
+				assert.strictEqual(record.mock.calls.length, 0);
+				assert.deepStrictEqual(state.explorerCreated.mock.calls, [[first]]);
+				assert.deepStrictEqual(state.explorerRefreshed.mock.calls, [[second]]);
+			} finally {
+				now.mockRestore();
+				record.mockRestore();
+			}
+		});
+
+		test("a file list ignored while the server restarts is not recorded", () => {
+			state.profiling = true;
+			const record = vi.spyOn(hostTimings, "record");
+			try {
+				const { handlers, stateHandlers } = setup();
+				stateHandlers[0]({ newState: 1 }); // State.Starting
+				handlers.get("updateFileList")!({ fileList: fileList("a") } as never);
+
+				assert.strictEqual(record.mock.calls.length, 0);
+				assert.strictEqual(state.explorerCreated.mock.calls.length, 0);
+			} finally {
+				record.mockRestore();
+			}
+		});
 	});
 });

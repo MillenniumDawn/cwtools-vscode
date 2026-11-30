@@ -31,6 +31,7 @@ export default defineConfig({
 				"extension/src/host/gameContentRoots.ts",
 				"extension/src/host/games.ts",
 				"extension/src/host/graphAvailability.ts",
+				"extension/src/host/hostTimings.ts",
 				"extension/src/host/reindexSettings.ts",
 				"extension/src/host/restartWindow.ts",
 				"extension/src/host/rulesManifest.ts",

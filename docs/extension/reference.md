@@ -32,7 +32,7 @@ Source: `extension/package/package.json` `contributes.commands`.
     it. The result offers **Show Problems** to open VS Code's Problems panel.
 
 - `cwtools.exportProfilingLog` (`Export profiling log`)
-  - Exports the language server profiling buffer to a chosen file.
+  - Exports the language server profiling buffer to a chosen file, followed by a separate section of extension-host timings when there are any.
 
 - `cwtools.showSetupReport` (`Show Setup Report`)
   - Opens a read-only document describing the setup: detected game, rules
@@ -172,7 +172,7 @@ Source: `extension/package/package.json` `contributes.configuration`.
 
 - `cwtools.profiling` (boolean)
   - Default: `false`
-  - Enables server profiling and keeps a buffer for export.
+  - Enables server profiling and keeps a buffer for export. Also times how long the extension host takes to handle each file-list update. Takes effect after a reload.
 
 - `cwtools.backgroundReindex.intervalMinutes` (number)
   - Default: `30`

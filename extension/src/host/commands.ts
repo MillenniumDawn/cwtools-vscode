@@ -17,6 +17,7 @@ import {
 } from "./graphAvailability";
 import type { EditorTracker } from "./documentLanguage";
 import { errorMessage, logError, outputChannel } from "./logger";
+import { hostTimings, profilingReport } from "./hostTimings";
 import { runCancellableExecuteCommand } from "./commandProgress";
 import { showServerBlockedDialog } from "./serverBlockedDialog";
 import { GAMES } from "./games";
@@ -646,7 +647,13 @@ export function registerCommands(
 				);
 				return;
 			}
-			if (typeof log !== "string" || log.length === 0) {
+			// Host records only exist with profiling on, so an empty server log
+			// beside them still gets saved.
+			const report = profilingReport(
+				typeof log === "string" ? log : "",
+				hostTimings.snapshot(),
+			);
+			if (report.length === 0) {
 				window.showWarningMessage(
 					l10n.t(
 						"CWTools: profiling log is empty. Turn on 'cwtools.profiling', reload the window, reproduce the slowdown, then export.",
@@ -661,7 +668,7 @@ export function registerCommands(
 			if (!uri) {
 				return;
 			}
-			await workspace.fs.writeFile(uri, Buffer.from(log, "utf8"));
+			await workspace.fs.writeFile(uri, Buffer.from(report, "utf8"));
 			window.showInformationMessage(
 				l10n.t("CWTools: profiling log written to {0}", uri.fsPath),
 			);
