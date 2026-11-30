@@ -3,7 +3,8 @@ use std::time::Duration;
 use serde_json::json;
 
 use crate::common::{
-    GOTO_RULES, TestServer, diagnostics_of, shutdown_request, storm_builder, storm_start,
+    GOTO_RULES, TestServer, diagnostics_of, shutdown_request, storm_builder, storm_server,
+    storm_start,
 };
 
 const A_REL: &str = "common/scripted_effects/a.txt";
@@ -343,6 +344,27 @@ fn test_quiet_scan_samples_memory_at_each_phase() {
             "`{label}` sample lacks its memory fields: {line:?}"
         );
     }
+}
+
+#[test]
+fn test_profiling_export_leads_with_the_span_summary() {
+    // The real server installs the summary layer through `init_tracing`: the
+    // startup scan's span closes are already counted, ahead of the raw tail.
+    let mut server = storm_server();
+    let export = server.profiling_export();
+    let log = server.profiling_log();
+    server.stop();
+
+    assert!(export.starts_with("== span summary: "), "{export}");
+    let tail_at = export.find("== raw log tail").expect("raw tail header");
+    assert!(
+        export[..tail_at].contains("closes of"),
+        "summary lacks its totals: {export}"
+    );
+    assert!(
+        log.contains("workspace_scan_start"),
+        "the raw tail must still carry the log lines: {log}"
+    );
 }
 
 #[test]
