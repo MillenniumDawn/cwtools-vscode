@@ -727,7 +727,7 @@ def test_normalize_resolves_roots_once_per_report(
     monkeypatch.setattr(Path, "resolve", spy)
     header = "file,line,severity,code,message,hash"
     assert guard.normalize_rows(header, corpus, rules) == []
-    assert resolved == []
+    assert not resolved
     raw = (
         f"{header}\n"
         f"{corpus.as_posix()}/file.txt,1,Warning,CW100,mod,0123456789abcdef\n"
