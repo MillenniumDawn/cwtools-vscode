@@ -46,9 +46,7 @@ jobs:
             echo "$summary"
             echo EOF
           } >> "$GITHUB_OUTPUT"
-      # A GITHUB_TOKEN PR doesn't start Test, so the gates run here rather
-      # than handing over an unchecked diff. These steps are skipped when the
-      # pins are already current, keeping the weekly no-change path cheap.
+      # Validate before proposing the update. Skip builds for unchanged pins.
       - uses: ./.github/actions/setup-node-npm
         if: steps.pins.outputs.changed == 'true'
         with:
@@ -75,7 +73,9 @@ jobs:
       - name: Rules-sync host tests
         if: steps.pins.outputs.changed == 'true'
         timeout-minutes: 10
-        run: npm run test:rules-sync
+        run: >-
+          node scripts/build/python.mjs scripts/build/hosttest.py
+          --label rules-sync
       - name: Upload changed pins
         if: steps.pins.outputs.changed == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -115,7 +115,7 @@ jobs:
         id: rust-setup
         with:
           components: llvm-tools
-          cache-prefix: cargo-coverage-target
+          cache-target-path: ""
           cargo-tool: cargo-llvm-cov
           cargo-tool-version: 0.8.7
       - name: Install cargo-llvm-cov

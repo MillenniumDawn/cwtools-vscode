@@ -33,22 +33,6 @@ env:
   RULES_REPO: Kaiserreich/cwtools-hoi4-config
 
 jobs:
-  # Fast client gate: typecheck, lint, and unit tests. Gives contributors
-  # quick feedback while the heavier jobs catch up.
-  check:
-    if: github.event_name != 'schedule'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-node-npm
-      - name: Typecheck and lint
-        run: npm run check
-      - name: Node unit tests
-        run: npm run test:node
-
   # The helpers under scripts/ are their own toolchain, so they get their own
   # job instead of riding along in the node and Rust ones. Versions come from
   # uv.lock and the config for every tool is in pyproject.toml, so this job
@@ -146,6 +130,9 @@ jobs:
         run: npm run test:node
       - name: Python helper tests
         run: uv run --locked pytest
+      - name: Compile the client on Windows
+        if: runner.os == 'Windows'
+        run: npm run compile
 
   # Catches a vulnerable dependency before merge, not as an alert after. Reads
   # every manifest in the diff, so this one job covers package-lock.json and
@@ -205,7 +192,6 @@ jobs:
   # jobs lint and test, built here the way the extension actually consumes it.
   build:
     if: github.event_name != 'schedule'
-    needs: check
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
@@ -217,6 +203,17 @@ jobs:
       - uses: ./.github/actions/setup-node-npm
         with:
           cache-vscode: true
+      - name: Typecheck and lint
+        run: npm run check
+      - name: Node unit tests (with coverage)
+        run: npm run test:node:coverage
+      - name: Upload node coverage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-node
+          path: coverage-node
+          if-no-files-found: error
+          retention-days: 5
       - name: Install virtual display test dependencies
         run: |
           sudo apt-get update
@@ -247,22 +244,18 @@ jobs:
         run: node scripts/build/python.mjs scripts/build/hosttest.py --label rules-sync
       # Keep the suites with distinct workspace/configuration coverage,
       # including launcher-discovered parents. Smoke runs under host coverage.
-      - name: Host tests (multi-root, watched files, activation gate)
+      - name: Host tests (watched files and activation gate)
         id: host-configurations
         timeout-minutes: 10
         run: >-
           node scripts/build/python.mjs scripts/build/hosttest.py
-          --label multi-root --label watched
+          --label watched
           --label parent-language
           --label gate-descriptor --label gate-disabled
-      # Host V8 coverage runs the host label (including smoke files) and the
-      # isolated live-settings workspace, while the earlier configuration
-      # step retains unique multi-root and watched-file coverage. Run it before
-      # package-prebuilt: that command compiles a release client with
-      # CWTOOLS_TEST_* overrides removed, while these host configurations need
-      # the development build made above. Use --skip-compile to reuse it.
-      # Gated on the build step because this needs the built server binary.
+      # Host, live, restart and multi-root need the development build, before
+      # package-prebuilt removes the test overrides from the release bundle.
       - name: Host coverage
+        id: host-coverage
         if: ${{ !cancelled() && steps.build-engine.outcome == 'success' }}
         timeout-minutes: 15
         run: >-
@@ -285,23 +278,14 @@ jobs:
           !cancelled() && steps.build-engine.outcome == 'success' &&
           steps.host-vscode-floor.outcome == 'success' &&
           steps.host-rules-sync.outcome == 'success' &&
-          steps.host-configurations.outcome == 'success'
+          steps.host-configurations.outcome == 'success' &&
+          steps.host-coverage.outcome == 'success'
         run: npm run build -- package-prebuilt
       # Open the archive on every PR, not only in the release job. This checks
       # the .vscodeignore boundary as well as the package's required files.
       - name: Smoke test VSIX
         if: ${{ !cancelled() && steps.test-build.outcome == 'success' }}
         run: python3 scripts/smoke_test_vsix.py artifacts/vsix
-      - name: Node unit tests (with coverage)
-        if: always()
-        run: npm run test:node:coverage
-      - name: Upload node coverage
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: coverage-node
-          path: coverage-node
-          retention-days: 5
       - name: Upload VSIX
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -383,21 +367,6 @@ jobs:
         run: cargo build --locked --workspace --all-targets --all-features
       - name: cargo test
         run: cargo test --locked --workspace --all-features --no-fail-fast
-
-  # The client build helpers run on Windows too. No Rust test reads the
-  # compiled client, so this runs beside test-rs instead of ahead of cargo.
-  client-windows:
-    if: github.event_name != 'schedule'
-    name: Client compile (windows-latest)
-    runs-on: windows-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-node-npm
-      - name: Compile the client
-        run: npm run compile
 
   # A declared MSRV nobody builds at is a comment. Stable is 1.95; the floor
   # is 1.88 (let-chains), so seven releases' worth of newer APIs compile
@@ -559,7 +528,8 @@ jobs:
         id: rust-setup
         with:
           components: llvm-tools
-          cache-prefix: cargo-coverage-target
+          # The next step cleans instrumented artifacts before measuring.
+          cache-target-path: ""
           cargo-tool: cargo-llvm-cov
           cargo-tool-version: 0.8.7
       - name: Install cargo-llvm-cov
@@ -588,16 +558,8 @@ jobs:
   # md tier, which runs without one.
   vanilla:
     if: github.event_name != 'schedule'
-    name: Vanilla tier (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            python: python3
-          - os: windows-latest
-            python: python
-    runs-on: ${{ matrix.os }}
+    name: Vanilla tier (windows-latest)
+    runs-on: windows-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -620,7 +582,50 @@ jobs:
           # makes every run start cold and the report a function of the
           # inputs alone.
           XDG_CACHE_HOME: ${{ runner.temp }}/cwtools-cache
-        run: ${{ matrix.python }} scripts/guard.py vanilla --no-build
+        run: python scripts/guard.py vanilla --no-build
+
+  guard-cli:
+    if: github.event_name != 'schedule'
+    name: Build Linux guard CLI
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-prefix: cargo-release-target
+      - working-directory: engine
+        run: cargo build --locked --release -p cwtools_cli
+      # v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: linux-guard-cli
+          path: engine/target/release/cwtools
+          if-no-files-found: error
+          retention-days: 5
+          overwrite: true
+
+  vanilla-linux:
+    needs: guard-cli
+    name: Vanilla tier (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &download-guard-cli
+        # v8.0.2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: linux-guard-cli
+          path: engine/target/release
+      # Artifact downloads do not retain the executable bit.
+      - &chmod-guard-cli
+        run: chmod +x engine/target/release/cwtools
+      - run: python3 scripts/guard.py vanilla --no-build
 
   # Reads the pinned revisions out of the committed baseline and resolves
   # them to full SHAs, because git cannot fetch an abbreviated one.
@@ -654,42 +659,15 @@ jobs:
   millennium-dawn:
     if: github.event_name != 'schedule'
     name: Millennium Dawn tier
-    needs: pins
+    needs: [pins, guard-cli]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Restore-only, and not via setup-rust: that composite also contains
-      # cache-save steps, and CodeQL treats them as cache-write even when
-      # save is false. This job later checks out two foreign trees, so a
-      # cache-write in the same job is cache poisoning.
-      - name: Install Rust toolchain
-        # stable branch, 2026-03-27
-        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8
-      - name: Restore cargo registry
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            ~/.cargo/bin
-          key: >-
-            ${{ runner.os }}-cargo-registry-${{
-            hashFiles('engine/Cargo.lock') }}
-      - name: Restore cargo release target
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: engine/target
-          key: >-
-            ${{ runner.os }}-cargo-release-target-${{
-            hashFiles('engine/Cargo.lock', 'engine/**/Cargo.toml') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-release-target-
-      - name: cargo build --release -p cwtools_cli
-        working-directory: engine
-        run: cargo build --locked --release -p cwtools_cli
+      - *download-guard-cli
+      - *chmod-guard-cli
       # After the build, so a compile error costs no checkout. Most of that
       # working tree is art the guard never opens, and there is no trimming
       # it down: the run indexes whatever is on disk, so a narrower checkout
@@ -739,7 +717,7 @@ jobs:
   stellaris:
     if: github.event_name != 'schedule'
     name: Stellaris tier
-    needs: pins
+    needs: [pins, guard-cli]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -758,35 +736,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Restore-only, and not via setup-rust: that composite also contains
-      # cache-save steps, and CodeQL treats them as cache-write even when
-      # save is false. This job later checks out two foreign trees, so a
-      # cache-write in the same job is cache poisoning.
-      - name: Install Rust toolchain
-        # stable branch, 2026-03-27
-        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8
-      - name: Restore cargo registry
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            ~/.cargo/bin
-          key: >-
-            ${{ runner.os }}-cargo-registry-${{
-            hashFiles('engine/Cargo.lock') }}
-      - name: Restore cargo release target
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: engine/target
-          key: >-
-            ${{ runner.os }}-cargo-release-target-${{
-            hashFiles('engine/Cargo.lock', 'engine/**/Cargo.toml') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-release-target-
-      - name: cargo build --release -p cwtools_cli
-        working-directory: engine
-        run: cargo build --locked --release -p cwtools_cli
+      - *download-guard-cli
+      - *chmod-guard-cli
       # Check out the exact corpus and rules revisions from the baseline.
       - name: Check out the Stellaris corpus at the pinned revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -865,7 +816,8 @@ jobs:
           path: engine/target/coverage
       - name: Download Python coverage
         if: needs.python.result == 'success'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        # v8.0.2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: coverage-python
           path: coverage-python
@@ -885,3 +837,32 @@ jobs:
         with:
           header: coverage
           path: coverage/summary.md
+
+  pr-gate:
+    name: PR checks
+    if: always() && github.event_name == 'pull_request'
+    needs:
+      - python
+      - non-ui-native
+      - dependency-review
+      - actionlint
+      - build
+      - lint-rs
+      - test-rs
+      - msrv-rs
+      - fuzz-smoke
+      - coverage-rs
+      - vanilla
+      - guard-cli
+      - vanilla-linux
+      - pins
+      - millennium-dawn
+      - stellaris
+      - coverage-report
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every PR job to succeed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: jq -e 'all(.[]; .result == "success")' <<< "$RESULTS"

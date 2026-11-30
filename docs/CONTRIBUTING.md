@@ -276,13 +276,12 @@ diagnostics alone has to prove it. See
 [the engine contributor guide](engine/CONTRIBUTING.md) for the flags, the
 pinned input revisions and when re-blessing a baseline is appropriate.
 
-CI runs the node tests and the VS Code `unit` label in the fast client job.
-After building the server and client, it runs `rules-sync` against the checked-in
-offline fixture, then runs `multi-root`, `watched`, `gate-descriptor` and
-`gate-disabled` in a separate host-test step. The `live` label runs once,
+The Linux client job runs lint, type checks and Node coverage before building the
+server and client. It runs `vscode-floor`, then `rules-sync` against the offline
+fixture, then `watched`, `parent-language`, `gate-descriptor` and `gate-disabled`. The `live` label runs once,
 together with `host`, `restart`, and `multi-root` under coverage; `host` includes the smoke, hover and completion suites against
 the real server. The engine suite, cargo-deny and diagnostics guards run
-alongside these client checks. See [`.github/workflows/ci.yml`](../.github/workflows/ci.yml).
+alongside these client checks. After the first green run, require the GitHub Actions status check `PR checks` on `main`. This aggregate rejects missing, failed and cancelled PR jobs. Bot PRs must run CI too: approve the check run if prompted, or push an update with a maintainer or App token before merging. See [`.github/workflows/ci.yml`](../.github/workflows/ci.yml).
 
 The structural package gate, `python3 scripts/smoke_test_vsix.py artifacts/vsix`,
 requires the exact nonempty executable the host resolves in each platform

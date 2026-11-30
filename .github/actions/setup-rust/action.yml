@@ -16,7 +16,7 @@ inputs:
     description: Target cache key prefix. Must differ across build profiles.
     default: cargo-target
   cache-target-path:
-    description: Directory to cache as the cargo target dir
+    description: Target directory to cache, or empty to skip compiled artifacts
     default: engine/target
   cargo-tool:
     description: Cargo-installed executable to cache
@@ -63,6 +63,7 @@ runs:
           ${{ runner.os }}-cargo-tool-${{ inputs.cargo-tool }}-${{
           inputs.cargo-tool-version }}-${{ inputs.toolchain }}
     - name: Cache cargo target
+      if: inputs.cache-target-path != ''
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ inputs.cache-target-path }}
