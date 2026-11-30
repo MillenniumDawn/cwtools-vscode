@@ -2,6 +2,7 @@
 
 #### Engine
 
+* Record how long an LSP request waits at the notification barrier separately from its handler, and how long a queued notification waits before its body starts. The profiling spans carry the method name and an outcome, never request params, and a request cancelled at the barrier is marked cancelled. Ordering and scheduling are unchanged. (#1392)
 * Show every editor validation path in the profile once. Debounced edits, watched localization, cancellable runs and use-tracking validation now each get a `parse_and_validate`, `index_parsed_file` or `validate_prepared` span. `parse_and_validate` carries the trigger, and a cancelled or superseded run records its `outcome` instead of looking finished. (#1391)
 * Share one walk of the base-game install between the cache payload, the file index and the session's localization on a cold batch load, and read each localization file once instead of twice. They used to walk it separately three times. A language filter now narrows the one read, and the cache payload is built only when a cache will be written. (#1369)
 * Log current and process-lifetime peak memory at each workspace scan phase under `CWTOOLS_PROFILE`, including quiet scans and both sides of the parsed-tree release. A value the platform does not report reads `unavailable` instead of zero. (#1385)

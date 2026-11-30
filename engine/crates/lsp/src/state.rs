@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use tower_lsp::Client;
 use tower_lsp::lsp_types::*;
+use tracing::Instrument as _;
 
 use cwtools_info::{IndexedUseSite, TypeInstance, UseSite};
 use cwtools_parser::ast::ParsedFile;
@@ -1725,7 +1726,8 @@ impl NotificationJobReservation {
             .acquire_owned()
             .await
             .expect("notification sender slots stay open");
-        tokio::spawn(async move { self.send_inner(job, Some(permit)).await });
+        // The spawned task would otherwise lose the notification's span.
+        tokio::spawn(async move { self.send_inner(job, Some(permit)).await }.in_current_span());
     }
 
     async fn send_inner(
@@ -1741,6 +1743,10 @@ impl NotificationJobReservation {
         // covered by the guard instead of this reservation.
         let mut fallback = ReservationDropGuard::new(completion.clone(), previous.clone());
         self.armed = false;
+        // Open until the worker first polls the job, so it covers the wait
+        // behind earlier notifications and the channel, but not the body.
+        let notification = tracing::Span::current();
+        let queued = tracing::info_span!(parent: &notification, "notification_queued");
         // Wait before handing the job to the single worker. If a later handler
         // is polled first, its job must not occupy the worker while waiting for
         // an earlier job that is still behind it in the channel.
@@ -1751,6 +1757,9 @@ impl NotificationJobReservation {
             previous,
             permit,
             finished: false,
+            notification,
+            queued: Some(queued),
+            body: tracing::Span::none(),
         };
         if !queue.is_running() {
             fallback.disarm();
@@ -1799,6 +1808,12 @@ struct QueuedNotification {
     previous: Arc<NotificationCompletion>,
     permit: Option<tokio::sync::OwnedSemaphorePermit>,
     finished: bool,
+    // The profiling spans of the transport's notification. `queued` is the wait
+    // before the body starts and `body` the time spent running it; the first
+    // poll swaps one for the other.
+    notification: tracing::Span,
+    queued: Option<tracing::Span>,
+    body: tracing::Span,
 }
 
 impl std::future::Future for QueuedNotification {
@@ -1808,10 +1823,14 @@ impl std::future::Future for QueuedNotification {
         mut self: std::pin::Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
     ) -> std::task::Poll<Self::Output> {
-        let result = self.job.as_mut().poll(cx);
+        let this = &mut *self;
+        if this.queued.take().is_some() {
+            this.body = tracing::info_span!(parent: &this.notification, "notification_body");
+        }
+        let result = this.body.in_scope(|| this.job.as_mut().poll(cx));
         if result.is_ready() {
-            self.finished = true;
-            self.completion.complete();
+            this.finished = true;
+            this.completion.complete();
         }
         result
     }

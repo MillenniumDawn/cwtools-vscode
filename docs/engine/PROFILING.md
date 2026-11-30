@@ -160,6 +160,44 @@ args aren't formatted), and make sure the crate has `tracing` in its
 leaf or block) should be `level = "trace"` so an `info` profile stays a
 per-file picture.
 
+## Request queue wait
+
+A request that arrives behind a document edit waits for that edit before it
+runs. The LSP transport times that wait apart from the handler, so a queued
+request no longer looks like a slow one. These are `info` spans in
+`cwtools_lsp`, so they show up under `CWTOOLS_PROFILE`. They record the method
+name and an outcome, never params, URIs or document text.
+
+- `lsp_request{method}` opens when the transport receives a request and closes
+  when its response is ready. `time.busy` plus `time.idle` is the time from
+  dispatch to completion. `outcome` is `ok`, `error`, `cancelled` or
+  `panicked`. A request the client cancels, or whose future is dropped at
+  shutdown, is `cancelled`.
+- `notification_wait` is a child of `lsp_request`. It covers the wait for the
+  notifications that came before the request, and its `time.idle` is that wait.
+  `outcome` is `released`, or `cancelled` when the request was cancelled while
+  it was still waiting.
+- The handler's own time is the request total minus `notification_wait`. The
+  request's `time.busy` is only the time spent polling it, so it is not the
+  handler time when the request waited. The handler's other spans, such as
+  `completion_impl`, nest under `lsp_request` and are timed on their own.
+- `lsp_notification{method}` opens when the transport receives a document
+  notification and closes after its body finishes. It has two children.
+  `notification_queued` runs from handing the job to the queue until the worker
+  starts it, which includes the wait behind earlier notifications.
+  `notification_body` is the time spent running it.
+
+A hover that sat behind a slow `didChange` looks like this. The wait is nearly
+all of the total, and the request itself did little:
+
+```plaintext
+lsp_request{method=textDocument/hover}:notification_wait{outcome="released"}: close time.busy=11.6µs time.idle=121ms
+lsp_request{method=textDocument/hover outcome="ok"}: close time.busy=144µs time.idle=121ms
+```
+
+Each ordered notification adds three close lines to the 4 MB profile buffer,
+and each request adds one or two.
+
 ## What to look for (runtime)
 
 - A `parse_string` or `validate_ast_with_loc` span that dominates total time points at a
