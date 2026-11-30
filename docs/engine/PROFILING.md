@@ -15,15 +15,14 @@ default and turns on when either of these is set, so normal runs stay quiet:
 - `CWTOOLS_PROFILE`: turn on the profiling report (span timings at `info` plus
   RSS samples at phase boundaries) without spelling out a filter. Truthy values:
   `1`, `true`, `yes`, `on`. The LSP owns stdout for JSON-RPC and the VS Code
-  client never drains the server's stderr, so under `CWTOOLS_PROFILE` the output
-  is routed to a bounded in-memory ring buffer (4 MB, oldest bytes dropped)
-  instead of stderr; the client fetches it with the export-profiling-log command.
-  The buffer routing applies to every binary and only the LSP drains it, so on
-  the CLI `CWTOOLS_PROFILE` gets you the `[profile]` RSS report and no span
-  timings. For CLI timings use `RUST_LOG` and leave `CWTOOLS_PROFILE` unset;
-  setting both still buffers. Each `rss sample` event in the LSP log has a
-  `phase`, the current `rss` and `process_peak_rss`, both in MiB. A value the
-  platform does not report reads `unavailable`, never `0.0 MiB`; only Linux
+  client never drains the server's stderr, so in the LSP the output is routed to
+  a bounded in-memory ring buffer (4 MB, oldest bytes dropped) instead of stderr;
+  the client fetches it with the export-profiling-log command. The CLI writes it
+  to stderr, next to its `[profile]` RSS report. With both variables set,
+  `RUST_LOG` picks the filter and each binary keeps its own destination. Each
+  `rss sample` event in the LSP log has a `phase`, the current `rss` and
+  `process_peak_rss`, both in MiB. A value the platform does not report reads
+  `unavailable`, never `0.0 MiB`; only Linux
   reports them today. `process_peak_rss` is the process-lifetime high-water mark
   (`VmHWM`), not a peak for the phase, so it never falls. A rise between two
   consecutive samples places a new peak in the step between them. A workspace
@@ -38,12 +37,13 @@ default and turns on when either of these is set, so normal runs stay quiet:
 ## Run a profiled validate
 
 ```plaintext
-RUST_LOG=info cargo run --release -p cwtools_cli -- \
+CWTOOLS_PROFILE=1 cargo run --release -p cwtools_cli -- \
   validate --game hoi4 --directory <mod> --rules <config>
 ```
 
-With `RUST_LOG=info` the subscriber prints a span-close line for every
-instrumented hot path, with its busy/idle time. The instrumented paths today:
+With `CWTOOLS_PROFILE=1` or `RUST_LOG=info` the subscriber prints a span-close
+line to stderr for every instrumented hot path, with its busy/idle time. The
+instrumented paths today:
 
 - `parse_string` (parser) — one span per file parsed
 - `collect_type_instances` (index) — one span per file indexed

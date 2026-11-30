@@ -5,6 +5,7 @@ mod help_codes_completions;
 mod loc;
 mod parents;
 mod parse_discover_rules;
+mod profiling;
 mod report_scope_and_gate;
 mod reports;
 mod suppression;
