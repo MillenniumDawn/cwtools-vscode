@@ -70,7 +70,7 @@
   "configuration.cwtools.formatting.insertFinalNewline.description": "Assicura che il file termini con un a capo in fase di formattazione.",
   // An inlay hint is the greyed-out text VS Code renders inline within a line of code
   "configuration.cwtools.inlayHints.locTitles.description": "Mostra il titolo localizzato in linea dopo un valore che nomina un'entità nota, così un id di evento o di focus si legge come il suo nome nel gioco senza passarci sopra. **Ricarica la finestra** dopo averlo cambiato.",
-  "configuration.cwtools.inlayHints.scopes.description": "Mostra in linea, dopo la chiave, lo scope a cui si risolve una chiave che cambia scope. Il server incluso non produce ancora questi suggerimenti, quindi attivarlo al momento non mostra nulla. **Ricarica la finestra** dopo averlo cambiato.",
+  "configuration.cwtools.inlayHints.scopes.description": "Mostra in linea, dopo la chiave, lo scope a cui si risolve una chiave che cambia scope. **Ricarica la finestra** dopo averlo cambiato.",
   "configuration.cwtools.profiling.description": "Avvia il server di linguaggio con la profilazione attiva. Emette tempi e memoria (RSS) per fase nel canale di output di CWTools e tiene un buffer che puoi salvare con `cwtools: Esporta il log di profilazione`. **Ricarica la finestra** dopo averlo cambiato. È un po' più lento; lascialo spento nell'uso normale.",
   "configuration.cwtools.backgroundReindex.intervalMinutes.description": "Minuti fra le passate di reindicizzazione in background che tengono aggiornato l'indice nelle sessioni lunghe. Girano solo a riposo. 0 disattiva.",
   // The wait after your last keystroke before a background pass may start
