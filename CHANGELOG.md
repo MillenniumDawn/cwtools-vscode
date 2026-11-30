@@ -2,7 +2,7 @@
 
 #### Tooling
 
-* Reuse the Node install for client checks and compilation. The Linux diagnostics guards now test one CLI artifact. Host tests cache VS Code downloads without restoring old profiles, and coverage jobs no longer cache instrumented Rust builds.
+* Reuse the Node install for client checks and compilation. Run the Linux vanilla guard where the CLI is built and share that binary with the Millennium Dawn and Stellaris guards. Host tests cache VS Code downloads without restoring old profiles, and coverage jobs no longer cache instrumented Rust builds.
 
 ### 4.0.12
 
