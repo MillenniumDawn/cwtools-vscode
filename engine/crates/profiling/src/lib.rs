@@ -82,18 +82,30 @@ pub fn init_tracing() {
 }
 
 pub fn current_rss_bytes() -> Option<u64> {
-    let status = std::fs::read_to_string("/proc/self/status").ok()?;
-    for line in status.lines() {
-        if let Some(rest) = line.strip_prefix("VmRSS:") {
-            let kb: u64 = rest.split_whitespace().next()?.parse().ok()?;
-            return Some(kb * 1024);
-        }
-    }
-    None
+    status_bytes(&read_status()?, RSS_FIELD)
+}
+
+const RSS_FIELD: &str = "VmRSS:";
+const PEAK_RSS_FIELD: &str = "VmHWM:";
+
+fn read_status() -> Option<String> {
+    std::fs::read_to_string("/proc/self/status").ok()
+}
+
+/// A `/proc/self/status` field reported in kB, in bytes. `None` when the line is
+/// missing or malformed, so an unavailable value never reads as zero.
+fn status_bytes(status: &str, field: &str) -> Option<u64> {
+    let rest = status.lines().find_map(|line| line.strip_prefix(field))?;
+    let kb: u64 = rest.split_whitespace().next()?.parse().ok()?;
+    kb.checked_mul(1024)
 }
 
 pub fn format_mib(bytes: u64) -> String {
     format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0))
+}
+
+fn format_optional_mib(bytes: Option<u64>) -> String {
+    bytes.map_or_else(|| "unavailable".to_owned(), format_mib)
 }
 
 pub fn trim_memory() {
@@ -104,18 +116,21 @@ pub fn trim_memory() {
     }
 }
 
+/// Log current RSS and the process-lifetime high-water RSS under `phase`, when
+/// profiling is on. The high-water mark never falls, so it is not a phase peak.
 pub fn log_rss(phase: &str) {
     if !profile_enabled() {
         return;
     }
-    match current_rss_bytes() {
-        Some(bytes) => {
-            tracing::info!(target: "cwtools::profile", phase, rss = %format_mib(bytes), "rss sample")
-        }
-        None => {
-            tracing::info!(target: "cwtools::profile", phase, "rss sample (unavailable on this platform)")
-        }
-    }
+    let status = read_status();
+    let field = |name| {
+        status
+            .as_deref()
+            .and_then(|status| status_bytes(status, name))
+    };
+    let rss = format_optional_mib(field(RSS_FIELD));
+    let process_peak_rss = format_optional_mib(field(PEAK_RSS_FIELD));
+    tracing::info!(target: "cwtools::profile", phase, %rss, %process_peak_rss, "rss sample");
 }
 
 #[cfg(test)]
@@ -165,6 +180,57 @@ mod tests {
     fn rss_is_positive_on_linux() {
         if let Some(bytes) = current_rss_bytes() {
             assert!(bytes > 0);
+        }
+    }
+
+    const STATUS: &str = "Name:\tcwtools\nVmPeak:\t  900000 kB\nVmHWM:\t    4096 kB\nVmRSS:\t    2048 kB\nRssAnon:\t     512 kB\n";
+
+    #[test]
+    fn status_bytes_reads_both_fields_in_bytes() {
+        assert_eq!(status_bytes(STATUS, RSS_FIELD), Some(2048 * 1024));
+        assert_eq!(status_bytes(STATUS, PEAK_RSS_FIELD), Some(4096 * 1024));
+    }
+
+    #[test]
+    fn status_bytes_is_none_for_a_missing_line() {
+        let status = "Name:\tcwtools\nVmRSS:\t    2048 kB\n";
+        assert_eq!(status_bytes(status, PEAK_RSS_FIELD), None);
+        assert_eq!(status_bytes(status, RSS_FIELD), Some(2048 * 1024));
+        assert_eq!(status_bytes("", RSS_FIELD), None);
+    }
+
+    #[test]
+    fn status_bytes_keeps_zero_distinct_from_missing() {
+        assert_eq!(status_bytes("VmHWM:\t0 kB\n", PEAK_RSS_FIELD), Some(0));
+    }
+
+    #[test]
+    fn status_bytes_is_none_for_a_malformed_value() {
+        assert_eq!(status_bytes("VmRSS:\tlots kB\n", RSS_FIELD), None);
+        assert_eq!(status_bytes("VmRSS:\n", RSS_FIELD), None);
+        assert_eq!(status_bytes("VmRSS:\t-5 kB\n", RSS_FIELD), None);
+        assert_eq!(
+            status_bytes("VmRSS:\t18446744073709551615 kB\n", RSS_FIELD),
+            None
+        );
+    }
+
+    #[test]
+    fn unavailable_is_not_formatted_as_zero() {
+        assert_eq!(format_optional_mib(None), "unavailable");
+        assert_eq!(format_optional_mib(Some(0)), "0.0 MiB");
+    }
+
+    #[test]
+    fn peak_is_not_below_current_in_one_read() {
+        let Some(status) = read_status() else {
+            return;
+        };
+        if let (Some(rss), Some(peak)) = (
+            status_bytes(&status, RSS_FIELD),
+            status_bytes(&status, PEAK_RSS_FIELD),
+        ) {
+            assert!(peak >= rss, "peak {peak} below current {rss}");
         }
     }
 }

@@ -674,6 +674,7 @@ impl Backend {
         self.enter_phase(&mut phase, progress, quiet, Phase::Parse, scan_files.len())
             .await;
         hold_parse_for_tests().await;
+        cwtools_profiling::log_rss("parse_collect_start");
         let open_uris: HashSet<String> = {
             let docs = self.state.documents.lock();
             docs.keys().cloned().collect()
@@ -887,6 +888,7 @@ impl Backend {
                 })
                 .collect()
         });
+        cwtools_profiling::log_rss("parse_collect_done");
         if cancel.is_cancelled() {
             return false;
         }
@@ -947,6 +949,7 @@ impl Backend {
                 return false;
             }
         }
+        cwtools_profiling::log_rss("index_merge_done");
 
         self.client
             .log_message(
@@ -1061,6 +1064,7 @@ impl Backend {
         tokio::task::block_in_place(|| self.rebuild_alias_key_index());
 
         self.rebuild_modifier_keys();
+        cwtools_profiling::log_rss("vanilla_done");
 
         self.enter_phase(&mut phase, progress, quiet, Phase::Localisation, 0)
             .await;
@@ -1083,6 +1087,8 @@ impl Backend {
             return false;
         }
         *self.state.last_loc_signature.lock() = if loc_incomplete { None } else { loc_signature };
+        // Taken even when a quiet scan skipped the rebuild, so every scan has the same samples.
+        cwtools_profiling::log_rss("localisation_done");
 
         // Rebuild the inline-script registry from this scan (#259), so a script changed outside
         // a watched event is picked up. A full rebuild is the only way a deleted one drops out.
@@ -1323,6 +1329,7 @@ impl Backend {
                 (uri, diagnostics, source_hash, inline_ignored)
             })
             .collect();
+        cwtools_profiling::log_rss("validation_done");
         if cancel.is_cancelled() {
             return false;
         }
@@ -1423,7 +1430,10 @@ impl Backend {
             total_hints,
         };
 
+        // Sampled on both sides of the drop; the first also closes publication.
+        cwtools_profiling::log_rss("publication_done");
         drop(parsed_files);
+        cwtools_profiling::log_rss("parsed_files_dropped");
 
         self.end_phase(&mut phase).await;
         if self.publication_moved(vanilla_revision) {

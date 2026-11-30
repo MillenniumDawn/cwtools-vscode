@@ -21,7 +21,19 @@ default and turns on when either of these is set, so normal runs stay quiet:
   The buffer routing applies to every binary and only the LSP drains it, so on
   the CLI `CWTOOLS_PROFILE` gets you the `[profile]` RSS report and no span
   timings. For CLI timings use `RUST_LOG` and leave `CWTOOLS_PROFILE` unset;
-  setting both still buffers.
+  setting both still buffers. Each `rss sample` event in the LSP log has a
+  `phase`, the current `rss` and `process_peak_rss`, both in MiB. A value the
+  platform does not report reads `unavailable`, never `0.0 MiB`; only Linux
+  reports them today. `process_peak_rss` is the process-lifetime high-water mark
+  (`VmHWM`), not a peak for the phase, so it never falls. A rise between two
+  consecutive samples places a new peak in the step between them. A workspace
+  scan that runs to the end, quiet or not, logs `workspace_scan_start`,
+  `parse_collect_start`, `parse_collect_done`, `index_merge_done`,
+  `vanilla_done`, `localisation_done`, `validation_done`, `publication_done`,
+  `parsed_files_dropped`, `workspace_scan_done` and `after_trim` in that order.
+  Each `*_done` sample also starts the next step, and `publication_done` and
+  `parsed_files_dropped` bracket the release of the parsed trees. A quiet scan
+  skipped on an unchanged fingerprint logs only `workspace_scan_start`.
 
 ## Run a profiled validate
 

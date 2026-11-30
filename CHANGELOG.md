@@ -1,5 +1,9 @@
 ### Unreleased
 
+#### Engine
+
+* Log current and process-lifetime peak memory at each workspace scan phase under `CWTOOLS_PROFILE`, including quiet scans and both sides of the parsed-tree release. A value the platform does not report reads `unavailable` instead of zero. (#1385)
+
 #### Tooling
 
 * Document one release path: merge the release PR and retry only a failed publisher. Start Publish from the last main CI job, check the source commit, build each release server from scratch, and compile the release client once for all packages.
