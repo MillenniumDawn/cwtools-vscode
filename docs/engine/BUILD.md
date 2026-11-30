@@ -109,6 +109,6 @@ release-build time across all three platforms. Run it from the Actions tab.
 
 The `Publish` workflow (`.github/workflows/publish.yml`) builds the server on
 every platform, packages one vsix per platform plus the universal fallback,
-smoke-tests them, and publishes them on every push to `main` — as a release when
-that push cut one, as a pre-release otherwise. A `v*` tag pushed by hand lands
-in the same workflow.
+smoke-tests them, and publishes them when a push to `main` cuts a release, and
+as a daily pre-release of the newest tested commit that has no tag yet. A `v*`
+tag pushed by hand lands in the same workflow.

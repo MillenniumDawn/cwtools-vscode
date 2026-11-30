@@ -50,7 +50,7 @@ Host test runs prune their own downloads: `scripts/build/hosttest.py` removes an
 
 **Merge the release PR.** Review the version and notes on `release/version-bump`. To correct the notes, change `### Unreleased` on `main`; the [release PR workflow](../.github/workflows/release-pr.yml) regenerates the branch. It proposes a patch by default. For a minor or major bump, select `release_type` in that workflow before merging.
 
-You do not need to build, tag, or publish locally. After CI passes on the merged commit, [Publish](../.github/workflows/publish.yml) builds and smoke-tests the packages, then publishes to VS Code Marketplace, Open VSX, and GitHub independently. Other successful pushes to `main` normally publish a pre-release instead.
+You do not need to build, tag, or publish locally. After CI passes on the merged commit, [Publish](../.github/workflows/publish.yml) builds and smoke-tests the packages, then publishes to VS Code Marketplace, Open VSX, and GitHub independently. Other pushes to `main` publish nothing: their Publish run stops at the first job. Publish also runs daily at 04:00 UTC and publishes a pre-release of the newest commit that passed CI. It skips a commit that already has a version tag, so a day with no new commit publishes nothing. To publish a pre-release sooner, dispatch Publish on `main` by hand without `ci_run_id`.
 
 ### If publishing fails
 

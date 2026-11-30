@@ -13,11 +13,11 @@ This extension is still in preview, it may not work, it may stop working at any 
 
 ## Pre-release builds
 
-Every push to `main` is published as a pre-release. Switch to it from the
-extension's page in VS Code — **Switch to Pre-Release Version** — and VS Code
-keeps you on that channel; the same builds are on Open VSX. Pre-releases take
-the odd minor above the current stable one, so `3.5.x` is the pre-release line
-for stable `3.4.x`.
+`main` is published as a pre-release once a day, when it has a new commit.
+Switch to it from the extension's page in VS Code — **Switch to Pre-Release
+Version** — and VS Code keeps you on that channel; the same builds are on Open
+VSX. Pre-releases take the odd minor above the current stable one, so `3.5.x`
+is the pre-release line for stable `3.4.x`.
 
 The same builds are also attached to the
 [GitHub prereleases](https://github.com/MillenniumDawn/cwtools-vscode/releases)
