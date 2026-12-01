@@ -70,7 +70,7 @@
   "configuration.cwtools.formatting.insertFinalNewline.description": "格式化時確保檔案以換行結束。",
   // An inlay hint is the greyed-out text VS Code renders inline within a line of code
   "configuration.cwtools.inlayHints.locTitles.description": "在指向已知實體的值後方內嵌顯示其本地化標題，不必停留就能看到事件或國策 id 對應的遊戲內名稱。變更後請**重新載入視窗**。",
-  "configuration.cwtools.inlayHints.scopes.description": "在會改變作用域的索引鍵後方內嵌顯示它解析到的作用域。變更後請**重新載入視窗**。",
+  "configuration.cwtools.inlayHints.scopes.description": "在切換作用域的程式碼區塊開頭顯示解析後的作用域。變更後請**重新載入視窗**。",
   "configuration.cwtools.profiling.description": "啟動語言伺服器時開啟效能分析。將各階段的耗時與記憶體（RSS）輸出到 CWTools 輸出面板，並保留可用 `cwtools: 匯出效能分析記錄` 儲存的緩衝區。變更後請**重新載入視窗**。會稍微變慢，日常使用請保持關閉。",
   "configuration.cwtools.backgroundReindex.intervalMinutes.description": "背景重新索引的間隔分鐘數，用於在長時間工作階段中保持索引最新。只在閒置時執行。0 表示停用。",
   // The wait after your last keystroke before a background pass may start
