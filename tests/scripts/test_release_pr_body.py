@@ -137,7 +137,8 @@ def test_the_body_lists_each_pull_request_under_its_heading() -> None:
         "- #812 ci: publish\n"
     )
     assert "`### 3.4.8`" in body
-    assert "`v3.4.8` tag" in body
+    assert "rerun that job in the original Publish run" in body
+    assert "`v3.4.8` tag, another push to `main` will not retry this release" in body
     assert "Bump: `patch`." in body
 
 
