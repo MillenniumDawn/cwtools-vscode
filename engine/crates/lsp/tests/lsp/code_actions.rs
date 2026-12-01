@@ -16,6 +16,32 @@ fn decision_server(files: &[(&str, &str)]) -> TestServer {
     builder.spawn_scanned()
 }
 
+/// Check a single-line LSP edit's UTF-16 range and apply it without dropping
+/// text after the edited line. Surrogate pairs must not be split by a range.
+fn apply_single_line_utf16_edit(
+    text: &str,
+    edit: &Value,
+    expected_start: u64,
+    expected_end: u64,
+    expected_new_text: &str,
+) -> String {
+    assert_eq!(edit["range"]["start"]["line"], 0);
+    assert_eq!(edit["range"]["start"]["character"], expected_start);
+    assert_eq!(edit["range"]["end"]["line"], 0);
+    assert_eq!(edit["range"]["end"]["character"], expected_end);
+    assert_eq!(edit["newText"], expected_new_text);
+
+    let newline = text.find('\n').expect("fixture has a newline");
+    let units: Vec<u16> = text[..newline].encode_utf16().collect();
+    let start = edit["range"]["start"]["character"].as_u64().unwrap() as usize;
+    let end = edit["range"]["end"]["character"].as_u64().unwrap() as usize;
+    let mut fixed = String::from_utf16(&units[..start]).expect("start is on a char boundary");
+    fixed.push_str(edit["newText"].as_str().unwrap());
+    fixed.push_str(&String::from_utf16(&units[end..]).expect("end is on a char boundary"));
+    fixed.push_str(&text[newline..]);
+    fixed
+}
+
 #[test]
 fn test_code_action_quickfix_from_diagnostic() {
     // End-to-end: an empty `limit = { }` produces a CW281 diagnostic carrying a
@@ -272,19 +298,13 @@ decision = {
     let value_start = text[..text.find("histroic").unwrap()]
         .encode_utf16()
         .count() as u64;
-    assert_eq!(edits[0]["range"]["start"]["line"], 0);
-    assert_eq!(edits[0]["range"]["start"]["character"], value_start);
-    assert_eq!(edits[0]["range"]["end"]["line"], 0);
-    assert_eq!(edits[0]["range"]["end"]["character"], value_start + 8);
-    assert_eq!(edits[0]["newText"], "\"historic\"");
-
-    let units: Vec<u16> = text[..text.find('\n').unwrap()].encode_utf16().collect();
-    let start = edits[0]["range"]["start"]["character"].as_u64().unwrap() as usize;
-    let end = edits[0]["range"]["end"]["character"].as_u64().unwrap() as usize;
-    let mut fixed = String::from_utf16(&units[..start]).expect("start is on a char boundary");
-    fixed.push_str(edits[0]["newText"].as_str().unwrap());
-    fixed.push_str(&String::from_utf16(&units[end..]).expect("end is on a char boundary"));
-    fixed.push('\n');
+    let fixed = apply_single_line_utf16_edit(
+        text,
+        &edits[0],
+        value_start,
+        value_start + 8,
+        "\"historic\"",
+    );
     assert_eq!(
         fixed, "decision = { label = \"😀\" mode = \"historic\" } # typo\n",
         "the UTF-16 edit must replace only the enum value"
@@ -336,19 +356,8 @@ thing = {
     let value_start = text[..text.find("\"my_key\"").unwrap()]
         .encode_utf16()
         .count() as u64;
-    assert_eq!(edits[0]["range"]["start"]["line"], 0);
-    assert_eq!(edits[0]["range"]["start"]["character"], value_start);
-    assert_eq!(edits[0]["range"]["end"]["line"], 0);
-    assert_eq!(edits[0]["range"]["end"]["character"], value_start + 8);
-    assert_eq!(edits[0]["newText"], "my_key");
-
-    let units: Vec<u16> = text[..text.find('\n').unwrap()].encode_utf16().collect();
-    let start = edits[0]["range"]["start"]["character"].as_u64().unwrap() as usize;
-    let end = edits[0]["range"]["end"]["character"].as_u64().unwrap() as usize;
-    let mut fixed = String::from_utf16(&units[..start]).expect("start is on a char boundary");
-    fixed.push_str(edits[0]["newText"].as_str().unwrap());
-    fixed.push_str(&String::from_utf16(&units[end..]).expect("end is on a char boundary"));
-    fixed.push('\n');
+    let fixed =
+        apply_single_line_utf16_edit(text, &edits[0], value_start, value_start + 8, "my_key");
     assert_eq!(
         fixed, "thing = { label = \"😀\" iname = my_key } # unnecessary\n",
         "the UTF-16 edit must remove only the quotes"
