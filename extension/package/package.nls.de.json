@@ -70,7 +70,7 @@
   "configuration.cwtools.formatting.insertFinalNewline.description": "Beim Formatieren sicherstellen, dass die Datei mit einem Zeilenumbruch endet.",
   // An inlay hint is the greyed-out text VS Code renders inline within a line of code
   "configuration.cwtools.inlayHints.locTitles.description": "Den lokalisierten Titel direkt hinter einem Wert anzeigen, der eine bekannte Entität benennt, sodass eine Event- oder Fokus-ID ohne Hover als ihr Name im Spiel lesbar ist. Nach einer Änderung **das Fenster neu laden**.",
-  "configuration.cwtools.inlayHints.scopes.description": "Den Scope, auf den ein scope-wechselnder Schlüssel aufgelöst wird, direkt hinter dem Schlüssel anzeigen. Der mitgelieferte Server erzeugt diese Hinweise noch nicht, eingeschaltet zeigt sich derzeit also nichts. Nach einer Änderung **das Fenster neu laden**.",
+  "configuration.cwtools.inlayHints.scopes.description": "Den aufgelösten Scope am Anfang eines Blocks anzeigen, der den Scope wechselt. Nach einer Änderung **das Fenster neu laden**.",
   "configuration.cwtools.profiling.description": "Startet den Sprachserver mit eingeschaltetem Profiling. Gibt Laufzeit und Speicher (RSS) je Phase im CWTools-Ausgabekanal aus und hält einen Puffer bereit, den `cwtools: Profiling-Protokoll exportieren` speichert. Nach einer Änderung **das Fenster neu laden**. Etwas langsamer; im Normalbetrieb ausgeschaltet lassen.",
   "configuration.cwtools.backgroundReindex.intervalMinutes.description": "Minuten zwischen Hintergrunddurchläufen zur Neuindizierung, die den Index in langen Sitzungen aktuell halten. Läuft nur im Leerlauf. 0 schaltet es ab.",
   // The wait after your last keystroke before a background pass may start

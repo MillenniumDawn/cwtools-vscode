@@ -70,7 +70,7 @@
   "configuration.cwtools.formatting.insertFinalNewline.description": "التأكد من أن الملف ينتهي بسطر جديد عند التنسيق.",
   // An inlay hint is the greyed-out text VS Code renders inline within a line of code
   "configuration.cwtools.inlayHints.locTitles.description": "إظهار العنوان المترجم مباشرةً بعد قيمة تشير إلى كيان معروف، حتى يُقرأ معرّف حدث أو تركيز باسمه داخل اللعبة دون تحويم. **أعد تحميل النافذة** بعد التغيير.",
-  "configuration.cwtools.inlayHints.scopes.description": "إظهار الـ scope الذي يُحَل إليه مفتاح يغيّر الـ scope، مباشرةً بعد المفتاح. الخادم المرفق لا ينتج هذه التلميحات بعد، لذا تفعيل الخيار لا يُظهر شيئًا حاليًا. **أعد تحميل النافذة** بعد التغيير.",
+  "configuration.cwtools.inlayHints.scopes.description": "إظهار الـ scope الناتج في بداية الكتلة التي تغيّر الـ scope. **أعد تحميل النافذة** بعد التغيير.",
   "configuration.cwtools.profiling.description": "تشغيل خادم اللغة مع تفعيل قياس الأداء. يُخرج زمن كل مرحلة واستهلاك الذاكرة (RSS) إلى قناة إخراج CWTools، ويحتفظ بمخزن يمكنك حفظه عبر `cwtools: تصدير سجل قياس الأداء`. **أعد تحميل النافذة** بعد التغيير. أبطأ قليلًا؛ اتركه معطّلًا في الاستخدام العادي.",
   "configuration.cwtools.backgroundReindex.intervalMinutes.description": "عدد الدقائق بين جولات إعادة الفهرسة في الخلفية التي تُبقي الفهرس محدّثًا في الجلسات الطويلة. تعمل أثناء الخمول فقط. القيمة 0 تعطّلها.",
   // The wait after your last keystroke before a background pass may start

@@ -121,8 +121,9 @@ Source: `extension/package/package.json` `contributes.configuration`.
 
 - `cwtools.inlayHints.scopes` (boolean)
   - Default: `false`
-  - Show the scope a scope-changing key resolves to. The server scaffolds this
-    but produces no hints yet. Read at server start, so a change needs a reload.
+  - Show the resolved scope at the start of a block when the active game rules
+    identify a scope change. For `owner = {`, the hint appears just before `{`.
+    Read at server start, so a change needs a window reload.
 
 - `cwtools.cache.eu4` (string)
   - Path to vanilla EU4 install.
