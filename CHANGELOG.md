@@ -10,6 +10,7 @@
 * `CWTOOLS_PROFILE` now writes span timings to stderr in the CLI, so `cwtools validate` shows them next to its `[profile]` memory report. The language server still keeps them in its exportable log. `RUST_LOG` still picks the filter. Trace output on a piped stderr no longer carries color codes. (#1394)
 * Add a span summary to the language server's profiling export, ahead of the raw log. It keeps the close count, total time and longest time for each span name, plus the ten slowest closes, so an early slow startup or edit survives after the 4 MB raw log rolls over. (#1393)
 * A graph request rooted at one instance no longer copies and sorts every instance of its type to pick the root. It filters by name first. The chosen root and the graph are unchanged. (#1434)
+* Hovering a variable lists up to five of its indexed assignment values as candidates, with how many are shown and a note that more exist when the list is cut off, instead of presenting them as the variable's current value. (#1443)
 
 #### Tooling
 
