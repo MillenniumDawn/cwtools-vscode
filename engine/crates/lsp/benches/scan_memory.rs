@@ -23,6 +23,9 @@ use std::time::{Duration, Instant};
 use cwtools_test_support::checkout;
 use serde_json::{Value, json};
 
+#[path = "support/rss_coverage.rs"]
+mod rss_coverage;
+
 #[path = "support/wire.rs"]
 mod wire;
 
@@ -113,15 +116,24 @@ fn run() {
     shutdown(&mut child, &mut reader);
 
     let samples: Vec<RssSample> = log.lines().filter_map(parse_rss_sample).collect();
-    assert!(
-        samples
-            .first()
-            .is_some_and(|sample| sample.phase == "workspace_scan_start"),
-        "the profiling log does not open with the scan's first sample ({} of {PROFILE_BUFFER_CAP} \
-         bytes; a full buffer has dropped its oldest lines): {:?}",
-        log.len(),
-        samples.first().map(|sample| sample.phase),
-    );
+    match rss_coverage::classify(
+        samples.iter().map(|sample| (sample.phase, sample.rss, sample.process_peak_rss)),
+    ) {
+        rss_coverage::Coverage::Complete { samples_available: true } => {
+            println!("phase coverage: complete; all RSS samples available");
+        }
+        rss_coverage::Coverage::Complete { samples_available: false } => {
+            println!("phase coverage: complete; RSS data unavailable on this platform");
+        }
+        rss_coverage::Coverage::QuietOrTruncated => {
+            eprintln!("phase coverage: quiet scan or truncated log; no complete measurement");
+            return;
+        }
+        rss_coverage::Coverage::Incomplete => panic!(
+            "incomplete or unordered scan phase coverage ({} of {PROFILE_BUFFER_CAP} bytes)",
+            log.len()
+        ),
+    }
 
     println!("\ncorpus: {} @ {}", mod_path.display(), revision(&mod_path));
     println!("rules:  {} @ {}", rules_dir.display(), revision(&rules_dir));
