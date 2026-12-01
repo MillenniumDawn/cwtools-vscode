@@ -1,5 +1,7 @@
 ### Unreleased
 
+### 4.0.13
+
 #### Engine
 
 * Find the cursor line once per completion request, from the open document's line index, instead of scanning the document from the top several times. Completions and their ranges are unchanged, including on CRLF files, lines with emoji and a last line that ends in a lone `\r`. (#1430)
