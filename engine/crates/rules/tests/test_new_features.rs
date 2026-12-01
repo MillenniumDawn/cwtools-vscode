@@ -76,6 +76,35 @@ enums = {
 }
 
 #[test]
+fn enum_values_and_value_blocks_keep_mixed_leaf_order_and_empty_filtering() {
+    let ruleset = parse_ruleset(
+        r#"
+enums = {
+    ### Explicit description
+    enum[MixedCase] = { Alpha key_name = ignored "" beta "Gamma" }
+    enum[fallback_description] = scalar
+}
+values = {
+    value[my_values] = { Alpha key_name = ignored "" beta "Gamma" }
+}
+"#,
+    );
+
+    let mixed = ruleset.enums.iter().find(|e| e.key == "MixedCase").unwrap();
+    assert_eq!(mixed.description, "Explicit description");
+    let values = ruleset.values.get("my_values").expect("missing values");
+    assert_eq!(mixed.values, *values);
+    assert_eq!(mixed.values, vec!["Alpha", "key_name", "beta", "Gamma"]);
+    let fallback = ruleset
+        .enums
+        .iter()
+        .find(|e| e.key == "fallback_description")
+        .unwrap();
+    assert_eq!(fallback.description, "fallback_description");
+    assert!(fallback.values.is_empty());
+}
+
+#[test]
 fn type_metadata_is_read() {
     let ruleset = parse_ruleset(
         r#"

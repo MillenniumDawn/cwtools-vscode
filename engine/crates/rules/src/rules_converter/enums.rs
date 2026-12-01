@@ -57,29 +57,7 @@ pub(crate) fn process_enum_node(
     table: &StringTable,
     comments: &[String],
 ) -> EnumDefinition {
-    let mut values = Vec::new();
-
-    if let Value::Clause(children) = &leaf.value {
-        for child in children {
-            match child {
-                Child::LeafValue(lvidx) => {
-                    let lv = &ast.arena.leaf_values[*lvidx as usize];
-                    let v = value_to_string(&lv.value, table);
-                    if !v.is_empty() {
-                        values.push(v);
-                    }
-                }
-                Child::Leaf(lidx) => {
-                    let l = &ast.arena.leaves[*lidx as usize];
-                    let v = table.get_string(l.key.normal).unwrap_or_default();
-                    if !v.is_empty() {
-                        values.push(v);
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
+    let values = collect_leaf_values_from_clause(&leaf.value, ast, table);
 
     let description = extract_description_from_comments(comments).unwrap_or_else(|| name.clone());
 
