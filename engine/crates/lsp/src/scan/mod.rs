@@ -585,7 +585,13 @@ fn hash_stat_entry(hasher: &mut std::collections::hash_map::DefaultHasher, entry
 }
 
 pub fn stat_signature_for(files: &[std::path::PathBuf]) -> u64 {
-    let mut sorted: Vec<&std::path::Path> = files.iter().map(|p| p.as_path()).collect();
+    stat_signature_for_paths(files.iter().map(|path| path.as_path()))
+}
+
+pub(super) fn stat_signature_for_paths<'a>(
+    files: impl IntoIterator<Item = &'a std::path::Path>,
+) -> u64 {
+    let mut sorted: Vec<_> = files.into_iter().collect();
     sorted.sort_unstable();
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     if sorted.len() >= PARALLEL_STAT_MIN_FILES {
@@ -887,6 +893,24 @@ mod tests {
             }
         }
         hasher.finish()
+    }
+
+    #[test]
+    fn test_stat_signature_borrowed_layers_match_reference_with_shared_paths() {
+        let tmp = tempfile::tempdir().unwrap();
+        let present = tmp.path().join("present.yml");
+        std::fs::write(&present, "l_english:").unwrap();
+        let missing = tmp.path().join("missing.yml");
+        let primary = [missing.clone(), present.clone()];
+
+        for count in [1, PARALLEL_STAT_MIN_FILES] {
+            let parent = vec![present.clone(); count];
+            let owned: Vec<_> = primary.iter().chain(&parent).cloned().collect();
+            let borrowed = stat_signature_for_paths(
+                primary.iter().chain(&parent).map(|path| path.as_path()),
+            );
+            assert_eq!(borrowed, serial_reference_signature(&owned));
+        }
     }
 
     #[test]
