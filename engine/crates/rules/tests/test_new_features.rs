@@ -90,11 +90,7 @@ values = {
 "#,
     );
 
-    let mixed = ruleset
-        .enums
-        .iter()
-        .find(|e| e.key == "MixedCase")
-        .unwrap();
+    let mixed = ruleset.enums.iter().find(|e| e.key == "MixedCase").unwrap();
     assert_eq!(mixed.description, "Explicit description");
     let values = ruleset.values.get("my_values").expect("missing values");
     assert_eq!(mixed.values, *values);
