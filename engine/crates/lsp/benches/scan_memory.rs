@@ -122,10 +122,14 @@ fn run() {
             .iter()
             .map(|sample| (sample.phase, sample.rss, sample.process_peak_rss)),
     ) {
-        rss_coverage::Coverage::Complete { samples_available: true } => {
+        rss_coverage::Coverage::Complete {
+            samples_available: true,
+        } => {
             println!("phase coverage: complete; all RSS samples available");
         }
-        rss_coverage::Coverage::Complete { samples_available: false } => {
+        rss_coverage::Coverage::Complete {
+            samples_available: false,
+        } => {
             println!("phase coverage: complete; RSS data unavailable on this platform");
         }
         rss_coverage::Coverage::QuietOrTruncated => {
