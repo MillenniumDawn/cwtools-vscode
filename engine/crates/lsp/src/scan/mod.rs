@@ -906,9 +906,8 @@ mod tests {
         for count in [1, PARALLEL_STAT_MIN_FILES] {
             let parent = vec![present.clone(); count];
             let owned: Vec<_> = primary.iter().chain(&parent).cloned().collect();
-            let borrowed = stat_signature_for_paths(
-                primary.iter().chain(&parent).map(|path| path.as_path()),
-            );
+            let borrowed =
+                stat_signature_for_paths(primary.iter().chain(&parent).map(|path| path.as_path()));
             assert_eq!(borrowed, serial_reference_signature(&owned));
         }
     }
