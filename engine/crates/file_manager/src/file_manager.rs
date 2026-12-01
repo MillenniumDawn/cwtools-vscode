@@ -1566,22 +1566,17 @@ pub fn is_ignored_path(
     if extra_dir_globs.is_empty() {
         return false;
     }
-    let segments: Vec<&str> = normalized.split('/').collect();
-    if segments.len() < 2 {
-        return false;
-    }
-    let mut dir_relative = String::new();
-    for (i, dir_name) in segments.iter().take(segments.len() - 1).enumerate() {
-        if i > 0 {
-            dir_relative.push('/');
-        }
-        dir_relative.push_str(dir_name);
+    let mut segment_start = 0;
+    for (separator, _) in normalized.match_indices('/') {
+        let dir_name = &normalized[segment_start..separator];
+        let dir_relative = &normalized[..separator];
         if extra_dir_globs
             .iter()
-            .any(|pat| ignore_glob_match(pat, dir_name, &dir_relative))
+            .any(|pat| ignore_glob_match(pat, dir_name, dir_relative))
         {
             return true;
         }
+        segment_start = separator + 1;
     }
     false
 }
@@ -3104,6 +3099,39 @@ replace_path = "COMMON/ideas"
                 !is_ignored_logical_path(rel, &extra),
                 "predicate must agree it is kept: {rel}"
             );
+        }
+    }
+
+    #[test]
+    fn is_ignored_path_preserves_directory_prefix_semantics() {
+        let paths = [
+            "a/b/file.txt",
+            "/a/b/file.txt",
+            "a//b/file.txt",
+            r"a\b\file.txt",
+            "å/世界/file.txt",
+            "file.txt",
+        ];
+        let patterns = ["a", "a/", "a/**", "*/b", "**/世界", "?", "å/*", "missing"];
+        for path in paths {
+            let normalized = normalize_slashes(std::borrow::Cow::Borrowed(path));
+            let segments: Vec<_> = normalized.split('/').collect();
+            for pattern in patterns {
+                let mut prefix = String::new();
+                let mut old = false;
+                for (index, name) in segments.iter().take(segments.len() - 1).enumerate() {
+                    if index > 0 {
+                        prefix.push('/');
+                    }
+                    prefix.push_str(name);
+                    old |= ignore_glob_match(pattern, name, &prefix);
+                }
+                assert_eq!(
+                    is_ignored_path(path, &[], &[pattern.to_string()]),
+                    old,
+                    "{path:?}, {pattern:?}"
+                );
+            }
         }
     }
 
