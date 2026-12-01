@@ -68,15 +68,7 @@ impl Backend {
                 if let ReferenceHint::Variable { name, .. } = &hint {
                     let info_guard = self.state.info_service.read();
                     let (values, more) = info_guard.variable_values(name, 5);
-                    if !values.is_empty() {
-                        let joined = values
-                            .iter()
-                            .map(|v| format!("`{}`", v))
-                            .collect::<Vec<_>>()
-                            .join(", ");
-                        let suffix = if more { ", +more" } else { "" };
-                        md.push_str(&format!("\n\nSet to: {}{}", joined, suffix));
-                    }
+                    append_indexed_variable_values(&mut md, &values, more);
                 }
                 let type_ref = match &hint {
                     ReferenceHint::TypeRef { type_name, value } => {
@@ -265,6 +257,27 @@ impl Backend {
             })
             .map(|(type_name, instance)| (type_name.to_string(), instance.name.clone()))
     }
+}
+
+/// Values are collected from static script assignments, not evaluated game state.
+fn append_indexed_variable_values(md: &mut String, values: &[String], more: bool) {
+    if values.is_empty() {
+        return;
+    }
+    let joined = values
+        .iter()
+        .map(|value| format!("`{}`", value))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let count = values.len();
+    let detail = if more {
+        format!("{count} shown; more indexed values exist")
+    } else {
+        format!("{count} indexed")
+    };
+    md.push_str(&format!(
+        "\n\nIndexed assignment values ({detail}): {joined}"
+    ));
 }
 
 /// One line per language: the first translation, which is the mod's own over the
@@ -1357,5 +1370,109 @@ goal = {
             Some(("building", "arms_factory")),
         );
         assert_eq!(md.matches("Military Factory").count(), 1, "got: {md}");
+    }
+}
+
+#[cfg(test)]
+mod indexed_assignment_hover_tests {
+    use super::*;
+
+    #[test]
+    fn labels_multiple_assignments_as_indexed_candidates() {
+        let mut md = String::from("Variable");
+        append_indexed_variable_values(&mut md, &["1".into(), "2".into()], false);
+        assert_eq!(
+            md,
+            "Variable\n\nIndexed assignment values (2 indexed): `1`, `2`"
+        );
+        assert!(!md.contains("Set to:"));
+    }
+
+    #[test]
+    fn empty_values_do_not_add_a_section() {
+        let mut md = String::from("Variable");
+        append_indexed_variable_values(&mut md, &[], false);
+        assert_eq!(md, "Variable");
+    }
+
+    /// Hover reads the values back from the index the scan builds, so a sixth
+    /// distinct assignment is what makes the truncation note appear.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn hover_lists_five_indexed_assignments_and_notes_the_rest() {
+        use std::sync::Arc;
+
+        use tower_lsp::lsp_types::{TextDocumentIdentifier, TextDocumentPositionParams, Url};
+
+        use crate::paths::{path_to_uri, workspace_prefix_of};
+
+        const RULES: &str = r#"types = { type[foo] = { path = "game/common/foo" } }
+foo = { alias_name[effect] = alias_match_left[effect] }
+alias[effect:set_variable] = {
+    var = value_set[variable]
+    value = int_variable_field
+}
+alias[effect:check_var] = value[variable]
+"#;
+        const SCRIPT: &str = concat!(
+            "my_foo = {\n",
+            "    set_variable = { var = my_var value = 1 }\n",
+            "    set_variable = { var = my_var value = 2 }\n",
+            "    set_variable = { var = my_var value = 3 }\n",
+            "    set_variable = { var = my_var value = 4 }\n",
+            "    set_variable = { var = my_var value = 5 }\n",
+            "    set_variable = { var = my_var value = 6 }\n",
+            "    check_var = my_var\n",
+            "}\n",
+        );
+
+        let workspace = tempfile::tempdir().expect("tempdir");
+        let backend = crate::testing::test_backend();
+        {
+            let mut config = backend.state.config.write();
+            config.workspace_roots = vec![workspace.path().to_path_buf()];
+            config.refresh_roots();
+            config.workspace_prefix = Some(workspace_prefix_of(&path_to_uri(workspace.path())));
+        }
+        let table = cwtools_string_table::string_table::StringTable::new();
+        let rules = cwtools_parser::parser::parse_string(RULES, &table);
+        let ruleset = cwtools_rules::rules_converter::ast_to_ruleset(&rules, &table);
+        let var_effects = cwtools_info::variable_defining_effects(&ruleset);
+        backend
+            .state
+            .info_service
+            .write()
+            .update_ruleset_data(var_effects);
+        backend.state.rules.write().ruleset = Some(Arc::new(ruleset));
+        let uri = path_to_uri(&workspace.path().join("common/foo/foo.txt"));
+        let parsed = cwtools_parser::parser::parse_string(SCRIPT, &backend.state.string_table);
+        crate::testing::open_document(&backend, &uri, SCRIPT);
+        backend.index_parsed_file(&uri, &parsed, Some(1));
+
+        let hover = backend
+            .hover_impl(HoverParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier {
+                        uri: Url::parse(&uri).expect("document uri"),
+                    },
+                    position: Position::new(7, 17),
+                },
+                work_done_progress_params: Default::default(),
+            })
+            .await
+            .expect("hover request")
+            .expect("a hover on the variable reference");
+        let HoverContents::Markup(content) = hover.contents else {
+            panic!("expected Markdown hover");
+        };
+        let md = content.value;
+        assert!(
+            md.contains(
+                "Indexed assignment values (5 shown; more indexed values exist): \
+                 `1`, `2`, `3`, `4`, `5`"
+            ),
+            "got: {md}"
+        );
+        assert!(!md.contains("`6`"), "a dropped value is still listed: {md}");
+        assert!(!md.contains("Set to:"), "got: {md}");
     }
 }
