@@ -62,6 +62,7 @@ types = {
     server.stop();
 
     assert_eq!(hint["label"], "My Decision", "got: {hint}");
+    assert_eq!(hint["tooltip"], "my_decision", "got: {hint}");
     // Anchored just past `my_decision` on line 1: "    ref = my_decision" ends at col 21.
     assert_eq!(hint["position"]["line"], 1, "got: {hint}");
     assert_eq!(hint["position"]["character"], 21, "got: {hint}");
@@ -110,6 +111,6 @@ decision = {
     assert_eq!(hints[0]["label"], "→ character", "got: {value}");
     assert_eq!(hints[0]["position"]["line"], 1, "got: {value}");
     assert_eq!(hints[0]["position"]["character"], 13, "got: {value}");
-    assert_eq!(hints[0]["tooltip"], Value::Null, "got: {value}");
+    assert_eq!(hints[0]["tooltip"], "Resolves to: character", "got: {value}");
     assert_eq!(hints[0]["textEdits"], Value::Null, "got: {value}");
 }
