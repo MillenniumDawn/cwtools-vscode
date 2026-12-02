@@ -80,3 +80,42 @@ fn contains_file(root: &Path, extension: &str) -> std::io::Result<bool> {
     }
     Ok(false)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Evidence, Status};
+
+    fn fixture(strict: bool) -> Evidence {
+        let mut evidence = Evidence::new("fixture");
+        evidence.strict = strict;
+        evidence
+    }
+
+    #[test]
+    fn only_complete_evidence_passes_in_strict_mode() {
+        fixture(true).finish(Status::Complete);
+        for status in [Status::Missing, Status::Invalid] {
+            fixture(false).finish(status);
+            assert!(std::panic::catch_unwind(|| fixture(true).finish(status)).is_err());
+        }
+    }
+
+    #[test]
+    fn empty_or_unrelated_input_trees_are_invalid() {
+        let root = tempfile::tempdir().unwrap();
+        let corpus = root.path().join("mod");
+        let common = corpus.join("common").join("test");
+        let rules = root.path().join("rules");
+        std::fs::create_dir_all(&common).unwrap();
+        std::fs::create_dir_all(&rules).unwrap();
+        let evidence = fixture(true);
+        assert!(!evidence.roots_valid(&corpus, &rules));
+
+        std::fs::write(common.join("country.txt"), "country = {}").unwrap();
+        std::fs::write(rules.join("README.md"), "not rules").unwrap();
+        assert!(!evidence.roots_valid(&corpus, &rules));
+
+        std::fs::write(rules.join("rules.cwt"), "country = {}").unwrap();
+        assert!(evidence.roots_valid(&corpus, &rules));
+    }
+}
