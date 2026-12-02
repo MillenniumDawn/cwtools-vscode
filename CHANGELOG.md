@@ -1,6 +1,7 @@
 ### Unreleased
 
 * Distinguish missing, invalid, and complete Millennium Dawn benchmark samples, with opt-in strict evidence mode for the memory and completion runners. (#1455)
+* Update `pin-project-lite` to 0.2.19 in the engine and fuzz lockfiles. The previous version was yanked.
 
 ### 4.0.13
 
