@@ -1,6 +1,7 @@
 ### Unreleased
 
 * Use the same diagnostic report formatter for CLI rules checks and validation. Output formats and exit codes are unchanged. (#1462)
+* Update `pin-project-lite` to 0.2.19 in the engine and fuzz lockfiles. The previous version was yanked.
 
 ### 4.0.13
 
