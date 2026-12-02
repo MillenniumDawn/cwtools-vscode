@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Show how many CWT enum values the hover can display, bound the preview by bytes, and explain reusable aliases without guessing their definition source. (#1446)
+
 ### 4.0.13
 
 #### Engine

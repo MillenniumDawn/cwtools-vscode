@@ -434,3 +434,50 @@ fn test_cwt_hover_type_reference_describes_type() {
         result
     );
 }
+
+fn cwt_reference_hover(rules: &str, reference: &str) -> String {
+    let files = &[("extra/refs.cwt", reference)];
+    let character = reference.find('[').expect("fixture bracket") + 1;
+    let result = feature_request(
+        rules,
+        files,
+        &["extra/refs.cwt"],
+        json!({}),
+        "extra/refs.cwt",
+        "textDocument/hover",
+        json!({ "position": { "line": 0, "character": character } }),
+    );
+    result["contents"]["value"].as_str().unwrap_or("").to_string()
+}
+
+#[test]
+fn test_cwt_hover_enum_reports_empty_short_and_long_samples() {
+    for (values, expected) in [
+        ("", "No values."),
+        ("plains forest", "Showing 2 of 2 values: plains, forest"),
+        (
+            "one two three four five six",
+            "Showing 5 of 6 values: one, two, three, four, five",
+        ),
+    ] {
+        let rules = format!("enums = {{ enum[terrain] = {{ {values} }} }}\n");
+        let hover = cwt_reference_hover(&rules, "test = enum[terrain]\n");
+        assert!(hover.contains(expected), "values {values:?}, got: {hover}");
+        assert!(!hover.contains(", six"), "sixth value escaped the cap: {hover}");
+    }
+}
+
+#[test]
+fn test_cwt_hover_single_alias_source_requires_a_definition() {
+    let reference = "test = single_alias_right[example]\n";
+    let known = cwt_reference_hover("single_alias[example] = { level = int }\n", reference);
+    assert!(known.contains("**single_alias** `example`"), "got: {known}");
+    assert!(known.contains("Reusable CWT rule"), "got: {known}");
+    assert!(known.contains("r.cwt`:1"), "got: {known}");
+
+    let unknown = cwt_reference_hover("types = { }\n", reference);
+    assert!(
+        unknown.contains("**single_alias** `example`") && !unknown.contains("defined in"),
+        "unknown alias should not claim to have a source: {unknown}"
+    );
+}

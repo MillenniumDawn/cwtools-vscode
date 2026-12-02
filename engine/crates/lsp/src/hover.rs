@@ -139,26 +139,30 @@ impl Backend {
                 CwtDefKind::Enum => {
                     let mut s = format!("**enum** `{}`", name);
                     if let Some(&idx) = rs.enum_by_name().get(&name) {
-                        let values = &rs.enums[idx].values;
-                        let shown = values.iter().take(5).cloned().collect::<Vec<_>>();
-                        let more = if values.len() > 5 { ", …" } else { "" };
-                        s.push_str(&format!(
-                            "\n\n{} values: {}{}",
-                            values.len(),
-                            shown.join(", "),
-                            more
-                        ));
+                        append_cwt_enum_samples(&mut s, &rs.enums[idx].values);
                     }
                     s
                 }
-                CwtDefKind::SingleAlias => format!("**single_alias** `{}`", name),
+                CwtDefKind::SingleAlias => format!(
+                    "**single_alias** `{name}`\n\nReusable CWT rule referenced by `single_alias_right[{name}]`."
+                ),
             };
-            if let Some(def) = rs
+            let mut definitions = rs
                 .def_positions
                 .iter()
-                .find(|d| d.kind == kind && d.name == name)
+                .filter(|d| d.kind == kind && d.name == name);
+            if let Some(def) = definitions.next()
+                && (kind != CwtDefKind::SingleAlias || definitions.next().is_none())
             {
-                md.push_str(&format!("\n\ndefined in `{}`", def.file.display()));
+                if kind == CwtDefKind::SingleAlias {
+                    md.push_str(&format!(
+                        "\n\ndefined in `{}`:{}",
+                        def.file.display(),
+                        def.line
+                    ));
+                } else {
+                    md.push_str(&format!("\n\ndefined in `{}`", def.file.display()));
+                }
             }
             Some(Hover {
                 contents: HoverContents::Markup(MarkupContent {
@@ -260,6 +264,46 @@ impl Backend {
 }
 
 /// Values are collected from static script assignments, not evaluated game state.
+fn append_cwt_enum_samples(md: &mut String, values: &[String]) {
+    use std::fmt::Write as _;
+
+    const MAX_SAMPLES: usize = 5;
+    const MAX_SAMPLE_BYTES: usize = 256;
+
+    if values.is_empty() {
+        md.push_str("\n\nNo values.");
+        return;
+    }
+
+    let mut sample = String::new();
+    let mut shown = 0;
+    for value in values.iter().take(MAX_SAMPLES) {
+        let separator = if shown == 0 { "" } else { ", " };
+        let Some(remaining) = MAX_SAMPLE_BYTES.checked_sub(sample.len() + separator.len()) else {
+            break;
+        };
+        if value.len() > remaining {
+            break;
+        }
+        let escaped = escape_markdown(value);
+        if escaped.len() > remaining {
+            break;
+        }
+        sample.push_str(separator);
+        sample.push_str(&escaped);
+        shown += 1;
+    }
+
+    let suffix = if values.len() == 1 { "" } else { "s" };
+    let _ = write!(md, "\n\nShowing {shown} of {} value{suffix}", values.len());
+    if shown == 0 {
+        md.push_str(" (no complete value fits the preview).");
+    } else {
+        md.push_str(": ");
+        md.push_str(&sample);
+    }
+}
+
 fn append_indexed_variable_values(md: &mut String, values: &[String], more: bool) {
     if values.is_empty() {
         return;
@@ -1474,5 +1518,30 @@ alias[effect:check_var] = value[variable]
         );
         assert!(!md.contains("`6`"), "a dropped value is still listed: {md}");
         assert!(!md.contains("Set to:"), "got: {md}");
+    }
+}
+
+#[cfg(test)]
+mod cwt_enum_hover_tests {
+    use super::*;
+
+    #[test]
+    fn enum_samples_account_for_utf8_and_markdown_escape_bytes() {
+        for second in ["é".repeat(128), "*".repeat(129)] {
+            let mut md = String::new();
+            append_cwt_enum_samples(&mut md, &["first".into(), second]);
+            assert_eq!(md, "\n\nShowing 1 of 2 values: first");
+        }
+        let mut md = String::new();
+        append_cwt_enum_samples(&mut md, &["é".repeat(129)]);
+        assert_eq!(
+            md,
+            "\n\nShowing 0 of 1 value (no complete value fits the preview)."
+        );
+
+        let mut md = String::new();
+        let exact = "é".repeat(128);
+        append_cwt_enum_samples(&mut md, &[exact.clone(), "extra".into()]);
+        assert_eq!(md, format!("\n\nShowing 1 of 2 values: {exact}"));
     }
 }
