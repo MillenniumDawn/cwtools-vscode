@@ -348,7 +348,7 @@ fn test_validate_file_keeps_unselected_uses_and_cw239_order() {
                 mod_dir.to_str().unwrap(),
                 "--rules",
                 rules.to_str().unwrap(),
-                "--only-codes",
+                "--only-code",
                 "CW239",
                 "--report-type",
                 "json",
