@@ -390,6 +390,7 @@ def compose_current(
     corpus_rev: str,
     rules_rev: str,
     vanilla_rev: str | None,
+    *,
     fingerprint: str | None = None,
 ) -> str:
     rules_label = f"{config.rules.parent.name}/{config.rules.name}"
@@ -691,7 +692,7 @@ def run_guard(config: Config) -> int:
         rule_root = rules if config.preset == "stellaris" else None
         rows = normalize_rows(raw, corpus, rule_root)
         current = compose_current(
-            rows, config, corpus_rev, rules_rev, vanilla_rev, fingerprint
+            rows, config, corpus_rev, rules_rev, vanilla_rev, fingerprint=fingerprint
         )
         current_path.write_text(current, encoding="utf-8", newline="\n")
 
