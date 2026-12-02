@@ -41,22 +41,24 @@ const NAME: &str = "completion_md";
 /// the closing `loadingBar`, so this bounds wall-clock time, not frames read.
 const SCAN_TIMEOUT: Duration = Duration::from_secs(600);
 
-/// (path under the mod, 0-based line, 0-based character, label)
-const POSITIONS: [(&str, u32, u32, &str); 4] = [
+/// (mod path, 0-based line/character, label, expected trimmed line prefix)
+const POSITIONS: [(&str, u32, u32, &str, &str); 4] = [
     // A sibling-key context inside a small focus, resolved by `completions_from_rules`.
     (
         "common/national_focus/eritrea_puppet.txt",
         22,
         2,
         "block-key (focus)",
+        "cost = ",
     ),
     // Mid-value on a `<state>` reference, resolved by `value_completions` against
     // every state instance.
     (
         "common/national_focus/05_botswana.txt",
-        1032,
-        21,
+        879,
+        18,
         "state-ref (value)",
+        "owns_state = ",
     ),
     // The root key of a file under a path no type covers, so `root_type_snippets` is
     // empty and it falls through to the flat variable/event-target fallback.
@@ -65,6 +67,7 @@ const POSITIONS: [(&str, u32, u32, &str); 4] = [
         3,
         0,
         "flat-fallback",
+        "technology_Categories = ",
     ),
     // An effect-alias key inside `completion_reward`. At this scale the list is
     // dominated by `<scripted_effect>` instances, which never carry docs, so `bytes`
@@ -74,6 +77,7 @@ const POSITIONS: [(&str, u32, u32, &str); 4] = [
         23,
         2,
         "effect-alias (key)",
+        "add_dynamic_modifier = ",
     ),
 ];
 
@@ -167,7 +171,7 @@ fn run() {
     let mut response_bytes: Vec<usize> = Vec::new();
     let mut fired: Vec<&str> = Vec::new();
     let mut responses_valid = true;
-    for (rel_path, line, character, label) in POSITIONS {
+    for (rel_path, line, character, label, anchor) in POSITIONS {
         let file_path = mod_path.join(rel_path);
         let Ok(text) = std::fs::read_to_string(&file_path) else {
             eprintln!(
@@ -177,10 +181,14 @@ fn run() {
             continue;
         };
         let position_valid = text.lines().nth(line as usize).is_some_and(|source_line| {
-            source_line.encode_utf16().count() >= character as usize
+            source_line.trim_start().starts_with(anchor)
+                && source_line.encode_utf16().count() >= character as usize
         });
         if !position_valid {
-            eprintln!("{NAME}: skipping invalid sample position for {rel_path}");
+            eprintln!(
+                "{NAME}: skipping changed sample position at {rel_path}:{}",
+                line + 1
+            );
             continue;
         }
         let doc_uri = file_uri(&file_path);

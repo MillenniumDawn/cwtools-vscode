@@ -39,10 +39,10 @@ impl Evidence {
     pub(super) fn roots_valid(&self, corpus: &Path, rules: &Path) -> bool {
         let mut valid = true;
         let common = corpus.join("common");
-        for path in [common.as_path(), rules] {
-            if !path.is_dir() {
+        for (path, extension) in [(common.as_path(), "txt"), (rules, "cwt")] {
+            if !matches!(contains_file(path, extension), Ok(true)) {
                 eprintln!(
-                    "{}: required input directory is invalid: {}",
+                    "{}: required input directory has no discoverable .{extension} files: {}",
                     self.name,
                     path.display()
                 );
@@ -65,4 +65,18 @@ impl Drop for Evidence {
             self.name, self.samples
         );
     }
+}
+
+fn contains_file(root: &Path, extension: &str) -> std::io::Result<bool> {
+    for entry in std::fs::read_dir(root)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let path = entry.path();
+        if kind.is_dir() && contains_file(&path, extension)?
+            || kind.is_file() && path.extension() == Some(std::ffi::OsStr::new(extension))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }

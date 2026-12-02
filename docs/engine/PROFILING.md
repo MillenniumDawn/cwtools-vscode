@@ -92,7 +92,9 @@ the status is `complete`; a successful non-strict exit alone is not evidence.
 For `scan_memory`, samples count numeric current and peak RSS pairs and a
 complete run must reach the scan-completion phase. For `completion_md`, the count
 is the number of matched successful requests and timings; all four positions
-must run cold and warm for complete evidence. These checks do not compare
+must run cold and warm for complete evidence. Use the guard-pinned MD corpus;
+a changed or moved sample line is rejected rather than timed as another context.
+These checks do not compare
 machine, corpus, rules, toolchain, or cache state for you.
 
 ## Run a profiled validate
