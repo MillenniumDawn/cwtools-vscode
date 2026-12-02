@@ -2984,6 +2984,39 @@ replace_path = "COMMON/ideas"
     }
 
     #[test]
+    fn is_ignored_path_preserves_directory_prefix_semantics() {
+        let paths = [
+            "a/b/file.txt",
+            "/a/b/file.txt",
+            "a//b/file.txt",
+            r"a\b\file.txt",
+            "å/世界/file.txt",
+            "file.txt",
+        ];
+        let patterns = ["a", "a/", "a/**", "*/b", "**/世界", "?", "å/*", "missing"];
+        for path in paths {
+            let normalized = normalize_slashes(std::borrow::Cow::Borrowed(path));
+            let segments: Vec<_> = normalized.split('/').collect();
+            for pattern in patterns {
+                let mut prefix = String::new();
+                let mut old = false;
+                for (index, name) in segments.iter().take(segments.len() - 1).enumerate() {
+                    if index > 0 {
+                        prefix.push('/');
+                    }
+                    prefix.push_str(name);
+                    old |= ignore_glob_match(pattern, name, &prefix);
+                }
+                assert_eq!(
+                    is_ignored_path(path, &[], &[pattern.to_string()]),
+                    old,
+                    "{path:?}, {pattern:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn is_ignored_logical_path_applies_engine_baseline() {
         assert!(is_ignored_logical_path("README.txt", &[]));
         assert!(is_ignored_logical_path("Changelog.txt", &[]));
@@ -3099,39 +3132,6 @@ replace_path = "COMMON/ideas"
                 !is_ignored_logical_path(rel, &extra),
                 "predicate must agree it is kept: {rel}"
             );
-        }
-    }
-
-    #[test]
-    fn is_ignored_path_preserves_directory_prefix_semantics() {
-        let paths = [
-            "a/b/file.txt",
-            "/a/b/file.txt",
-            "a//b/file.txt",
-            r"a\b\file.txt",
-            "å/世界/file.txt",
-            "file.txt",
-        ];
-        let patterns = ["a", "a/", "a/**", "*/b", "**/世界", "?", "å/*", "missing"];
-        for path in paths {
-            let normalized = normalize_slashes(std::borrow::Cow::Borrowed(path));
-            let segments: Vec<_> = normalized.split('/').collect();
-            for pattern in patterns {
-                let mut prefix = String::new();
-                let mut old = false;
-                for (index, name) in segments.iter().take(segments.len() - 1).enumerate() {
-                    if index > 0 {
-                        prefix.push('/');
-                    }
-                    prefix.push_str(name);
-                    old |= ignore_glob_match(pattern, name, &prefix);
-                }
-                assert_eq!(
-                    is_ignored_path(path, &[], &[pattern.to_string()]),
-                    old,
-                    "{path:?}, {pattern:?}"
-                );
-            }
         }
     }
 
