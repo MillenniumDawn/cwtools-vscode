@@ -28,5 +28,6 @@ code.
 ## Repository
 
 - [Contributor guide](CONTRIBUTING.md)
+- [Working with game profiles, UI locales, and game localisation](LANGUAGE_LAYERS.md)
 - [Changelog](../CHANGELOG.md)
 - [Security policy](../SECURITY.md)

@@ -296,3 +296,44 @@ pub(crate) fn test_backend_with_socket() -> (Backend, tower_lsp::ClientSocket) {
     let client = captured.lock().take().unwrap();
     (Backend { client, state }, socket)
 }
+
+pub(crate) fn ruleset_with_subtype(
+    type_name: &str,
+    subtype_name: &str,
+    display_name: Option<&str>,
+) -> cwtools_rules::rules_types::RuleSet {
+    use cwtools_rules::rules_types::{RuleSet, SubTypeDefinition};
+
+    let mut rs = RuleSet::new();
+    rs.types.push(cwtools_rules::rules_types::TypeDefinition {
+        name: type_name.to_string(),
+        name_field: None,
+        path_options: cwtools_rules::rules_types::PathOptions::default(),
+        subtypes: vec![SubTypeDefinition {
+            name: subtype_name.to_string(),
+            display_name: display_name.map(str::to_string),
+            abbreviation: None,
+            rules: Vec::new(),
+            type_key_field: None,
+            starts_with: None,
+            push_scope: None,
+            localisation: Vec::new(),
+            only_if_not: Vec::new(),
+            modifiers: Vec::new(),
+            type_key_filter: Vec::new(),
+        }],
+        type_key_filter: None,
+        skip_root_key: Vec::new(),
+        starts_with: None,
+        type_per_file: false,
+        key_prefix: None,
+        warning_only: false,
+        unique: false,
+        should_be_referenced: false,
+        localisation: Vec::new(),
+        graph_related_types: Vec::new(),
+        modifiers: Vec::new(),
+    });
+    rs.reindex();
+    rs
+}

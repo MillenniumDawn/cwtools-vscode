@@ -1522,8 +1522,7 @@ mod tests {
         assert_eq!(bounded.omitted, 61);
     }
 
-    #[test]
-    fn test_graph_bounds_dense_use_sites_and_reports_truncation() {
+    fn dense_use_site_source() -> FakeSource {
         let mut entities = vec![entity(
             "focus",
             "root",
@@ -1547,6 +1546,12 @@ mod tests {
                 loc(5, 0, 5, 4),
             );
         }
+        src
+    }
+
+    #[test]
+    fn test_graph_bounds_dense_use_sites_and_reports_truncation() {
+        let src = dense_use_site_source();
         let mut req = request("focus", 2);
         req.max_nodes = 20;
         req.max_edges = 20;
@@ -1575,29 +1580,7 @@ mod tests {
 
     #[test]
     fn test_graph_edge_budget_stops_dense_walk_and_reports_truncation() {
-        let mut entities = vec![entity(
-            "focus",
-            "root",
-            "file:///root.txt",
-            loc(1, 0, 10, 1),
-        )];
-        for i in 0..8 {
-            entities.push(entity(
-                "owner",
-                &format!("owner_{i}"),
-                &format!("file:///owners/{i}.txt"),
-                loc(1, 0, 10, 1),
-            ));
-        }
-        let mut src = FakeSource::with_entities(entities);
-        for i in 0..8 {
-            src.add_site(
-                "focus",
-                "root",
-                &format!("file:///owners/{i}.txt"),
-                loc(5, 0, 5, 4),
-            );
-        }
+        let src = dense_use_site_source();
         let mut req = request("focus", 2);
         req.max_nodes = 20;
         req.max_edges = 3;
