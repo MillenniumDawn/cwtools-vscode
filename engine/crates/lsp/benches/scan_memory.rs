@@ -26,9 +26,13 @@ use std::time::{Duration, Instant};
 use cwtools_test_support::checkout;
 use serde_json::{Value, json};
 
+#[path = "support/rss_coverage.rs"]
+mod rss_coverage;
+
 #[path = "support/wire.rs"]
 mod wire;
 
+use rss_coverage::{RssSample, parse_rss_sample};
 use wire::{Reader, file_uri, notification, read_response, request, send, wait_for_scan_done};
 
 const NAME: &str = "scan_memory";
@@ -104,15 +108,29 @@ fn run() {
     shutdown(&mut child, &mut reader);
 
     let samples: Vec<RssSample> = log.lines().filter_map(parse_rss_sample).collect();
-    assert!(
+    match rss_coverage::classify(
         samples
-            .first()
-            .is_some_and(|sample| sample.phase == "workspace_scan_start"),
-        "the profiling log does not open with the scan's first sample ({} of {PROFILE_BUFFER_CAP} \
-         bytes; a full buffer has dropped its oldest lines): {:?}",
-        log.len(),
-        samples.first().map(|sample| sample.phase),
-    );
+            .iter()
+            .map(|sample| (sample.phase, sample.rss, sample.process_peak_rss)),
+    ) {
+        rss_coverage::Coverage::Complete {
+            samples_available: true,
+        } => {
+            println!("phase coverage: complete; all RSS samples available");
+        }
+        rss_coverage::Coverage::Complete {
+            samples_available: false,
+        } => {
+            println!("phase coverage: complete; RSS data unavailable on this platform");
+        }
+        rss_coverage::Coverage::QuietOrTruncated => {
+            panic!("fresh cold scan only logged its start; no complete measurement");
+        }
+        rss_coverage::Coverage::Incomplete => panic!(
+            "incomplete or unordered scan phase coverage ({} of {PROFILE_BUFFER_CAP} bytes)",
+            log.len()
+        ),
+    }
 
     println!("\ncorpus: {} @ {}", mod_path.display(), revision(&mod_path));
     println!("rules:  {} @ {}", rules_dir.display(), revision(&rules_dir));
@@ -178,27 +196,4 @@ fn revision(dir: &Path) -> String {
             || "unknown".to_owned(),
             |output| String::from_utf8_lossy(&output.stdout).trim().to_owned(),
         )
-}
-
-/// One `rss sample` event, with `rss` and `process_peak_rss` as the server wrote
-/// them, so `unavailable` stays `unavailable`.
-struct RssSample<'log> {
-    phase: &'log str,
-    rss: &'log str,
-    process_peak_rss: &'log str,
-}
-
-/// Parse one profiling-log line (`log_rss` in `cwtools_profiling`); `None` for any
-/// other line. Whatever the subscriber puts before the message is ignored.
-fn parse_rss_sample(line: &str) -> Option<RssSample<'_>> {
-    let (_, fields) = line.split_once("rss sample phase=\"")?;
-    let (phase, fields) = fields.split_once('"')?;
-    let (rss, process_peak_rss) = fields
-        .strip_prefix(" rss=")?
-        .split_once(" process_peak_rss=")?;
-    Some(RssSample {
-        phase,
-        rss,
-        process_peak_rss: process_peak_rss.trim_end(),
-    })
 }
