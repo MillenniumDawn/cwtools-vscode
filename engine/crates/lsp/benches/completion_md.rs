@@ -24,16 +24,16 @@ use std::time::Duration;
 use cwtools_test_support::checkout;
 use serde_json::{Value, json};
 
-#[path = "support/evidence.rs"]
-mod evidence;
-
 #[path = "support/wire.rs"]
 mod wire;
 
-use evidence::{Evidence, Status};
 use wire::{
     Reader, file_uri, notification, read_frame, read_response, request, send, wait_for_scan_done,
 };
+
+#[path = "support/evidence.rs"]
+mod evidence;
+use evidence::{Evidence, Status};
 
 const NAME: &str = "completion_md";
 
