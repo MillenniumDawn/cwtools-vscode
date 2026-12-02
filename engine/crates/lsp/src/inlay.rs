@@ -407,6 +407,13 @@ mod tests {
         }
     }
 
+    fn plain_tooltip(h: &InlayHint) -> &str {
+        match &h.tooltip {
+            Some(InlayHintTooltip::String(s)) => s,
+            _ => panic!("expected a plain string tooltip"),
+        }
+    }
+
     #[test]
     fn value_with_title_gets_a_hint_after_the_value() {
         let text = "c = {\n    add_ideas = My_Idea\n}\n";
@@ -415,10 +422,7 @@ mod tests {
         let hints = hints_for(text, &idx, &loc);
         assert_eq!(hints.len(), 1, "one titled id -> one hint");
         assert_eq!(label(&hints[0]), "My Idea");
-        assert_eq!(
-            hints[0].tooltip,
-            Some(InlayHintTooltip::String("my_idea".to_string()))
-        );
+        assert_eq!(plain_tooltip(&hints[0]), "my_idea");
         assert_eq!(hints[0].padding_left, Some(true));
         assert_eq!(hints[0].position, Position::new(1, 23));
     }
@@ -556,12 +560,7 @@ mod tests {
         assert_eq!(hint.position, Position::new(0, 8));
         assert_eq!(hint.padding_left, Some(true));
         assert_eq!(hint.padding_right, None);
-        assert_eq!(
-            hint.tooltip,
-            Some(InlayHintTooltip::String(
-                "Resolves to: character".to_string()
-            ))
-        );
+        assert_eq!(plain_tooltip(&hint), "Resolves to: character");
         assert!(hint.text_edits.is_none());
     }
 
