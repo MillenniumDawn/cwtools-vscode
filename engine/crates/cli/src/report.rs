@@ -582,7 +582,15 @@ mod tests {
     #[test]
     fn empty_report_dispatch_preserves_headers_footers_and_notice_rules() {
         let render_empty = |kind, notice| {
-            render(kind, &[], (0, 0), "Rules check complete", false, notice, repo)
+            render(
+                kind,
+                &[],
+                (0, 0),
+                "Rules check complete",
+                false,
+                notice,
+                repo,
+            )
         };
         assert_eq!(render_empty(ReportType::Json, Some("notice")), "[\n]\n");
         assert_eq!(
