@@ -3075,64 +3075,55 @@ replace_path = "COMMON/ideas"
         assert!(!is_ignored_logical_path("", &["ignored.txt".to_string()]));
     }
 
-    #[test]
-    fn is_ignored_logical_path_matches_discovery() {
+    fn assert_ignore_discovery(
+        entries: &[(&str, bool)],
+        files: &[String],
+        dirs: &[String],
+        ignored: impl Fn(&str) -> bool,
+    ) {
         let tmp = tempfile::TempDir::new().expect("tmpdir");
         let root = tmp.path();
-        for rel in [
-            "README.txt",
-            "Changelog.txt",
-            "docs/readme.md",
-            "common/keep.txt",
-            "common/ignored.txt",
-            "events/skip.txt",
-            "common/units/keep.txt",
-        ] {
-            if let Some(parent) = std::path::Path::new(rel).parent() {
-                std::fs::create_dir_all(root.join(parent)).unwrap();
-            }
-            std::fs::write(root.join(rel), "").unwrap();
+        for &(rel, _) in entries {
+            let file = root.join(rel);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "").unwrap();
         }
-        let extra = vec!["ignored.txt".to_string(), "**/skip.txt".to_string()];
         let mut config = FileManagerConfig {
             root: root.to_path_buf(),
             include_dirs: vec![".".into()],
             ..Default::default()
         };
-        config.exclude_patterns.extend(extra.iter().cloned());
-        let fm = FileManager::new(config);
+        config.exclude_patterns.extend_from_slice(files);
+        config.exclude_dir_patterns.extend_from_slice(dirs);
         let mut paths = Vec::new();
-        fm.collect_paths(root, &mut paths, &mut Vec::new()).unwrap();
-        let discovered: std::collections::HashSet<String> = paths
-            .into_iter()
-            .map(|(_, logical_path)| logical_path)
-            .collect();
-        for rel in [
-            "README.txt",
-            "Changelog.txt",
-            "docs/readme.md",
-            "common/ignored.txt",
-            "events/skip.txt",
-        ] {
-            assert!(
-                !discovered.contains(rel),
-                "discovery should have excluded {rel}: {discovered:?}"
-            );
-            assert!(
-                is_ignored_logical_path(rel, &extra),
-                "predicate must agree it is ignored: {rel}"
-            );
+        FileManager::new(config)
+            .collect_paths(root, &mut paths, &mut Vec::new())
+            .unwrap();
+        let discovered: std::collections::HashSet<_> =
+            paths.into_iter().map(|(_, logical)| logical).collect();
+        for &(rel, excluded) in entries {
+            assert_eq!(!discovered.contains(rel), excluded, "discovery: {rel}");
+            assert_eq!(ignored(rel), excluded, "predicate: {rel}");
         }
-        for rel in ["common/keep.txt", "common/units/keep.txt"] {
-            assert!(
-                discovered.contains(rel),
-                "discovery should have kept {rel}: {discovered:?}"
-            );
-            assert!(
-                !is_ignored_logical_path(rel, &extra),
-                "predicate must agree it is kept: {rel}"
-            );
-        }
+    }
+
+    #[test]
+    fn is_ignored_logical_path_matches_discovery() {
+        let files = ["ignored.txt".to_string(), "**/skip.txt".to_string()];
+        assert_ignore_discovery(
+            &[
+                ("README.txt", true),
+                ("Changelog.txt", true),
+                ("docs/readme.md", true),
+                ("common/keep.txt", false),
+                ("common/ignored.txt", true),
+                ("events/skip.txt", true),
+                ("common/units/keep.txt", false),
+            ],
+            &files,
+            &[],
+            |rel| is_ignored_logical_path(rel, &files),
+        );
     }
 
     #[test]
@@ -3203,53 +3194,19 @@ replace_path = "COMMON/ideas"
 
     #[test]
     fn is_ignored_path_matches_directory_discovery() {
-        let tmp = tempfile::TempDir::new().expect("tmpdir");
-        let root = tmp.path();
-        for rel in [
-            "scratch/foo.txt",
-            "common/scratch/foo.txt",
-            "common/keep/foo.txt",
-            "events/keep.txt",
-        ] {
-            if let Some(parent) = std::path::Path::new(rel).parent() {
-                std::fs::create_dir_all(root.join(parent)).unwrap();
-            }
-            std::fs::write(root.join(rel), "").unwrap();
-        }
-        let extra_dirs = vec!["scratch".to_string(), "**/skip".to_string()];
-        let config = FileManagerConfig {
-            root: root.to_path_buf(),
-            include_dirs: vec![".".into()],
-            exclude_dir_patterns: extra_dirs.clone(),
-            ..Default::default()
-        };
-        let fm = FileManager::new(config);
-        let mut paths = Vec::new();
-        fm.collect_paths(root, &mut paths, &mut Vec::new()).unwrap();
-        let discovered: std::collections::HashSet<String> = paths
-            .into_iter()
-            .map(|(_, logical_path)| logical_path)
-            .collect();
-        for rel in ["scratch/foo.txt", "common/scratch/foo.txt"] {
-            assert!(
-                !discovered.contains(rel),
-                "discovery should have excluded {rel}: {discovered:?}"
-            );
-            assert!(
-                is_ignored_path(rel, &[], &extra_dirs),
-                "predicate must agree it is ignored: {rel}"
-            );
-        }
-        for rel in ["common/keep/foo.txt", "events/keep.txt"] {
-            assert!(
-                discovered.contains(rel),
-                "discovery should have kept {rel}: {discovered:?}"
-            );
-            assert!(
-                !is_ignored_path(rel, &[], &extra_dirs),
-                "predicate must agree it is kept: {rel}"
-            );
-        }
+        let dirs = ["scratch".to_string(), "**/skip".to_string()];
+        assert_ignore_discovery(
+            &[
+                ("scratch/foo.txt", true),
+                ("common/scratch/foo.txt", true),
+                ("common/skip/foo.txt", true),
+                ("common/keep/foo.txt", false),
+                ("events/keep.txt", false),
+            ],
+            &[],
+            &dirs,
+            |rel| is_ignored_path(rel, &[], &dirs),
+        );
     }
 
     #[test]
