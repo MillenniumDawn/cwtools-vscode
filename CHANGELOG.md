@@ -1,5 +1,6 @@
 ### Unreleased
 
+* Make the live localisation hover protocol test wait for each completed scan before checking the language settings. (#1452)
 * Test directory exclusion patterns against slices of the normalized path rather than allocating and rebuilding prefixes. (#1435)
 * Look up lowercase ASCII localization keys without constructing a temporary lowercase string. Other keys retain Unicode-aware case conversion. (#1388)
 * Show how many CWT enum values the hover can display, bound the preview by bytes, and explain reusable aliases without guessing their definition source. (#1446)

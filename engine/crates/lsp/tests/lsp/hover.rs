@@ -3,20 +3,19 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::common::{
-    DYNAMIC_RULES, GOTO_RULES, TestServer, bom, feature_request, poll_until_attempts,
+    DYNAMIC_RULES, GOTO_RULES, ServerBuilder, TestServer, bom, feature_request,
+    poll_until_attempts, wait_for_scan_release,
 };
 
-/// A server with DYNAMIC_RULES, named scopes, `loc_files` (each: filename under
-/// `localisation/`, full text including the `l_xxx:` header; a UTF-8 BOM is
-/// prepended) and the one script file on disk, initialized and told so, which
-/// starts the workspace scan that builds the loc index. `extra_init` is merged
-/// into the init options.
-fn hover_server(
+/// Build the fixtures for a localisation-hover test. Each localisation file
+/// includes its language header and needs a BOM; the normal workspace scan
+/// builds the index used by hover.
+fn hover_builder(
     loc_files: &[(&str, &str)],
     script_rel: &str,
     script_text: &str,
     extra_init: Value,
-) -> TestServer {
+) -> ServerBuilder {
     let mut builder = TestServer::builder()
         .rules(DYNAMIC_RULES)
         // Named scopes so the registry resolves `country` (HOI4 has no hardcoded
@@ -31,9 +30,33 @@ fn hover_server(
     for (name, content) in loc_files {
         builder = builder.file(&format!("localisation/{name}"), bom(content));
     }
-    let mut server = builder.spawn();
+    builder
+}
+
+fn hover_server(
+    loc_files: &[(&str, &str)],
+    script_rel: &str,
+    script_text: &str,
+    extra_init: Value,
+) -> TestServer {
+    let mut server = hover_builder(loc_files, script_rel, script_text, extra_init).spawn();
     server.initialized();
     server
+}
+
+fn hover_at(server: &mut TestServer, rel_path: &str, line: u32, character: u32) -> String {
+    let uri = server.uri(rel_path);
+    let hover = server.request(
+        "textDocument/hover",
+        json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": line, "character": character },
+        }),
+    );
+    hover["contents"]["value"]
+        .as_str()
+        .unwrap_or("")
+        .to_string()
 }
 
 /// Hover at (line, character) in `rel_path` until the markdown contains `expect`,
@@ -46,67 +69,12 @@ fn hover_until(
     character: u32,
     expect: &str,
 ) -> String {
-    let uri = server.uri(rel_path);
     let mut last = String::new();
     let _ = poll_until_attempts(120, Duration::from_millis(500), || {
-        let hover = server.request(
-            "textDocument/hover",
-            json!({
-                "textDocument": { "uri": uri },
-                "position": { "line": line, "character": character },
-            }),
-        );
-        last = hover["contents"]["value"]
-            .as_str()
-            .unwrap_or("")
-            .to_string();
+        last = hover_at(server, rel_path, line, character);
         last.contains(expect).then_some(())
     });
     last
-}
-
-/// Spawn a server over `loc_files` and the one script file, run the workspace
-/// scan, then return hovers at (line, character) before and after each live
-/// settings update.
-fn hover_markdowns_with_live_settings(
-    loc_files: &[(&str, &str)],
-    script_rel: &str,
-    script_text: &str,
-    line: u32,
-    character: u32,
-    extra_init: Value,
-    live_settings: &[(Value, &str)],
-) -> Vec<String> {
-    let mut server = hover_server(loc_files, script_rel, script_text, extra_init);
-    server.open(script_rel, script_text);
-
-    // Poll hover until the initial loc index is populated, then after each
-    // live-setting update until its distinctive text appears. The notification
-    // has no response, so a subsequent request is the observable completion.
-    let mut expected_values: Vec<(Option<&Value>, &str)> = vec![(None, "Localisation")];
-    expected_values.extend(
-        live_settings
-            .iter()
-            .map(|(settings, expected)| (Some(settings), *expected)),
-    );
-    let mut hover_values = Vec::with_capacity(expected_values.len());
-    for (settings, expected) in expected_values {
-        if let Some(settings) = settings {
-            server.notify(
-                "workspace/didChangeConfiguration",
-                json!({ "settings": settings }),
-            );
-        }
-        hover_values.push(hover_until(
-            &mut server,
-            script_rel,
-            line,
-            character,
-            expected,
-        ));
-    }
-    server.stop();
-    hover_values
 }
 
 fn hover_markdown(
@@ -117,18 +85,20 @@ fn hover_markdown(
     character: u32,
     extra_init: Value,
 ) -> String {
-    hover_markdowns_with_live_settings(
-        loc_files,
-        script_rel,
-        script_text,
-        line,
-        character,
-        extra_init,
-        &[],
-    )
-    .into_iter()
-    .next()
-    .expect("one hover per probe")
+    let mut server = hover_server(loc_files, script_rel, script_text, extra_init);
+    server.open(script_rel, script_text);
+    let hover = hover_until(&mut server, script_rel, line, character, "Localisation");
+    server.stop();
+    hover
+}
+
+/// Consume the scan started by this fixture or setting. The loading bar
+/// goes off before the guard releases; consume the release marker too so
+/// the following setting cannot race this scan into deferred revalidation.
+fn wait_for_hover_settings_scan(server: &mut TestServer, setting: &str) {
+    server.wait_for_scan_started(Duration::from_secs(30), setting);
+    server.wait_for_scan_done();
+    wait_for_scan_release(&server.scan_release_path());
 }
 
 #[test]
@@ -360,7 +330,9 @@ fn test_hover_show_all_languages_flag() {
 
 #[test]
 fn test_live_configuration_rebuilds_localisation_hover() {
-    let hovers = hover_markdowns_with_live_settings(
+    let script_rel = "common/countries/test.txt";
+    let script = "my_country = {\n    name = my_idea\n}\n";
+    let mut server = hover_builder(
         &[
             (
                 "test_l_english.yml",
@@ -371,43 +343,44 @@ fn test_live_configuration_rebuilds_localisation_hover() {
                 "l_french:\n my_idea:0 \"Nom Francais\"\n",
             ),
         ],
-        "common/countries/test.txt",
-        "my_country = {\n    name = my_idea\n}\n",
-        1,
-        14,
-        serde_json::json!({ "localisationLanguages": ["English"] }),
-        &[
-            (
-                serde_json::json!({
-                    "localisationLanguages": ["French"],
-                    "hoverShowAllLanguages": false,
-                }),
-                "Nom Francais",
-            ),
-            (
-                serde_json::json!({
-                    "localisationLanguages": ["French"],
-                    "hoverShowAllLanguages": true,
-                }),
-                "English Name",
-            ),
-        ],
-    );
+        script_rel,
+        script,
+        json!({ "localisationLanguages": ["English"] }),
+    )
+    .scan_release_marker()
+    .spawn();
+    server.initialized();
+    wait_for_hover_settings_scan(&mut server, "the initial English index to start");
+    server.open(script_rel, script);
+
+    let initial = hover_at(&mut server, script_rel, 1, 14);
     assert!(
-        hovers[0].contains("English Name") && !hovers[0].contains("Nom Francais"),
-        "initial hover should use English only, got: {:?}",
-        hovers[0]
+        initial.contains("English Name") && !initial.contains("Nom Francais"),
+        "initial localisationLanguages should select English only, got: {initial}"
     );
+
+    server.notify(
+        "workspace/didChangeConfiguration",
+        json!({ "settings": { "localisationLanguages": ["French"] } }),
+    );
+    wait_for_hover_settings_scan(&mut server, "the localisationLanguages rebuild to start");
+    let french = hover_at(&mut server, script_rel, 1, 14);
     assert!(
-        hovers[1].contains("Nom Francais") && !hovers[1].contains("English Name"),
-        "changing languages should rebuild the hover map, got: {:?}",
-        hovers[1]
+        french.contains("Nom Francais") && !french.contains("English Name"),
+        "changing localisationLanguages alone should select French only, got: {french}"
     );
+
+    server.notify(
+        "workspace/didChangeConfiguration",
+        json!({ "settings": { "hoverShowAllLanguages": true } }),
+    );
+    wait_for_hover_settings_scan(&mut server, "the hoverShowAllLanguages rebuild to start");
+    let all = hover_at(&mut server, script_rel, 1, 14);
     assert!(
-        hovers[2].contains("English Name") && hovers[2].contains("Nom Francais"),
-        "enabling all-language hovers should rebuild the hover map, got: {:?}",
-        hovers[2]
+        all.contains("English Name") && all.contains("Nom Francais"),
+        "changing hoverShowAllLanguages alone should show both translations, got: {all}"
     );
+    server.stop();
 }
 
 #[test]
