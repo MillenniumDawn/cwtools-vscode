@@ -139,26 +139,30 @@ impl Backend {
                 CwtDefKind::Enum => {
                     let mut s = format!("**enum** `{}`", name);
                     if let Some(&idx) = rs.enum_by_name().get(&name) {
-                        let values = &rs.enums[idx].values;
-                        let shown = values.iter().take(5).cloned().collect::<Vec<_>>();
-                        let more = if values.len() > 5 { ", …" } else { "" };
-                        s.push_str(&format!(
-                            "\n\n{} values: {}{}",
-                            values.len(),
-                            shown.join(", "),
-                            more
-                        ));
+                        append_cwt_enum_samples(&mut s, &rs.enums[idx].values);
                     }
                     s
                 }
-                CwtDefKind::SingleAlias => format!("**single_alias** `{}`", name),
+                CwtDefKind::SingleAlias => format!(
+                    "**single_alias** `{name}`\n\nReusable CWT rule referenced by `single_alias_right[{name}]`."
+                ),
             };
-            if let Some(def) = rs
+            let mut definitions = rs
                 .def_positions
                 .iter()
-                .find(|d| d.kind == kind && d.name == name)
+                .filter(|d| d.kind == kind && d.name == name);
+            if let Some(def) = definitions.next()
+                && (kind != CwtDefKind::SingleAlias || definitions.next().is_none())
             {
-                md.push_str(&format!("\n\ndefined in `{}`", def.file.display()));
+                if kind == CwtDefKind::SingleAlias {
+                    md.push_str(&format!(
+                        "\n\ndefined in `{}`:{}",
+                        def.file.display(),
+                        def.line
+                    ));
+                } else {
+                    md.push_str(&format!("\n\ndefined in `{}`", def.file.display()));
+                }
             }
             Some(Hover {
                 contents: HoverContents::Markup(MarkupContent {
@@ -256,6 +260,46 @@ impl Backend {
                     && (start..=start.saturating_add(width)).contains(&col)
             })
             .map(|(type_name, instance)| (type_name.to_string(), instance.name.clone()))
+    }
+}
+
+fn append_cwt_enum_samples(md: &mut String, values: &[String]) {
+    use std::fmt::Write as _;
+
+    const MAX_SAMPLES: usize = 5;
+    const MAX_SAMPLE_BYTES: usize = 256;
+
+    if values.is_empty() {
+        md.push_str("\n\nNo values.");
+        return;
+    }
+
+    let mut sample = String::new();
+    let mut shown = 0;
+    for value in values.iter().take(MAX_SAMPLES) {
+        let separator = if shown == 0 { "" } else { ", " };
+        let Some(remaining) = MAX_SAMPLE_BYTES.checked_sub(sample.len() + separator.len()) else {
+            break;
+        };
+        if value.len() > remaining {
+            break;
+        }
+        let escaped = escape_markdown(value);
+        if escaped.len() > remaining {
+            break;
+        }
+        sample.push_str(separator);
+        sample.push_str(&escaped);
+        shown += 1;
+    }
+
+    let suffix = if values.len() == 1 { "" } else { "s" };
+    let _ = write!(md, "\n\nShowing {shown} of {} value{suffix}", values.len());
+    if shown == 0 {
+        md.push_str(" (no complete value fits the preview).");
+    } else {
+        md.push_str(": ");
+        md.push_str(&sample);
     }
 }
 
@@ -641,46 +685,9 @@ mod tests {
         assert!(md.contains("ethoses"), "got: {}", md);
     }
 
-    fn ruleset_with_subtype(display_name: Option<&str>) -> cwtools_rules::rules_types::RuleSet {
-        use cwtools_rules::rules_types::{PathOptions, RuleSet, SubTypeDefinition, TypeDefinition};
-
-        let mut rs = RuleSet::new();
-        rs.types.push(TypeDefinition {
-            name: "event".to_string(),
-            name_field: None,
-            path_options: PathOptions::default(),
-            subtypes: vec![SubTypeDefinition {
-                name: "country".to_string(),
-                display_name: display_name.map(str::to_string),
-                abbreviation: None,
-                rules: Vec::new(),
-                type_key_field: None,
-                starts_with: None,
-                push_scope: None,
-                localisation: Vec::new(),
-                only_if_not: Vec::new(),
-                modifiers: Vec::new(),
-                type_key_filter: Vec::new(),
-            }],
-            type_key_filter: None,
-            skip_root_key: Vec::new(),
-            starts_with: None,
-            type_per_file: false,
-            key_prefix: None,
-            warning_only: false,
-            unique: false,
-            should_be_referenced: false,
-            localisation: Vec::new(),
-            graph_related_types: Vec::new(),
-            modifiers: Vec::new(),
-        });
-        rs.reindex();
-        rs
-    }
-
     #[test]
     fn test_hover_type_ref_prefers_subtype_display_name() {
-        let rs = ruleset_with_subtype(Some("Country Event"));
+        let rs = crate::testing::ruleset_with_subtype("event", "country", Some("Country Event"));
         let md = build_hover_markdown(
             &PositionElement::Leaf {
                 key: "add_ideas".to_string(),
@@ -703,7 +710,7 @@ mod tests {
 
     #[test]
     fn test_hover_type_ref_unchanged_without_display_name() {
-        let rs = ruleset_with_subtype(None);
+        let rs = crate::testing::ruleset_with_subtype("event", "country", None);
         let md = build_hover_markdown(
             &PositionElement::Leaf {
                 key: "add_ideas".to_string(),
@@ -1479,5 +1486,30 @@ alias[effect:check_var] = value[variable]
         );
         assert!(!md.contains("`6`"), "a dropped value is still listed: {md}");
         assert!(!md.contains("Set to:"), "got: {md}");
+    }
+}
+
+#[cfg(test)]
+mod cwt_enum_hover_tests {
+    use super::*;
+
+    #[test]
+    fn enum_samples_account_for_utf8_and_markdown_escape_bytes() {
+        for second in ["é".repeat(128), "*".repeat(129)] {
+            let mut md = String::new();
+            append_cwt_enum_samples(&mut md, &["first".into(), second]);
+            assert_eq!(md, "\n\nShowing 1 of 2 values: first");
+        }
+        let mut md = String::new();
+        append_cwt_enum_samples(&mut md, &["é".repeat(129)]);
+        assert_eq!(
+            md,
+            "\n\nShowing 0 of 1 value (no complete value fits the preview)."
+        );
+
+        let mut md = String::new();
+        let exact = "é".repeat(128);
+        append_cwt_enum_samples(&mut md, &[exact.clone(), "extra".into()]);
+        assert_eq!(md, format!("\n\nShowing 1 of 2 values: {exact}"));
     }
 }
