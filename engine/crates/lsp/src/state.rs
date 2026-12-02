@@ -254,6 +254,11 @@ impl RuleData {
 /// times, so a merge takes only the pending index while retaining the auxiliary
 /// data for later workspace and localization rebuilds. Retained payloads are
 /// shared through `Arc` so merges consume them without deep clones (#1154).
+///
+/// LOCK ORDER: vanilla publication nests vanilla_state -> info_service -> config; rule
+/// updates nest vanilla_state -> rules -> info_service. Release them before doing I/O:
+/// do the filesystem work first, then re-check `publication_revision` under the locks.
+/// Other multi-lock paths document their order at their use sites.
 #[derive(Default)]
 pub(crate) struct VanillaState {
     #[allow(clippy::type_complexity)]
@@ -276,10 +281,6 @@ pub(crate) struct VanillaState {
     pub(crate) publication_revision: u64,
 }
 
-/// LOCK ORDER: vanilla publication nests vanilla_state -> info_service -> config; rule
-/// updates nest vanilla_state -> rules -> info_service. Release them before doing I/O:
-/// do the filesystem work first, then re-check `publication_revision` under the locks.
-/// Other multi-lock paths document their order at their use sites.
 #[derive(Default)]
 pub(crate) struct PendingExportSweep {
     pub(crate) revision: u64,
