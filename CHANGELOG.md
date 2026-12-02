@@ -19,6 +19,8 @@
 
 #### Tooling
 
+* Reuse the mod and rules path prefixes when comparing diagnostic reports instead of resolving them once per row. Report rows and diagnostic comparisons are unchanged.
+
 * Add a `scan_memory` bench that runs the real server on a cold cache and prints the scan time, the corpus and rules revisions, and each scan phase's memory samples. Benches also find the sibling corpus and rules checkouts from a linked worktree one folder below them. (#1386, #1387)
 * Document one release path in the contributor guide and generated release PR: merge the release PR and rerun only a failed publisher in the original Publish run. Start Publish from the last main CI job, check the source commit, build each release server from scratch, and compile the release client once for all packages.
 * Reuse the Node install for client checks and compilation. Run the Linux vanilla guard where the CLI is built and share that binary with the Millennium Dawn and Stellaris guards. Host tests cache VS Code downloads without restoring old profiles, and coverage jobs no longer cache instrumented Rust builds.
