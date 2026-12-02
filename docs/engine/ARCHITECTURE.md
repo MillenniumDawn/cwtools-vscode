@@ -57,6 +57,19 @@ Then, roughly bottom-up:
 The dependency graph is acyclic. `i18n`, `string_table`, and `game` are the
 shared leaves; `error_codes` adds only `i18n`.
 
+## Vanilla publication ownership
+
+| Owner | What it protects |
+| --- | --- |
+| `VanillaState` | The staged payload and its merge-attempt and publication revisions. A retried or superseded walk must not consume another attempt’s payload. |
+| `info_service` | The live indexes that readers query. Publish only after rechecking the staged payload and revisions. |
+| `config` | The current roots and ignore settings. Under the publication locks, compare them and the settings generation with the snapshot used for I/O. |
+
+`scan/vanilla.rs` resolves paths before taking the publication locks, then acquires
+`vanilla_state`, `info_service`, and `config` in that order. A stale snapshot retries
+before taking the staged index. `PendingExportSweep` instead tracks pending name
+updates; it does not own vanilla publication.
+
 ## The batch pipeline
 
 The full load pipeline lives in `crates/driver/src/lib.rs`:
