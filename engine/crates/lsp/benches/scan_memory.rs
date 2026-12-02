@@ -23,9 +23,13 @@ use std::time::{Duration, Instant};
 use cwtools_test_support::checkout;
 use serde_json::{Value, json};
 
+#[path = "support/evidence.rs"]
+mod evidence;
+
 #[path = "support/wire.rs"]
 mod wire;
 
+use evidence::{Evidence, Status};
 use wire::{Reader, file_uri, notification, read_response, request, send, wait_for_scan_done};
 
 const NAME: &str = "scan_memory";
@@ -53,6 +57,7 @@ fn main() {
 }
 
 fn run() {
+    let mut evidence = Evidence::new(NAME);
     let (Some(mod_path), Some(rules_dir)) = (
         checkout("CWTOOLS_CORPUS", "Millennium-Dawn"),
         checkout("CWTOOLS_RULES", "cwtools-hoi4-config/Config"),
@@ -62,8 +67,13 @@ fn run() {
              CWTOOLS_RULES to a cwtools-hoi4-config/Config checkout (or CWTOOLS_PROJECTS \
              to the folder holding both)"
         );
+        evidence.finish(Status::Missing);
         return;
     };
+    if !evidence.roots_valid(&mod_path, &rules_dir) {
+        evidence.finish(Status::Invalid);
+        return;
+    }
 
     // Both fresh, so the scan starts cold and the server finds no base game and
     // never writes the real cache.
@@ -131,6 +141,17 @@ fn run() {
         scan_time.as_secs_f64()
     );
     println!("\n{:<24} {:>14} {:>18}", "phase", "rss", "process_peak_rss");
+    evidence.samples = samples
+        .iter()
+        .filter(|sample| measured_rss(sample.rss) && measured_rss(sample.process_peak_rss))
+        .count();
+    let status = if evidence.samples == samples.len()
+        && samples.iter().any(|sample| sample.phase == "workspace_scan_done")
+    {
+        Status::Complete
+    } else {
+        Status::Invalid
+    };
     for RssSample {
         phase,
         rss,
@@ -140,6 +161,14 @@ fn run() {
         println!("{phase:<24} {rss:>14} {process_peak_rss:>18}");
     }
     println!("\nprocess_peak_rss is the process-lifetime high-water mark, not a phase peak.");
+    evidence.finish(status);
+}
+
+fn measured_rss(value: &str) -> bool {
+    value
+        .strip_suffix(" MiB")
+        .and_then(|number| number.parse::<f64>().ok())
+        .is_some_and(|mib| mib.is_finite() && mib >= 0.0)
 }
 
 /// The server's in-memory profiling log, which `CWTOOLS_PROFILE` routes tracing

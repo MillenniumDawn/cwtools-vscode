@@ -75,6 +75,26 @@ buffers a span line for every file, which overflowed the 4 MB log on a cold
 Millennium Dawn scan and dropped everything before `validation_done`. The bench
 stops with an error when the log does not open with `workspace_scan_start`.
 
+### Require evidence for benchmark comparisons
+
+For either real-MD benchmark, set `CWTOOLS_BENCH_STRICT=1` when collecting
+evidence:
+
+```sh
+CWTOOLS_BENCH_STRICT=1 cargo bench -p cwtools_lsp --bench scan_memory
+CWTOOLS_BENCH_STRICT=1 cargo bench -p cwtools_lsp --bench completion_md
+```
+
+A selected run emits `benchmark_evidence name=<target> status=<missing|invalid|complete> samples=N`.
+Unconfigured roots are `missing`. Invalid roots, incomplete observations, or
+missing measurements are `invalid`. Strict mode fails the invocation unless
+the status is `complete`; a successful non-strict exit alone is not evidence.
+For `scan_memory`, samples count numeric current and peak RSS pairs and a
+complete run must reach the scan-completion phase. For `completion_md`, the count
+is the number of matched successful requests and timings; all four positions
+must run cold and warm for complete evidence. These checks do not compare
+machine, corpus, rules, toolchain, or cache state for you.
+
 ## Run a profiled validate
 
 ```plaintext

@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Distinguish missing, invalid, and complete Millennium Dawn benchmark samples, with opt-in strict evidence mode for the memory and completion runners. (#1455)
+
 ### 4.0.13
 
 #### Engine

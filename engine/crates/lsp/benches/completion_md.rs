@@ -24,9 +24,13 @@ use std::time::Duration;
 use cwtools_test_support::checkout;
 use serde_json::{Value, json};
 
+#[path = "support/evidence.rs"]
+mod evidence;
+
 #[path = "support/wire.rs"]
 mod wire;
 
+use evidence::{Evidence, Status};
 use wire::{
     Reader, file_uri, notification, read_frame, read_response, request, send, wait_for_scan_done,
 };
@@ -90,6 +94,7 @@ fn main() {
 }
 
 fn run() {
+    let mut evidence = Evidence::new(NAME);
     let (Some(mod_path), Some(rules_dir)) = (
         checkout("CWTOOLS_CORPUS", "Millennium-Dawn"),
         checkout("CWTOOLS_RULES", "cwtools-hoi4-config/Config"),
@@ -99,8 +104,13 @@ fn run() {
              CWTOOLS_RULES to a cwtools-hoi4-config/Config checkout (or CWTOOLS_PROJECTS \
              to the folder holding both)"
         );
+        evidence.finish(Status::Missing);
         return;
     };
+    if !evidence.roots_valid(&mod_path, &rules_dir) {
+        evidence.finish(Status::Invalid);
+        return;
+    }
 
     let cache_dir = tempfile::tempdir().expect("cache dir");
     // Pinned so the server finds no base game and never writes the real cache.
@@ -156,6 +166,7 @@ fn run() {
     // `cwtools_completion` summaries collected below).
     let mut response_bytes: Vec<usize> = Vec::new();
     let mut fired: Vec<&str> = Vec::new();
+    let mut responses_valid = true;
     for (rel_path, line, character, label) in POSITIONS {
         let file_path = mod_path.join(rel_path);
         let Ok(text) = std::fs::read_to_string(&file_path) else {
@@ -165,6 +176,13 @@ fn run() {
             );
             continue;
         };
+        let position_valid = text.lines().nth(line as usize).is_some_and(|source_line| {
+            source_line.encode_utf16().count() >= character as usize
+        });
+        if !position_valid {
+            eprintln!("{NAME}: skipping invalid sample position for {rel_path}");
+            continue;
+        }
         let doc_uri = file_uri(&file_path);
         send(
             &mut child,
@@ -201,6 +219,7 @@ fn run() {
             response_bytes.push(response.len());
             let parsed: Value = serde_json::from_str(&response).expect("completion response");
             assert_eq!(parsed["id"], id, "{label} {pass} got: {response}");
+            responses_valid &= parsed.get("error").is_none() && parsed.get("result").is_some();
         }
     }
 
@@ -215,6 +234,23 @@ fn run() {
     let lines = stderr_thread.join().expect("stderr thread");
 
     let summaries: Vec<_> = lines.iter().filter_map(|l| parse_summary(l)).collect();
+    let summaries_valid = summaries.iter().all(|summary| {
+        ["total_us", "build_us", "items"].into_iter().all(|field| {
+            summary
+                .get(field)
+                .is_some_and(|value| value.parse::<u64>().is_ok())
+        })
+    });
+    if !responses_valid || !summaries_valid || summaries.len() != response_bytes.len() {
+        eprintln!(
+            "{NAME}: incomplete request/summary evidence ({} replies, {} summaries)",
+            response_bytes.len(),
+            summaries.len()
+        );
+        evidence.finish(Status::Invalid);
+        return;
+    }
+    evidence.samples = summaries.len();
     println!(
         "\n{:<22} {:<6} {:>10} {:>10} {:>7} {:>9} {:<10} {:<10} {:<10}",
         "position",
@@ -250,10 +286,12 @@ fn run() {
             field("incomplete"),
         );
     }
-    assert!(
-        !summaries.is_empty(),
-        "expected at least one cwtools_completion summary line in stderr"
-    );
+    let status = if fired.len() == POSITIONS.len() {
+        Status::Complete
+    } else {
+        Status::Invalid
+    };
+    evidence.finish(status);
 }
 
 /// Drain frames until the `publishDiagnostics` for `rel_path`. `didOpen`
