@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Make the live localisation hover protocol test wait for each completed scan before checking the language settings. (#1452)
+
 ### 4.0.13
 
 #### Engine
