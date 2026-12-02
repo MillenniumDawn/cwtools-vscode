@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Show ROOT and PREV in scope hovers even when they have the same type as the current scope. (#1442)
+
 ### 4.0.13
 
 #### Engine
