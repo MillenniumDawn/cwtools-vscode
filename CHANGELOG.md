@@ -1,6 +1,7 @@
 ### Unreleased
 
 * Use a shared lock for batch string lookups that find an existing base-table entry. The measured workloads did not show a repeatable speedup. (#1322)
+* Update `pin-project-lite` to 0.2.19 in the engine and fuzz lockfiles. The previous version was yanked.
 
 ### 4.0.13
 
