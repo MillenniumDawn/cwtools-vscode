@@ -9,7 +9,7 @@ use cwtools_string_table::string_table::StringTable;
 use cwtools_validation::ErrorSeverity;
 use std::path::{Path, PathBuf};
 
-use crate::diag::{Diag, SourceLines, cli_row, csv_row, json_row, rule_error_to_diag};
+use crate::diag::{Diag, SourceLines, rule_error_to_diag};
 use crate::report::{self, ReportType};
 use crate::run::{EXIT_DISCOVERY_FAILED, FailOn, color_enabled, exit_code, status};
 
@@ -51,12 +51,14 @@ pub(super) fn run(file: PathBuf, report_type: Option<ReportType>, fail_on: Optio
 
     print!(
         "{}",
-        render(
+        report::render(
             report_type,
             &diags,
-            total_errors,
-            total_warnings,
-            color_enabled(true)
+            (total_errors, total_warnings),
+            "Rules check complete",
+            color_enabled(true),
+            None,
+            report::report_root,
         )
     );
 
@@ -68,58 +70,6 @@ pub(super) fn run(file: PathBuf, report_type: Option<ReportType>, fail_on: Optio
     if code != 0 {
         std::process::exit(code);
     }
-}
-
-/// Render the rules problems in the requested format. Same row helpers, and the
-/// same grouped-by-file `cli` shape, as the `validate` report.
-fn render(
-    report_type: ReportType,
-    diags: &[Diag],
-    total_errors: usize,
-    total_warnings: usize,
-    color: bool,
-) -> String {
-    let mut out = String::new();
-    match report_type {
-        ReportType::Csv => {
-            out.push_str("file,line,severity,code,message,hash\n");
-            for d in diags {
-                out.push_str(&csv_row(d));
-            }
-        }
-        ReportType::Json => {
-            out.push_str("[\n");
-            for (i, d) in diags.iter().enumerate() {
-                out.push_str(&json_row(d, i + 1 >= diags.len()));
-            }
-            out.push_str("]\n");
-        }
-        ReportType::Github => {
-            let root = report::report_root();
-            for d in diags {
-                out.push_str(&report::github_row(d, &root));
-            }
-        }
-        ReportType::Sarif => {
-            let refs: Vec<&Diag> = diags.iter().collect();
-            out.push_str(&report::sarif_report(&refs, &report::report_root(), None));
-        }
-        ReportType::Cli => {
-            let mut current = "";
-            for d in diags {
-                if &*d.file != current {
-                    out.push_str(&format!("\n  {}:\n", d.file));
-                    current = &d.file;
-                }
-                out.push_str(&cli_row(d, color));
-            }
-            out.push_str(&format!(
-                "\nRules check complete: {} errors, {} warnings\n",
-                total_errors, total_warnings
-            ));
-        }
-    }
-    out
 }
 
 /// Load a RuleSet and hand back the ruleset's own problems for the caller to

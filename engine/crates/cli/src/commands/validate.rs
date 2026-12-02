@@ -14,8 +14,8 @@ use cwtools_validation::ErrorSeverity;
 use super::watch;
 use crate::cli::ValidateArgs;
 use crate::diag::{
-    Diag, SourceLines, cli_row, csv_row, is_ignored, json_row, loc_diagnostic_to_diag,
-    rule_error_to_diag, severity_rank, validation_to_diag_with_path,
+    Diag, SourceLines, is_ignored, loc_diagnostic_to_diag, rule_error_to_diag, severity_rank,
+    validation_to_diag_with_path,
 };
 use crate::report::ReportType;
 use crate::run::{
@@ -198,55 +198,15 @@ pub(super) fn run(args: ValidateArgs) {
         .filter(|d| d.severity == cwtools_validation::ErrorSeverity::Warning)
         .count();
 
-    // Render the report in the requested format.
-    let mut out = String::new();
-    match report_type {
-        ReportType::Csv => {
-            out.push_str("file,line,severity,code,message,hash\n");
-            for d in &diags {
-                out.push_str(&csv_row(d));
-            }
-        }
-        ReportType::Json => {
-            out.push_str("[\n");
-            for (i, d) in diags.iter().enumerate() {
-                out.push_str(&json_row(d, i + 1 >= diags.len()));
-            }
-            out.push_str("]\n");
-        }
-        ReportType::Github => {
-            let root = report::report_root();
-            if let Some(notice) = &vanilla_notice {
-                out.push_str(&report::github_notice(notice));
-            }
-            for d in &diags {
-                out.push_str(&report::github_row(d, &root));
-            }
-        }
-        ReportType::Sarif => {
-            let refs: Vec<&Diag> = diags.iter().collect();
-            out.push_str(&report::sarif_report(
-                &refs,
-                &report::report_root(),
-                vanilla_notice.as_deref(),
-            ));
-        }
-        ReportType::Cli => {
-            let color = color_enabled(output_file.is_none());
-            let mut current = "";
-            for d in &diags {
-                if &*d.file != current {
-                    out.push_str(&format!("\n  {}:\n", d.file));
-                    current = &d.file;
-                }
-                out.push_str(&cli_row(d, color));
-            }
-            out.push_str(&format!(
-                "\nValidation complete: {} errors, {} warnings\n",
-                total_errors, total_warnings
-            ));
-        }
-    }
+    let out = report::render(
+        report_type,
+        &diags,
+        (total_errors, total_warnings),
+        "Validation complete",
+        color_enabled(output_file.is_none()),
+        vanilla_notice.as_deref(),
+        report::report_root,
+    );
 
     let mut write_failed = match &output_file {
         Some(p) => {
