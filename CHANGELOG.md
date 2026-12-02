@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Test directory exclusion patterns against slices of the normalized path rather than allocating and rebuilding prefixes. (#1435)
+
 ### 4.0.13
 
 #### Engine
