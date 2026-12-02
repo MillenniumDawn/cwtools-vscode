@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Borrow paths from both workspace layers when computing file and localization scan fingerprints; retain the same digest ordering and handling of duplicate and missing paths. (#1484)
+
 ### 4.0.13
 
 #### Engine
