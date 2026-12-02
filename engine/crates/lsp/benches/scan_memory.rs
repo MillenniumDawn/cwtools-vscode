@@ -146,7 +146,9 @@ fn run() {
         .filter(|sample| measured_rss(sample.rss) && measured_rss(sample.process_peak_rss))
         .count();
     let status = if evidence.samples == samples.len()
-        && samples.iter().any(|sample| sample.phase == "workspace_scan_done")
+        && samples
+            .iter()
+            .any(|sample| sample.phase == "workspace_scan_done")
     {
         Status::Complete
     } else {
