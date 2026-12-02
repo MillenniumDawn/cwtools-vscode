@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Share benchmark selection and `--list` handling between the MD completion and memory runners. (#1463)
+
 ### 4.0.13
 
 #### Engine

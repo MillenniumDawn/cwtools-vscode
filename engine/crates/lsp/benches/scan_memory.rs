@@ -15,6 +15,9 @@
 //! measures nothing. No base game is configured. A run takes a few minutes, most
 //! of it the workspace scan.
 
+#[path = "support/args.rs"]
+mod args;
+
 use std::io::BufReader;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -23,8 +26,6 @@ use std::time::{Duration, Instant};
 use cwtools_test_support::checkout;
 use serde_json::{Value, json};
 
-#[path = "support/args.rs"]
-mod args;
 #[path = "support/wire.rs"]
 mod wire;
 
