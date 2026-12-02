@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 from types import ModuleType
 from typing import TextIO, cast
@@ -859,3 +860,81 @@ def test_vanilla_overrides_the_game_env(guard: ModuleType) -> None:
     config = guard.build_config(["vanilla"], {"CWTOOLS_GAME": "hoi4"})
     assert config.game == "stellaris"
     assert config.corpus == guard.SCRIPT_DIR / "vanilla-fixture" / "mod"
+
+
+def test_exact_input_fingerprint_allows_unrelated_revision_change(
+    guard: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    args = _config_args(tmp_path)
+    (tmp_path / "mod" / "content.txt").write_text("unchanged", encoding="utf-8")
+    _stub_subprocess(monkeypatch, guard, guard.COLUMN_HEADER + "\n")
+    assert guard.main([*args, "--bless", "--exact-inputs"], {}) == 0
+    monkeypatch.setattr(guard, "describe", lambda _path: "newrev")
+    assert guard.main([*args, "--exact-inputs"], {}) == 0
+    assert "input comparability: exact" in capsys.readouterr().out
+
+
+def test_exact_input_fingerprint_rejects_changed_bytes_with_equal_rows(
+    guard: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    args = _config_args(tmp_path)
+    content = tmp_path / "mod" / "content.txt"
+    content.write_text("version A", encoding="utf-8")
+    _stub_subprocess(monkeypatch, guard, guard.COLUMN_HEADER + "\n")
+    assert guard.main([*args, "--bless", "--exact-inputs"], {}) == 0
+    content.write_text("version B", encoding="utf-8")
+    assert guard.main(args, {}) == 0
+    with pytest.raises(SystemExit, match="2"):
+        guard.main([*args, "--exact-inputs"], {})
+    assert "input comparability: mismatched" in capsys.readouterr().err
+
+
+def test_exact_input_fingerprint_rejects_legacy_baseline(
+    guard: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    args = _config_args(tmp_path)
+    _stub_subprocess(monkeypatch, guard, guard.COLUMN_HEADER + "\n")
+    assert guard.main([*args, "--bless"], {}) == 0
+    with pytest.raises(SystemExit, match="2"):
+        guard.main([*args, "--exact-inputs"], {})
+    assert "input comparability: unavailable" in capsys.readouterr().err
+
+
+def test_exact_input_fingerprint_includes_game_rules_and_base_game(
+    guard: ModuleType, tmp_path: Path
+) -> None:
+    args = _config_args(tmp_path)
+    vanilla = tmp_path / "vanilla"
+    vanilla.mkdir()
+    config = guard.build_config([*args, "--vanilla", str(vanilla)], {})
+    before = guard.input_fingerprint(config)
+    (vanilla / "script.txt").write_text("test", encoding="utf-8")
+    with_vanilla = guard.input_fingerprint(config)
+    assert with_vanilla != before
+    (config.rules / "rule.cwt").write_text("test", encoding="utf-8")
+    assert guard.input_fingerprint(config) != with_vanilla
+    assert guard.input_fingerprint(replace(config, game="stellaris")) != (
+        guard.input_fingerprint(config)
+    )
+
+
+def test_exact_input_fingerprint_excludes_only_top_level_git_metadata(
+    guard: ModuleType, tmp_path: Path
+) -> None:
+    config = guard.build_config(_config_args(tmp_path), {})
+    before = guard.input_fingerprint(config)
+    metadata = config.corpus / ".git"
+    metadata.mkdir()
+    (metadata / "HEAD").write_text("unrelated", encoding="utf-8")
+    assert guard.input_fingerprint(config) == before
+    (config.corpus / "content.txt").write_text("changed", encoding="utf-8")
+    assert guard.input_fingerprint(config) != before

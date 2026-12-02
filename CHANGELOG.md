@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Add opt-in exact input fingerprints for diagnostics guards, so equal rows cannot hide changed corpus, rules, or base-game bytes. (#1454)
+
 ### 4.0.13
 
 #### Engine
