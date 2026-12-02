@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import csv
 import difflib
+import hashlib
 import io
 import os
 import re
@@ -13,7 +14,7 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import NoReturn
 
@@ -24,6 +25,7 @@ CODE_RE = re.compile(r",CW[0-9]{3},")
 PIN_RE = re.compile(r"^# (corpus|rules|vanilla): .* @ (.+)$")
 COLUMN_HEADER = "file,line,severity,code,message"
 PIN_NAMES = ("corpus", "rules", "vanilla")
+INPUT_FINGERPRINT_RE = re.compile(r"^# input-fingerprint-v1: ([0-9a-f]{64})$")
 VALIDATE_TIMEOUT_SECONDS = 15 * 60
 VALIDATE_LOG_TAIL_LINES = 40
 
@@ -42,6 +44,7 @@ class Config:
     compare: str | None
     repo_root: Path
     script_dir: Path
+    exact_inputs: bool = False
 
 
 def csv_escape(s: str) -> str:
@@ -304,6 +307,11 @@ def build_config(
         metavar="REV",
         help="compare with REV, or the merge-base with main when omitted",
     )
+    parser.add_argument(
+        "--exact-inputs",
+        action="store_true",
+        help="require byte-identical inputs; use with --bless to record evidence",
+    )
     args = parser.parse_args(argv)
     if args.compare is not None and args.bless:
         parser.error("--compare cannot be combined with --bless")
@@ -374,6 +382,7 @@ def build_config(
         compare=args.compare,
         repo_root=repo_root,
         script_dir=script_dir,
+        exact_inputs=args.exact_inputs,
     )
 
 
@@ -388,6 +397,8 @@ def compose_current(
     corpus_rev: str,
     rules_rev: str,
     vanilla_rev: str | None,
+    *,
+    fingerprint: str | None = None,
 ) -> str:
     rules_label = f"{config.rules.parent.name}/{config.rules.name}"
     lines = [
@@ -409,9 +420,72 @@ def compose_current(
         )
     if config.vanilla is not None and vanilla_rev is not None:
         lines.append(f"# vanilla: {config.vanilla.name} @ {vanilla_rev}")
+    if fingerprint is not None:
+        lines.append(f"# input-fingerprint-v1: {fingerprint}")
     lines.append(COLUMN_HEADER)
     lines.extend(rows)
     return "\n".join(lines) + "\n"
+
+
+def input_fingerprint(config: Config) -> str:
+    """Hash relative input names and file bytes, not the enclosing commits."""
+    fingerprint = hashlib.sha256()
+
+    def add(data: bytes) -> None:
+        fingerprint.update(len(data).to_bytes(8, "big"))
+        fingerprint.update(data)
+
+    def visit(directory: Path, root: Path) -> None:
+        for path in sorted(directory.iterdir(), key=lambda entry: entry.name):
+            if directory == root and path.name == ".git":
+                continue
+            relative_name = path.relative_to(root).as_posix()
+            relative = relative_name.encode("utf-8", "surrogateescape")
+            if path.is_symlink() or path.is_junction():
+                raise ValueError(f"cannot fingerprint symlink or junction {path}")
+            if path.is_dir():
+                add(b"directory")
+                add(relative)
+                visit(path, root)
+            elif path.is_file():
+                add(b"file")
+                add(relative)
+                with path.open("rb") as stream:
+                    add(hashlib.file_digest(stream, "sha256").digest())
+            else:
+                raise ValueError(f"cannot fingerprint non-regular path {path}")
+
+    add(config.game.encode())
+    roots = (
+        ("corpus", config.corpus),
+        ("rules", config.rules),
+        ("vanilla", config.vanilla),
+    )
+    for name, root in roots:
+        add(name.encode())
+        if root is None:
+            add(b"absent")
+        else:
+            add(b"present")
+            visit(root, root)
+    return fingerprint.hexdigest()
+
+
+def recorded_fingerprint(report: str) -> str | None:
+    for line in report.splitlines():
+        if not line.startswith("#"):
+            break
+        match = INPUT_FINGERPRINT_RE.fullmatch(line)
+        if match:
+            return match[1]
+    return None
+
+
+def exact_fingerprint(config: Config) -> str:
+    try:
+        return input_fingerprint(config)
+    except (OSError, ValueError) as error:
+        die(f"input comparability: unavailable ({error})")
 
 
 def code_from_diff_line(line: str) -> str:
@@ -421,10 +495,14 @@ def code_from_diff_line(line: str) -> str:
     return "(no-code)"
 
 
-def validation_env(cache: Path) -> dict[str, str]:
+def validation_env(cache: Path, exact_inputs: bool = False) -> dict[str, str]:
     # Parser builds share a cache fingerprint, so comparisons must start cold.
     cache.mkdir()
-    return os.environ | {"XDG_CACHE_HOME": str(cache), "LOCALAPPDATA": str(cache)}
+    env = os.environ | {"XDG_CACHE_HOME": str(cache), "LOCALAPPDATA": str(cache)}
+    if exact_inputs:
+        # Don't let the local launcher add a parent mod outside the hashed roots.
+        env.update(HOME=str(cache), USERPROFILE=str(cache))
+    return env
 
 
 def run_guard(config: Config) -> int:
@@ -493,20 +571,7 @@ def run_guard(config: Config) -> int:
     corpus = config.corpus.resolve()
     rules = config.rules.resolve()
     vanilla = config.vanilla.resolve() if config.vanilla is not None else None
-    config = Config(
-        preset=config.preset,
-        corpus=corpus,
-        rules=rules,
-        vanilla=vanilla,
-        baseline=config.baseline,
-        bin=config.bin,
-        game=config.game,
-        build=config.build,
-        bless=config.bless,
-        compare=config.compare,
-        repo_root=config.repo_root,
-        script_dir=config.script_dir,
-    )
+    config = replace(config, corpus=corpus, rules=rules, vanilla=vanilla)
 
     corpus_rev = describe(corpus)
     rules_rev = describe(rules)
@@ -567,6 +632,13 @@ def run_guard(config: Config) -> int:
             if not comparison_bin.exists():
                 die(f"comparison cwtools binary not found: {comparison_bin}")
 
+        fingerprint = exact_fingerprint(config) if config.exact_inputs else None
+        strict_config: list[str] = []
+        if config.exact_inputs:
+            # CLI config discovery can otherwise supply inputs outside these roots.
+            empty_config = work / "empty-config.toml"
+            empty_config.touch()
+            strict_config = ["--config", str(empty_config)]
         print(f"guard: {corpus} [{corpus_rev}]")
         print(f"guard: {rules} [{rules_rev}]")
 
@@ -583,6 +655,7 @@ def run_guard(config: Config) -> int:
             "csv",
             "--output-file",
             str(raw_path),
+            *strict_config,
         ]
         if vanilla is not None:
             print(f"guard: {vanilla} [{vanilla_rev}]")
@@ -592,7 +665,7 @@ def run_guard(config: Config) -> int:
             with log_path.open("w", encoding="utf-8", errors="surrogateescape") as log:
                 status = subprocess.run(
                     cmd,
-                    env=validation_env(work / "current-cache"),
+                    env=validation_env(work / "current-cache", config.exact_inputs),
                     stdout=log,
                     stderr=subprocess.STDOUT,
                     check=False,
@@ -625,7 +698,9 @@ def run_guard(config: Config) -> int:
         raw = raw_path.read_text(encoding="utf-8", errors="surrogateescape")
         rule_root = rules if config.preset == "stellaris" else None
         rows = normalize_rows(raw, corpus, rule_root)
-        current = compose_current(rows, config, corpus_rev, rules_rev, vanilla_rev)
+        current = compose_current(
+            rows, config, corpus_rev, rules_rev, vanilla_rev, fingerprint=fingerprint
+        )
         current_path.write_text(current, encoding="utf-8", newline="\n")
 
         comparison_body: list[str] | None = None
@@ -647,6 +722,7 @@ def run_guard(config: Config) -> int:
                 "csv",
                 "--output-file",
                 str(comparison_raw_path),
+                *strict_config,
             ]
             if vanilla is not None:
                 comparison_cmd.extend(["--vanilla", str(vanilla), "--no-vanilla-cache"])
@@ -656,7 +732,9 @@ def run_guard(config: Config) -> int:
                 ) as log:
                     comparison_status = subprocess.run(
                         comparison_cmd,
-                        env=validation_env(work / "comparison-cache"),
+                        env=validation_env(
+                            work / "comparison-cache", config.exact_inputs
+                        ),
                         stdout=log,
                         stderr=subprocess.STDOUT,
                         check=False,
@@ -687,6 +765,10 @@ def run_guard(config: Config) -> int:
                 comparison_rows, config, corpus_rev, rules_rev, vanilla_rev
             )
             comparison_body = report_body(comparison)
+
+        if fingerprint is not None and exact_fingerprint(config) != fingerprint:
+            keep = True
+            die("input comparability: mismatched (inputs changed during validation)")
 
         current_body = report_body(current)
 
@@ -754,11 +836,14 @@ def run_guard(config: Config) -> int:
                     )
             config.baseline.parent.mkdir(parents=True, exist_ok=True)
             config.baseline.write_text(current, encoding="utf-8", newline="\n")
+            if fingerprint is not None:
+                print(f"guard: input comparability: recorded ({fingerprint})")
             return 0
 
         if comparison_body is not None:
             baseline_body = comparison_body
             pin_mismatches: list[tuple[str, str, str]] = []
+            baseline_fingerprint = fingerprint
         else:
             if not config.baseline.is_file():
                 die(f"no baseline at {config.baseline} (create one with --bless)")
@@ -770,6 +855,16 @@ def run_guard(config: Config) -> int:
             pin_mismatches = compare_pins(
                 parse_pins(baseline_text), parse_pins(current)
             )
+            baseline_fingerprint = recorded_fingerprint(baseline_text)
+        if fingerprint is not None:
+            if baseline_fingerprint is None:
+                die(
+                    "input comparability: unavailable (baseline has no input "
+                    "fingerprint; create a before-baseline with --exact-inputs --bless)"
+                )
+            if baseline_fingerprint != fingerprint:
+                die("input comparability: mismatched (baseline input bytes differ)")
+            print(f"guard: input comparability: exact ({fingerprint})")
         (work / "baseline.body").write_text(
             "\n".join(baseline_body) + "\n", encoding="utf-8", newline="\n"
         )
