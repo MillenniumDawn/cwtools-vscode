@@ -54,11 +54,11 @@ const POSITIONS: [(&str, u32, u32, &str, &str); 4] = [
     // Mid-value on a `<state>` reference, resolved by `value_completions` against
     // every state instance.
     (
-        "common/national_focus/05_botswana.txt",
-        879,
-        18,
+        "common/national_focus/Crimea.txt",
+        25,
+        17,
         "state-ref (value)",
-        "owns_state = ",
+        "owns_state = 669",
     ),
     // The root key of a file under a path no type covers, so `root_type_snippets` is
     // empty and it falls through to the flat variable/event-target fallback.
