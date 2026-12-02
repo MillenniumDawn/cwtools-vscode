@@ -828,6 +828,9 @@ mod tests {
             None,
         );
         assert!(md.contains("**Scope**: country"), "got: {}", md);
+        assert!(!md.contains("**Root**"), "got: {}", md);
+        assert!(!md.contains("**Prev**"), "got: {}", md);
+        assert!(!md.contains("**From**"), "got: {}", md);
     }
 
     #[test]
