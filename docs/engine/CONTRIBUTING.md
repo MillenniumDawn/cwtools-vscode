@@ -158,14 +158,20 @@ through the diff.
 ### Exact-input comparisons
 
 A normal guard run compares diagnostic rows, even if Git pins differ. For a
-strict before/after comparison, record SHA-256 input evidence in a temporary
-baseline outside the input roots on the revision that provides the reference:
+strict before/after comparison, use this version of the guard for both runs.
+Build the reference and candidate CLI binaries first, then record SHA-256 input
+evidence in a temporary baseline that is outside the input roots:
 
 ```sh
-python3 scripts/guard.py md --baseline /tmp/cwtools-before.csv --exact-inputs --bless
-# Switch to the candidate, keeping the same corpus and rules.
-python3 scripts/guard.py md --baseline /tmp/cwtools-before.csv --exact-inputs
+python3 scripts/guard.py md --bin /tmp/cwtools-reference --no-build \
+  --baseline /tmp/cwtools-before.csv --exact-inputs --bless
+python3 scripts/guard.py md --bin /tmp/cwtools-candidate --no-build \
+  --baseline /tmp/cwtools-before.csv --exact-inputs
 ```
+
+For a one-shot `--exact-inputs --compare REV` comparison, the guard builds the
+reference revision in a temporary worktree and runs both CLIs on the same
+inputs; no CSV baseline is needed.
 
 Strict mode fingerprints relative file names, directory structure, and bytes
 in the corpus, rules and optional base-game directories, plus the game ID.
