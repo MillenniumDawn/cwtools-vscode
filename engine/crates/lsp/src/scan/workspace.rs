@@ -28,7 +28,7 @@ use super::vanilla::is_publication_retry;
 use super::{
     OpenDocSnapshot, ScanGuard, ScanSummary, ScannedFile, hold_parse_blocking_for_tests,
     hold_parse_for_tests, hold_scan_for_tests, quiet_pass_can_skip, spawn_logging_panics,
-    stat_signature_for,
+    stat_signature_for_paths,
 };
 
 #[cfg(not(test))]
@@ -586,9 +586,12 @@ impl Backend {
         let primary_len = files_to_validate.len();
 
         let scan_fingerprint = tokio::task::block_in_place(|| {
-            let mut all: Vec<std::path::PathBuf> = files_to_validate.clone();
-            all.extend(parent_files.iter().map(|f| f.path.clone()));
-            stat_signature_for(&all)
+            stat_signature_for_paths(
+                files_to_validate
+                    .iter()
+                    .map(|path| path.as_path())
+                    .chain(parent_files.iter().map(|file| file.path.as_path())),
+            )
         });
         let scan_generation = self
             .state

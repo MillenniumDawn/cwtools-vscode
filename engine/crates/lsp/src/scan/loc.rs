@@ -14,7 +14,7 @@ use crate::validate::{loc_diag_to_validation_error, validation_error_to_diagnost
 use crate::{Backend, LocLocations, LocText};
 
 use super::vanilla::VanillaLocKey;
-use super::{VanillaLoc, stat_signature_for};
+use super::{VanillaLoc, stat_signature_for, stat_signature_for_paths};
 
 /// Discovery may return files alongside a walk failure. None of that partial
 /// result is safe to use for a signature, cached layer or published index.
@@ -118,9 +118,12 @@ pub(crate) struct LocDiscovery {
 
 impl LocDiscovery {
     pub(crate) fn signature(&self) -> u64 {
-        let mut files = self.workspace_paths.clone();
-        files.extend(self.parent_paths.iter().cloned());
-        stat_signature_for(&files)
+        stat_signature_for_paths(
+            self.workspace_paths
+                .iter()
+                .chain(&self.parent_paths)
+                .map(|path| path.as_path()),
+        )
     }
 }
 
