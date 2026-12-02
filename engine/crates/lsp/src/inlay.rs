@@ -332,7 +332,7 @@ fn hint_for_value(value: &Value, cx: &Ctx<'_>, line0: u32, anchor: Anchor) -> Op
                 label: InlayHintLabel::String(title),
                 kind: None,
                 text_edits: None,
-                tooltip: Some(InlayHintTooltip::String(name.to_string())),
+                tooltip: Some(InlayHintTooltip::String(name_lc)),
                 padding_left: Some(true),
                 padding_right: None,
                 data: None,
@@ -409,8 +409,8 @@ mod tests {
 
     #[test]
     fn value_with_title_gets_a_hint_after_the_value() {
-        let text = "c = {\n    add_ideas = my_idea\n}\n";
-        let idx = idx_with("idea", &["my_idea"]);
+        let text = "c = {\n    add_ideas = My_Idea\n}\n";
+        let idx = idx_with("idea", &["My_Idea"]);
         let loc = loc(&[("my_idea", "My Idea")]);
         let hints = hints_for(text, &idx, &loc);
         assert_eq!(hints.len(), 1, "one titled id -> one hint");
