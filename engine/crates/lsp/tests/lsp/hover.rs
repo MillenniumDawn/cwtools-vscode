@@ -466,7 +466,10 @@ fn test_cwt_hover_enum_reports_empty_short_and_long_samples() {
         let rules = format!("enums = {{ enum[terrain] = {{ {values} }} }}\n");
         let hover = cwt_reference_hover(&rules, "test = enum[terrain]\n");
         assert!(hover.contains(expected), "values {values:?}, got: {hover}");
-        assert!(!hover.contains(", six"), "sixth value escaped the cap: {hover}");
+        assert!(
+            !hover.contains(", six"),
+            "sixth value escaped the cap: {hover}"
+        );
     }
 }
 
