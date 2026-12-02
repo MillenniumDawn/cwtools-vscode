@@ -360,8 +360,8 @@ fn test_validate_file_keeps_unselected_uses_and_cw239_order() {
             .args(scope)
             .assert()
             .success();
-        serde_json::from_slice::<Vec<serde_json::Value>>(&std::fs::read(&report).unwrap())
-            .unwrap()
+        let contents = std::fs::read(&report).unwrap();
+        serde_json::from_slice::<Vec<serde_json::Value>>(&contents).unwrap()
     };
 
     let full = run_report(&[]);
@@ -376,9 +376,12 @@ fn test_validate_file_keeps_unselected_uses_and_cw239_order() {
         .collect();
     assert_eq!(expected.len(), 2, "two unused in the selected file");
     assert!(
-        expected.iter().any(|row| row["message"]
-            .as_str()
-            .is_some_and(|message| message.contains("second_lone_thing")))
+        expected.iter().any(|row| {
+            row["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("second_lone_thing"))
+        }),
+        "the selected report must include both unused definitions"
     );
     assert_eq!(
         run_report(&["--file", selected.to_str().unwrap()]),
