@@ -1,6 +1,7 @@
 ### Unreleased
 
 * Share benchmark selection and `--list` handling between the MD completion and memory runners. (#1463)
+* Update `pin-project-lite` to 0.2.19 in the engine and fuzz lockfiles. The previous version was yanked.
 
 ### 4.0.13
 
