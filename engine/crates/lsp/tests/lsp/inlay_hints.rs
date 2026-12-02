@@ -111,6 +111,9 @@ decision = {
     assert_eq!(hints[0]["label"], "→ character", "got: {value}");
     assert_eq!(hints[0]["position"]["line"], 1, "got: {value}");
     assert_eq!(hints[0]["position"]["character"], 13, "got: {value}");
-    assert_eq!(hints[0]["tooltip"], "Resolves to: character", "got: {value}");
+    assert_eq!(
+        hints[0]["tooltip"], "Resolves to: character",
+        "got: {value}"
+    );
     assert_eq!(hints[0]["textEdits"], Value::Null, "got: {value}");
 }
