@@ -433,8 +433,8 @@ def input_fingerprint(config: Config) -> str:
                 continue
             relative_name = path.relative_to(root).as_posix()
             relative = relative_name.encode("utf-8", "surrogateescape")
-            if path.is_symlink():
-                raise ValueError(f"cannot fingerprint symlink {path}")
+            if path.is_symlink() or path.is_junction():
+                raise ValueError(f"cannot fingerprint symlink or junction {path}")
             if path.is_dir():
                 add(b"directory")
                 add(relative)

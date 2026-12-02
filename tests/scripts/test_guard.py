@@ -938,3 +938,14 @@ def test_exact_input_fingerprint_excludes_only_top_level_git_metadata(
     assert guard.input_fingerprint(config) == before
     (config.corpus / "content.txt").write_text("changed", encoding="utf-8")
     assert guard.input_fingerprint(config) != before
+
+
+def test_exact_input_fingerprint_refuses_junctions(
+    guard: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    config = guard.build_config(_config_args(tmp_path), {})
+    junction = config.corpus / "outside"
+    junction.mkdir()
+    monkeypatch.setattr(Path, "is_junction", lambda path: path == junction)
+    with pytest.raises(ValueError, match="cannot fingerprint symlink or junction"):
+        guard.input_fingerprint(config)

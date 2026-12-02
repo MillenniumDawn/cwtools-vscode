@@ -176,8 +176,8 @@ a fingerprint. The legacy committed baselines and ordinary checks still work
 without the flag. Strict comparisons use an empty CLI config and a scratch home
 to exclude local config and launcher-discovered parent mods; use them for
 self-contained corpora and a CLI that supports `--config`. They read the input
-trees twice, excluding top-level Git metadata, and reject symlinks instead of
-assuming where their contents come from. Avoid moving or editing inputs during
+trees twice, excluding top-level Git metadata, and reject symlinks and junctions
+instead of assuming where their contents come from. Avoid moving or editing inputs during
 the run.
 
 ### Stellaris tier
