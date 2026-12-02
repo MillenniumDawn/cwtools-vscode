@@ -53,7 +53,10 @@ fn hover_at(server: &mut TestServer, rel_path: &str, line: u32, character: u32) 
             "position": { "line": line, "character": character },
         }),
     );
-    hover["contents"]["value"].as_str().unwrap_or("").to_string()
+    hover["contents"]["value"]
+        .as_str()
+        .unwrap_or("")
+        .to_string()
 }
 
 /// Hover at (line, character) in `rel_path` until the markdown contains `expect`,
