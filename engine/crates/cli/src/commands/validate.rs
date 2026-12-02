@@ -774,50 +774,20 @@ fn analyze(job: &Job, first_run: bool) -> Analysis {
 
 #[cfg(test)]
 mod tests {
+    use super::super::test_support::{ChangeAt, changed_source};
     use super::prepare_script_source;
     use crate::diag::SourceLines;
-    use cwtools_driver::{RulesInput, Session, SessionConfig};
     use cwtools_file_manager::path_identity;
-    use cwtools_game::Game;
 
     #[test]
     fn reporting_never_rereads_a_grown_script_without_its_snapshot_bound() {
-        for grow_before_validation in [true, false] {
-            let tmp = tempfile::tempdir().unwrap();
-            let root = tmp.path().join("mod");
-            let scripts = root.join("common/ideas");
-            std::fs::create_dir_all(&scripts).unwrap();
-            let path = scripts.join("test.txt");
-            std::fs::write(&path, "x = 1\n").unwrap();
-            let rules = tmp.path().join("rules.cwt");
-            std::fs::write(&rules, "").unwrap();
-            let session = Session::load(SessionConfig {
-                game: Game::Hoi4,
-                rules: RulesInput::File(rules),
-                directory: root,
-                parent_roots: vec![],
-                vanilla: None,
-                vanilla_cache: None,
-                vanilla_cache_auto: None,
-                ignore_files: &[],
-                ignore_dirs: &[],
-                loc_languages: None,
-                case_sensitive_files: false,
-                on_rules_diagnostic: None,
-            });
+        for timing in [ChangeAt::BeforeValidation, ChangeAt::AfterValidation] {
+            let (_tmp, session, path) = changed_source(timing, &"changed = ".repeat(1024));
             let source = session
                 .parsed_files()
                 .iter()
                 .find(|f| f.path == path)
                 .unwrap();
-            if grow_before_validation {
-                std::fs::write(&path, "changed = ".repeat(1024)).unwrap();
-            }
-            let _ = session.validate_all();
-            if !grow_before_validation {
-                assert!(!session.is_incomplete());
-                std::fs::write(&path, "changed = ".repeat(1024)).unwrap();
-            }
             let key = path_identity(&path);
             let mut sources = SourceLines::default();
             prepare_script_source(&mut sources, &session, source, &key);

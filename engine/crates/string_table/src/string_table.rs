@@ -377,7 +377,14 @@ impl StringTable {
             return self.intern(s);
         }
         let idx = shard_of(s);
-        let mut guard = self.shards[idx].write();
+        let shard = &self.shards[idx];
+        {
+            let guard = shard.read();
+            if let Some(&existing) = guard.exact_map.get(s) {
+                return existing;
+            }
+        }
+        let mut guard = shard.write();
         intern_locked(&mut guard, idx, s)
     }
 
@@ -735,6 +742,24 @@ mod tests {
             assert_eq!(single.get_string(a.normal), batch.get_string(b.normal));
             assert_eq!(single.get_string(a.lower), batch.get_string(b.lower));
         }
+    }
+
+    #[test]
+    fn intern_batch_concurrent_hits_and_misses_are_canonical() {
+        let table = StringTable::new();
+        let warm = table.intern("Mixed");
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    let batch = table.intern_batch(["Mixed", "FRESH", "fresh", ""]);
+                    assert_eq!(batch[0], warm);
+                    assert_eq!(batch[1].lower, batch[2].lower);
+                    assert_eq!(batch[3], EMPTY_TOKENS);
+                    assert_eq!(table.get_string(batch[1].normal).as_deref(), Some("FRESH"));
+                    assert_eq!(table.get_string(batch[2].normal).as_deref(), Some("fresh"));
+                });
+            }
+        });
     }
 
     #[test]

@@ -53,8 +53,7 @@ def csv_escape(s: str) -> str:
     return s
 
 
-def relativize_file(file: str, corpus: Path, rules: Path | None = None) -> str:
-    file_slash = file.replace("\\", "/")
+def report_roots(corpus: Path, rules: Path | None) -> list[str]:
     roots: set[str] = set()
     for root_path in (corpus, rules):
         if root_path is None:
@@ -66,7 +65,12 @@ def relativize_file(file: str, corpus: Path, rules: Path | None = None) -> str:
                 str(root_path.resolve()).replace("\\", "/").rstrip("/"),
             }
         )
-    for root in sorted(roots, key=len, reverse=True):
+    return sorted(roots, key=len, reverse=True)
+
+
+def relativize_file(file: str, roots: list[str]) -> str:
+    file_slash = file.replace("\\", "/")
+    for root in roots:
         prefix = root + "/"
         if file_slash.startswith(prefix):
             return file_slash[len(prefix) :]
@@ -81,6 +85,7 @@ def normalize_rows(raw: str, corpus: Path, rules: Path | None = None) -> list[st
         return []
     reader = csv.reader(io.StringIO("\n".join(lines[1:])))
     rows: list[str] = []
+    roots: list[str] | None = None
     for row in reader:
         if not row:
             continue
@@ -88,7 +93,9 @@ def normalize_rows(raw: str, corpus: Path, rules: Path | None = None) -> list[st
             row = row[:-1]
         if not row:
             continue
-        row[0] = relativize_file(row[0], corpus, rules)
+        if roots is None:
+            roots = report_roots(corpus, rules)
+        row[0] = relativize_file(row[0], roots)
         rows.append(",".join(csv_escape(c) for c in row))
     rows.sort()
     return rows

@@ -713,6 +713,34 @@ def test_normalize_rewrites_backslashes(guard: ModuleType) -> None:
     assert rows == ["common/x.txt,10,Warning,CW100,msg"]
 
 
+def test_normalize_resolves_roots_once_per_report(
+    guard: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    corpus = tmp_path / "mod"
+    rules = corpus / "rules"
+    resolved: list[Path] = []
+    original = Path.resolve
+
+    def spy(path: Path) -> Path:
+        resolved.append(path)
+        return original(path)
+
+    monkeypatch.setattr(Path, "resolve", spy)
+    header = "file,line,severity,code,message,hash"
+    assert guard.normalize_rows(header, corpus, rules) == []
+    assert not resolved
+    raw = (
+        f"{header}\n"
+        f"{corpus.as_posix()}/file.txt,1,Warning,CW100,mod,0123456789abcdef\n"
+        f"{rules.as_posix()}/rules.cwt,2,Error,CW601,rules,0123456789abcdef\n"
+    )
+    assert guard.normalize_rows(raw, corpus, rules) == [
+        "file.txt,1,Warning,CW100,mod",
+        "rules.cwt,2,Error,CW601,rules",
+    ]
+    assert resolved == [corpus, rules]
+
+
 def test_report_body_skips_hash_headers(guard: ModuleType) -> None:
     text = "# comment\n# another\nfile,line,severity,code,message\nrow\n"
     assert guard.report_body(text) == ["file,line,severity,code,message", "row"]
