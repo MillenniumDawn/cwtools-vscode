@@ -2351,45 +2351,6 @@ mod resolve_data_tests {
         );
     }
 
-    fn ruleset_with_subtype(
-        type_name: &str,
-        subtype_name: &str,
-        display_name: Option<&str>,
-    ) -> RuleSet {
-        let mut rs = RuleSet::new();
-        rs.types.push(cwtools_rules::rules_types::TypeDefinition {
-            name: type_name.to_string(),
-            name_field: None,
-            path_options: cwtools_rules::rules_types::PathOptions::default(),
-            subtypes: vec![SubTypeDefinition {
-                name: subtype_name.to_string(),
-                display_name: display_name.map(str::to_string),
-                abbreviation: None,
-                rules: Vec::new(),
-                type_key_field: None,
-                starts_with: None,
-                push_scope: None,
-                localisation: Vec::new(),
-                only_if_not: Vec::new(),
-                modifiers: Vec::new(),
-                type_key_filter: Vec::new(),
-            }],
-            type_key_filter: None,
-            skip_root_key: Vec::new(),
-            starts_with: None,
-            type_per_file: false,
-            key_prefix: None,
-            warning_only: false,
-            unique: false,
-            should_be_referenced: false,
-            localisation: Vec::new(),
-            graph_related_types: Vec::new(),
-            modifiers: Vec::new(),
-        });
-        rs.reindex();
-        rs
-    }
-
     fn merge_one_instance(info: &mut InfoService, key: &str, name: &str) {
         let mut per_type: HashMap<String, Vec<cwtools_info::TypeInstance>> = HashMap::new();
         per_type.insert(
@@ -2410,7 +2371,7 @@ mod resolve_data_tests {
 
     #[test]
     fn type_instance_detail_prefers_subtype_display_name() {
-        let rs = ruleset_with_subtype("event", "country", Some("Country Event"));
+        let rs = crate::testing::ruleset_with_subtype("event", "country", Some("Country Event"));
         let mut info = InfoService::new();
         merge_one_instance(&mut info, "event.country", "my_event");
 
@@ -2422,7 +2383,7 @@ mod resolve_data_tests {
 
     #[test]
     fn type_instance_detail_unchanged_without_display_name() {
-        let rs = ruleset_with_subtype("event", "country", None);
+        let rs = crate::testing::ruleset_with_subtype("event", "country", None);
         let mut info = InfoService::new();
         merge_one_instance(&mut info, "event.country", "my_event");
 

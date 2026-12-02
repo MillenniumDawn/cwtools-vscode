@@ -1,6 +1,9 @@
 ### Unreleased
 
+* Look up lowercase ASCII localization keys without constructing a temporary lowercase string. Other keys retain Unicode-aware case conversion. (#1388)
 * Show how many CWT enum values the hover can display, bound the preview by bytes, and explain reusable aliases without guessing their definition source. (#1446)
+* Use a shared lock for batch string lookups that find an existing base-table entry. The measured workloads did not show a repeatable speedup. (#1322)
+* Update `pin-project-lite` to 0.2.19 in the engine and fuzz lockfiles. The previous version was yanked.
 
 ### 4.0.13
 
@@ -17,6 +20,8 @@
 * Hovering a variable lists up to five of its indexed assignment values as candidates, with how many are shown and a note that more exist when the list is cut off, instead of presenting them as the variable's current value. (#1443)
 
 #### Tooling
+
+* Reuse the mod and rules path prefixes when comparing diagnostic reports instead of resolving them once per row. Report rows and diagnostic comparisons are unchanged.
 
 * Add a `scan_memory` bench that runs the real server on a cold cache and prints the scan time, the corpus and rules revisions, and each scan phase's memory samples. Benches also find the sibling corpus and rules checkouts from a linked worktree one folder below them. (#1386, #1387)
 * Document one release path in the contributor guide and generated release PR: merge the release PR and rerun only a failed publisher in the original Publish run. Start Publish from the last main CI job, check the source commit, build each release server from scratch, and compile the release client once for all packages.

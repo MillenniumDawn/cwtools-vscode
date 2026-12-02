@@ -170,6 +170,12 @@ impl LocIndex {
     }
 
     pub fn key(&self, key: &str) -> Option<LocKey> {
+        if key
+            .bytes()
+            .all(|byte| byte.is_ascii() && !byte.is_ascii_uppercase())
+        {
+            return self.union.get(key).cloned();
+        }
         self.union.get(key.to_lowercase().as_str()).cloned()
     }
 }
@@ -213,6 +219,29 @@ mod tests {
         let idx = LocIndex::build(&svc);
         assert!(idx.exists_any("my_key"));
         assert!(!idx.exists_any("absent"));
+    }
+
+    #[test]
+    fn key_lookup_keeps_ascii_and_unicode_normalization() {
+        let svc = service_from(&[(
+            "a_l_english.yml",
+            "l_english:\n Shared_Key2: \"ascii\"\n Ä_Key: \"unicode\"\n İTEM: \"expanded\"\n",
+        )]);
+        let idx = LocIndex::build(&svc);
+
+        for (query, canonical) in [
+            ("shared_key2", "shared_key2"),
+            ("SHARED_KEY2", "shared_key2"),
+            ("Ä_KEY", "ä_key"),
+            ("ä_key", "ä_key"),
+            ("İTEM", "i\u{307}tem"),
+        ] {
+            assert!(Arc::ptr_eq(
+                &idx.key(query).unwrap(),
+                idx.union.get(canonical).unwrap()
+            ));
+        }
+        assert!(idx.key("absent_key").is_none());
     }
 
     #[test]

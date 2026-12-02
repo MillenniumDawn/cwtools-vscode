@@ -683,46 +683,9 @@ mod tests {
         assert!(md.contains("ethoses"), "got: {}", md);
     }
 
-    fn ruleset_with_subtype(display_name: Option<&str>) -> cwtools_rules::rules_types::RuleSet {
-        use cwtools_rules::rules_types::{PathOptions, RuleSet, SubTypeDefinition, TypeDefinition};
-
-        let mut rs = RuleSet::new();
-        rs.types.push(TypeDefinition {
-            name: "event".to_string(),
-            name_field: None,
-            path_options: PathOptions::default(),
-            subtypes: vec![SubTypeDefinition {
-                name: "country".to_string(),
-                display_name: display_name.map(str::to_string),
-                abbreviation: None,
-                rules: Vec::new(),
-                type_key_field: None,
-                starts_with: None,
-                push_scope: None,
-                localisation: Vec::new(),
-                only_if_not: Vec::new(),
-                modifiers: Vec::new(),
-                type_key_filter: Vec::new(),
-            }],
-            type_key_filter: None,
-            skip_root_key: Vec::new(),
-            starts_with: None,
-            type_per_file: false,
-            key_prefix: None,
-            warning_only: false,
-            unique: false,
-            should_be_referenced: false,
-            localisation: Vec::new(),
-            graph_related_types: Vec::new(),
-            modifiers: Vec::new(),
-        });
-        rs.reindex();
-        rs
-    }
-
     #[test]
     fn test_hover_type_ref_prefers_subtype_display_name() {
-        let rs = ruleset_with_subtype(Some("Country Event"));
+        let rs = crate::testing::ruleset_with_subtype("event", "country", Some("Country Event"));
         let md = build_hover_markdown(
             &PositionElement::Leaf {
                 key: "add_ideas".to_string(),
@@ -745,7 +708,7 @@ mod tests {
 
     #[test]
     fn test_hover_type_ref_unchanged_without_display_name() {
-        let rs = ruleset_with_subtype(None);
+        let rs = crate::testing::ruleset_with_subtype("event", "country", None);
         let md = build_hover_markdown(
             &PositionElement::Leaf {
                 key: "add_ideas".to_string(),
