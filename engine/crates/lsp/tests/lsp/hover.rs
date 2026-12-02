@@ -3,8 +3,8 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::common::{
-    DYNAMIC_RULES, GOTO_RULES, ServerBuilder, TestServer, bom, feature_request, poll_until_attempts,
-    wait_for_scan_release,
+    DYNAMIC_RULES, GOTO_RULES, ServerBuilder, TestServer, bom, feature_request,
+    poll_until_attempts, wait_for_scan_release,
 };
 
 /// Build the fixtures for a localisation-hover test. Each localisation file
