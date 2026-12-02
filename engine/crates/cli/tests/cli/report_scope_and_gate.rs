@@ -319,3 +319,70 @@ fn test_validate_since_unknown_ref_is_a_usage_error() {
         .code(2)
         .stderr(predicate::str::contains("--since"));
 }
+
+/// CLI report scoping must not hide the references the CW239 pass needs.
+/// Keep two selected diagnostics to check their relative order, and one in
+/// another file to check that only the report is filtered.
+#[test]
+fn test_validate_file_keeps_unselected_uses_and_cw239_order() {
+    let workspace = cwtools_test_support::unused_workspace(true);
+    let mod_dir = workspace.path().join("mod");
+    let rules = workspace.path().join("rules");
+    let selected = mod_dir.join("common/things/x.txt");
+    let outside = mod_dir.join("common/things/y.txt");
+    let report = workspace.path().join("report.json");
+    std::fs::write(
+        &selected,
+        "used_thing = { x = a }\nlone_thing = { x = b }\nsecond_lone_thing = { x = c }\n",
+    )
+    .unwrap();
+    std::fs::write(&outside, "outside_thing = { x = d }\n").unwrap();
+
+    let run_report = |scope: &[&str]| {
+        cwtools()
+            .args([
+                "validate",
+                "--game",
+                "stellaris",
+                "--directory",
+                mod_dir.to_str().unwrap(),
+                "--rules",
+                rules.to_str().unwrap(),
+                "--only-codes",
+                "CW239",
+                "--report-type",
+                "json",
+                "--output-file",
+                report.to_str().unwrap(),
+                "--fail-on",
+                "none",
+            ])
+            .args(scope)
+            .assert()
+            .success();
+        serde_json::from_slice::<Vec<serde_json::Value>>(&std::fs::read(&report).unwrap())
+            .unwrap()
+    };
+
+    let full = run_report(&[]);
+    assert_eq!(full.len(), 3, "one referenced and three unused: {full:?}");
+    let expected: Vec<_> = full
+        .into_iter()
+        .filter(|row| {
+            row["file"]
+                .as_str()
+                .is_some_and(|file| std::path::Path::new(file).ends_with("common/things/x.txt"))
+        })
+        .collect();
+    assert_eq!(expected.len(), 2, "two unused in the selected file");
+    assert!(
+        expected.iter().any(|row| row["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("second_lone_thing")))
+    );
+    assert_eq!(
+        run_report(&["--file", selected.to_str().unwrap()]),
+        expected,
+        "scoping must keep the full-run CW239 rows and their order"
+    );
+}
