@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Use a shared lock for batch string lookups that find an existing base-table entry. The measured workloads did not show a repeatable speedup. (#1322)
+
 ### 4.0.13
 
 #### Engine
