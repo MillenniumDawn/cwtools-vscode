@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Use the same diagnostic report formatter for CLI rules checks and validation. Output formats and exit codes are unchanged. (#1462)
+
 ### 4.0.13
 
 #### Engine
