@@ -447,7 +447,10 @@ fn cwt_reference_hover(rules: &str, reference: &str) -> String {
         "textDocument/hover",
         json!({ "position": { "line": 0, "character": character } }),
     );
-    result["contents"]["value"].as_str().unwrap_or("").to_string()
+    result["contents"]["value"]
+        .as_str()
+        .unwrap_or("")
+        .to_string()
 }
 
 #[test]

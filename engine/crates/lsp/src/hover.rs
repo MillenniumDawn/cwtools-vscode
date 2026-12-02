@@ -263,7 +263,6 @@ impl Backend {
     }
 }
 
-/// Values are collected from static script assignments, not evaluated game state.
 fn append_cwt_enum_samples(md: &mut String, values: &[String]) {
     use std::fmt::Write as _;
 
@@ -304,6 +303,7 @@ fn append_cwt_enum_samples(md: &mut String, values: &[String]) {
     }
 }
 
+/// Values are collected from static script assignments, not evaluated game state.
 fn append_indexed_variable_values(md: &mut String, values: &[String], more: bool) {
     if values.is_empty() {
         return;
