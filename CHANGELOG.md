@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Look up lowercase ASCII localization keys without constructing a temporary lowercase string. Other keys retain Unicode-aware case conversion. (#1388)
+
 ### 4.0.13
 
 #### Engine
