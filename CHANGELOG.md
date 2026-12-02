@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Reject incomplete or out-of-order scan phases in the memory benchmark instead of reporting a complete run. (#1456)
+
 ### 4.0.13
 
 #### Engine
