@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Update `pin-project-lite` to 0.2.19 in the engine and fuzz lockfiles. The previous version was yanked.
+
 ### 4.0.13
 
 #### Engine
