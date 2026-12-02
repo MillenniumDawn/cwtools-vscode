@@ -142,39 +142,7 @@ mod tests {
 
     #[test]
     fn resolve_type_prefers_subtype_display_name() {
-        use cwtools_rules::rules_types::{PathOptions, SubTypeDefinition, TypeDefinition};
-
-        let mut rs = RuleSet::new();
-        rs.types.push(TypeDefinition {
-            name: "event".to_string(),
-            name_field: None,
-            path_options: PathOptions::default(),
-            subtypes: vec![SubTypeDefinition {
-                name: "country".to_string(),
-                display_name: Some("Country Event".to_string()),
-                abbreviation: None,
-                rules: Vec::new(),
-                type_key_field: None,
-                starts_with: None,
-                push_scope: None,
-                localisation: Vec::new(),
-                only_if_not: Vec::new(),
-                modifiers: Vec::new(),
-                type_key_filter: Vec::new(),
-            }],
-            type_key_filter: None,
-            skip_root_key: Vec::new(),
-            starts_with: None,
-            type_per_file: false,
-            key_prefix: None,
-            warning_only: false,
-            unique: false,
-            should_be_referenced: false,
-            localisation: Vec::new(),
-            graph_related_types: Vec::new(),
-            modifiers: Vec::new(),
-        });
-        rs.reindex();
+        let rs = crate::testing::ruleset_with_subtype("event", "country", Some("Country Event"));
 
         let mut info = InfoService::new();
         let mut per_type: std::collections::HashMap<String, Vec<TypeInstance>> =

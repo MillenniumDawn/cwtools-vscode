@@ -12,6 +12,8 @@ mod format;
 mod loc;
 mod parse;
 mod rules;
+#[cfg(test)]
+mod test_support;
 mod validate;
 mod watch;
 
