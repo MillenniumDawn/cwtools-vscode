@@ -3,7 +3,9 @@
 //! validator-owned pass, avoiding the rejected per-leaf resolver path from issue #99.
 
 use tower_lsp::jsonrpc::Result;
-use tower_lsp::lsp_types::{InlayHint, InlayHintLabel, InlayHintParams, Position, Range};
+use tower_lsp::lsp_types::{
+    InlayHint, InlayHintLabel, InlayHintParams, InlayHintTooltip, Position, Range,
+};
 
 use cwtools_game::scope_engine::{SCOPE_ANY, SCOPE_INVALID, ScopeId};
 use cwtools_game::scope_registry::ScopeRegistry;
@@ -273,7 +275,11 @@ pub(crate) fn scope_hint_for_block(
         label: InlayHintLabel::String(label),
         kind: None,
         text_edits: None,
-        tooltip: None,
+        tooltip: Some(InlayHintTooltip::String(format!(
+            "{}: {}",
+            cwtools_i18n::t(cwtools_i18n::Key::HoverResolvesTo),
+            registry.name_of(resolved_scope)
+        ))),
         padding_left: Some(true),
         padding_right: None,
         data: None,
@@ -326,7 +332,7 @@ fn hint_for_value(value: &Value, cx: &Ctx<'_>, line0: u32, anchor: Anchor) -> Op
                 label: InlayHintLabel::String(title),
                 kind: None,
                 text_edits: None,
-                tooltip: None,
+                tooltip: Some(InlayHintTooltip::String(name.to_string())),
                 padding_left: Some(true),
                 padding_right: None,
                 data: None,
@@ -409,6 +415,10 @@ mod tests {
         let hints = hints_for(text, &idx, &loc);
         assert_eq!(hints.len(), 1, "one titled id -> one hint");
         assert_eq!(label(&hints[0]), "My Idea");
+        assert_eq!(
+            hints[0].tooltip,
+            Some(InlayHintTooltip::String("my_idea".to_string()))
+        );
         assert_eq!(hints[0].padding_left, Some(true));
         assert_eq!(hints[0].position, Position::new(1, 23));
     }
@@ -546,7 +556,12 @@ mod tests {
         assert_eq!(hint.position, Position::new(0, 8));
         assert_eq!(hint.padding_left, Some(true));
         assert_eq!(hint.padding_right, None);
-        assert!(hint.tooltip.is_none());
+        assert_eq!(
+            hint.tooltip,
+            Some(InlayHintTooltip::String(
+                "Resolves to: character".to_string()
+            ))
+        );
         assert!(hint.text_edits.is_none());
     }
 

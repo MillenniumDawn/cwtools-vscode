@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Hover over a scope-change inlay to see its resolved scope, or a title inlay to see the localization key it looked up. (#1445)
+
 ### 4.0.13
 
 #### Engine
