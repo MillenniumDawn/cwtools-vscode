@@ -2,6 +2,29 @@
 
 The active codebase is the Rust workspace in `engine/`.
 
+## Public scope API compatibility
+
+For [#1374](https://github.com/MillenniumDawn/cwtools-vscode/issues/1374),
+retain these two public API shapes; neither needs a deprecation warning:
+
+- `ScopeResult::VarNotFound(String)`: the localization consumer treats it like
+  `NotFound`, but removing it breaks callers that construct or match this variant.
+- `ScopeLink::ignore_keys` and `ScopeResult::NewScope { ignore_keys, .. }`: the
+  in-tree registry creates empty lists, but callers can supply a nonempty list.
+  Link resolution copies it into the result. Removing the fields changes both
+  struct construction and observable output.
+
+The [public exports](../../engine/crates/game/src/scope_engine/mod.rs),
+[link resolution](../../engine/crates/game/src/scope_engine/engine.rs),
+[registry defaults](../../engine/crates/game/src/scope_registry.rs), and
+[localization consumer](../../engine/crates/localization/src/scope_validation.rs)
+show why in-tree usage alone is insufficient. A known external
+[lockfile](https://github.com/czxieddan/RHoiScribe/blob/f81682aba26d07d6bae608580803ed15f372863a/Cargo.lock)
+references the **predecessor** repository, not proven use of these APIs in this
+repository. Private and unindexed downstreams cannot be ruled out. Revisit
+removal only with a compatibility decision and a migration path; this note
+does not establish a general stability guarantee for all engine crates.
+
 ## Local checks
 
 `.pre-commit-config.yaml` at the repo root installs format, lint, and test
