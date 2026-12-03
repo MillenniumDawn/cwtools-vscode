@@ -462,10 +462,12 @@ pub(crate) fn build_hover_markdown(
                 resolved
             ));
         }
-        if let Some(root) = scopes.root.filter(|r| Some(*r) != scopes.current) {
+        // ROOT and PREV identify script roles, not unique type names. Two country
+        // scopes can refer to different countries.
+        if let Some(root) = scopes.root {
             scope_lines.push(format!("**Root**: {}", root));
         }
-        if let Some(prev) = scopes.prev.filter(|p| Some(*p) != scopes.current) {
+        if let Some(prev) = scopes.prev {
             scope_lines.push(format!("**Prev**: {}", prev));
         }
         if let Some(from) = scopes.from.first() {
@@ -833,6 +835,9 @@ mod tests {
             None,
         );
         assert!(md.contains("**Scope**: country"), "got: {}", md);
+        assert!(!md.contains("**Root**"), "got: {}", md);
+        assert!(!md.contains("**Prev**"), "got: {}", md);
+        assert!(!md.contains("**From**"), "got: {}", md);
     }
 
     #[test]
@@ -920,7 +925,7 @@ mod tests {
     }
 
     #[test]
-    fn test_hover_omits_absent_and_duplicate_scopes() {
+    fn test_hover_keeps_equal_type_scope_roles_and_omits_unavailable_roles() {
         let md = build_hover_markdown(
             &PositionElement::Leaf {
                 key: "set_country_flag".to_string(),
@@ -932,17 +937,17 @@ mod tests {
             &[],
             ScopeTable {
                 current: Some("country"),
-                root: Some("country"), // Root == Scope, should be omitted
-                prev: None,            // Prev absent, should be omitted
-                from: &["country".to_string()], // From == Scope, but FROM always shown
+                root: Some("country"),
+                prev: Some("country"),
+                from: &["country".to_string()],
                 resolved: None,
             },
             false,
             None,
         );
         assert!(md.contains("**Scope**: country"), "got: {}", md);
-        assert!(!md.contains("**Root**"), "got: {}", md);
-        assert!(!md.contains("**Prev**"), "got: {}", md);
+        assert!(md.contains("**Root**: country"), "got: {}", md);
+        assert!(md.contains("**Prev**: country"), "got: {}", md);
         assert!(md.contains("**From**: country"), "got: {}", md);
         assert!(!md.contains("**From.From**"), "got: {}", md);
     }
