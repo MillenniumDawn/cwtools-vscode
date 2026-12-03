@@ -15,6 +15,9 @@
 //! measures nothing. No base game is configured. A run takes a few minutes, most
 //! of it the workspace scan.
 
+#[path = "support/args.rs"]
+mod args;
+
 use std::io::BufReader;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -41,19 +44,7 @@ const SCAN_TIMEOUT: Duration = Duration::from_secs(600);
 const PROFILE_BUFFER_CAP: usize = 4 * 1024 * 1024;
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|arg| arg == "--list") {
-        println!("{NAME}: bench");
-        return;
-    }
-    // `cargo test --benches` runs this binary without `--bench`; do nothing then.
-    let selected = args
-        .iter()
-        .filter(|arg| !arg.starts_with('-'))
-        .all(|filter| NAME.contains(filter.as_str()));
-    if args.iter().any(|arg| arg == "--bench") && selected {
-        run();
-    }
+    args::dispatch(NAME, std::env::args().skip(1), run);
 }
 
 fn run() {

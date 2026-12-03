@@ -9,6 +9,7 @@
 * Borrow paths from both workspace layers when computing file and localization scan fingerprints; retain the same digest ordering and handling of duplicate and missing paths. (#1484)
 * Update `pin-project-lite` to 0.2.19 in the engine and fuzz lockfiles. The previous version was yanked.
 * Reject incomplete or out-of-order scan phases in the memory benchmark instead of reporting a complete run. (#1456)
+* Share benchmark selection and `--list` handling between the MD completion and memory runners. (#1463)
 
 ### 4.0.13
 

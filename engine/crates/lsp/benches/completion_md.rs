@@ -24,6 +24,8 @@ use std::time::Duration;
 use cwtools_test_support::checkout;
 use serde_json::{Value, json};
 
+#[path = "support/args.rs"]
+mod args;
 #[path = "support/wire.rs"]
 mod wire;
 
@@ -74,19 +76,7 @@ const POSITIONS: [(&str, u32, u32, &str); 4] = [
 ];
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|arg| arg == "--list") {
-        println!("{NAME}: bench");
-        return;
-    }
-    // `cargo test --benches` runs this binary without `--bench`; do nothing then.
-    let selected = args
-        .iter()
-        .filter(|arg| !arg.starts_with('-'))
-        .all(|filter| NAME.contains(filter.as_str()));
-    if args.iter().any(|arg| arg == "--bench") && selected {
-        run();
-    }
+    args::dispatch(NAME, std::env::args().skip(1), run);
 }
 
 fn run() {
