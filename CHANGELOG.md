@@ -7,6 +7,7 @@
 * Show how many CWT enum values the hover can display, bound the preview by bytes, and explain reusable aliases without guessing their definition source. (#1446)
 * Use a shared lock for batch string lookups that find an existing base-table entry. The measured workloads did not show a repeatable speedup. (#1322)
 * Borrow paths from both workspace layers when computing file and localization scan fingerprints; retain the same digest ordering and handling of duplicate and missing paths. (#1484)
+* Use the same diagnostic report formatter for CLI rules checks and validation. Output formats and exit codes are unchanged. (#1462)
 * Update `pin-project-lite` to 0.2.19 in the engine and fuzz lockfiles. The previous version was yanked.
 * Distinguish missing, invalid, and complete Millennium Dawn benchmark samples, with opt-in strict evidence mode for the memory and completion runners. (#1455)
 * Reject incomplete or out-of-order scan phases in the memory benchmark instead of reporting a complete run. (#1456)

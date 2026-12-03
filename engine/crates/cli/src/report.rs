@@ -1,5 +1,5 @@
 use crate::codes;
-use crate::diag::Diag;
+use crate::diag::{Diag, cli_row, csv_row, json_row};
 use cwtools_error_codes::ErrorCode;
 use cwtools_validation::ErrorSeverity;
 use std::path::{Path, PathBuf};
@@ -26,6 +26,62 @@ impl ReportType {
             ReportType::Sarif => "sarif",
         }
     }
+}
+
+/// Render collected diagnostics without choosing the destination or exit status.
+pub(crate) fn render(
+    report_type: ReportType,
+    diags: &[Diag],
+    totals: (usize, usize),
+    summary: &str,
+    color: bool,
+    notice: Option<&str>,
+    root: impl FnOnce() -> PathBuf,
+) -> String {
+    let mut out = String::new();
+    match report_type {
+        ReportType::Csv => {
+            out.push_str("file,line,severity,code,message,hash\n");
+            for d in diags {
+                out.push_str(&csv_row(d));
+            }
+        }
+        ReportType::Json => {
+            out.push_str("[\n");
+            for (i, d) in diags.iter().enumerate() {
+                out.push_str(&json_row(d, i + 1 >= diags.len()));
+            }
+            out.push_str("]\n");
+        }
+        ReportType::Github => {
+            let root = root();
+            if let Some(notice) = notice {
+                out.push_str(&github_notice(notice));
+            }
+            for d in diags {
+                out.push_str(&github_row(d, &root));
+            }
+        }
+        ReportType::Sarif => {
+            let refs: Vec<&Diag> = diags.iter().collect();
+            out.push_str(&sarif_report(&refs, &root(), notice));
+        }
+        ReportType::Cli => {
+            let mut current = "";
+            for d in diags {
+                if &*d.file != current {
+                    out.push_str(&format!("\n  {}:\n", d.file));
+                    current = &d.file;
+                }
+                out.push_str(&cli_row(d, color));
+            }
+            out.push_str(&format!(
+                "\n{summary}: {} errors, {} warnings\n",
+                totals.0, totals.1
+            ));
+        }
+    }
+    out
 }
 
 /// Parse a `--report-type` value, for clap's `value_parser`. An unrecognised
@@ -522,6 +578,41 @@ mod tests {
     } else {
         "file:///"
     };
+
+    #[test]
+    fn empty_report_dispatch_preserves_headers_footers_and_notice_rules() {
+        let render_empty = |kind, notice| {
+            render(
+                kind,
+                &[],
+                (0, 0),
+                "Rules check complete",
+                false,
+                notice,
+                repo,
+            )
+        };
+        assert_eq!(render_empty(ReportType::Json, Some("notice")), "[\n]\n");
+        assert_eq!(
+            render_empty(ReportType::Csv, Some("notice")),
+            "file,line,severity,code,message,hash\n"
+        );
+        assert_eq!(
+            render_empty(ReportType::Cli, Some("notice")),
+            "\nRules check complete: 0 errors, 0 warnings\n"
+        );
+        assert_eq!(render_empty(ReportType::Github, None), "");
+        assert_eq!(
+            render_empty(ReportType::Github, Some("notice")),
+            github_notice("notice")
+        );
+        for notice in [None, Some("notice")] {
+            assert_eq!(
+                render_empty(ReportType::Sarif, notice),
+                sarif_report(&[], &repo(), notice)
+            );
+        }
+    }
 
     #[test]
     fn report_type_round_trips_its_spelling() {
