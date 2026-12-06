@@ -8,13 +8,25 @@ const INVALID: &str = include_str!("../../../tests/standalone_fixture/invalid.tx
 const CONTROL: &str = include_str!("../../../tests/standalone_fixture/control.txt");
 const EXPECTED: &str = include_str!("../../../tests/standalone_fixture/expected.json");
 
-fn run_fixture() -> Value {
+const EDITED: &str = include_str!("../../../tests/standalone_fixture/edited.txt");
+const EXPECTED_EDITED: &str =
+    include_str!("../../../tests/standalone_fixture/expected-edited.json");
+const SHARED_LOC: &str = include_str!("../../../tests/standalone_fixture/shared_l_english.yml");
+const PARENT: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../tests/standalone_fixture/parent"
+);
+
+fn run_fixture(example: &str) -> Value {
     let workspace = TempDir::new().unwrap();
     let rules = TempDir::new().unwrap();
     std::fs::create_dir_all(rules.path()).unwrap();
     std::fs::create_dir_all(workspace.path().join("common/foo")).unwrap();
     std::fs::write(rules.path().join("fixture.cwt"), RULES).unwrap();
-    std::fs::write(workspace.path().join("common/foo/example.txt"), INVALID).unwrap();
+    let localisation = workspace.path().join("localisation/english");
+    std::fs::create_dir_all(&localisation).unwrap();
+    std::fs::write(localisation.join("shared_l_english.yml"), SHARED_LOC).unwrap();
+    std::fs::write(workspace.path().join("common/foo/example.txt"), example).unwrap();
     std::fs::write(workspace.path().join("common/foo/control.txt"), CONTROL).unwrap();
 
     let output = Command::cargo_bin("cwtools")
@@ -27,6 +39,8 @@ fn run_fixture() -> Value {
             workspace.path().to_str().unwrap(),
             "--rules",
             rules.path().to_str().unwrap(),
+            "--parent",
+            PARENT,
             "--report-type",
             "json",
             "--loc-language",
@@ -82,8 +96,10 @@ fn record_sort_key(record: &Value) -> (String, u64, String, String, String) {
 
 #[test]
 fn cli_uses_same_fixture_rules_scope_and_diagnostic_records() {
-    let actual = run_fixture();
-    let mut expected: Vec<Value> = serde_json::from_str(EXPECTED).unwrap();
-    expected.sort_by_key(record_sort_key);
-    assert_eq!(actual, Value::Array(expected));
+    for (text, expectation) in [(INVALID, EXPECTED), (EDITED, EXPECTED_EDITED)] {
+        let actual = run_fixture(text);
+        let mut expected: Vec<Value> = serde_json::from_str(expectation).unwrap();
+        expected.sort_by_key(record_sort_key);
+        assert_eq!(actual, Value::Array(expected), "materialized text: {text}");
+    }
 }

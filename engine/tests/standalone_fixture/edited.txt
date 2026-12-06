@@ -1,0 +1,5 @@
+foo = { name = example redundant = yes
+    title = PARENT_ONLY
+    title = CHILD_ONLY
+    title = SHADOWED
+}

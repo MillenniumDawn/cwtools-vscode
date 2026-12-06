@@ -63,6 +63,14 @@ for both files, the version-2 publish after correction, completion, and graceful
 shutdown. Its non-default control has a separate CW263 so its inclusion in the
 same workspace scope is visible while CW282 is absent.
 
+The CLI also validates the exact bytes of the unsaved version-3 LSP edit
+against [`expected-edited.json`](../../engine/tests/standalone_fixture/expected-edited.json).
+With `--parent` or `parentMods`, the `title = localisation` rule resolves a
+parent-only key and a workspace key. A key from a parent file shadowed by the
+workspace must still report CW100. Closing the unsaved script clears its LSP
+diagnostics; that empty notification is not a CLI result. A new scan, without
+resending any text, must match the original on-disk CLI records.
+
 ```sh
 cargo test --manifest-path engine/Cargo.toml -p cwtools_lsp --test standalone -- --nocapture
 cargo test --manifest-path engine/Cargo.toml -p cwtools_cli --test standalone -- --nocapture
