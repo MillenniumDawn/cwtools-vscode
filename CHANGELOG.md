@@ -1,5 +1,6 @@
 ### Unreleased
 
+* Move the language server's validation tests into separate files without changing their test names. (#1440)
 * Make the live localisation hover protocol test wait for each completed scan before checking the language settings. (#1452)
 * Test directory exclusion patterns against slices of the normalized path rather than allocating and rebuilding prefixes. (#1435)
 * Add opt-in exact input fingerprints for diagnostics guards, so equal rows cannot hide changed corpus, rules, or base-game bytes. (#1454)
