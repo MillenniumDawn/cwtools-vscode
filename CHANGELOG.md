@@ -6,11 +6,11 @@
 
 * Move the language server's validation tests into separate files without changing their test names. (#1440)
 * Compare standalone CLI and language server diagnostics for parent localization, unsaved edits and a disk rescan after close. (#1457)
-* Test the packaged script, CWT and localization grammars with VS Code's TextMate tokenizer. (#1449)
 * Make the live localisation hover protocol test wait for each completed scan before checking the language settings. (#1452)
 * Test directory exclusion patterns against slices of the normalized path rather than allocating and rebuilding prefixes. (#1435)
 * Add opt-in exact input fingerprints for diagnostics guards, so equal rows cannot hide changed corpus, rules, or base-game bytes. (#1454)
 * Look up lowercase ASCII localization keys without constructing a temporary lowercase string. Other keys retain Unicode-aware case conversion. (#1388)
+* Test the packaged script, CWT and localization grammars with VS Code's TextMate tokenizer. (#1449)
 * Hover over a scope-change inlay to see its resolved scope, or a title inlay to see the localization key it looked up. (#1445)
 * Show how many CWT enum values the hover can display, bound the preview by bytes, and explain reusable aliases without guessing their definition source. (#1446)
 * Show each localization hover winner's workspace or fallback origin and the count of other known live definitions for its language, without exposing competing text or asserting the fallback's precise source. (#1447)
