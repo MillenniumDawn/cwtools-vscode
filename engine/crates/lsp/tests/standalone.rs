@@ -12,10 +12,20 @@ const VALID: &str = include_str!("../../../tests/standalone_fixture/valid.txt");
 const CONTROL: &str = include_str!("../../../tests/standalone_fixture/control.txt");
 const EXPECTED: &str = include_str!("../../../tests/standalone_fixture/expected.json");
 
+const EDITED: &str = include_str!("../../../tests/standalone_fixture/edited.txt");
+const EXPECTED_EDITED: &str =
+    include_str!("../../../tests/standalone_fixture/expected-edited.json");
+const SHARED_LOC: &str = include_str!("../../../tests/standalone_fixture/shared_l_english.yml");
+const PARENT: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../tests/standalone_fixture/parent"
+);
+
 fn standalone_server() -> TestServer {
     TestServer::builder()
         .rules(RULES)
-        .init_opts(json!({ "localisationLanguages": ["English"] }))
+        .init_opts(json!({ "localisationLanguages": ["English"], "parentMods": [PARENT] }))
+        .file("localisation/english/shared_l_english.yml", SHARED_LOC)
         .file("common/foo/example.txt", INVALID)
         .file("common/foo/control.txt", CONTROL)
         .spawn_scanned()
@@ -60,8 +70,8 @@ fn record_sort_key(record: &Value) -> (String, u64, String, String, String) {
     )
 }
 
-fn expected_records() -> Vec<Value> {
-    let mut records: Vec<Value> = serde_json::from_str(EXPECTED).unwrap();
+fn expected_records(source: &str) -> Vec<Value> {
+    let mut records: Vec<Value> = serde_json::from_str(source).unwrap();
     records.sort_by_key(record_sort_key);
     records
 }
@@ -95,7 +105,7 @@ fn standalone_hoi4_diagnostics_versioned_edit_and_completion() {
     });
     assert_eq!(
         normalized_lsp_records(&[first.clone(), control.clone()]),
-        expected_records(),
+        expected_records(EXPECTED),
         "all initial LSP records must match the shared CLI/LSP expectation"
     );
 
@@ -179,6 +189,34 @@ fn standalone_hoi4_diagnostics_versioned_edit_and_completion() {
         !items.is_empty(),
         "completion list must be positive evidence: {completion}"
     );
+    server.change("common/foo/example.txt", 3, EDITED);
+    let overlay = server.read_until("version-3 overlay diagnostics", |frame| {
+        frame["method"] == "textDocument/publishDiagnostics"
+            && frame["params"]["uri"] == uri
+            && frame["params"]["version"] == 3
+    });
+    assert_eq!(
+        normalized_lsp_records(&[overlay, control.clone()]),
+        expected_records(EXPECTED_EDITED)
+    );
+
+    server.close("common/foo/example.txt");
+    let clear = server.read_until("close clear", |frame| {
+        frame["method"] == "textDocument/publishDiagnostics"
+            && frame["params"]["uri"] == uri
+            && frame["params"]["version"].is_null()
+    });
+    assert!(diagnostics_of(&clear).is_empty());
+    server.reindex_until_scan_starts();
+    let restored = server.read_until("closed-file disk diagnostics", |frame| {
+        frame["method"] == "textDocument/publishDiagnostics" && frame["params"]["uri"] == uri
+    });
+    assert!(restored["params"]["version"].is_null());
+    assert_eq!(
+        normalized_lsp_records(&[restored, control]),
+        expected_records(EXPECTED)
+    );
+
     let shutdown = server.shutdown();
     assert!(shutdown.responded, "server did not answer shutdown");
     assert!(
