@@ -1,5 +1,6 @@
 {
     "files.associations": {
+        "test_l_english.yml": "paradox-localisation",
         "*.mesh": "plaintext",
         "*.txt": "paradox"
     }
