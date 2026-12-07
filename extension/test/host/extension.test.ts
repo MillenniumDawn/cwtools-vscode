@@ -481,6 +481,10 @@ suite("GraphPanel", function () {
 		const panel = createPanel();
 		const webview = panel["_panel"].webview;
 		const html = webview.html;
+		assert.match(html, /<label for="graph-node">Choose a graph node<\/label>/);
+		assert.match(html, /id="graph-node-details" aria-live="polite"/);
+		assert.match(html, /id="graph-incoming"/);
+		assert.match(html, /id="graph-outgoing"/);
 		const csp = /Content-Security-Policy" content="([^"]+)"/.exec(html)?.[1];
 		assert.ok(csp, "no Content-Security-Policy meta tag found");
 		const directive = (name: string): string => {

@@ -1,12 +1,134 @@
 import type cytoscape from "cytoscape";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import type { GraphNode } from "../../src/common/graphTypes";
-import { completeLayout, installGraph, node, render, resetGraphState, state } from "./support/graphHeadless";
+import { completeLayout, installGraph, node, render, resetGraphState, send, state } from "./support/graphHeadless";
 
 beforeAll(installGraph);
 beforeEach(() => { vi.useFakeTimers(); resetGraphState(); });
 afterEach(() => { vi.restoreAllMocks(); vi.clearAllTimers(); vi.useRealTimers(); });
 afterAll(() => { state.cores.forEach((core) => core.destroy()); vi.unstubAllGlobals(); });
+
+test("accessible graph controls inspect nodes, traverse edges and open source locations", () => {
+	const source = { ...node("source", ["target"]), references: [{ key: "target", isOutgoing: true, label: "unlocks" }], details: [{ key: "cost", values: ["5"] }] };
+	const cy = render([
+		source,
+		{ ...node("target"), name: "target", location: { filename: "target.txt", line: 7, column: 3 } },
+	]);
+	const chooser = state.dom.get("graph-node")!;
+	const detailText = state.dom.get("graph-node-details")!.children.map((child) => child.textContent).join(" ");
+	expect(chooser.children.map((option) => option.value)).toEqual(["source", "target"]);
+	expect(chooser.children.map((option) => option.textContent)).toEqual(["source (source)", "target (target)"]);
+	expect(detailText).toContain("source");
+	expect(detailText).toContain("cost: 5");
+	expect(state.dom.get("graph-outgoing")!.children).toHaveLength(1);
+	const relationButton = state.dom.get("graph-outgoing")!.children[0].children[0];
+	expect(relationButton.textContent).toContain("target (target) — unlocks");
+	state.activeElement = relationButton;
+	relationButton.listeners.get("click")![0]();
+	expect(state.activeElement).toBe(chooser);
+	expect(chooser.value).toBe("target");
+	state.dom.get("graph-open-location")!.onclick!();
+	expect(state.postMessage).toHaveBeenCalledWith({
+		command: "goToFile", uri: "target.txt", line: 7, column: 3,
+	});
+	chooser.value = "target";
+	chooser.onchange!();
+	expect(state.dom.get("graph-node-details")!.children.map((child) => child.textContent).join(" ")).toContain("target (target)");
+	cy.$id("target").style("display", "none");
+	expect(chooser.children.map((option) => option.value)).toEqual(["source"]);
+	cy.$id("target").style("display", "element");
+	cy.remove(cy.$id("target"));
+	expect(chooser.children.map((option) => option.value)).toEqual(["source"]);
+});
+
+test("accessible relationship inspection visits incident edges once and omits hidden edges", () => {
+	const incomingNodes = Array.from({ length: 40 }, (_, i) => ({
+		...node(`in-${i}`), references: [{ key: "hub", isOutgoing: true }],
+	}));
+	const outgoingIds = Array.from({ length: 40 }, (_, i) => `out-${i}`);
+	const cy = render([...incomingNodes, { ...node("hub"), references: outgoingIds.map((key) => ({ key, isOutgoing: true })) }, ...outgoingIds.map((id) => node(id))]);
+	const hiddenEdge = cy.edges().filter((edge) => edge.data("source") === "in-0" && edge.data("target") === "hub");
+	hiddenEdge.style("display", "none");
+
+	const prototype = Object.getPrototypeOf(cy.$id("hub")) as { connectedEdges: cytoscape.NodeSingular["connectedEdges"] };
+	const original = prototype.connectedEdges;
+	let hubConnectedEdgesCalls = 0;
+	const connectedEdges = vi.spyOn(prototype, "connectedEdges").mockImplementation(function (this: cytoscape.NodeSingular) {
+		if (this.id() === "hub") hubConnectedEdgesCalls += 1;
+		return original.call(this);
+	});
+	const chooser = state.dom.get("graph-node")!;
+	chooser.value = "hub";
+	chooser.onchange!();
+
+	expect(hubConnectedEdgesCalls).toBe(1);
+	expect(state.dom.get("graph-incoming")!.children).toHaveLength(39);
+	expect(state.dom.get("graph-outgoing")!.children).toHaveLength(40);
+	connectedEdges.mockRestore();
+});
+
+test("failed or empty graph replacement clears accessible controls and stale callbacks", () => {
+	render([node("old", ["old-target"]), node("old-target")]);
+	const chooser = state.dom.get("graph-node")!;
+	const openLocation = state.dom.get("graph-open-location")!;
+	expect(state.dom.get("graph-outgoing")!.children).toHaveLength(1);
+	state.observerFailure = new Error("observer setup failed");
+	send({
+		command: "importJson",
+		settings: { wheelSensitivity: 1 },
+		json: JSON.stringify({ elements: { nodes: [{ data: { id: "replacement" } }], edges: [] } }),
+		persist: { source: "json", fileName: "graph.json" },
+	});
+	state.observerFailure = undefined;
+	expect(chooser.children).toHaveLength(0);
+	expect(chooser.onchange).toBeNull();
+	expect(openLocation.onclick).toBeNull();
+	expect(openLocation.hidden).toBe(true);
+	expect(state.dom.get("graph-node-details")!.children).toHaveLength(0);
+	expect(state.dom.get("graph-outgoing")!.children).toHaveLength(0);
+
+	render([]);
+	expect(chooser.children).toHaveLength(0);
+	expect(state.dom.get("graph-node-details")!.children).toHaveLength(0);
+});
+
+test("accessible controls replace handlers, refresh restored server data and inspect imported JSON", () => {
+	render([{ ...node("same"), location: { filename: "old.txt", line: 1, column: 1 } }]);
+	render([{ ...node("same"), location: { filename: "new.txt", line: 3, column: 2 } }]);
+	const chooser = state.dom.get("graph-node")!;
+	expect(chooser.value).toBe("same");
+	chooser.value = "same";
+	chooser.onchange!();
+	state.dom.get("graph-open-location")!.onclick!();
+	expect(state.postMessage).toHaveBeenCalledWith({ command: "goToFile", uri: "new.txt", line: 3, column: 2 });
+
+	// A restored server graph is re-sent as graph data; JSON import is a separate path.
+	send({ command: "go", data: [{ ...node("restored"), location: { filename: "restored.txt", line: 2, column: 4 } }], settings: { wheelSensitivity: 1 }, persist: { source: "server", entityType: "idea", depth: 1 } });
+	expect(chooser.value).toBe("restored");
+	state.dom.get("graph-open-location")!.onclick!();
+	expect(state.postMessage).toHaveBeenCalledWith({ command: "goToFile", uri: "restored.txt", line: 2, column: 4 });
+
+	send({
+		command: "importJson",
+		settings: { wheelSensitivity: 1 },
+		json: JSON.stringify({ elements: { nodes: [{ data: { id: "json-node", label: "Imported", location: { filename: "imported.txt", line: 8, column: 6 } } }], edges: [] } }),
+		persist: { source: "json", fileName: "graph.json" },
+	});
+	expect(chooser.value).toBe("json-node");
+	const importedDetails = state.dom.get("graph-node-details")!.children.map((child) => child.textContent).join(" ");
+	expect(importedDetails).toContain("Imported (json-node)");
+	expect(importedDetails).not.toContain("undefined");
+	state.dom.get("graph-open-location")!.onclick!();
+	expect(state.postMessage).toHaveBeenCalledWith({ command: "goToFile", uri: "imported.txt", line: 8, column: 6 });
+});
+
+test("relation activation does not steal focus from an unrelated control", () => {
+	render([node("source", ["target"]), node("target")]);
+	const unrelated = state.dom.get("graph-node-details")!;
+	state.activeElement = unrelated;
+	state.dom.get("graph-outgoing")!.children[0].children[0].listeners.get("click")![0]();
+	expect(state.activeElement).toBe(unrelated);
+});
 
 test("real delegated hover highlights the closed neighborhood and restores classes", () => {
 	const cy = render([node("a", ["b"]), node("b"), node("other")]);

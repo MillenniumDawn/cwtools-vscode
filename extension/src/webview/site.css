@@ -41,6 +41,35 @@ text {
 	color: var(--vscode-editorWarning-foreground);
 	background: var(--vscode-editorWarning-background);
 }
+.graph-accessible {
+	padding: 0.5em 0.75em;
+	color: var(--vscode-foreground);
+	max-height: 40vh;
+	overflow-y: auto;
+}
+#graph-node-details {
+	max-height: 8rem;
+	overflow-y: auto;
+}
+.graph-accessible label,
+.graph-accessible select,
+.graph-accessible button {
+	margin-right: 0.5em;
+}
+.graph-relations {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 1em;
+	max-height: 12rem;
+	overflow-y: auto;
+}
+.graph-relations h2 {
+	font-size: 1em;
+}
+.graph-relations ul {
+	margin: 0;
+	padding-left: 1.5em;
+}
 .cy-container {
 	flex: 1;
 	flex-direction: row;
