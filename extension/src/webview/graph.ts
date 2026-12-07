@@ -60,7 +60,7 @@ const HOVER_CLEAR_DELAY_MS = 100;
 
 function drawExtra(
 	nodes: cytoscape.NodeCollection,
-	ctx: CanvasRenderingContext2D,
+	ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
 	zoom: number,
 	withShadows = true,
 ) {
@@ -166,6 +166,7 @@ const style: StylesheetJsonBlock[] = [
 	},
 ];
 let _cy: cytoscape.Core | undefined;
+let _accessibleSelection = "";
 let _tips: Instance[] = [];
 const _hoverTimers = new Set<NodeJS.Timeout>();
 let _themeObserver: MutationObserver | undefined;
@@ -211,6 +212,24 @@ function cancelPendingGraphLayout() {
 }
 
 function disposeCytoscape() {
+	const chooser = document.getElementById("graph-node") as HTMLSelectElement | null;
+	const details = document.getElementById("graph-node-details");
+	const openLocation = document.getElementById("graph-open-location") as HTMLButtonElement | null;
+	const incoming = document.getElementById("graph-incoming");
+	const outgoing = document.getElementById("graph-outgoing");
+	if (_cy && chooser?.value) _accessibleSelection = chooser.value;
+	if (chooser) {
+		chooser.onchange = null;
+		chooser.replaceChildren();
+	}
+	if (details) details.replaceChildren();
+	if (incoming) incoming.replaceChildren();
+	if (outgoing) outgoing.replaceChildren();
+	if (openLocation) {
+		openLocation.onclick = null;
+		openLocation.hidden = true;
+		openLocation.textContent = "Open node location";
+	}
 	cancelPendingGraphLayout();
 	_hoverTimers.forEach((timer) => clearTimeout(timer));
 	_hoverTimers.clear();
@@ -715,6 +734,135 @@ function reportImportError(fileName: string | undefined, detail?: string) {
 	});
 }
 
+function setupAccessibleGraph(cy: cytoscape.Core) {
+	const chooser = document.getElementById("graph-node") as HTMLSelectElement | null;
+	const details = document.getElementById("graph-node-details");
+	const openLocation = document.getElementById("graph-open-location") as HTMLButtonElement | null;
+	const incoming = document.getElementById("graph-incoming");
+	const outgoing = document.getElementById("graph-outgoing");
+	if (!chooser || !details || !openLocation || !incoming || !outgoing) return;
+
+	const inspect = (id: string) => {
+		const node = cy.$id(id);
+		if (node.empty() || !node.visible()) return;
+		details.replaceChildren();
+		const heading = document.createElement("p");
+		const entityType: unknown = node.data("entityTypeDisplayName") ?? node.data("entityType");
+		const label = String(node.data("label") ?? node.id());
+		heading.textContent = typeof entityType === "string" && entityType.length > 0
+			? `${entityType}: ${label} (${node.id()})`
+			: `${label} (${node.id()})`;
+		details.appendChild(heading);
+		const nodeDetails: unknown = node.data("details");
+		if (Array.isArray(nodeDetails)) {
+			for (const detail of nodeDetails.filter(isGraphNodeDetail)) {
+				const item = document.createElement("p");
+				item.textContent = `${detail.key}: ${detail.values.join(", ")}`;
+				details.appendChild(item);
+			}
+		}
+		const location: unknown = node.data("location");
+		openLocation.hidden = !isGraphLocation(location);
+		if (isGraphLocation(location)) {
+			const source = document.createElement("p");
+			source.textContent = `${location.filename}:${location.line}`;
+			details.appendChild(source);
+			openLocation.textContent = `Open ${location.filename}:${location.line}`;
+		} else {
+			openLocation.textContent = "Open node location";
+		}
+		openLocation.onclick = isGraphLocation(location) ? () => goToNode(location) : null;
+
+		type RelatedNode = { node: cytoscape.NodeSingular; labels: Set<string> };
+		const incomingNodes = new Map<string, RelatedNode>();
+		const outgoingNodes = new Map<string, RelatedNode>();
+		node.connectedEdges().filter(":visible").forEach((edge) => {
+			const source = edge.source();
+			const target = edge.target();
+			if (!source.visible() || !target.visible()) return;
+			const edgeLabel: unknown = edge.data("label");
+			const addRelated = (relationships: Map<string, RelatedNode>, neighbor: cytoscape.NodeSingular) => {
+				const related = relationships.get(neighbor.id()) ?? { node: neighbor, labels: new Set<string>() };
+				if (typeof edgeLabel === "string" && edgeLabel.length > 0) related.labels.add(edgeLabel);
+				relationships.set(neighbor.id(), related);
+			};
+			if (target.id() === node.id()) addRelated(incomingNodes, source);
+			if (source.id() === node.id()) addRelated(outgoingNodes, target);
+		});
+
+		const fillRelations = (
+			list: HTMLElement,
+			neighbors: Map<string, RelatedNode>,
+			direction: "incoming" | "outgoing",
+		) => {
+			list.replaceChildren();
+			for (const { node: neighbor, labels } of neighbors.values()) {
+				const item = document.createElement("li");
+				const button = document.createElement("button");
+				button.type = "button";
+				const relationship = labels.size > 0 ? ` — ${[...labels].join(", ")}` : "";
+				button.textContent = `${String(neighbor.data("label") ?? neighbor.id())} (${neighbor.id()})${relationship}`;
+				button.setAttribute("aria-label", `Inspect ${button.textContent}; ${direction} relationship`);
+				button.addEventListener("click", () => {
+					const chooserHadFocus = document.activeElement === button;
+					chooser.value = neighbor.id();
+					_accessibleSelection = neighbor.id();
+					inspect(neighbor.id());
+					if (chooserHadFocus) chooser.focus();
+				});
+				item.appendChild(button);
+				list.appendChild(item);
+			}
+		};
+		fillRelations(incoming, incomingNodes, "incoming");
+		fillRelations(outgoing, outgoingNodes, "outgoing");
+	};
+
+	const visibleIds = new Set(cy.nodes(":visible").map((node) => node.id()));
+	const updateChoices = () => {
+		const previous = chooser.value || _accessibleSelection;
+		chooser.replaceChildren();
+		cy.nodes(":visible").forEach((node) => {
+			const option = document.createElement("option");
+			option.value = node.id();
+			option.textContent = `${String(node.data("label") ?? node.id())} (${node.id()})`;
+			chooser.appendChild(option);
+		});
+		const selected = cy.$id(previous);
+		const firstVisible = cy.nodes(":visible").first();
+		chooser.value = !selected.empty() && selected.visible()
+			? previous
+			: firstVisible.empty() ? "" : firstVisible.id();
+		_accessibleSelection = chooser.value;
+		if (chooser.value) inspect(chooser.value);
+		else {
+			_accessibleSelection = "";
+			details.replaceChildren();
+			incoming.replaceChildren();
+			outgoing.replaceChildren();
+			openLocation.hidden = true;
+			openLocation.onclick = null;
+		}
+	};
+	chooser.onchange = () => inspect(chooser.value);
+	cy.on("style", "node", (event) => {
+		const node = event.target as cytoscape.NodeSingular;
+		const visible = node.visible();
+		if (visible === visibleIds.has(node.id())) return;
+		if (visible) visibleIds.add(node.id());
+		else visibleIds.delete(node.id());
+		updateChoices();
+	});
+	cy.on("add remove", "node", () => {
+		visibleIds.clear();
+		cy.nodes(":visible").forEach((node) => {
+			visibleIds.add(node.id());
+		});
+		updateChoices();
+	});
+	updateChoices();
+}
+
 function tech(
 	data: techNode[],
 	edges: Array<EdgeInput>,
@@ -743,6 +891,7 @@ function tech(
 		});
 
 		setupTooltips(cy);
+		setupAccessibleGraph(cy);
 
 		if (!importingJson) {
 			runLayout(cy, receivedAt);
@@ -752,6 +901,7 @@ function tech(
 	} catch (error) {
 		// An import that Cytoscape rejects must not leave a partial graph behind.
 		disposeCytoscape();
+		_accessibleSelection = "";
 		throw error;
 	}
 }
@@ -808,7 +958,8 @@ export async function exportImage(pixelRatio: number) {
 		Math.ceil(boundingBox.y2 - boundingBox.y1) * pixelRatio,
 	);
 
-	const ctx = canvas.getContext("2d") as unknown as CanvasRenderingContext2D;
+	const ctx = canvas.getContext("2d");
+	if (!ctx) throw new Error("couldn't create an export canvas context");
 
 	ctx.scale(pixelRatio, pixelRatio);
 	ctx.translate(-1 * boundingBox.x1, -1 * boundingBox.y1);

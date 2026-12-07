@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
 	layouts: [] as { name: string; ids: string[]; owner: number }[],
 	layoutCallbacks: [] as Array<{ name: string; owner: number; callback: () => void; active: boolean }>,
 	layoutFailure: undefined as Error | undefined,
+	observerFailure: undefined as Error | undefined,
 	layoutEvents: [] as string[],
 	listener: undefined as ((event: { data: unknown }) => void) | undefined,
 	postMessage: vi.fn(),
@@ -25,10 +26,44 @@ const state = vi.hoisted(() => ({
 		appendChild: vi.fn(), replaceChildren: vi.fn(),
 	},
 	graphNotice: { textContent: "", hidden: true },
+	dom: new Map<string, FakeElement>(),
+	activeElement: null as FakeElement | null,
 	tips: [] as { show: ReturnType<typeof vi.fn>; hide: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn>; setProps: (next: Record<string, unknown>) => void; props: Record<string, unknown> }[],
 	mergeImages: vi.fn(),
 	fileReaderFailure: undefined as Error | undefined,
 }));
+
+interface FakeElement {
+	textContent: string;
+	style: Record<string, unknown>;
+	className: string;
+	hidden: boolean;
+	value: string;
+	type: string;
+	children: FakeElement[];
+	listeners: Map<string, Array<() => void>>;
+	onclick: (() => void) | null;
+	onchange: (() => void) | null;
+	appendChild(child: FakeElement): void;
+	replaceChildren(): void;
+	addEventListener(event: string, callback: () => void): void;
+	setAttribute(name: string, value: string): void;
+	focus(): void;
+	cloneNode(): FakeElement;
+	getContext?: () => typeof state.ctx;
+}
+
+function fakeElement(tag: string): FakeElement {
+	return {
+		textContent: "", style: {}, className: "", hidden: false, value: "", type: "",
+		children: [], listeners: new Map(), onclick: null, onchange: null,
+		appendChild(child) { this.children.push(child); if (tag === "select" && !this.value) this.value = child.value; },
+		replaceChildren() { this.children = []; this.value = ""; },
+		addEventListener(event, callback) { const list = this.listeners.get(event) ?? []; list.push(callback); this.listeners.set(event, list); },
+		setAttribute() {}, focus() { state.activeElement = this; }, cloneNode() { return this; },
+		...(tag === "canvas" ? { getContext: () => state.ctx } : {}),
+	};
+}
 
 vi.mock("cytoscape", async (importOriginal) => {
 	const actual = await importOriginal<{ default: typeof cytoscape }>();
@@ -117,26 +152,24 @@ vi.mock("tippy.js", () => ({
 }));
 
 export async function installGraph() {
+	state.dom.clear();
+	state.activeElement = null;
+	for (const id of ["graph-node", "graph-node-details", "graph-open-location", "graph-incoming", "graph-outgoing"]) {
+		state.dom.set(id, fakeElement(id === "graph-node" ? "select" : "div"));
+	}
 	vi.stubGlobal("document", {
 		documentElement: { style: { getPropertyValue: () => "#fff" } },
-		getElementById: (id: string) => id === "graph-notice" ? state.graphNotice : state.container,
-		createElement: (tag: string) => {
-			const element = {
-				style: {}, textContent: "", className: "", children: [] as unknown[],
-				appendChild(child: unknown) { this.children.push(child); },
-				cloneNode() { return this; },
-				getContext: () => tag === "canvas" ? state.ctx : undefined,
-			};
-			return element;
-		},
-		createTextNode: (text: string) => ({ textContent: text }),
+		get activeElement() { return state.activeElement; },
+		getElementById: (id: string) => id === "graph-notice" ? state.graphNotice : state.dom.get(id) ?? state.container,
+		createElement: (tag: string) => fakeElement(tag),
+		createTextNode: (text: string) => Object.assign(fakeElement("text"), { textContent: text }),
 	});
 	vi.stubGlobal("window", {
 		devicePixelRatio: 2,
 		addEventListener: (_type: string, listener: typeof state.listener) => { state.listener = listener; },
 	});
 	vi.stubGlobal("MutationObserver", class {
-		observe() {}
+		observe() { if (state.observerFailure) throw state.observerFailure; }
 		disconnect() {}
 	});
 	vi.stubGlobal("acquireVsCodeApi", () => ({ postMessage: state.postMessage, setState: state.setState }));
@@ -196,6 +229,7 @@ export function resetGraphState() {
 	state.layouts.length = 0;
 	state.layoutCallbacks.length = 0;
 	state.layoutFailure = undefined;
+	state.observerFailure = undefined;
 	state.layoutEvents.length = 0;
 	state.postMessage.mockClear();
 	state.mergeImages.mockReset();
@@ -203,6 +237,7 @@ export function resetGraphState() {
 	state.tips.length = 0;
 	state.graphNotice.textContent = "";
 	state.graphNotice.hidden = true;
+	state.dom.forEach((element) => element.replaceChildren());
 }
 
 export { state };

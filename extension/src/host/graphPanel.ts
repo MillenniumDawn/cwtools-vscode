@@ -371,6 +371,17 @@ export class GraphPanel {
     <div class="vbox viewport body-content">
         <div id="graph-notice" role="status" hidden></div>
 
+        <section class="graph-accessible" aria-label="Graph navigation">
+            <label for="graph-node">Choose a graph node</label>
+            <select id="graph-node"></select>
+            <div id="graph-node-details" aria-live="polite"></div>
+            <button id="graph-open-location" type="button" hidden>Open node location</button>
+            <div class="graph-relations">
+                <section><h2>Incoming relationships</h2><ul id="graph-incoming"></ul></section>
+                <section><h2>Outgoing relationships</h2><ul id="graph-outgoing"></ul></section>
+            </div>
+        </section>
+
         <div class="hbox cy-container">
     <div class="cy-row" id="cy"></div>
 </div>

@@ -1,5 +1,6 @@
 ### Unreleased
 
+* Add keyboard-accessible graph node selection, relationship traversal and guarded source navigation alongside the existing pointer interactions. (#1233)
 * Prefer failed block alias overload diagnostics over leaf-shape mismatches for clause values, independent of overload order. (#1204)
 
 * Move the language server's validation tests into separate files without changing their test names. (#1440)
