@@ -125,12 +125,25 @@ impl LocText {
         &'a self,
         key: &str,
     ) -> Option<impl Iterator<Item = (Lang, &'a str)> + use<'a>> {
+        Some(
+            self.get_with_origin(key)?
+                .map(|(lang, text, _)| (lang, text)),
+        )
+    }
+
+    /// Live translations with whether they came from the synthetic fallback
+    /// bucket. Fallback entries do not retain whether they came from a parent
+    /// workspace or the base game.
+    pub(crate) fn get_with_origin<'a>(
+        &'a self,
+        key: &str,
+    ) -> Option<impl Iterator<Item = (Lang, &'a str, bool)> + use<'a>> {
         let entries = self.by_key.get(key)?;
         entries.iter().any(|e| self.live(e)).then(|| {
             entries
                 .iter()
                 .filter(|e| self.live(e))
-                .map(|e| (e.lang, e.text.as_str()))
+                .map(|e| (e.lang, e.text.as_str(), self.files[e.file as usize].vanilla))
         })
     }
 

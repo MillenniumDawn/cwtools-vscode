@@ -179,12 +179,12 @@ impl Backend {
         let loc_text = self.state.loc_text.read();
         let translations = if key.bytes().any(|b| b.is_ascii_uppercase()) {
             let lower = key.to_lowercase();
-            loc_text.get(lower.as_str())?
+            loc_text.get_with_origin(lower.as_str())?
         } else {
-            loc_text.get(key.as_str())?
+            loc_text.get_with_origin(key.as_str())?
         };
         let mut md = format!("**Localisation key** `{}`", key);
-        push_translations(&mut md, translations);
+        push_hover_translations(&mut md, translations);
         Some(Hover {
             contents: HoverContents::Markup(MarkupContent {
                 kind: MarkupKind::Markdown,
@@ -325,21 +325,32 @@ fn append_indexed_variable_values(md: &mut String, values: &[String], more: bool
 }
 
 /// One line per language: the first translation, which is the mod's own over the
-/// base game's text it replaces.
-fn push_translations<'a>(
+/// fallback text it replaces.
+fn push_hover_translations<'a>(
     md: &mut String,
-    translations: impl Iterator<Item = (cwtools_localization::Lang, &'a str)>,
+    translations: impl Iterator<Item = (cwtools_localization::Lang, &'a str, bool)>,
 ) {
-    let mut shown = Vec::new();
-    for (lang, text) in translations {
-        if shown.contains(&lang) {
-            continue;
+    let mut grouped: Vec<(cwtools_localization::Lang, &'a str, bool, usize)> = Vec::new();
+    for (lang, text, fallback) in translations {
+        if let Some((_, _, _, competitors)) =
+            grouped.iter_mut().find(|(shown, _, _, _)| *shown == lang)
+        {
+            *competitors += 1;
+        } else {
+            grouped.push((lang, text, fallback, 0));
         }
-        shown.push(lang);
+    }
+    for (lang, winner, fallback, competitors) in grouped {
+        let origin = if fallback { "Fallback" } else { "Workspace" };
+        let definition = if competitors == 1 {
+            "other known definition"
+        } else {
+            "other known definitions"
+        };
         md.push_str(&format!(
-            "\n- {}: {}",
+            "\n- {}: {} ({origin}; {competitors} {definition})",
             lang_display_name(lang),
-            escape_markdown(text),
+            escape_markdown(winner),
         ));
     }
 }
@@ -515,9 +526,9 @@ pub(crate) fn append_localisation(
         PositionElement::LeafValue { value } => (Some(loc_key(value)), None),
     };
     let mut emit = |loc_key: &str, label: &str| {
-        if let Some(translations) = loc_text.get(loc_key) {
+        if let Some(translations) = loc_text.get_with_origin(loc_key) {
             md.push_str(label);
-            push_translations(md, translations);
+            push_hover_translations(md, translations);
         }
     };
     if let Some(nk) = name_key.filter(|_| !titled) {
@@ -565,12 +576,12 @@ pub(crate) fn append_type_localisation(
         }
     }
     for key in keys {
-        if let Some(translations) = loc_text.get(key.as_str()) {
+        if let Some(translations) = loc_text.get_with_origin(key.as_str()) {
             md.push_str(&format!(
                 "\n\n---\n\n**{}**:",
                 cwtools_i18n::t(cwtools_i18n::Key::HoverLocalisation)
             ));
-            push_translations(md, translations);
+            push_hover_translations(md, translations);
             return true;
         }
     }
@@ -1095,6 +1106,108 @@ https\:\/\/evil\.tld www\.evil\.tld user\@evil\.tld \<https\:\/\/evil\.tld\>"#
                 .unwrap()
                 .1,
             MARKDOWN_LOCALISATION
+        );
+    }
+
+    #[test]
+    fn loc_ref_hover_shows_live_winners_and_known_competitors() {
+        let state = std::sync::Arc::new(crate::state::DocumentState::new());
+        let server_state = state.clone();
+        let (service, _socket) = tower_lsp::LspService::build(move |client| Backend {
+            client,
+            state: server_state.clone(),
+        })
+        .finish();
+        let uri = "file:///localisation/test_l_english.yml";
+        state
+            .documents
+            .lock()
+            .open(
+                uri.to_string(),
+                crate::state::ParsedDoc {
+                    version: 1,
+                    text: std::sync::Arc::from("$sample_key$\n"),
+                    ast: None,
+                    ast_version: None,
+                    ast_source_bytes: 0,
+                    loc_cache: None,
+                },
+            )
+            .unwrap();
+        let key: std::sync::Arc<str> = std::sync::Arc::from("sample_key");
+        {
+            let mut loc = state.loc_text.write();
+            loc.insert(
+                key.clone(),
+                "file:///mod/first.yml",
+                cwtools_localization::Lang::English,
+                "Winner".into(),
+            );
+            loc.insert(
+                key.clone(),
+                "file:///mod/second.yml",
+                cwtools_localization::Lang::English,
+                "Winner".into(),
+            );
+            loc.insert(
+                key.clone(),
+                "file:///mod/third.yml",
+                cwtools_localization::Lang::English,
+                "Other text".into(),
+            );
+            loc.insert(
+                key.clone(),
+                "file:///mod/fourth.yml",
+                cwtools_localization::Lang::English,
+                "Another text".into(),
+            );
+            loc.insert(
+                key.clone(),
+                "file:///mod/french.yml",
+                cwtools_localization::Lang::French,
+                "Texte français".into(),
+            );
+            loc.remove_file("file:///mod/third.yml");
+            loc.insert_fallback(&key, cwtools_localization::Lang::English, "Fallback text");
+            loc.insert_fallback(&key, cwtools_localization::Lang::German, "Nur Fallback");
+            loc.insert_fallback(&key, cwtools_localization::Lang::German, "Nur Fallback");
+        }
+
+        let hover = service
+            .inner()
+            .loc_ref_hover(uri, Position::new(0, 1))
+            .expect("localisation hover");
+        let HoverContents::Markup(content) = hover.contents else {
+            panic!("expected Markdown hover");
+        };
+        let markdown = content.value;
+        assert!(
+            markdown.contains("English: Winner (Workspace; 3 other known definitions)"),
+            "{markdown}"
+        );
+        assert!(
+            !markdown.contains("Another text") && !markdown.contains("Fallback text"),
+            "competing text leaked into count-only hover: {markdown}"
+        );
+        assert!(
+            !markdown.contains("Other text"),
+            "tombstoned translation leaked: {markdown}"
+        );
+        assert!(
+            markdown.contains("French: Texte français (Workspace; 0 other known definitions)"),
+            "{markdown}"
+        );
+        assert!(
+            markdown.contains("German: Nur Fallback (Fallback; 1 other known definition)"),
+            "{markdown}"
+        );
+        assert!(
+            markdown.find("English: Winner").unwrap()
+                < markdown.find("French: Texte français").unwrap()
+        );
+        assert!(
+            markdown.find("French: Texte français").unwrap()
+                < markdown.find("German: Nur Fallback").unwrap()
         );
     }
 
