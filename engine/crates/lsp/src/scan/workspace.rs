@@ -1875,6 +1875,112 @@ mod tests {
         (backend, tmp)
     }
 
+    #[tokio::test(flavor = "multi_thread")]
+    async fn final_root_removal_clears_state_published_by_an_in_flight_scan() {
+        let (backend, workspace) = setup_workspace(None);
+        let asset = workspace.path().join("gfx/workspace_only.dds");
+        std::fs::create_dir_all(asset.parent().unwrap()).unwrap();
+        std::fs::write(&asset, "asset").unwrap();
+        {
+            let mut cfg = backend.state.config.write();
+            cfg.workspace_roots = vec![workspace.path().to_path_buf()];
+            cfg.refresh_roots();
+        }
+        assert!(backend.validate_entire_workspace(false).await);
+        let symbols = backend
+            .symbol_impl(WorkspaceSymbolParams {
+                query: "thing_0".to_string(),
+                ..WorkspaceSymbolParams::default()
+            })
+            .unwrap();
+        assert!(
+            symbols.is_some(),
+            "initial workspace scan must publish symbols"
+        );
+        {
+            let mut info = backend.state.info_service.write();
+            Arc::make_mut(&mut info.type_index)
+                .file_index
+                .claim_workspace("gfx/workspace_only.dds");
+        }
+        assert!(
+            backend
+                .state
+                .info_service
+                .read()
+                .type_index
+                .file_index
+                .contains("gfx/workspace_only.dds")
+        );
+
+        let gate = HoldGate::new(HoldPoint::ScanAfterVanilla);
+        *backend.state.hold_gate.lock() = Some(gate.clone());
+        let scan_backend = clone_backend(&backend);
+        let scan = tokio::spawn(async move {
+            scan_backend
+                .validate_entire_workspace_tracked(false, None)
+                .await
+        });
+        wait_arrived(&gate, HoldPoint::ScanAfterVanilla).await;
+        assert!(backend.state.scan_in_progress.load(Ordering::Acquire));
+
+        let root_uri = Url::from_file_path(workspace.path()).unwrap();
+        let removal_backend = clone_backend(&backend);
+        let removal = tokio::spawn(async move {
+            removal_backend
+                .did_change_workspace_folders_impl(DidChangeWorkspaceFoldersParams {
+                    event: WorkspaceFoldersChangeEvent {
+                        added: Vec::new(),
+                        removed: vec![WorkspaceFolder {
+                            uri: root_uri,
+                            name: "root".to_string(),
+                        }],
+                    },
+                })
+                .await;
+        });
+        let removal_updated_roots =
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                while backend.state.config.read().workspace_uri.is_some() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await;
+        if removal_updated_roots.is_err() {
+            gate.release();
+            panic!("workspace-folder removal did not update roots while the scan was held");
+        }
+        assert!(backend.state.scan_in_progress.load(Ordering::Acquire));
+        assert!(
+            !removal.is_finished(),
+            "last-root cleanup must wait for the held scan to finish publishing"
+        );
+
+        gate.release();
+        assert_eq!(scan.await.unwrap(), ScanOutcome::Ran);
+        removal.await.unwrap();
+
+        let symbols = backend
+            .symbol_impl(WorkspaceSymbolParams {
+                query: "thing_0".to_string(),
+                ..WorkspaceSymbolParams::default()
+            })
+            .unwrap();
+        assert!(
+            symbols.is_none(),
+            "the stale scan must not reinstall symbols"
+        );
+        let info = backend.state.info_service.read();
+        assert!(
+            !info
+                .type_index
+                .file_index
+                .contains("gfx/workspace_only.dds")
+        );
+        assert!(!info.type_index.file_index.contains("common/things/a.txt"));
+        assert!(backend.state.last_scan_summary.lock().is_none());
+    }
+
     fn assert_stores_unchanged(backend: &Backend) {
         assert!(
             backend.state.type_uses.read().contains_key(SENTINEL_URI),

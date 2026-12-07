@@ -260,6 +260,19 @@ impl FileIndex {
         true
     }
 
+    /// Release every primary-workspace claim while preserving lower-layer paths.
+    pub fn release_all_workspace(&mut self) -> bool {
+        let owned = std::mem::take(&mut self.owned);
+        let changed = !owned.is_empty();
+        for norm in owned {
+            self.files_exact.remove(&norm);
+            if !self.overridden.remove(&norm) {
+                self.files.remove(&norm);
+            }
+        }
+        changed
+    }
+
     /// Add paths a parent mod or the base game provides, after the workspace's claims.
     /// A claimed key keeps the workspace spelling and survives its release (#1067).
     /// A borrowed spelling is copied only when a new exact spelling is inserted (#1154).
@@ -2481,6 +2494,26 @@ mod tests {
         assert!(!idx.release_workspace("gfx/base.dds"));
         assert!(idx.contains("gfx/base.dds"));
         assert!(!idx.is_workspace_owned("gfx/base.dds"));
+    }
+
+    #[test]
+    fn file_index_clears_all_workspace_claims_and_preserves_parent_and_base_paths() {
+        let mut idx = FileIndex::new();
+        idx.add_paths([
+            "gfx/shared-parent.dds".to_string(),
+            "gfx/shared-base.dds".to_string(),
+        ]);
+        idx.claim_workspace("gfx/workspace-only.dds");
+        idx.claim_workspace("gfx/shared-parent.dds");
+        idx.claim_workspace("gfx/shared-base.dds");
+
+        assert!(idx.release_all_workspace());
+        assert!(!idx.contains("gfx/workspace-only.dds"));
+        assert!(idx.contains("gfx/shared-parent.dds"));
+        assert!(idx.contains("gfx/shared-base.dds"));
+        assert!(!idx.is_workspace_owned("gfx/shared-parent.dds"));
+        assert!(!idx.is_workspace_owned("gfx/shared-base.dds"));
+        assert!(!idx.release_all_workspace());
     }
 
     /// A folder delete reaches every workspace key below it, at any depth, on whole

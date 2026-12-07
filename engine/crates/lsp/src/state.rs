@@ -299,6 +299,7 @@ pub(crate) struct DocumentState {
     pub(crate) documents: Mutex<DocumentStore>,
     pub(crate) config: parking_lot::RwLock<Config>,
     pub(crate) workspace_roots_generation: AtomicU64,
+    pub(crate) workspace_scan_finished: tokio::sync::Notify,
     pub(crate) rules: parking_lot::RwLock<RuleData>,
     /// Held across a whole `rebuild_modifier_keys` so rebuilds store in the order they start.
     /// Only that function takes it, outside every other lock.
@@ -1983,6 +1984,7 @@ impl DocumentState {
             documents: Mutex::new(DocumentStore::new()),
             config: parking_lot::RwLock::new(Config::new()),
             workspace_roots_generation: AtomicU64::new(0),
+            workspace_scan_finished: tokio::sync::Notify::new(),
             rules: parking_lot::RwLock::new(RuleData::new()),
             modifier_rebuild_lock: parking_lot::Mutex::new(()),
             string_table,
