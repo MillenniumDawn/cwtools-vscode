@@ -323,6 +323,8 @@ fn validate_alias_usage_uncached(
     }
 
     let mut best: Option<Vec<ValidationError>> = None;
+    let clause_overload = leaf.is_some_and(|leaf| matches!(&leaf.value, Value::Clause(_)));
+    let mut best_is_block = false;
     let mut only_match: Option<ValidationError> = None;
     let mut temp: Vec<ValidationError> = Vec::new();
     for &((rule_type, opts), _) in &overloads_conf {
@@ -414,11 +416,20 @@ fn validate_alias_usage_uncached(
             }
             return; // clean match — accept with no errors
         }
+        let is_block = clause_overload && matches!(rule_type, RuleType::NodeRule { .. });
         match &best {
+            Some(_) if best_is_block && !is_block => {}
+            Some(_) if is_block && !best_is_block => {
+                best = Some(std::mem::take(&mut temp));
+                best_is_block = true;
+            }
             Some(b)
                 if b.len() < temp.len()
                     || (b.len() == temp.len() && first_failure(b) >= first_failure(&temp)) => {}
-            _ => best = Some(std::mem::take(&mut temp)),
+            _ => {
+                best = Some(std::mem::take(&mut temp));
+                best_is_block = is_block;
+            }
         }
     }
 
@@ -514,6 +525,60 @@ alias[effect:recurse] = { alias_name[effect] = alias_match_left[effect] }
             var_checks: false,
         };
         validate_prepared_inner(&parsed, "game/common/foo/test.txt", &prepared, None, None)
+    }
+
+    fn clause_overload_errors(rules: &str) -> Vec<ValidationError> {
+        let source = format!(
+            "types = {{ type[foo] = {{ path = \"game/common/foo\" }} }}\nfoo = {{ alias_name[effect] = alias_match_left[effect] }}\n{rules}"
+        );
+        let (table, ruleset) = prepared_for(&source);
+        let parsed = parse_string(
+            "foo = { recurse = { unexpected_a = yes unexpected_b = yes } }\n",
+            &table,
+        );
+        let registry = build_scope_registry_arc(&ruleset, None);
+        let prepared = Prepared {
+            ruleset: &ruleset,
+            table: &table,
+            game: None,
+            type_index: None,
+            modifier_keys: None,
+            loc_index: None,
+            extra_loc_keys: None,
+            inline_scripts: None,
+            registry: registry.as_ref(),
+            scope_checks: false,
+            var_checks: false,
+        };
+        validate_prepared_inner(&parsed, "game/common/foo/test.txt", &prepared, None, None).0
+    }
+
+    #[test]
+    fn failed_clause_overload_beats_leaf_shape_mismatch_in_either_order() {
+        const LEAF_FIRST: &str = r#"
+            alias[effect:recurse] = bool
+            alias[effect:recurse] = { known = scalar }
+        "#;
+        const BLOCK_FIRST: &str = r#"
+            alias[effect:recurse] = { known = scalar }
+            alias[effect:recurse] = bool
+        "#;
+
+        for rules in [LEAF_FIRST, BLOCK_FIRST] {
+            let errors = clause_overload_errors(rules);
+            assert_eq!(
+                errors
+                    .iter()
+                    .filter(|error| error.code == Some("CW263"))
+                    .count(),
+                2,
+                "the two unexpected fields should be retained: {errors:?}"
+            );
+            assert!(
+                errors.iter().all(|error| error.code != Some("CW240")),
+                "the leaf shape mismatch should not hide the clause errors: {errors:?}"
+            );
+        }
     }
 
     #[test]
