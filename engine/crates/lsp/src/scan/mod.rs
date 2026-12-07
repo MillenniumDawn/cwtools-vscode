@@ -146,7 +146,7 @@ impl ScanGuard {
     }
 
     pub(crate) async fn finish(mut self) {
-        self.finished = true;
+        // Keep Drop armed across this await: cancelling the send still releases the scan flag.
         if !self.quiet {
             Backend {
                 client: self.client.clone(),
@@ -155,8 +155,10 @@ impl ScanGuard {
             .send_loading_bar(false, "")
             .await;
         }
+        self.finished = true;
         if self.owns_scan {
             self.state.scan_in_progress.store(false, Ordering::SeqCst);
+            self.state.workspace_scan_finished.notify_one();
             signal_scan_release_for_tests();
         }
     }
@@ -189,6 +191,7 @@ impl Drop for ScanGuard {
                             .state
                             .scan_in_progress
                             .store(false, Ordering::SeqCst);
+                        backend.state.workspace_scan_finished.notify_one();
                         signal_scan_release_for_tests();
                     }
                     #[cfg(test)]
@@ -197,16 +200,12 @@ impl Drop for ScanGuard {
                     }
                 });
             }
-            _ if self.owns_scan => {
-                self.state.scan_in_progress.store(false, Ordering::SeqCst);
-                signal_scan_release_for_tests();
-                #[cfg(test)]
-                if let Some(completion) = self.drop_completion.take() {
-                    let _ = completion.send(());
+            _ => {
+                if self.owns_scan {
+                    self.state.scan_in_progress.store(false, Ordering::SeqCst);
+                    self.state.workspace_scan_finished.notify_one();
+                    signal_scan_release_for_tests();
                 }
-            }
-            _ =>
-            {
                 #[cfg(test)]
                 if let Some(completion) = self.drop_completion.take() {
                     let _ = completion.send(());
@@ -1227,10 +1226,40 @@ mod tests {
                 .is_ok()
         );
         drop(ScanGuard::for_scan(&backend, false));
+        tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            backend.state.workspace_scan_finished.notified(),
+        )
+        .await
+        .expect("a dropped guard must wake final-root cleanup");
         assert!(
             wait_for_clear(&backend.state.scan_in_progress).await,
             "a dropped guard must release the flag"
         );
+    }
+
+    #[tokio::test]
+    async fn dropped_scan_keeps_admission_closed_until_loading_bar_publication_finishes() {
+        let backend = test_backend();
+        backend.state.scan_in_progress.store(true, Ordering::SeqCst);
+        let state = backend.state.clone();
+        let (locked, locked_rx) = tokio::sync::oneshot::channel();
+        let (release, release_rx) = tokio::sync::oneshot::channel();
+        let lock_holder = tokio::spawn(async move {
+            let _publication = state.loading_bar_publication_lock.lock().await;
+            let _ = locked.send(());
+            let _ = release_rx.await;
+        });
+        locked_rx.await.unwrap();
+
+        drop(ScanGuard::for_scan(&backend, false));
+        assert!(
+            backend.state.scan_in_progress.load(Ordering::SeqCst),
+            "a dropped scan must keep admission closed while its bar close is blocked"
+        );
+        let _ = release.send(());
+        assert!(wait_for_clear(&backend.state.scan_in_progress).await);
+        lock_holder.await.unwrap();
     }
 
     #[tokio::test]

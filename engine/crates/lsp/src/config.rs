@@ -1027,6 +1027,8 @@ impl Backend {
         let baseline = self.state.baseline.lock().setting.clone();
         self.reload_baseline(baseline).await;
         if next.is_none() {
+            self.wait_for_active_workspace_scan().await;
+            self.clear_workspace_index(&removed_paths).await;
             return;
         }
         self.bump_settings_generation();
@@ -1329,6 +1331,124 @@ impl Backend {
         self.state.published_workspace_uris.lock().clear();
     }
 
+    async fn wait_for_active_workspace_scan(&self) {
+        loop {
+            let finished = self.state.workspace_scan_finished.notified();
+            if !self.state.scan_in_progress.load(Ordering::Acquire) {
+                return;
+            }
+            finished.await;
+        }
+    }
+
+    async fn clear_workspace_index(&self, removed_roots: &[std::path::PathBuf]) {
+        let uri_is_under_removed_root = |uri: &str| {
+            crate::access::file_uri_to_path(uri)
+                .is_some_and(|path| removed_roots.iter().any(|root| path.starts_with(root)))
+        };
+        let (uris, file_index_changed) = {
+            let mut info = self.state.info_service.write();
+            let uris = info
+                .files
+                .keys()
+                .filter(|uri| uri_is_under_removed_root(uri))
+                .cloned()
+                .collect::<Vec<_>>();
+            for uri in &uris {
+                info.clear_file(uri);
+            }
+            let file_index_changed = Arc::make_mut(&mut info.type_index)
+                .file_index
+                .release_all_workspace();
+            (uris, file_index_changed)
+        };
+        if !uris.is_empty() || file_index_changed {
+            self.bump_info_revision();
+        }
+        let loc_languages = self.state.config.read().loc_languages.clone();
+        let parent_loc = self.state.parent_loc.lock().clone();
+        let vanilla_loc = self.state.vanilla_loc.lock().clone();
+        let has_authorized_loc = parent_loc.is_some() || vanilla_loc.is_some();
+        let mut loc_index = cwtools_localization::LocIndex::default();
+        if let Some((_, layer)) = parent_loc.as_ref() {
+            loc_index.merge_from(&layer.index, loc_languages.as_deref());
+        }
+        if let Some((_, layer)) = vanilla_loc.as_ref() {
+            loc_index.merge_from(&layer.index, loc_languages.as_deref());
+        }
+        if has_authorized_loc {
+            let loc_key_index = Arc::new(crate::completion::LocKeyIndex::build(
+                loc_index.union().iter().map(AsRef::as_ref),
+            ));
+            *self.state.loc_index.write() = Some(Arc::new(loc_index));
+            *self.state.loc_key_index.write() = Some(loc_key_index);
+        } else {
+            *self.state.loc_index.write() = None;
+            *self.state.loc_key_index.write() = None;
+        }
+        let mut loc_uris: std::collections::HashSet<Arc<str>> = std::collections::HashSet::new();
+        for uri in self.state.loc_locations.read().uris() {
+            loc_uris.insert(Arc::clone(uri));
+        }
+        for uri in self.state.loc_text.read().uris() {
+            loc_uris.insert(Arc::clone(uri));
+        }
+        for uri in self.state.published_loc_uris.lock().iter() {
+            if !loc_uris.contains(uri.as_str()) {
+                loc_uris.insert(Arc::from(uri.as_str()));
+            }
+        }
+        loc_uris.retain(|uri| uri_is_under_removed_root(uri));
+        {
+            let mut loc_text = self.state.loc_text.write();
+            let mut loc_locations = self.state.loc_locations.write();
+            for uri in &loc_uris {
+                loc_text.remove_file(uri);
+                loc_locations.remove_file(uri);
+            }
+        }
+        self.state.loc_live_overlay.write().clear();
+        self.state.loc_watched_overlay.write().clear();
+        self.state
+            .loc_overlay_revision
+            .fetch_add(1, Ordering::Release);
+        *self.state.loc_overlay_keys_cache.lock() = None;
+        *self.state.loc_ref_names_cache.lock() = None;
+        *self.state.inline_scripts.write() = Default::default();
+        self.state.type_uses.write().clear();
+        self.state
+            .type_uses_revision
+            .fetch_add(1, Ordering::Release);
+        *self.state.type_uses_merged.lock() = None;
+        *self.state.last_scan_fingerprint.lock() = None;
+        *self.state.last_scan_summary.lock() = None;
+        let published: Vec<String> = {
+            let mut published = self.state.published_workspace_uris.lock();
+            let removed = published
+                .iter()
+                .filter(|uri| uri_is_under_removed_root(uri))
+                .cloned()
+                .collect::<Vec<_>>();
+            published.retain(|uri| !uri_is_under_removed_root(uri));
+            removed
+        };
+        let published_loc: Vec<String> = {
+            let mut published = self.state.published_loc_uris.lock();
+            let removed = published
+                .iter()
+                .filter(|uri| uri_is_under_removed_root(uri))
+                .cloned()
+                .collect::<Vec<_>>();
+            published.retain(|uri| !uri_is_under_removed_root(uri));
+            removed
+        };
+        for uri in published.into_iter().chain(published_loc) {
+            if let Ok(uri) = Url::parse(&uri) {
+                self.publish_if_closed(uri, Vec::new(), None).await;
+            }
+        }
+    }
+
     pub(crate) async fn cache_vanilla_command(
         &self,
         token: Option<ProgressToken>,
@@ -1616,6 +1736,57 @@ mod tests {
     use serde_json::json;
 
     use crate::testing::test_backend;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn final_root_cleanup_removes_every_shadowing_loc_file_but_keeps_fallbacks() {
+        let backend = test_backend();
+        let workspace = tempfile::tempdir().unwrap();
+        let fallback = tempfile::tempdir().unwrap();
+        let first = Url::from_file_path(workspace.path().join("localisation/first.yml")).unwrap();
+        let second = Url::from_file_path(workspace.path().join("localisation/second.yml")).unwrap();
+        let base = Url::from_file_path(fallback.path().join("base.yml")).unwrap();
+        let first_uri: Arc<str> = Arc::from(first.as_str());
+        let second_uri: Arc<str> = Arc::from(second.as_str());
+        let base_uri: Arc<str> = Arc::from(base.as_str());
+        let key: Arc<str> = Arc::from("shared_key");
+        {
+            let mut text = backend.state.loc_text.write();
+            text.insert(Arc::clone(&key), &first_uri, Lang::English, "first".into());
+            text.insert(
+                Arc::clone(&key),
+                &second_uri,
+                Lang::English,
+                "second".into(),
+            );
+            text.insert_fallback(&key, Lang::English, "base");
+        }
+        {
+            let mut locations = backend.state.loc_locations.write();
+            locations.insert(Arc::clone(&key), &first_uri, 1, true);
+            locations.insert(Arc::clone(&key), &second_uri, 2, true);
+            locations.insert_fallback(&key, &base_uri, 3);
+        }
+
+        backend
+            .clear_workspace_index(&[workspace.path().to_path_buf()])
+            .await;
+
+        let texts: Vec<_> = backend
+            .state
+            .loc_text
+            .read()
+            .get("shared_key")
+            .expect("independent fallback text remains")
+            .map(|(_, text)| text.to_string())
+            .collect();
+        assert_eq!(texts, ["base"]);
+        let locations = backend.state.loc_locations.read();
+        let (uri, line) = locations
+            .get("shared_key")
+            .expect("independent fallback location remains");
+        assert_eq!(uri.as_ref(), base_uri.as_ref());
+        assert_eq!(line, 3);
+    }
 
     type LoadedPayload = std::result::Result<
         (

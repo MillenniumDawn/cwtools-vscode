@@ -137,9 +137,12 @@ fn test_did_change_workspace_folders_with_no_root_left_reports_no_workspace() {
     // #661: removing the last folder clears the primary on purpose, so the
     // opened document leaves the workspace and commands report no-folder.
     let text = "my_focus = {\n    mood = sleepy\n}\n";
+    let closed = MOVED_FOCUS;
     let mut server = TestServer::builder()
         .rules_file("editor_rules.cwt", EDITOR_RULES)
         .file(TREE, text)
+        .file("common/national_focus/closed.txt", closed)
+        .file("common/things/invalid.txt", "thing = {\n")
         .no_root()
         .spawn_uninitialized();
     let first_uri = path_uri(server.workspace());
@@ -147,8 +150,22 @@ fn test_did_change_workspace_folders_with_no_root_left_reports_no_workspace() {
         "workspaceFolders": [{ "uri": first_uri, "name": "first" }],
     }));
     server.initialized();
+    let invalid_uri = server.uri("common/things/invalid.txt");
+    server.read_until("stale diagnostics for a closed indexed file", |v| {
+        v["method"] == "textDocument/publishDiagnostics"
+            && v["params"]["uri"] == invalid_uri
+            && v["params"]["diagnostics"]
+                .as_array()
+                .is_some_and(|diagnostics| !diagnostics.is_empty())
+    });
     server.open_and_wait(TREE, text);
-
+    let before = server.request("workspace/symbol", json!({ "query": "moved_focus" }));
+    assert!(
+        before
+            .as_array()
+            .is_some_and(|symbols| { symbols.iter().any(|s| s["name"] == "moved_focus") }),
+        "the closed file should be indexed before removing the root"
+    );
     // Remove the only folder; nothing is added.
     server.notify(
         "workspace/didChangeWorkspaceFolders",
@@ -170,6 +187,20 @@ fn test_did_change_workspace_folders_with_no_root_left_reports_no_workspace() {
                     .is_some_and(Vec::is_empty)
         },
     );
+    server.read_until("cleared diagnostics for closed indexed file", |v| {
+        v["method"] == "textDocument/publishDiagnostics"
+            && v["params"]["uri"] == invalid_uri
+            && v["params"]["diagnostics"]
+                .as_array()
+                .is_some_and(Vec::is_empty)
+    });
+    let after = server.request("workspace/symbol", json!({ "query": "moved_focus" }));
+    assert!(
+        after
+            .as_array()
+            .is_none_or(|symbols| symbols.iter().all(|s| s["name"] != "moved_focus")),
+        "removing the last root must clear closed-file symbols"
+    );
     let result = server.request(
         "workspace/executeCommand",
         json!({ "command": "formatWorkspace", "arguments": [] }),
@@ -178,5 +209,21 @@ fn test_did_change_workspace_folders_with_no_root_left_reports_no_workspace() {
         result.as_str(),
         Some("No workspace folder."),
         "the removal must clear the primary so workspace commands report the no-folder state"
+    );
+    server.notify(
+        "workspace/didChangeWorkspaceFolders",
+        json!({
+            "event": {
+                "added": [{ "uri": first_uri, "name": "first" }],
+                "removed": [],
+            }
+        }),
+    );
+    let readded = server.request("workspace/symbol", json!({ "query": "moved_focus" }));
+    assert!(
+        readded
+            .as_array()
+            .is_some_and(|symbols| { symbols.iter().any(|s| s["name"] == "moved_focus") }),
+        "re-adding a root must repopulate its indexed symbols"
     );
 }
