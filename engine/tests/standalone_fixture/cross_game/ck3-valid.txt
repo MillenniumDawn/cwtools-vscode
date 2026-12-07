@@ -1,0 +1,4 @@
+smoke_opinion = {
+    opinion = 1
+    decaying = yes
+}

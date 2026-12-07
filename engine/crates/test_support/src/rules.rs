@@ -30,6 +30,18 @@ pub fn vic3_config() -> &'static Path {
     DIR.get_or_init(|| checkout("vic3", "cwtools/cwtools-vic3-config").join("config"))
 }
 
+/// The `config` directory of `cwtools-ck3-config` at the pinned commit.
+pub fn ck3_config() -> &'static Path {
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| checkout("ck3", "cwtools/cwtools-ck3-config").join("config"))
+}
+
+/// The `config` directory of `cwtools-eu5-config` at the pinned commit.
+pub fn eu5_config() -> &'static Path {
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| checkout("eu5", "kaiser-chris/cwtools-eu5-config").join("config"))
+}
+
 // Read at run time, so a bumped pin takes effect without a rebuild.
 fn pin(game: &str) -> String {
     let pins = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../rules-pins.json");
