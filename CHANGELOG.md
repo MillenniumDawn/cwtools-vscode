@@ -1,5 +1,6 @@
 ### Unreleased
 
+* Reject local prebuilt publishing without verified artifact provenance; use the hosted Publish workflow instead. (#1250)
 * Exercise the real standalone CLI and LSP against pinned CK3, EU5, and Vic3 rules with minimal positive and negative fixtures. (#1448)
 * Add keyboard-accessible graph node selection, relationship traversal and guarded source navigation alongside the existing pointer interactions. (#1233)
 * Prefer failed block alias overload diagnostics over leaf-shape mismatches for clause values, independent of overload order. (#1204)
@@ -2812,3 +2813,4 @@ Press "Show event graph" in an event file in order to visualise your events
   * all "title" and "desc" keys under "prereqfor_desc"
 * Add localisation checks for component_sets
   * component\_set's "key", but only is "required\_component\_set" is false
+

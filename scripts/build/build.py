@@ -624,17 +624,14 @@ def cmd_package_prebuilt() -> list[str]:
 
 
 def cmd_publish_prebuilt() -> None:
-    resolved = resolve_version()
-    vsixes = find_vsixes(resolved["version"])
-    publish_github_release(
-        resolved["tag"], resolved["version"], resolved["preRelease"], vsixes
+    raise RuntimeError(
+        "local prebuilt publication cannot verify artifact provenance; "
+        "use the hosted Publish workflow, or package-prebuilt to package without publishing"
     )
-    publish_to_marketplace(vsixes, resolved["preRelease"])
 
 
-# The two halves of publish-prebuilt on their own. The publish workflow runs
-# each target as its own job, so one registry timing out no longer cancels the
-# others; publish-prebuilt stays for the local release-prebuilt path.
+# The hosted Publish workflow supplies and checks the source identity before
+# running these destination-specific commands.
 def cmd_publish_marketplace() -> None:
     resolved = resolve_version()
     publish_to_marketplace(find_vsixes(resolved["version"]), resolved["preRelease"])
@@ -656,7 +653,6 @@ def cmd_publish_github() -> None:
 
 
 def cmd_release_prebuilt() -> None:
-    cmd_package_prebuilt()
     cmd_publish_prebuilt()
 
 
@@ -749,3 +745,4 @@ if __name__ == "__main__":
     except (RuntimeError, TypeError, OSError) as error:
         sys.stderr.write(f"{error}\n")
         raise SystemExit(1) from error
+
