@@ -150,8 +150,10 @@ python scripts/build/python_coverage.py
 The `Python lint & tests` CI job runs that list, with pytest under the
 coverage script, and the `Non-UI tests` jobs run pytest on Windows and macOS
 from the same lock. mypy is in strict mode and pylint has to stay at 10.00.
-Activate this environment before running the pre-commit hooks in
-[`.pre-commit-config.yaml`](../.pre-commit-config.yaml).
+Activation above is only for running the individual tools by hand. Once the
+[hooks](../.pre-commit-config.yaml) are installed and `uv` is on PATH,
+ordinary commits and pushes use Python 3.12 and the locked dev group without
+activating the environment. A stale lock or a failing check still blocks Git.
 
 `uv sync --locked` fails if the manifest and lock disagree, rather than
 regenerating the lock in CI. For an intentional tool update, change its
