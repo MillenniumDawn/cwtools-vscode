@@ -488,7 +488,12 @@ async fn watched_effect_lifecycle_matches_cold_index_after_each_batch() {
             }
             "rename" => {
                 std::fs::rename(&original, &renamed).unwrap();
-                (Some(&renamed), Some(&original), true, Some("another_effect"))
+                (
+                    Some(&renamed),
+                    Some(&original),
+                    true,
+                    Some("another_effect"),
+                )
             }
             "delete" => {
                 std::fs::remove_file(&renamed).unwrap();
@@ -502,7 +507,10 @@ async fn watched_effect_lifecycle_matches_cold_index_after_each_batch() {
             backend.state.watched_created.lock().extend(changes.clone());
         }
         backend
-            .process_watched_batch(changes, deleted.into_iter().map(|p| path_to_uri(p)).collect())
+            .process_watched_batch(
+                changes,
+                deleted.into_iter().map(|p| path_to_uri(p)).collect(),
+            )
             .await;
 
         let fresh = backend_for(root.path(), &caches.path().join(step.to_string()));
@@ -519,7 +527,15 @@ async fn watched_effect_lifecycle_matches_cold_index_after_each_batch() {
             .flatten()
             .map(|line| line.split_whitespace().nth(1).unwrap())
             .collect();
-        assert_eq!(names, expected.into_iter().collect::<Vec<_>>(), "{operation}");
-        assert_same(&actual, &wanted, &format!("watched lifecycle through {operation}"));
+        assert_eq!(
+            names,
+            expected.into_iter().collect::<Vec<_>>(),
+            "{operation}"
+        );
+        assert_same(
+            &actual,
+            &wanted,
+            &format!("watched lifecycle through {operation}"),
+        );
     }
 }
