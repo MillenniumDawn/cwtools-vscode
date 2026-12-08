@@ -4,6 +4,10 @@ written to fix.
 Text assertions rather than a YAML parse: PyYAML is not a dev dependency.
 """
 
+import hashlib
+import os
+import subprocess
+import textwrap
 from pathlib import Path
 
 from workflow_helpers import job_scope, workflow_step
@@ -199,6 +203,66 @@ def test_every_publisher_verifies_its_download_before_publishing() -> None:
         assert f"publish-{job}" in after, job
 
 
+def test_download_verifier_rejects_changed_or_incomplete_sets(tmp_path: Path) -> None:
+    workflow = PUBLISH.read_text(encoding="utf-8")
+    step = workflow.split("- &verify-downloaded-vsix", maxsplit=1)[1]
+    script = textwrap.dedent(
+        step.split("        run: |\n", maxsplit=1)[1].split(
+            "\n      # --pre-release", maxsplit=1
+        )[0]
+    )
+    artifact = tmp_path / "artifacts" / "vsix"
+    artifact.mkdir(parents=True)
+    a, b = artifact / "a.vsix", artifact / "b.vsix"
+    a.write_bytes(b"first archive")
+    b.write_bytes(b"second archive")
+    manifest = artifact / "SHA256SUMS"
+    lines = [
+        f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in (a, b)
+    ]
+    original = "".join(lines)
+    manifest.write_text(original, encoding="utf-8")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    python = bin_dir / "python3"
+    python.write_text("#!/bin/sh\ntouch smoke-called\n", encoding="utf-8")
+    python.chmod(0o755)
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "CWTOOLS_BUILD_VERSION": "1.2.3",
+    }
+
+    def check(expected: bool) -> None:
+        marker = tmp_path / "smoke-called"
+        marker.unlink(missing_ok=True)
+        result = subprocess.run(
+            ["bash", "-e", "-o", "pipefail", "-c", script],
+            cwd=tmp_path,
+            env=env,
+            capture_output=True,
+            check=False,
+        )
+        assert (result.returncode == 0) is expected, result.stderr.decode()
+        assert marker.exists() is expected
+
+    check(True)
+    a.write_bytes(b"modified archive")
+    check(False)
+    a.write_bytes(b"first archive")
+    b.unlink()
+    check(False)
+    b.write_bytes(b"second archive")
+    extra = artifact / "extra.vsix"
+    extra.touch()
+    check(False)
+    extra.unlink()
+    manifest.write_text(lines[0], encoding="utf-8")
+    check(False)
+    manifest.unlink()
+    check(False)
+
+
 def test_release_failed_guards_every_job_it_waits_on() -> None:
     workflow = PUBLISH.read_text(encoding="utf-8")
     block = workflow.split("release-failed:", maxsplit=1)[1]
@@ -300,3 +364,4 @@ def test_publish_requires_exact_source_ci_before_any_registry() -> None:
     assert "github.event_name == 'push'" in dispatch and "refs/heads/main" in dispatch
     assert 'ci_run_id="$GITHUB_RUN_ID"' in dispatch
     assert "checkout" not in dispatch
+
