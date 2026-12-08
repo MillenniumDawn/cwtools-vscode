@@ -29,7 +29,7 @@
     "jsonc-parser": "3.3.1",
     "merge-images": "2.0.0",
     "tippy.js": "^6.3.7",
-    "vscode-languageclient": "^11.0.1"
+    "vscode-languageclient": "^12.0.0"
   },
   "devDependencies": {
     "@eslint/compat": "^2.1.1",
@@ -60,6 +60,7 @@
   "overrides": {
     "minimatch@9": "^9.0.9",
     "minimatch@10": "^10.2.5",
+    "minimatch@11": "^11.0.10",
     "brace-expansion@2": "^2.1.2",
     "brace-expansion@5": "^5.0.8",
     "picomatch@2": "^2.3.2",
