@@ -152,6 +152,38 @@ pub mod bench_support {
     pub use crate::validate::{
         collect_doc_tokens, export_name_tokens, loc_extra_valid_refs, parse_loc_buffer,
     };
+
+    /// The display maps one workspace-scan localisation pass builds, kept alive so a
+    /// bench can measure what they retain.
+    pub struct LocDisplay(crate::loc_text::LocText, crate::loc_locations::LocLocations);
+
+    impl LocDisplay {
+        /// Run `collect_loc_display` as the workspace scan does, recording every site.
+        pub fn collect(
+            service: &cwtools_localization::LocService,
+            index: &cwtools_localization::LocIndex,
+            primary: cwtools_localization::Lang,
+            hover_all: bool,
+        ) -> Self {
+            let mut text = crate::loc_text::LocText::default();
+            let mut locations = crate::loc_locations::LocLocations::default();
+            crate::scan::collect_loc_display(
+                service,
+                index,
+                primary,
+                hover_all,
+                true,
+                &mut text,
+                &mut locations,
+            );
+            Self(text, locations)
+        }
+
+        /// Stored translations, and keys with a definition site.
+        pub fn counts(&self) -> (usize, usize) {
+            (self.0.len(), self.1.iter().count())
+        }
+    }
 }
 
 /// Serve LSP over stdin/stdout until the client closes stdin. `src/main.rs`

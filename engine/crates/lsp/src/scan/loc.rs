@@ -143,13 +143,14 @@ pub(crate) fn collect_loc_display(
     text: &mut LocText,
     locations: &mut LocLocations,
 ) {
+    let mut lower = String::new();
     for file in service.files() {
         let lang = file.lang.unwrap_or(Lang::English);
         let lang_included = hover_all || lang == primary_lang;
         let file_uri: Arc<str> = path_to_uri(std::path::Path::new(&file.path)).into();
         for entry in &file.entries {
             let key = index
-                .key(&entry.key)
+                .key_reusing(&entry.key, &mut lower)
                 .unwrap_or_else(|| Arc::from(entry.key.to_lowercase()));
             let line0 = (entry.position.line.saturating_sub(1)) as u32;
             if all_sites {
