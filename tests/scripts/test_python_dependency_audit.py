@@ -1,6 +1,7 @@
 """The tooling audit covers its targets and never turns a failure into clean."""
 
 import subprocess
+from pathlib import Path
 from typing import Any
 
 import audit_python_dependencies as audit
@@ -72,8 +73,6 @@ def test_findings_error_timeout_and_unavailable_uv_fail_closed(
 
 
 def test_workflow_schedules_and_runs_the_audit() -> None:
-    from pathlib import Path
-
     root = Path(__file__).resolve().parents[2]
     workflow = (
         root / ".github" / "workflows" / "python-dependency-audit.yml"
