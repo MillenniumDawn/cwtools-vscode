@@ -18,7 +18,7 @@ def test_audit_targets_locked_dev_group_and_labels_source(
         assert timeout == 240
         return subprocess.CompletedProcess(args, 0)
 
-    monkeypatch.setattr(audit.subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "run", run)
     assert audit.main() == 0
     assert len(calls) == len(audit.PLATFORMS)
     for command, target in zip(calls, audit.PLATFORMS, strict=True):
@@ -63,7 +63,7 @@ def test_findings_error_timeout_and_unavailable_uv_fail_closed(
             raise result
         return result
 
-    monkeypatch.setattr(audit.subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "run", run)
     assert audit.main() == 1
     assert len(calls) == len(audit.PLATFORMS)
     output = capsys.readouterr().out
