@@ -1,6 +1,5 @@
 ### Unreleased
 
-* Run Python Git hooks with the repository’s locked tools, even outside an activated environment. (#1505)
 * Exercise the real standalone CLI and LSP against pinned CK3, EU5, and Vic3 rules with minimal positive and negative fixtures. (#1448)
 * Add keyboard-accessible graph node selection, relationship traversal and guarded source navigation alongside the existing pointer interactions. (#1233)
 * Prefer failed block alias overload diagnostics over leaf-shape mismatches for clause values, independent of overload order. (#1204)
@@ -9,6 +8,7 @@
 * Compare standalone CLI and language server diagnostics for parent localization, unsaved edits and a disk rescan after close. (#1457)
 * Make the live localisation hover protocol test wait for each completed scan before checking the language settings. (#1452)
 * Test directory exclusion patterns against slices of the normalized path rather than allocating and rebuilding prefixes. (#1435)
+* Run Python Git hooks with the repository’s locked tools, even outside an activated environment. (#1505)
 * Add opt-in exact input fingerprints for diagnostics guards, so equal rows cannot hide changed corpus, rules, or base-game bytes. (#1454)
 * Look up lowercase ASCII localization keys without constructing a temporary lowercase string. Other keys retain Unicode-aware case conversion. (#1388)
 * Hover over a scope-change inlay to see its resolved scope, or a title inlay to see the localization key it looked up. (#1445)
