@@ -157,17 +157,21 @@ suite("l10n", () => {
 		assert.ok(BUNDLES.length > 0, `no bundles in ${manifest.l10n}`);
 	});
 
-	test("a translation bundle exists for every manifest locale", () => {
-		const locales = (file: string) => file.split(".").slice(2, -1).join(".");
-		const missing = TRANSLATIONS.map(locales)
-			// The pseudo-locale exercises the manifest path only.
-			.filter((loc) => loc !== "qps-ploc")
-			.filter((loc) => !BUNDLES.map(locales).includes(loc));
-		assert.deepStrictEqual(
-			missing,
-			[],
-			`locales with a manifest translation but no runtime bundle: ${missing.join(", ")}`,
+	test("manifest, runtime bundles and server locale modules ship together", () => {
+		// Pseudo-localization exercises manifest lookup only. English is built in.
+		const tag = (file: string) => file.split(".").slice(2, -1).join(".");
+		const manifestLocales = TRANSLATIONS.map(tag).filter(
+			(locale) => locale !== "qps-ploc",
 		);
+		const runtimeLocales = BUNDLES.map(tag);
+		const serverLocales = fs
+			.readdirSync(path.join(repoRoot, "engine/crates/i18n/src/locales"))
+			.filter((file) => file.endsWith(".rs") && file !== "mod.rs")
+			.map((file) => file.slice(0, -3).replace(/_/g, "-"))
+			.sort();
+
+		assert.deepStrictEqual(runtimeLocales, manifestLocales);
+		assert.deepStrictEqual(serverLocales, manifestLocales);
 	});
 
 	for (const file of BUNDLES) {
