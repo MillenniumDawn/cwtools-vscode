@@ -541,4 +541,3 @@ def test_prerelease_notes_replace_the_missing_changelog_section(
     assert "3.5.42" in notes
     assert "cafef00d" in notes
     assert commands[-1][-3:] == ["--target", "cafef00d", "--prerelease"]
-

@@ -626,7 +626,8 @@ def cmd_package_prebuilt() -> list[str]:
 def cmd_publish_prebuilt() -> None:
     raise RuntimeError(
         "local prebuilt publication cannot verify artifact provenance; "
-        "use the hosted Publish workflow, or package-prebuilt to package without publishing"
+        "use the hosted Publish workflow, or package-prebuilt to package "
+        "without publishing"
     )
 
 
@@ -745,4 +746,3 @@ if __name__ == "__main__":
     except (RuntimeError, TypeError, OSError) as error:
         sys.stderr.write(f"{error}\n")
         raise SystemExit(1) from error
-
