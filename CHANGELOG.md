@@ -5,6 +5,7 @@
 * Verify the contents, target and version of the same checked VSIX set before uploading to any release destination. (#1471)
 * Add keyboard-accessible graph node selection, relationship traversal and guarded source navigation alongside the existing pointer interactions. (#1233)
 * Check translated locale inventories agree across manifest, runtime bundles and server modules. (#1453)
+* Start one language server per shipped UI locale and check that its scan progress labels and a command reply with a substituted argument arrive translated, with an unknown locale falling back to English. (#1453)
 * Prefer failed block alias overload diagnostics over leaf-shape mismatches for clause values, independent of overload order. (#1204)
 
 * Move the language server's validation tests into separate files without changing their test names. (#1440)
