@@ -2814,4 +2814,3 @@ Press "Show event graph" in an event file in order to visualise your events
   * all "title" and "desc" keys under "prereqfor_desc"
 * Add localisation checks for component_sets
   * component\_set's "key", but only is "required\_component\_set" is false
-
