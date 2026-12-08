@@ -377,7 +377,10 @@ jobs:
       # artifact also validate their artifact-level digest, while this gives
       # publishers an explicit check of the exact archives they upload.
       - name: Record packaged VSIX digests
-        run: cd artifacts/vsix && sha256sum -- *.vsix > SHA256SUMS
+        run: |
+          export LC_ALL=C
+          cd artifacts/vsix
+          sha256sum -- *.vsix > SHA256SUMS
       # The single hand-off to the three publish jobs. They all publish these
       # bytes, so a failed target can be re-run from the artifact rather than
       # rebuilt -- and every target ships identical files.
@@ -428,10 +431,16 @@ jobs:
         with:
           name: vsix-${{ needs.check.outputs.tag }}
           path: artifacts/vsix
-      - name: Verify downloaded VSIX files
+      - &verify-downloaded-vsix
+        name: Verify downloaded VSIX files
+        shell: bash
         run: |
+          export LC_ALL=C
           cd artifacts/vsix
-          sha256sum --check SHA256SUMS
+          if ! sha256sum -- *.vsix | cmp -s -- SHA256SUMS -; then
+            echo 'Downloaded VSIX files do not match SHA256SUMS' >&2
+            exit 1
+          fi
           cd ../..
           python3 scripts/smoke_test_vsix.py artifacts/vsix \
             --expected-version "$CWTOOLS_BUILD_VERSION" \
@@ -476,6 +485,7 @@ jobs:
         with:
           name: vsix-${{ needs.check.outputs.tag }}
           path: artifacts/vsix
+      - *verify-downloaded-vsix
       # Open VSX takes the universal vsix, which carries every platform binary.
       # ovsx reads the pre-release flag out of the packaged manifest, so the
       # publish command needs no channel branching, and --skip-duplicate is
@@ -506,6 +516,7 @@ jobs:
         with:
           name: vsix-${{ needs.check.outputs.tag }}
           path: artifacts/vsix
+      - *verify-downloaded-vsix
       # Notes come from the changelog for a release and from a generated blurb
       # for a pre-release; --prerelease and --target are derived the same way,
       # so one command covers both channels. A release that already exists is
