@@ -7,8 +7,11 @@ Text assertions rather than a YAML parse: PyYAML is not a dev dependency.
 import hashlib
 import os
 import subprocess
+import sys
 import textwrap
 from pathlib import Path
+
+import pytest
 
 from workflow_helpers import job_scope, workflow_step
 
@@ -203,25 +206,25 @@ def test_every_publisher_verifies_its_download_before_publishing() -> None:
         assert f"publish-{job}" in after, job
 
 
+@pytest.mark.skipif(
+    sys.platform != "linux", reason="the release digest step uses GNU tools on Ubuntu"
+)
 def test_download_verifier_rejects_changed_or_incomplete_sets(tmp_path: Path) -> None:
     workflow = PUBLISH.read_text(encoding="utf-8")
     step = workflow.split("- &verify-downloaded-vsix", maxsplit=1)[1]
-    script = textwrap.dedent(
-        step.split("        run: |\n", maxsplit=1)[1].split(
-            "\n      # --pre-release", maxsplit=1
-        )[0]
-    )
+    run_block = step.split("        run: |\n", maxsplit=1)[1]
+    script = textwrap.dedent(run_block.split("\n      # --pre-release", maxsplit=1)[0])
     artifact = tmp_path / "artifacts" / "vsix"
     artifact.mkdir(parents=True)
     a, b = artifact / "a.vsix", artifact / "b.vsix"
     a.write_bytes(b"first archive")
     b.write_bytes(b"second archive")
     manifest = artifact / "SHA256SUMS"
-    lines = [
-        f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in (a, b)
-    ]
-    original = "".join(lines)
-    manifest.write_text(original, encoding="utf-8")
+    lines = []
+    for path in (a, b):
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        lines.append(f"{digest}  {path.name}\n")
+    manifest.write_bytes("".join(lines).encode("utf-8"))
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     python = bin_dir / "python3"
@@ -364,4 +367,3 @@ def test_publish_requires_exact_source_ci_before_any_registry() -> None:
     assert "github.event_name == 'push'" in dispatch and "refs/heads/main" in dispatch
     assert 'ci_run_id="$GITHUB_RUN_ID"' in dispatch
     assert "checkout" not in dispatch
-
