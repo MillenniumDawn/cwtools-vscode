@@ -205,6 +205,12 @@ def test_every_publisher_verifies_its_download_before_publishing() -> None:
         assert "Download the packaged VSIX files" in before, job
         assert f"publish-{job}" in after, job
 
+    # The shared verify step reads the version from each job's own env.
+    version = "CWTOOLS_BUILD_VERSION: ${{ needs.check.outputs.version }}"
+    for job in ("marketplace", "open-vsx", "github"):
+        job_env = job_scope(workflow, job).split("\n    steps:\n", maxsplit=1)[0]
+        assert version in job_env, job
+
 
 @pytest.mark.skipif(
     sys.platform != "linux", reason="the release digest step uses GNU tools on Ubuntu"

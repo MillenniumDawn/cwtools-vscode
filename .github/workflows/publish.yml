@@ -508,6 +508,9 @@ jobs:
     # The only job that writes: creating the release is what creates the tag.
     permissions:
       contents: write
+    env:
+      CWTOOLS_BUILD_VERSION: ${{ needs.check.outputs.version }}
+      CWTOOLS_RELEASE_TAG: ${{ needs.check.outputs.tag }}
     steps:
       - *checkout-main
       - *checkout-source
@@ -525,8 +528,6 @@ jobs:
         env:
           SOURCE_SHA: ${{ needs.check.outputs.sha }}
           GH_TOKEN: ${{ github.token }}
-          CWTOOLS_BUILD_VERSION: ${{ needs.check.outputs.version }}
-          CWTOOLS_RELEASE_TAG: ${{ needs.check.outputs.tag }}
         run: >-
           GITHUB_SHA="$SOURCE_SHA" python3 scripts/build/build.py publish-github
 
