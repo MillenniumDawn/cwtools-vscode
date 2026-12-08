@@ -36,7 +36,9 @@ def test_audit_targets_locked_dev_group_and_labels_source(
         ]
     output = capsys.readouterr().out
     assert "contributor tooling; OSV; checked" in output
-    assert output.count("No known advisories or adverse statuses") == len(audit.PLATFORMS)
+    assert output.count("No known advisories or adverse statuses") == len(
+        audit.PLATFORMS
+    )
 
 
 def test_findings_error_timeout_and_unavailable_uv_fail_closed(
@@ -52,6 +54,8 @@ def test_findings_error_timeout_and_unavailable_uv_fail_closed(
     calls: list[list[str]] = []
 
     def run(args: list[str], *, check: bool, timeout: int) -> Any:
+        assert check is False
+        assert timeout == 240
         calls.append(args)
         result = next(outcomes)
         if isinstance(result, Exception):

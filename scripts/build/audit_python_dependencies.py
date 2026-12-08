@@ -51,7 +51,10 @@ def main() -> int:
             )
             failed = True
         else:
-            print(f"No known advisories or adverse statuses for {platform}.", flush=True)
+            print(
+                f"No known advisories or adverse statuses for {platform}.",
+                flush=True,
+            )
     return int(failed)
 
 
