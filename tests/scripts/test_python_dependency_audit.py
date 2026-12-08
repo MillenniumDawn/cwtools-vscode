@@ -65,3 +65,18 @@ def test_findings_error_timeout_and_unavailable_uv_fail_closed(
     assert "failed or reported findings" in output
     assert output.count("could not complete") == 2
     assert "No known advisories or adverse statuses" not in output
+
+
+def test_workflow_schedules_and_runs_the_audit() -> None:
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    workflow = (
+        root / ".github" / "workflows" / "python-dependency-audit.yml"
+    ).read_text(encoding="utf-8")
+    assert 'cron: "30 6 * * 1"' in workflow
+    assert 'version: "0.13.9"' in workflow
+    assert "python scripts/build/audit_python_dependencies.py" in workflow
+    assert "contents: read" in workflow
+    assert "continue-on-error" not in workflow
+    assert "workflow_dispatch" not in workflow
