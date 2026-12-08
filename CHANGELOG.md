@@ -20,6 +20,7 @@
 * Show how many CWT enum values the hover can display, bound the preview by bytes, and explain reusable aliases without guessing their definition source. (#1446)
 * Test the packaged script, CWT and localization grammars with VS Code's TextMate tokenizer. (#1449)
 * Show each localization hover winner's workspace or fallback origin and the count of other known live definitions for its language, without exposing competing text or asserting the fallback's precise source. (#1447)
+* Benchmark the discovery path filter over 50,000 synthetic paths, with an opt-in replay of tracked Millennium Dawn paths. (#1435)
 * Show ROOT and PREV in scope hovers even when they have the same type as the current scope. (#1442)
 * Use a shared lock for batch string lookups that find an existing base-table entry. The measured workloads did not show a repeatable speedup. (#1322)
 * Borrow paths from both workspace layers when computing file and localization scan fingerprints; retain the same digest ordering and handling of duplicate and missing paths. (#1484)
