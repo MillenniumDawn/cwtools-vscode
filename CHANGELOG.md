@@ -22,6 +22,7 @@
 * Distinguish missing, invalid, and complete Millennium Dawn benchmark samples, with opt-in strict evidence mode for the memory and completion runners. (#1455)
 * Reject incomplete or out-of-order scan phases in the memory benchmark instead of reporting a complete run. (#1456)
 * Share benchmark selection and `--list` handling between the MD completion and memory runners. (#1463)
+* Update the VS Code language client to 12.0.0 with a patched version of `minimatch`.
 
 ### 4.0.13
 
