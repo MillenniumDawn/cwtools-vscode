@@ -252,4 +252,3 @@ fn revision(dir: &Path) -> String {
             |output| String::from_utf8_lossy(&output.stdout).trim().to_owned(),
         )
 }
-
