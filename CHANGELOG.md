@@ -18,6 +18,7 @@
 * Hover over a scope-change inlay to see its resolved scope, or a title inlay to see the localization key it looked up. (#1445)
 * Reject local prebuilt publishing without verified artifact provenance; use the hosted Publish workflow instead. (#1250)
 * Show how many CWT enum values the hover can display, bound the preview by bytes, and explain reusable aliases without guessing their definition source. (#1446)
+* Test the packaged script, CWT and localization grammars with VS Code's TextMate tokenizer. (#1449)
 * Show each localization hover winner's workspace or fallback origin and the count of other known live definitions for its language, without exposing competing text or asserting the fallback's precise source. (#1447)
 * Show ROOT and PREV in scope hovers even when they have the same type as the current scope. (#1442)
 * Use a shared lock for batch string lookups that find an existing base-table entry. The measured workloads did not show a repeatable speedup. (#1322)
