@@ -70,6 +70,14 @@ the scan wall time, the corpus and rules git revisions, and one line per
 `rss sample` in order. Compare runs only when the revisions and the cache state
 match.
 
+The `loc_display_start` and `loc_display_done` samples surround the primary
+localisation display collection before parent and vanilla fallback merges. The
+bench labels the display evidence present only when it sees one timing event
+and one numeric current-RSS sample at each boundary. This is distinct from the
+normal scan-phase evidence status. RSS is process-wide, not allocation ownership;
+process peak is a lifetime high-water mark, not a transient peak or retained
+allocation count. The timing event records elapsed milliseconds.
+
 It also sets `RUST_LOG=cwtools::profile=info`. Without it, the `info` default
 buffers a span line for every file, which overflowed the 4 MB log on a cold
 Millennium Dawn scan and dropped everything before `validation_done`. The bench
@@ -483,3 +491,4 @@ From `engine/`:
 ```sh
 cargo bench -p cwtools_lsp --bench validate -- open_references --warm-up-time 1 --measurement-time 1 --sample-size 10 --noplot
 ```
+

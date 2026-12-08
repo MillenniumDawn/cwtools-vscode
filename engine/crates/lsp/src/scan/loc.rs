@@ -466,6 +466,9 @@ impl Backend {
             for file in service.files() {
                 by_file.entry(file.path.clone()).or_default();
             }
+            cwtools_profiling::log_rss("loc_display_start");
+            let display_started =
+                cwtools_profiling::profile_enabled().then(std::time::Instant::now);
             collect_loc_display(
                 &service,
                 &idx,
@@ -475,6 +478,11 @@ impl Backend {
                 &mut lt,
                 &mut ll,
             );
+            if let Some(started) = display_started {
+                let elapsed_ms = started.elapsed().as_millis();
+                tracing::info!(target: "cwtools::profile", elapsed_ms = %elapsed_ms, "localisation display collected");
+            }
+            cwtools_profiling::log_rss("loc_display_done");
             for layer in parent.iter().chain(&vanilla) {
                 for (key, lang, text) in layer.text.entries() {
                     lt.insert_fallback(key, lang, text);
@@ -1012,3 +1020,4 @@ mod tests {
         );
     }
 }
+
