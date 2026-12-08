@@ -1,5 +1,6 @@
 ### Unreleased
 
+* Share type-index name bookkeeping for individual and batch merges. (#1468)
 * Exercise the real standalone CLI and LSP against pinned CK3, EU5, and Vic3 rules with minimal positive and negative fixtures. (#1448)
 * Add keyboard-accessible graph node selection, relationship traversal and guarded source navigation alongside the existing pointer interactions. (#1233)
 * Prefer failed block alias overload diagnostics over leaf-shape mismatches for clause values, independent of overload order. (#1204)

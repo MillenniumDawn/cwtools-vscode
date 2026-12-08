@@ -513,6 +513,40 @@ struct NameRefs {
     positions: SmallVec<[usize; 2]>,
 }
 
+/// Record the shared name and position invariants without changing how each merge
+/// path groups input by file or registers its reverse file positions.
+fn record_instance_name(
+    counts: &mut FxHashMap<Arc<str>, usize>,
+    set: &mut FxHashMap<Arc<str>, NameRefs>,
+    added_names: &mut Vec<Arc<str>>,
+    name: &str,
+    subtype_key: bool,
+    base_game: bool,
+    position: usize,
+) {
+    let lower = Arc::<str>::from(name.to_ascii_lowercase());
+    let lower = if subtype_key {
+        lower
+    } else {
+        match counts.entry(lower) {
+            std::collections::hash_map::Entry::Occupied(mut entry) => {
+                *entry.get_mut() += 1;
+                Arc::clone(entry.key())
+            }
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                let lower = Arc::clone(entry.key());
+                entry.insert(1);
+                lower
+            }
+        }
+    };
+    let refs = set.entry(Arc::clone(&lower)).or_default();
+    if refs.total == 0 {
+        added_names.push(lower);
+    }
+    refs.add(base_game, position);
+}
+
 fn release_name(set: &mut FxHashMap<Arc<str>, NameRefs>, name: &str, base_game: bool) -> bool {
     if let Some(refs) = set.get_mut(name)
         && refs.release(base_game)
@@ -967,28 +1001,16 @@ impl TypeIndex {
                 .or_default();
             let mut added_names = Vec::new();
             for inst in instances {
-                let lower = Arc::<str>::from(inst.name.to_ascii_lowercase());
-                let lower = if subtype_key {
-                    lower
-                } else {
-                    match self.name_counts.entry(lower) {
-                        std::collections::hash_map::Entry::Occupied(mut entry) => {
-                            *entry.get_mut() += 1;
-                            Arc::clone(entry.key())
-                        }
-                        std::collections::hash_map::Entry::Vacant(entry) => {
-                            let lower = Arc::clone(entry.key());
-                            entry.insert(1);
-                            lower
-                        }
-                    }
-                };
                 let position = entry.len();
-                let refs = set.entry(Arc::clone(&lower)).or_default();
-                if refs.total == 0 {
-                    added_names.push(lower);
-                }
-                refs.add(base_game, position);
+                record_instance_name(
+                    &mut self.name_counts,
+                    set,
+                    &mut added_names,
+                    &inst.name,
+                    subtype_key,
+                    base_game,
+                    position,
+                );
                 positions.push(position);
                 entry.push((Arc::clone(&uri), inst));
             }
@@ -1012,28 +1034,16 @@ impl TypeIndex {
             let entry = self.map.entry(type_name.clone()).or_default();
             let mut added_names = Vec::new();
             for (uri, inst) in instances {
-                let lower = Arc::<str>::from(inst.name.to_ascii_lowercase());
-                let lower = if subtype_key {
-                    lower
-                } else {
-                    match self.name_counts.entry(lower) {
-                        std::collections::hash_map::Entry::Occupied(mut entry) => {
-                            *entry.get_mut() += 1;
-                            Arc::clone(entry.key())
-                        }
-                        std::collections::hash_map::Entry::Vacant(entry) => {
-                            let lower = Arc::clone(entry.key());
-                            entry.insert(1);
-                            lower
-                        }
-                    }
-                };
                 let pos = entry.len();
-                let refs = set.entry(Arc::clone(&lower)).or_default();
-                if refs.total == 0 {
-                    added_names.push(lower);
-                }
-                refs.add(true, pos);
+                record_instance_name(
+                    &mut self.name_counts,
+                    set,
+                    &mut added_names,
+                    &inst.name,
+                    subtype_key,
+                    true,
+                    pos,
+                );
                 self.base_game_uris.insert(Arc::clone(&uri));
                 let type_positions = self.file_positions.entry(Arc::clone(&uri)).or_default();
                 match type_positions.get_mut(type_name.as_str()) {
@@ -1687,6 +1697,44 @@ mod tests {
             }
         }
         (map, name_counts, instance_sets)
+    }
+
+    #[test]
+    fn mixed_case_single_and_batched_vanilla_merges_match_after_removal() {
+        let mut single = TypeIndex::new();
+        let mut bulk = TypeIndex::new();
+        for idx in [&mut single, &mut bulk] {
+            idx.merge(
+                "mod",
+                HashMap::from([("event".to_string(), vec![inst("SHARED", 1)])]),
+            );
+        }
+        let files = [("vanilla-a", "Shared"), ("vanilla-b", "shared")];
+        for (uri, name) in files {
+            for ty in ["event", "event.sub"] {
+                single.merge_base_game(
+                    uri,
+                    HashMap::from([(ty.to_string(), vec![inst(name, 2)])]),
+                );
+            }
+        }
+        bulk.merge_base_game_with_uris(["event", "event.sub"].map(|ty| {
+            (
+                ty.to_string(),
+                files
+                    .iter()
+                    .map(|(uri, name)| (Arc::from(*uri), inst(name, 2)))
+                    .collect(),
+            )
+        }));
+        for uri in ["vanilla-a", "mod", "vanilla-b"] {
+            assert_eq!(snapshot(&single), snapshot(&bulk));
+            assert!(single.contains("event", "shared"));
+            single.remove_file(uri);
+            bulk.remove_file(uri);
+        }
+        assert_eq!(snapshot(&single), snapshot(&bulk));
+        assert!(!single.is_any_instance("shared"));
     }
 
     #[test]
