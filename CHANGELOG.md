@@ -6,6 +6,7 @@
 * Prefer failed block alias overload diagnostics over leaf-shape mismatches for clause values, independent of overload order. (#1204)
 
 * Move the language server's validation tests into separate files without changing their test names. (#1440)
+* Share type-index name bookkeeping for individual and batch merges. (#1468)
 * Compare standalone CLI and language server diagnostics for parent localization, unsaved edits and a disk rescan after close. (#1457)
 * Make the live localisation hover protocol test wait for each completed scan before checking the language settings. (#1452)
 * Test directory exclusion patterns against slices of the normalized path rather than allocating and rebuilding prefixes. (#1435)
