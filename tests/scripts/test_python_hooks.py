@@ -19,10 +19,7 @@ def test_python_hooks_use_locked_dev_group_and_preserve_arguments() -> None:
         block = config.split(f"      - id: {hook}\n", maxsplit=1)[1].split(
             "\n      - id:", maxsplit=1
         )[0]
-        assert (
-            f"entry: uv run --locked --group dev --python 3.12 {command}\n"
-            in block
-        )
+        assert f"entry: uv run --locked --group dev --python 3.12 {command}\n" in block
         assert "language: system" in block
         assert f"stages: [{stage}]" in block
         assert ("pass_filenames: false" not in block) is passes_filenames
