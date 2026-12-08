@@ -11,7 +11,6 @@ import pytest
 import build
 
 Command = list[str]
-cmd_publish_prebuilt = cast(Callable[[], None], vars(build)["cmd_publish_prebuilt"])
 cmd_publish_marketplace = cast(
     Callable[[], None], vars(build)["cmd_publish_marketplace"]
 )
@@ -47,6 +46,31 @@ def _write_vsix(path: Path, version: str) -> str:
     with ZipFile(path, "w") as archive:
         archive.writestr("extension/package.json", json.dumps({"version": version}))
     return str(path)
+
+
+@pytest.mark.parametrize("command", ["cmd_publish_prebuilt", "cmd_release_prebuilt"])
+@pytest.mark.parametrize("target", [None, "a" * 40])
+def test_local_prebuilt_rejects_unbound_artifacts_before_any_side_effect(
+    monkeypatch: pytest.MonkeyPatch, command: str, target: str | None
+) -> None:
+    if target is None:
+        monkeypatch.delenv("GITHUB_SHA", raising=False)
+    else:
+        monkeypatch.setenv("GITHUB_SHA", target)
+
+    def fail(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("local prebuilt publication did work before rejecting")
+
+    for name in (
+        "cmd_package_prebuilt",
+        "publish_github_release",
+        "publish_to_marketplace",
+        "run",
+        "run_or_null",
+    ):
+        monkeypatch.setattr(build, name, fail)
+    with pytest.raises(RuntimeError, match="use the hosted Publish workflow"):
+        cast(Callable[[], None], vars(build)[command])()
 
 
 # A re-run of `Publish: GitHub` after a partial failure finds the release its
@@ -88,12 +112,11 @@ def test_an_existing_release_is_skipped_never_deleted(
     monkeypatch.setattr(build, "run_or_null", run_or_null)
     monkeypatch.setattr(build, "run", run)
 
-    cmd_publish_prebuilt()
+    cmd_publish_github()
 
     assert commands == [["gh", "release", "view", "v2.5.0"]]
     assert not (vsix_root / "release-notes.md").exists()
-    # The GitHub half being done is no reason to skip the Marketplace half.
-    assert marketplace_calls == [[vsix]]
+    assert not marketplace_calls
 
 
 def test_creates_release_when_non_tag_run_does_not_find_existing_release(
@@ -119,7 +142,7 @@ def test_creates_release_when_non_tag_run_does_not_find_existing_release(
     monkeypatch.delenv("CWTOOLS_BUILD_VERSION", raising=False)
     monkeypatch.delenv("CWTOOLS_RELEASE_TAG", raising=False)
     monkeypatch.delenv("GITHUB_REF_NAME", raising=False)
-    monkeypatch.delenv("GITHUB_SHA", raising=False)
+    monkeypatch.setenv("GITHUB_SHA", "a" * 40)
     monkeypatch.setattr(build, "VSIX_ROOT", vsix_root)
     monkeypatch.setattr(build, "read_changelog", lambda: CHANGELOG)
     monkeypatch.setattr(build, "release_notes", lambda _changelog, _version: "notes")
@@ -128,7 +151,7 @@ def test_creates_release_when_non_tag_run_does_not_find_existing_release(
     monkeypatch.setattr(build, "run_or_null", run_or_null)
     monkeypatch.setattr(build, "run", run)
 
-    cmd_publish_prebuilt()
+    cmd_publish_github()
 
     notes_file = str(vsix_root / "release-notes.md")
     assert commands == [
@@ -143,11 +166,13 @@ def test_creates_release_when_non_tag_run_does_not_find_existing_release(
             "v2.5.0",
             "--notes-file",
             notes_file,
+            "--target",
+            "a" * 40,
         ],
     ]
     assert ["release", "delete"] not in (command[1:3] for command in commands)
     assert (vsix_root / "release-notes.md").exists()
-    assert marketplace_calls == [[vsix]]
+    assert not marketplace_calls
 
 
 def _captured_publish(
@@ -421,12 +446,11 @@ def test_find_vsixes_keeps_matching_platform_and_universal_packages(
 @pytest.mark.parametrize(
     "command",
     [
-        cmd_publish_prebuilt,
         cmd_publish_marketplace,
         cmd_publish_github,
         cmd_publish_open_vsx,
     ],
-    ids=["prebuilt", "marketplace", "github", "open-vsx"],
+    ids=["marketplace", "github", "open-vsx"],
 )
 def test_standalone_publish_commands_reject_off_version_vsixes_before_publishing(
     command: Callable[[], None], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
