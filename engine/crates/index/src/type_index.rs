@@ -1712,10 +1712,7 @@ mod tests {
         let files = [("vanilla-a", "Shared"), ("vanilla-b", "shared")];
         for (uri, name) in files {
             for ty in ["event", "event.sub"] {
-                single.merge_base_game(
-                    uri,
-                    HashMap::from([(ty.to_string(), vec![inst(name, 2)])]),
-                );
+                single.merge_base_game(uri, HashMap::from([(ty.to_string(), vec![inst(name, 2)])]));
             }
         }
         bulk.merge_base_game_with_uris(["event", "event.sub"].map(|ty| {
