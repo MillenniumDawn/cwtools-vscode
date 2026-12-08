@@ -1,12 +1,12 @@
 ### Unreleased
 
-* Compare watched-file index changes with fresh workspace scans. (#1231)
 * Exercise the real standalone CLI and LSP against pinned CK3, EU5, and Vic3 rules with minimal positive and negative fixtures. (#1448)
 * Add keyboard-accessible graph node selection, relationship traversal and guarded source navigation alongside the existing pointer interactions. (#1233)
 * Prefer failed block alias overload diagnostics over leaf-shape mismatches for clause values, independent of overload order. (#1204)
 
 * Move the language server's validation tests into separate files without changing their test names. (#1440)
 * Compare standalone CLI and language server diagnostics for parent localization, unsaved edits and a disk rescan after close. (#1457)
+* Compare watched-file index changes with fresh workspace scans. (#1231)
 * Make the live localisation hover protocol test wait for each completed scan before checking the language settings. (#1452)
 * Test directory exclusion patterns against slices of the normalized path rather than allocating and rebuilding prefixes. (#1435)
 * Add opt-in exact input fingerprints for diagnostics guards, so equal rows cannot hide changed corpus, rules, or base-game bytes. (#1454)
