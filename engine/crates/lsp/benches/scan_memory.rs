@@ -152,9 +152,10 @@ fn run() {
     println!("\n{:<24} {:>14} {:>18}", "phase", "rss", "process_peak_rss");
     evidence.samples = samples
         .iter()
+        .filter(|sample| rss_coverage::PHASES.contains(&sample.phase))
         .filter(|sample| measured_rss(sample.rss) && measured_rss(sample.process_peak_rss))
         .count();
-    let status = if evidence.samples == samples.len()
+    let status = if evidence.samples == rss_coverage::PHASES.len()
         && samples
             .iter()
             .any(|sample| sample.phase == "workspace_scan_done")
@@ -167,9 +168,32 @@ fn run() {
         phase,
         rss,
         process_peak_rss,
-    } in samples
+    } in &samples
     {
         println!("{phase:<24} {rss:>14} {process_peak_rss:>18}");
+    }
+    let display_samples: Vec<_> = log
+        .lines()
+        .filter(|line| line.contains("localisation display collected"))
+        .collect();
+    let start: Vec<_> = samples
+        .iter()
+        .filter(|sample| sample.phase == "loc_display_start")
+        .collect();
+    let end: Vec<_> = samples
+        .iter()
+        .filter(|sample| sample.phase == "loc_display_done")
+        .collect();
+    if display_samples.len() == 1
+        && start.len() == 1
+        && end.len() == 1
+        && measured_rss(start[0].rss)
+        && measured_rss(end[0].rss)
+    {
+        println!("localisation display evidence: present");
+        println!("{}", display_samples[0]);
+    } else {
+        println!("localisation display evidence: unavailable or ambiguous");
     }
     println!("\nprocess_peak_rss is the process-lifetime high-water mark, not a phase peak.");
     evidence.finish(status);
