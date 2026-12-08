@@ -4,7 +4,14 @@ written to fix.
 Text assertions rather than a YAML parse: PyYAML is not a dev dependency.
 """
 
+import hashlib
+import os
+import subprocess
+import sys
+import textwrap
 from pathlib import Path
+
+import pytest
 
 from workflow_helpers import job_scope, workflow_step
 
@@ -175,23 +182,94 @@ def test_registry_publishers_skip_dependency_scripts_but_keep_optional_clis() ->
     assert "python3 scripts/smoke_test_vsix.py artifacts/vsix" in package_job
 
 
-def test_marketplace_verifies_its_download_before_publishing() -> None:
-    # This only reads the YAML text; test_smoke_test_vsix.py covers the checks
-    # themselves, and the argument order the workflow passes them in.
+def test_every_publisher_verifies_its_download_before_publishing() -> None:
     workflow = PUBLISH.read_text(encoding="utf-8")
     package_job = job_scope(workflow, "package")
     assert '--expected-version "$CWTOOLS_BUILD_VERSION"' in package_job
     assert "sha256sum -- *.vsix > SHA256SUMS" in package_job
 
     marketplace = job_scope(workflow, "marketplace")
-    _, verify_and_publish = marketplace.split(
-        "- name: Verify downloaded VSIX files", maxsplit=1
+    before, verify_and_publish = marketplace.split(
+        "- &verify-downloaded-vsix", maxsplit=1
     )
     verify, publish = verify_and_publish.split("- name:", maxsplit=1)
-    assert "sha256sum --check SHA256SUMS" in verify
+    assert "Download the packaged VSIX files" in before
+    assert "sha256sum -- *.vsix | cmp -s -- SHA256SUMS -" in verify
     assert "python3 scripts/smoke_test_vsix.py artifacts/vsix" in verify
     assert '--expected-version "$CWTOOLS_BUILD_VERSION"' in verify
     assert "publish-marketplace" in publish
+
+    for job in ("open-vsx", "github"):
+        block = job_scope(workflow, job)
+        before, after = block.split("- *verify-downloaded-vsix", maxsplit=1)
+        assert "Download the packaged VSIX files" in before, job
+        assert f"publish-{job}" in after, job
+
+    # The shared verify step reads the version from each job's own env.
+    version = "CWTOOLS_BUILD_VERSION: ${{ needs.check.outputs.version }}"
+    for job in ("marketplace", "open-vsx", "github"):
+        job_env = job_scope(workflow, job).split("\n    steps:\n", maxsplit=1)[0]
+        assert version in job_env, job
+
+
+@pytest.mark.skipif(
+    sys.platform != "linux", reason="the release digest step uses GNU tools on Ubuntu"
+)
+def test_download_verifier_rejects_changed_or_incomplete_sets(tmp_path: Path) -> None:
+    workflow = PUBLISH.read_text(encoding="utf-8")
+    step = workflow.split("- &verify-downloaded-vsix", maxsplit=1)[1]
+    run_block = step.split("        run: |\n", maxsplit=1)[1]
+    script = textwrap.dedent(run_block.split("\n      # --pre-release", maxsplit=1)[0])
+    artifact = tmp_path / "artifacts" / "vsix"
+    artifact.mkdir(parents=True)
+    a, b = artifact / "a.vsix", artifact / "b.vsix"
+    a.write_bytes(b"first archive")
+    b.write_bytes(b"second archive")
+    manifest = artifact / "SHA256SUMS"
+    lines = []
+    for path in (a, b):
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        lines.append(f"{digest}  {path.name}\n")
+    manifest.write_bytes("".join(lines).encode("utf-8"))
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    python = bin_dir / "python3"
+    python.write_text("#!/bin/sh\ntouch smoke-called\n", encoding="utf-8")
+    python.chmod(0o755)
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "CWTOOLS_BUILD_VERSION": "1.2.3",
+    }
+
+    def check(expected: bool) -> None:
+        marker = tmp_path / "smoke-called"
+        marker.unlink(missing_ok=True)
+        result = subprocess.run(
+            ["bash", "-e", "-o", "pipefail", "-c", script],
+            cwd=tmp_path,
+            env=env,
+            capture_output=True,
+            check=False,
+        )
+        assert (result.returncode == 0) is expected, result.stderr.decode()
+        assert marker.exists() is expected
+
+    check(True)
+    a.write_bytes(b"modified archive")
+    check(False)
+    a.write_bytes(b"first archive")
+    b.unlink()
+    check(False)
+    b.write_bytes(b"second archive")
+    extra = artifact / "extra.vsix"
+    extra.touch()
+    check(False)
+    extra.unlink()
+    manifest.write_text(lines[0], encoding="utf-8")
+    check(False)
+    manifest.unlink()
+    check(False)
 
 
 def test_release_failed_guards_every_job_it_waits_on() -> None:
