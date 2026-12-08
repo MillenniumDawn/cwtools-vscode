@@ -113,6 +113,51 @@ fn test_config_idle_only_change_applies_without_revalidation() {
 }
 
 #[test]
+fn test_startup_and_live_localisation_scopes_refresh_only_on_change() {
+    let mut server = storm_start(storm_builder().init_opts(json!({
+        "localisationLanguages": ["english", "unknown-language"],
+    })));
+    let scans = |server: &mut TestServer| {
+        server
+            .profiling_log()
+            .matches("workspace_scan_start")
+            .count()
+    };
+    let baseline = scans(&mut server);
+    let quiet = Duration::from_millis(700);
+    let budget = Duration::from_secs(10);
+    for settings in [
+        json!({ "localisationLanguages": ["english"] }),
+        json!({}),
+        json!({ "localisationLanguages": "english" }),
+    ] {
+        change_config(&mut server, settings);
+        server.drain_until_quiet(quiet, budget);
+        assert_eq!(scans(&mut server), baseline);
+    }
+
+    change_config(&mut server, json!({ "localisationLanguages": [] }));
+    server.drain_after_first(quiet, budget);
+    let deadline = std::time::Instant::now() + budget;
+    loop {
+        let observed = scans(&mut server);
+        if observed > baseline || std::time::Instant::now() >= deadline {
+            assert_eq!(observed, baseline + 1);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    change_config(
+        &mut server,
+        json!({ "localisationLanguages": ["unknown-language"] }),
+    );
+    server.drain_until_quiet(quiet, budget);
+    assert_eq!(scans(&mut server), baseline + 1);
+    server.stop();
+}
+
+#[test]
 fn test_config_partial_payload_keeps_ignore_lists() {
     // A didChangeConfiguration carrying ONLY backgroundReindexIdleSeconds must
     // leave the previously-set ignore lists intact (absent-means-keep in this

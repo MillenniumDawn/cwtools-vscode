@@ -10,6 +10,7 @@
 * Compare standalone CLI and language server diagnostics for parent localization, unsaved edits and a disk rescan after close. (#1457)
 * Compare watched-file index changes with fresh workspace scans. (#1231)
 * Make the live localisation hover protocol test wait for each completed scan before checking the language settings. (#1452)
+* Normalize initial localization and hover settings the same way as live updates. (#1426)
 * Test directory exclusion patterns against slices of the normalized path rather than allocating and rebuilding prefixes. (#1435)
 * Run Python Git hooks with the repository’s locked tools, even outside an activated environment. (#1505)
 * Add opt-in exact input fingerprints for diagnostics guards, so equal rows cannot hide changed corpus, rules, or base-game bytes. (#1454)

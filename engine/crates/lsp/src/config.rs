@@ -301,30 +301,25 @@ impl Backend {
                     .await;
             }
 
-            if let Some(arr) = opts.get("localisationLanguages").and_then(|v| v.as_array()) {
-                let langs: Vec<cwtools_localization::Lang> = arr
-                    .iter()
-                    .filter_map(|v| v.as_str())
-                    .filter_map(cwtools_localization::Lang::from_name)
-                    .collect();
-                if !langs.is_empty() {
+            if let Some(languages) = extract_localisation_languages(opts) {
+                if let Some(langs) = &languages {
                     self.client
                         .log_message(
                             MessageType::INFO,
                             format!("localisation languages scoped to: {:?}", langs),
                         )
                         .await;
-                    self.state.config.write().loc_languages = Some(langs);
                 }
+                self.state.config.write().loc_languages = languages;
             }
 
-            if let Some(all) = opts.get("hoverShowAllLanguages").and_then(|v| v.as_bool()) {
+            if let Some(all) = extract_bool_setting(opts, "hoverShowAllLanguages") {
                 self.state
                     .hover_show_all_languages
                     .store(all, std::sync::atomic::Ordering::Relaxed);
             }
 
-            if let Some(dbg) = opts.get("hoverDebug").and_then(|v| v.as_bool()) {
+            if let Some(dbg) = extract_bool_setting(opts, "hoverDebug") {
                 self.state
                     .hover_debug
                     .store(dbg, std::sync::atomic::Ordering::Relaxed);
@@ -332,10 +327,10 @@ impl Backend {
 
             // Scope display: "resolved" adds a `Resolves to` line; "context" (default)
             // shows only the ambient current scope (#37).
-            if let Some(mode) = opts.get("hoverScopeDisplay").and_then(|v| v.as_str()) {
+            if let Some(resolved) = extract_hover_scope_display(opts) {
                 self.state
                     .hover_resolved_scope
-                    .store(mode == "resolved", std::sync::atomic::Ordering::Relaxed);
+                    .store(resolved, std::sync::atomic::Ordering::Relaxed);
             }
 
             if let Some(on) = opts.get("inlayHintsLocTitles").and_then(|v| v.as_bool()) {
