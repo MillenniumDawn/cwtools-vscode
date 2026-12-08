@@ -457,3 +457,69 @@ fn assert_same(actual: &Snapshot, expected: &Snapshot, what: &str) {
         diffs.join("\n")
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn watched_effect_lifecycle_matches_cold_index_after_each_batch() {
+    let root = tempfile::tempdir().unwrap();
+    let caches = tempfile::tempdir().unwrap();
+    let effects = root.path().join("common/scripted_effects");
+    std::fs::create_dir_all(&effects).unwrap();
+    let original = effects.join("source.txt");
+    let renamed = effects.join("renamed.txt");
+    let backend = backend_for(root.path(), &caches.path().join("live"));
+    {
+        let mut config = backend.state.config.write();
+        config.workspace_roots = vec![root.path().to_path_buf()];
+        config.refresh_roots();
+    }
+    scan(&backend).await;
+
+    // Process the same batches that the watcher drains, synchronously; do not
+    // race a debounce timer or refresh the incremental backend between steps.
+    for (step, operation) in ["create", "edit", "rename", "delete"].iter().enumerate() {
+        let (changed, deleted, created, expected) = match *operation {
+            "create" => {
+                std::fs::write(&original, "first_effect = { log = one }").unwrap();
+                (Some(&original), None, true, Some("first_effect"))
+            }
+            "edit" => {
+                std::fs::write(&original, "another_effect = { log = updated }").unwrap();
+                (Some(&original), None, false, Some("another_effect"))
+            }
+            "rename" => {
+                std::fs::rename(&original, &renamed).unwrap();
+                (Some(&renamed), Some(&original), true, Some("another_effect"))
+            }
+            "delete" => {
+                std::fs::remove_file(&renamed).unwrap();
+                (None, Some(&renamed), false, None)
+            }
+            _ => unreachable!(),
+        };
+        let changes: std::collections::HashSet<_> =
+            changed.into_iter().map(|p| path_to_uri(p)).collect();
+        if created {
+            backend.state.watched_created.lock().extend(changes.clone());
+        }
+        backend
+            .process_watched_batch(changes, deleted.into_iter().map(|p| path_to_uri(p)).collect())
+            .await;
+
+        let fresh = backend_for(root.path(), &caches.path().join(step.to_string()));
+        scan(&fresh).await;
+        let mut wanted = snapshot(&fresh.state.info_service.read());
+        let mut actual = snapshot(&backend.state.info_service.read());
+        // Vacant per-type buckets carry no symbol or reference information.
+        wanted.retain(|_, lines| !lines.is_empty());
+        actual.retain(|_, lines| !lines.is_empty());
+        // Pin the oracle as well: two empty indexes must not pass a create.
+        let names: Vec<_> = wanted
+            .get("instances:effect_def")
+            .into_iter()
+            .flatten()
+            .map(|line| line.split_whitespace().nth(1).unwrap())
+            .collect();
+        assert_eq!(names, expected.into_iter().collect::<Vec<_>>(), "{operation}");
+        assert_same(&actual, &wanted, &format!("watched lifecycle through {operation}"));
+    }
+}
