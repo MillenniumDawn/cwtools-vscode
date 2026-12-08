@@ -1,0 +1,33 @@
+name: Python tooling dependency audit
+
+on:
+  schedule:
+    - cron: "30 6 * * 1"
+  pull_request:
+    paths:
+      - ".github/workflows/python-dependency-audit.yml"
+      - "scripts/build/audit_python_dependencies.py"
+      - "tests/scripts/test_python_dependency_audit.py"
+      - "pyproject.toml"
+      - "uv.lock"
+
+permissions:
+  contents: read
+
+jobs:
+  python-tooling-audit:
+    name: Audit locked Python contributor tools
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.9"
+      - name: Query OSV for locked tooling
+        run: python scripts/build/audit_python_dependencies.py
