@@ -491,4 +491,3 @@ From `engine/`:
 ```sh
 cargo bench -p cwtools_lsp --bench validate -- open_references --warm-up-time 1 --measurement-time 1 --sample-size 10 --noplot
 ```
-
