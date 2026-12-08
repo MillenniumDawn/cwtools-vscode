@@ -1127,25 +1127,6 @@ impl Backend {
             self.state.hover_debug.load(Ordering::Relaxed),
             self.state.hover_resolved_scope.load(Ordering::Relaxed),
         );
-        let unchanged = !baseline_changed
-            && files.as_ref().is_none_or(|files| files == &current_files)
-            && dirs.as_ref().is_none_or(|dirs| dirs == &current_dirs)
-            && codes.as_ref().is_none_or(|codes| codes == &current_codes)
-            && reindex_minutes.is_none_or(|minutes| minutes == current_reindex_minutes)
-            && reindex_idle_secs.is_none_or(|seconds| seconds == current_reindex_idle_secs)
-            && localisation_languages
-                .as_ref()
-                .is_none_or(|languages| languages == &current_loc_languages)
-            && hover_all_languages.is_none_or(|all| all == current_hover_all)
-            && hover_debug.is_none_or(|debug| debug == current_hover_debug)
-            && hover_resolved_scope.is_none_or(|resolved| resolved == current_hover_resolved_scope)
-            && workspace_wide_diagnostics.is_none_or(|wide| wide == current_workspace_wide)
-            && rules_cache.is_none();
-        if unchanged {
-            tracing::debug!("didChangeConfiguration: no relevant change; skipping revalidate");
-            return;
-        }
-
         let rules_cache_changed = rules_cache.is_some();
         let ignore_changed = files.as_ref().is_some_and(|files| files != &current_files)
             || dirs.as_ref().is_some_and(|dirs| dirs != &current_dirs);
@@ -1163,6 +1144,18 @@ impl Backend {
             || hover_all_changed
             || workspace_wide_changed
             || codes_changed;
+        // These apply in place; none needs a scan.
+        let applies_live = reindex_minutes
+            .is_some_and(|minutes| minutes != current_reindex_minutes)
+            || reindex_idle_secs.is_some_and(|seconds| seconds != current_reindex_idle_secs)
+            || hover_debug.is_some_and(|debug| debug != current_hover_debug)
+            || hover_resolved_scope
+                .is_some_and(|resolved| resolved != current_hover_resolved_scope);
+        if !rescan && !applies_live {
+            tracing::debug!("didChangeConfiguration: no relevant change; skipping revalidate");
+            return;
+        }
+
         {
             let mut cfg = self.state.config.write();
             if let Some(files) = files {
@@ -2023,6 +2016,50 @@ mod tests {
                 .any(|diagnostic| diagnostic.message.contains("custom")),
             "stale rules must not replace the selected folder's rules: {after_stale_load:?}"
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn did_change_configuration_reloads_rules_only_for_new_rules_cache_or_baseline() {
+        let (backend, workspace) = crate::testing::workspace_backend();
+        let rules = workspace.path().join("rules");
+        std::fs::create_dir_all(&rules).unwrap();
+        std::fs::write(
+            rules.join("types.cwt"),
+            "types = { type[custom] = { path = \"common/custom\" } }\n",
+        )
+        .unwrap();
+        std::fs::write(workspace.path().join("baseline.txt"), "0123456789abcdef\n").unwrap();
+        {
+            let mut config = backend.state.config.write();
+            config.rules_dir = Some(rules.clone());
+            config.refresh_roots();
+        }
+        assert!(backend.load_rules_config(&rules).await);
+        let loaded = || backend.state.rules.read().ruleset.clone().unwrap();
+        let generation = || backend.state.settings_generation.load(Ordering::SeqCst);
+        let change = |settings| {
+            backend.did_change_configuration_impl(DidChangeConfigurationParams { settings })
+        };
+        let (before, before_generation) = (loaded(), generation());
+
+        // Repeating the current rules dir is a no-op, and a formatting-only
+        // payload applies in place without a reload or a rescan.
+        change(json!({ "rulesCache": rules })).await;
+        change(json!({ "formattingIndentSize": 2 })).await;
+        assert_eq!(backend.state.config.read().formatting.indent_size, 2);
+        assert!(Arc::ptr_eq(&before, &loaded()));
+        assert_eq!(generation(), before_generation);
+
+        // A new baseline reloads the rules and rescans once; repeating it does neither.
+        change(json!({ "diagnosticsBaseline": "baseline.txt" })).await;
+        assert_eq!(backend.state.baseline.lock().setting, "baseline.txt");
+        let after = loaded();
+        let after_generation = generation();
+        assert!(!Arc::ptr_eq(&before, &after));
+        assert!(after_generation > before_generation);
+        change(json!({ "diagnosticsBaseline": "baseline.txt" })).await;
+        assert!(Arc::ptr_eq(&after, &loaded()));
+        assert_eq!(generation(), after_generation);
     }
 
     #[tokio::test(flavor = "multi_thread")]

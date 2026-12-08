@@ -1,11 +1,11 @@
 use std::collections::HashSet;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use crate::common::{
     COMPLETION_RULES, GOTO_RULES, STORM_FILE, ServerBuilder, TestServer, bom, count_validate_log,
-    publish_has_code, storm_builder, storm_server, storm_start,
+    poll_until, publish_has_code, storm_builder, storm_server, storm_start,
 };
 
 const CFG_REL: &str = "common/decisions/cfg.txt";
@@ -641,6 +641,102 @@ fn test_reloadrulesconfig_give_up_lands_queued_revalidation() {
         "the deferred revalidation to run after the reload gave up",
     );
     server.stop();
+}
+
+fn log_count(server: &mut TestServer, needle: &str) -> usize {
+    server.profiling_log().matches(needle).count()
+}
+
+fn wait_for_log_count(server: &mut TestServer, needle: &str, at_least: usize, what: &str) {
+    let seen = poll_until(
+        Instant::now() + Duration::from_secs(30),
+        Duration::from_millis(50),
+        || (log_count(server, needle) >= at_least).then_some(()),
+    );
+    assert!(seen.is_some(), "timed out waiting for {what}");
+}
+
+/// #1426: a rescan-worthy change that lands while another scan holds the scan
+/// guard must still apply its settings and queue exactly one follow-up scan for
+/// after the guard releases. Payloads that match the applied state queue nothing.
+#[test]
+fn test_config_change_during_scan_applies_and_queues_one_followup_scan() {
+    const SCAN_START: &str = "workspace_scan_start";
+    const CONFIG_UPDATE: &str = "config updated via didChangeConfiguration";
+    let signals = tempfile::tempdir().unwrap();
+    let gate = signals.path().join("scan-hold");
+    let ready = signals.path().join("scan-hold-ready");
+    let mut server = held_scan_server(
+        storm_builder().env("CWTOOLS_SCAN_HOLD_READY_FILE", &ready),
+        &gate,
+    );
+
+    // The held scan logs its start before it holds, so both counts below
+    // already include it.
+    std::fs::write(&gate, b"hold").unwrap();
+    server.reindex_until_scan_starts();
+    let scans = log_count(&mut server, SCAN_START);
+    let updates = log_count(&mut server, CONFIG_UPDATE);
+
+    // The first payload matches the defaults, so it does nothing. The second
+    // changes the code filter, which needs a scan the guard refuses for now.
+    change_config(&mut server, json!({ "ignoredErrorCodes": [] }));
+    change_config(&mut server, json!({ "ignoredErrorCodes": ["CW999"] }));
+    wait_for_log_count(
+        &mut server,
+        CONFIG_UPDATE,
+        updates + 1,
+        "the change sent during the scan to apply",
+    );
+    // Repeating it is now a no-op. The live-only change behind it is a fence:
+    // notifications run in order, so its log line means the repeat was handled
+    // while the scan still held the guard.
+    change_config(&mut server, json!({ "ignoredErrorCodes": ["CW999"] }));
+    change_config(&mut server, json!({ "hoverDebug": true }));
+    wait_for_log_count(
+        &mut server,
+        CONFIG_UPDATE,
+        updates + 2,
+        "the fence change to apply",
+    );
+    assert!(
+        poll_until(
+            Instant::now() + Duration::from_secs(30),
+            Duration::from_millis(25),
+            || ready.exists().then_some(())
+        )
+        .is_some(),
+        "the competing scan did not enter its file gate"
+    );
+    assert_eq!(
+        log_count(&mut server, SCAN_START),
+        scans,
+        "a config change must not start a scan while another holds the guard"
+    );
+
+    std::fs::remove_file(&gate).unwrap();
+    wait_for_log_count(
+        &mut server,
+        SCAN_START,
+        scans + 1,
+        "the follow-up scan after the guard released",
+    );
+    // A duplicate deferred retry would start its scan within one 500ms retry
+    // tick of the first follow-up ending, so a longer quiet window sees it.
+    server.drain_until_quiet(Duration::from_millis(1500), Duration::from_secs(30));
+    let log = server.profiling_log();
+    server.stop();
+
+    assert_eq!(
+        log.matches(SCAN_START).count(),
+        scans + 1,
+        "the change must queue exactly one follow-up scan"
+    );
+    assert_eq!(
+        log.matches(CONFIG_UPDATE).count(),
+        updates + 2,
+        "a payload matching the applied state must not count as a change"
+    );
 }
 
 #[test]
