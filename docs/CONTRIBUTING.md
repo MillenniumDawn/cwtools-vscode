@@ -147,6 +147,8 @@ pytest
 python scripts/build/python_coverage.py
 ```
 
+The weekly Python tooling dependency audit checks the locked dev group with uv 0.13.9 against OSV for Linux x86-64, Windows x86-64, and macOS ARM64 Python 3.12. It prints the check time and each target. This is contributor/release tooling, not the shipped extension runtime. Advisories and lookup errors both fail the audit; inspect the uv output before deciding what needs an upgrade. Other interpreter and architecture combinations are not covered by that scheduled check.
+
 The `Python lint & tests` CI job runs that list, with pytest under the
 coverage script, and the `Non-UI tests` jobs run pytest on Windows and macOS
 from the same lock. mypy is in strict mode and pylint has to stay at 10.00.

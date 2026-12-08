@@ -17,6 +17,7 @@
 * Add opt-in exact input fingerprints for diagnostics guards, so equal rows cannot hide changed corpus, rules, or base-game bytes. (#1454)
 * Add profiling samples around the primary localization display pass. (#1388)
 * Look up lowercase ASCII localization keys without constructing a temporary lowercase string. Other keys retain Unicode-aware case conversion. (#1388)
+* Audit locked Python dependencies weekly, separating runtime scope from contributor tooling. (#1473)
 * Hover over a scope-change inlay to see its resolved scope, or a title inlay to see the localization key it looked up. (#1445)
 * Reject local prebuilt publishing without verified artifact provenance; use the hosted Publish workflow instead. (#1250)
 * Show how many CWT enum values the hover can display, bound the preview by bytes, and explain reusable aliases without guessing their definition source. (#1446)
