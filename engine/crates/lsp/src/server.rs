@@ -685,6 +685,18 @@ impl Backend {
         }
     }
 
+    /// Finish an admitted ignored edit without scheduling validation. Bind the empty
+    /// diagnostic publication to the admitted version and contents, just as for validation.
+    async fn finish_ignored_edit(&self, uri: &str, version: i32, source_hash: u64) {
+        self.clear_ignored_file_state(uri);
+        self.update_doc_tokens(uri, None);
+        self.invalidate_semantic_tokens(uri);
+        if let Ok(url) = Url::parse(uri) {
+            self.publish_filtered(url, Vec::new(), Some(version), Some(source_hash))
+                .await;
+        }
+    }
+
     #[tracing::instrument(skip_all)]
     pub(crate) async fn did_open_impl(&self, mut params: DidOpenTextDocumentParams) {
         canonicalize_url(&mut params.text_document.uri);
@@ -740,13 +752,7 @@ impl Backend {
         }
 
         if self.is_ignored_uri(&uri) {
-            self.clear_ignored_file_state(&uri);
-            self.update_doc_tokens(&uri, None);
-            self.invalidate_semantic_tokens(&uri);
-            if let Ok(url) = Url::parse(&uri) {
-                self.publish_filtered(url, Vec::new(), Some(version), Some(source_hash))
-                    .await;
-            }
+            self.finish_ignored_edit(&uri, version, source_hash).await;
             return;
         }
 
@@ -811,13 +817,7 @@ impl Backend {
         self.state.clear_document_refusal(&uri);
 
         if self.is_ignored_uri(&uri) {
-            self.clear_ignored_file_state(&uri);
-            self.update_doc_tokens(&uri, None);
-            self.invalidate_semantic_tokens(&uri);
-            if let Ok(url) = Url::parse(&uri) {
-                self.publish_filtered(url, Vec::new(), Some(version), Some(source_hash))
-                    .await;
-            }
+            self.finish_ignored_edit(&uri, version, source_hash).await;
             return;
         }
 

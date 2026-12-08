@@ -373,6 +373,30 @@ fn test_did_open_then_immediate_close_ends_empty() {
 }
 
 #[test]
+fn ignored_open_and_change_publish_empty_diagnostics_at_the_admitted_version() {
+    let rel = "common/decisions/ignored_edits.txt";
+    let mut server = storm_start(
+        storm_builder()
+            .file(rel, STORM_FILE)
+            .init_opts(json!({ "ignoreFilePatterns": ["ignored_edits.txt"] })),
+    );
+    let uri = server.uri(rel);
+    server.open_uri(&uri, STORM_FILE);
+    for version in [1, 2] {
+        if version == 2 {
+            server.change(rel, version, "broken = {");
+        }
+        let publication = server.read_until("versioned ignored diagnostics", |frame| {
+            frame["method"] == "textDocument/publishDiagnostics"
+                && frame["params"]["uri"] == uri
+                && frame["params"]["version"] == version
+        });
+        assert_eq!(publication["params"]["diagnostics"], json!([]));
+    }
+    server.stop();
+}
+
+#[test]
 fn test_did_save_on_ignored_open_file_publishes_empty_diagnostics() {
     let rel = "common/decisions/saved_ignored.txt";
     let mut server = storm_start(
