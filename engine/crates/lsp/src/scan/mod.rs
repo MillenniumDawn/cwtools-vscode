@@ -20,6 +20,7 @@ mod watched;
 mod workspace;
 
 pub(crate) use loc::ParentLocKey;
+pub(crate) use loc::{collect_loc_display, collect_loc_display_with};
 #[cfg(test)]
 pub(crate) use vanilla::{FileIndexBuilder, VanillaLoader, test_capped_vanilla_loader};
 pub(crate) use vanilla::{VanillaLoc, VanillaLocKey, vanilla_fingerprint};

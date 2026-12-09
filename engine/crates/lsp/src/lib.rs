@@ -152,6 +152,83 @@ pub mod bench_support {
     pub use crate::validate::{
         collect_doc_tokens, export_name_tokens, loc_extra_valid_refs, parse_loc_buffer,
     };
+
+    /// The display maps one workspace-scan localisation pass builds, kept alive so a
+    /// bench can measure what they retain.
+    pub struct LocDisplay(crate::loc_text::LocText, crate::loc_locations::LocLocations);
+
+    impl LocDisplay {
+        /// Run `collect_loc_display` as the workspace scan does, recording every site.
+        pub fn collect(
+            service: &cwtools_localization::LocService,
+            index: &cwtools_localization::LocIndex,
+            primary: cwtools_localization::Lang,
+            hover_all: bool,
+        ) -> Self {
+            let mut text = crate::loc_text::LocText::default();
+            let mut locations = crate::loc_locations::LocLocations::default();
+            crate::scan::collect_loc_display(
+                service,
+                index,
+                primary,
+                hover_all,
+                true,
+                &mut text,
+                &mut locations,
+            );
+            Self(text, locations)
+        }
+
+        /// The same pass with the previous lookup: borrow lowercase ASCII, copy other keys.
+        pub fn before(
+            service: &cwtools_localization::LocService,
+            index: &cwtools_localization::LocIndex,
+            primary: cwtools_localization::Lang,
+            hover_all: bool,
+        ) -> Self {
+            let mut text = crate::loc_text::LocText::default();
+            let mut locations = crate::loc_locations::LocLocations::default();
+            crate::scan::collect_loc_display_with(
+                service,
+                |key| {
+                    if key.bytes().all(|b| b.is_ascii() && !b.is_ascii_uppercase()) {
+                        index.union().get(key).cloned()
+                    } else {
+                        index.union().get(key.to_lowercase().as_str()).cloned()
+                    }
+                },
+                primary,
+                hover_all,
+                true,
+                &mut text,
+                &mut locations,
+            );
+            Self(text, locations)
+        }
+
+        /// Compare hover translations in order, goto winners, and all definition sites.
+        pub fn assert_matches(&self, expected: &Self) {
+            assert_eq!(self.0.len(), expected.0.len());
+            assert_eq!(self.1.iter().count(), expected.1.iter().count());
+            for (key, winner) in expected.1.iter() {
+                assert_eq!(self.1.get(key), Some(winner), "goto: {key}");
+                assert!(
+                    self.1
+                        .workspace_sites(key)
+                        .eq(expected.1.workspace_sites(key)),
+                    "definition sites: {key}"
+                );
+                assert!(
+                    self.0.get(key).into_iter().flatten().eq(expected
+                        .0
+                        .get(key)
+                        .into_iter()
+                        .flatten()),
+                    "hover: {key}"
+                );
+            }
+        }
+    }
 }
 
 /// Serve LSP over stdin/stdout until the client closes stdin. `src/main.rs`

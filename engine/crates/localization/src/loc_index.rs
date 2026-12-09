@@ -170,13 +170,22 @@ impl LocIndex {
     }
 
     pub fn key(&self, key: &str) -> Option<LocKey> {
-        if key
-            .bytes()
-            .all(|byte| byte.is_ascii() && !byte.is_ascii_uppercase())
-        {
+        self.key_reusing(key, &mut String::new())
+    }
+
+    /// `key`, lowercasing an ASCII key into `lower` instead of a new string. Other keys
+    /// keep `str::to_lowercase`, so Unicode case handling is unchanged.
+    pub fn key_reusing(&self, key: &str, lower: &mut String) -> Option<LocKey> {
+        if !key.is_ascii() {
+            return self.union.get(key.to_lowercase().as_str()).cloned();
+        }
+        if !key.bytes().any(|byte| byte.is_ascii_uppercase()) {
             return self.union.get(key).cloned();
         }
-        self.union.get(key.to_lowercase().as_str()).cloned()
+        lower.clear();
+        lower.push_str(key);
+        lower.make_ascii_lowercase();
+        self.union.get(lower.as_str()).cloned()
     }
 }
 
@@ -242,6 +251,21 @@ mod tests {
             ));
         }
         assert!(idx.key("absent_key").is_none());
+        // One buffer across lookups, as the display pass uses it: a longer earlier key
+        // must not leak into a shorter later one.
+        let mut lower = String::new();
+        for (query, canonical) in [
+            ("SHARED_KEY2", "shared_key2"),
+            ("Ä_KEY", "ä_key"),
+            ("Shared_Key2", "shared_key2"),
+            ("İTEM", "i\u{307}tem"),
+        ] {
+            assert!(Arc::ptr_eq(
+                &idx.key_reusing(query, &mut lower).unwrap(),
+                idx.union.get(canonical).unwrap()
+            ));
+        }
+        assert!(idx.key_reusing("ABSENT", &mut lower).is_none());
     }
 
     #[test]
