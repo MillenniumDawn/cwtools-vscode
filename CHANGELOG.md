@@ -18,7 +18,7 @@
 * Add opt-in exact input fingerprints for diagnostics guards, so equal rows cannot hide changed corpus, rules, or base-game bytes. (#1454)
 * Add profiling samples around the primary localization display pass. (#1388)
 * Look up lowercase ASCII localization keys without constructing a temporary lowercase string. Other keys retain Unicode-aware case conversion. (#1388)
-* Reuse one lowercase buffer for mixed-case ASCII keys in the localization display pass. On Millennium Dawn this cuts the all-language pass from 3.1 million to 1.25 million allocations and about 6 to 11% of its time, with the same keys and heap use. A new `loc_display` bench measures it. (#1388)
+* Reuse one lowercase buffer for mixed-case ASCII keys in the localization display pass. On Millennium Dawn this cuts the all-language pass from 3.1 million to 1.25 million allocations. The benchmarks compare hover text and definition sites and measure timing separately from heap use. (#1388)
 * Audit locked Python dependencies weekly, separating runtime scope from contributor tooling. (#1473)
 * Hover over a scope-change inlay to see its resolved scope, or a title inlay to see the localization key it looked up. (#1445)
 * Reject local prebuilt publishing without verified artifact provenance; use the hosted Publish workflow instead. (#1250)

@@ -144,14 +144,32 @@ pub(crate) fn collect_loc_display(
     locations: &mut LocLocations,
 ) {
     let mut lower = String::new();
+    collect_loc_display_with(
+        service,
+        |key| index.key_reusing(key, &mut lower),
+        primary_lang,
+        hover_all,
+        all_sites,
+        text,
+        locations,
+    );
+}
+
+pub(crate) fn collect_loc_display_with(
+    service: &cwtools_localization::LocService,
+    mut lookup: impl FnMut(&str) -> Option<Arc<str>>,
+    primary_lang: Lang,
+    hover_all: bool,
+    all_sites: bool,
+    text: &mut LocText,
+    locations: &mut LocLocations,
+) {
     for file in service.files() {
         let lang = file.lang.unwrap_or(Lang::English);
         let lang_included = hover_all || lang == primary_lang;
         let file_uri: Arc<str> = path_to_uri(std::path::Path::new(&file.path)).into();
         for entry in &file.entries {
-            let key = index
-                .key_reusing(&entry.key, &mut lower)
-                .unwrap_or_else(|| Arc::from(entry.key.to_lowercase()));
+            let key = lookup(&entry.key).unwrap_or_else(|| Arc::from(entry.key.to_lowercase()));
             let line0 = (entry.position.line.saturating_sub(1)) as u32;
             if all_sites {
                 locations.insert(Arc::clone(&key), &file_uri, line0, lang == primary_lang);
