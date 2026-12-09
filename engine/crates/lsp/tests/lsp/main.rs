@@ -14,6 +14,7 @@ mod inlay_hints;
 mod inline_script;
 mod lifecycle;
 mod loc_navigation;
+mod locale;
 mod localisation;
 mod navigation;
 mod parent_mods;
