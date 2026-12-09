@@ -406,6 +406,7 @@ impl Backend {
     }
 
     pub(crate) fn spawn_deferred_revalidation(&self, context: &'static str) {
+        tracing::info!("{context}: queued deferred revalidation");
         let client = self.client.clone();
         let state = self.state.clone();
         tokio::spawn(async move {

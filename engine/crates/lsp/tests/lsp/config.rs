@@ -714,16 +714,18 @@ fn test_config_change_during_scan_applies_and_queues_one_followup_scan() {
         "a config change must not start a scan while another holds the guard"
     );
 
-    std::fs::remove_file(&gate).unwrap();
-    wait_for_log_count(
-        &mut server,
-        SCAN_START,
-        scans + 1,
-        "the follow-up scan after the guard released",
+    assert_eq!(
+        log_count(
+            &mut server,
+            "didChangeConfiguration: queued deferred revalidation"
+        ),
+        1,
+        "only the code-filter change should queue a retry"
     );
-    // A duplicate deferred retry would start its scan within one 500ms retry
-    // tick of the first follow-up ending, so a longer quiet window sees it.
-    server.drain_until_quiet(Duration::from_millis(1500), Duration::from_secs(30));
+    std::fs::remove_file(&gate).unwrap();
+    // Both bar-off notifications are still ahead of us: the held scan, then its retry.
+    server.wait_for_scan_done();
+    server.wait_for_scan_done();
     let log = server.profiling_log();
     server.stop();
 
