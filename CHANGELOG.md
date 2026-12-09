@@ -13,6 +13,7 @@
 * Compare watched-file index changes with fresh workspace scans. (#1231)
 * Make the live localisation hover protocol test wait for each completed scan before checking the language settings. (#1452)
 * Normalize initial localization and hover settings the same way as live updates. (#1426)
+* Work out each live setting's effect once, and test settings changes that arrive during a scan or repeat a rules or baseline setting. (#1426)
 * Test directory exclusion patterns against slices of the normalized path rather than allocating and rebuilding prefixes. (#1435)
 * Run Python Git hooks with the repository’s locked tools, even outside an activated environment. (#1505)
 * Add opt-in exact input fingerprints for diagnostics guards, so equal rows cannot hide changed corpus, rules, or base-game bytes. (#1454)
@@ -30,6 +31,7 @@
 * Borrow paths from both workspace layers when computing file and localization scan fingerprints; retain the same digest ordering and handling of duplicate and missing paths. (#1484)
 * Use the same diagnostic report formatter for CLI rules checks and validation. Output formats and exit codes are unchanged. (#1462)
 * Clear workspace indexes and closed-file diagnostics when the final LSP root is removed; wait for an active scan to finish before clearing, and repopulate on a later root addition. (#1219)
+* Update `serde`, `serde_core` and `serde_derive` to 1.0.230 in the engine and fuzz lockfiles. Version 1.0.229 was yanked.
 * Update `pin-project-lite` to 0.2.19 in the engine and fuzz lockfiles. The previous version was yanked.
 * Update `serde_json` to 1.0.157 in the engine and fuzz lockfiles to address RUSTSEC-2026-0649 and RUSTSEC-2026-0650.
 * Distinguish missing, invalid, and complete Millennium Dawn benchmark samples, with opt-in strict evidence mode for the memory and completion runners. (#1455)
