@@ -1,5 +1,7 @@
 ### Unreleased
 
+### 4.0.14
+
 * Consolidate ignored document cleanup while preserving versioned diagnostics. (#1467)
 * Exercise the real standalone CLI and LSP against pinned CK3, EU5, and Vic3 rules with minimal positive and negative fixtures. (#1448)
 * Verify the contents, target and version of the same checked VSIX set before uploading to any release destination. (#1471)
