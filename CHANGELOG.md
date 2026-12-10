@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Keep an inline script body edited or deleted during a workspace scan from being overwritten by the scan's stale registry snapshot. (#1239)
+
 ### 4.0.14
 
 * Consolidate ignored document cleanup while preserving versioned diagnostics. (#1467)

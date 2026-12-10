@@ -19,6 +19,7 @@ use crate::command_progress::{
 };
 use crate::lines::DocLines;
 use crate::paths::{logical_path_from_uri, path_to_uri, uri_to_path_str};
+use crate::state::{InlineScriptMutation, InlineScriptMutationWindow};
 use crate::validate::{
     make_prepared, parse_errors_to_diagnostics, validate_parsed_with_indexes,
     validation_error_to_diagnostic,
@@ -1096,6 +1097,12 @@ impl Backend {
 
         // Rebuild the inline-script registry from this scan (#259), so a script changed outside
         // a watched event is picked up. A full rebuild is the only way a deleted one drops out.
+        // Buffer refreshes and watched deletes keep landing while it builds and while pass 2
+        // runs, so this window captures them and the install below replays them over the
+        // snapshot instead of clobbering them (#1239). Dropping the window before the install
+        // — a cancelled or failed pass — clears them with the snapshot they belonged to.
+        let inline_mutations =
+            InlineScriptMutationWindow::open(&self.state.inline_script_mutations);
         let fresh_inline_scripts = if scan_files.is_empty() {
             None
         } else {
@@ -1325,7 +1332,9 @@ impl Backend {
         #[cfg(test)]
         self.hold_from_async(crate::state::HoldPoint::Pass2SnapshotDropped);
         if let Some(inline_scripts) = fresh_inline_scripts {
-            *self.state.inline_scripts.write() = inline_scripts;
+            self.install_inline_scripts(inline_scripts, inline_mutations);
+        } else {
+            drop(inline_mutations);
         }
         let results: Vec<(String, Vec<Diagnostic>, Option<u64>, InlineIgnoreMap)> = results
             .into_iter()
@@ -1618,6 +1627,33 @@ impl Backend {
             registry.insert(&logical_path, parsed);
         }
         registry
+    }
+
+    /// Install the scan-built registry over the live one (#259), replaying the buffer
+    /// refreshes and watched deletes the window captured so a newer body or a deletion
+    /// wins over the snapshot this scan built before they landed (#1239). The replay runs
+    /// through `InlineScripts` in arrival order, so its canonical call names collapse
+    /// path spellings and the newest write per script wins deterministically. The
+    /// registry guard also freezes the captured list: a mutator records under the same
+    /// guard, so no write can slip between the list and this install. The filesystem
+    /// reads that built `fresh` already happened outside every lock.
+    fn install_inline_scripts(
+        &self,
+        mut fresh: cwtools_validation::InlineScripts,
+        window: InlineScriptMutationWindow<'_>,
+    ) {
+        let mut registry = self.state.inline_scripts.write();
+        for mutation in window.take() {
+            match mutation {
+                InlineScriptMutation::Changed { logical_path, ast } => {
+                    fresh.insert_shared(&logical_path, ast);
+                }
+                InlineScriptMutation::Removed { logical_path } => {
+                    fresh.remove(&logical_path);
+                }
+            }
+        }
+        *registry = fresh;
     }
 
     pub(super) fn read_scan_source(
@@ -3193,6 +3229,356 @@ mod tests {
         assert_eq!(
             backend.state.scan_source_reads.load(Ordering::Relaxed),
             before + 2
+        );
+    }
+
+    /// A ruleset whose `user` blocks take one `known` leaf, so an inline body's own key
+    /// reports at the call site and a body that is gone reports CW274 there (#1239).
+    fn inline_caller_ruleset() -> RuleSet {
+        let table = cwtools_string_table::string_table::StringTable::new();
+        cwtools_rules::rules_converter::ast_to_ruleset(
+            &cwtools_parser::parser::parse_string(
+                r#"
+types = {
+    type[user] = { path = "game/common/users" }
+}
+user = {
+    known = int
+}
+"#,
+                &table,
+            ),
+            &table,
+        )
+    }
+
+    const INLINE_CALLER: &str = "u = { inline_script = { script = bonus } }\n";
+
+    fn write_inline_body(tmp: &tempfile::TempDir, text: &str) -> String {
+        let scripts = tmp.path().join("common/inline_scripts");
+        std::fs::create_dir_all(&scripts).unwrap();
+        let body = scripts.join("bonus.txt");
+        std::fs::write(&body, text).unwrap();
+        Url::from_file_path(&body).unwrap().to_string()
+    }
+
+    fn write_inline_caller(tmp: &tempfile::TempDir) -> String {
+        let caller = tmp.path().join("common/users/u.txt");
+        std::fs::create_dir_all(caller.parent().unwrap()).unwrap();
+        std::fs::write(&caller, INLINE_CALLER).unwrap();
+        Url::from_file_path(&caller).unwrap().to_string()
+    }
+
+    /// The caller's diagnostics as an editor validate of it returns them, with no edit
+    /// or rescan in between.
+    async fn validate_inline_caller(backend: &Backend, caller_uri: &str) -> Vec<Diagnostic> {
+        backend
+            .parse_and_validate(
+                caller_uri,
+                INLINE_CALLER,
+                crate::ValidateTrigger::DidChange,
+                None,
+            )
+            .await
+            .0
+    }
+
+    /// Whether `diagnostics` name `key` from a `common/inline_scripts/bonus.txt` body,
+    /// the attribution `expand_inline_script_call` gives the body's own errors.
+    fn named_inline_body(diagnostics: &[Diagnostic], key: &str) -> bool {
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.message.contains(&format!("'{key}'"))
+                && diagnostic
+                    .message
+                    .contains("common/inline_scripts/bonus.txt")
+        })
+    }
+
+    /// A buffer refreshed while the scan builds its registry snapshot must win over that
+    /// snapshot at the install: the next caller validate sees the new body with no
+    /// further edit or rescan (#1239).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn scan_install_replays_an_inline_script_refreshed_in_its_snapshot_window() {
+        let gate = HoldGate::new(HoldPoint::Pass2SnapshotDropped);
+        let (backend, tmp) = setup_workspace(Some(gate.clone()));
+        backend.state.rules.write().ruleset = Some(Arc::new(inline_caller_ruleset()));
+        let body_uri = write_inline_body(&tmp, "stale_key = { }\n");
+        let caller_uri = write_inline_caller(&tmp);
+        crate::testing::open_document(&backend, &body_uri, "stale_key = { }\n");
+        backend.state.documents.lock().set_ast(
+            &body_uri,
+            1,
+            Arc::new(cwtools_parser::parser::parse_string(
+                "stale_key = { }\n",
+                &backend.state.string_table,
+            )),
+        );
+
+        let scan = spawn_scan(&backend);
+        wait_arrived(&gate, HoldPoint::Pass2SnapshotDropped).await;
+
+        // The edit lands after the snapshot build, applied the way did_change applies
+        // it: new text with its memoized AST, then the validation that registers it.
+        {
+            let mut docs = backend.state.documents.lock();
+            docs.change(&body_uri, 2, Arc::from("edited_key = { }\n"))
+                .unwrap();
+            docs.set_ast(
+                &body_uri,
+                2,
+                Arc::new(cwtools_parser::parser::parse_string(
+                    "edited_key = { }\n",
+                    &backend.state.string_table,
+                )),
+            );
+        }
+        assert_eq!(
+            backend.refresh_inline_script(&body_uri, "edited_key = { }\n"),
+            Some("bonus".to_string())
+        );
+
+        gate.release();
+        assert!(scan.await.expect("scan panicked"), "scan must complete");
+
+        let diagnostics = validate_inline_caller(&backend, &caller_uri).await;
+        assert!(
+            named_inline_body(&diagnostics, "edited_key"),
+            "the refreshed body must win over the scan snapshot: {diagnostics:?}"
+        );
+    }
+
+    /// A watched delete in the same window must survive the install too, or the caller
+    /// keeps expanding a body that no longer exists (#1239).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn scan_install_replays_an_inline_script_deleted_in_its_snapshot_window() {
+        let gate = HoldGate::new(HoldPoint::Pass2SnapshotDropped);
+        let (backend, tmp) = setup_workspace(Some(gate.clone()));
+        backend.state.rules.write().ruleset = Some(Arc::new(inline_caller_ruleset()));
+        let body_uri = write_inline_body(&tmp, "stale_key = { }\n");
+        let caller_uri = write_inline_caller(&tmp);
+        assert_eq!(
+            backend.refresh_inline_script(&body_uri, "stale_key = { }\n"),
+            Some("bonus".to_string())
+        );
+
+        let scan = spawn_scan(&backend);
+        wait_arrived(&gate, HoldPoint::Pass2SnapshotDropped).await;
+        assert_eq!(
+            backend.remove_inline_script(&body_uri),
+            Some("bonus".to_string())
+        );
+        gate.release();
+        assert!(scan.await.expect("scan panicked"), "scan must complete");
+
+        let diagnostics = validate_inline_caller(&backend, &caller_uri).await;
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.code == Some(NumberOrString::String("CW274".to_string()))),
+            "the deletion must survive the scan install: {diagnostics:?}"
+        );
+    }
+
+    /// The wholesale rebuild is still the only thing that drops a script deleted outside
+    /// any watched event, and the install must keep that drop (#259, #1239).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_scan_drops_an_inline_script_deleted_without_a_watched_event() {
+        let (backend, tmp) = setup_workspace(None);
+        backend.state.rules.write().ruleset = Some(Arc::new(inline_caller_ruleset()));
+        write_inline_body(&tmp, "body_key = { }\n");
+        let caller_uri = write_inline_caller(&tmp);
+
+        assert!(backend.validate_entire_workspace(false).await);
+        let before = validate_inline_caller(&backend, &caller_uri).await;
+        assert!(
+            named_inline_body(&before, "body_key"),
+            "the body expands while it exists: {before:?}"
+        );
+
+        std::fs::remove_file(tmp.path().join("common/inline_scripts/bonus.txt")).unwrap();
+        assert!(backend.validate_entire_workspace(false).await);
+        let diagnostics = validate_inline_caller(&backend, &caller_uri).await;
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.code == Some(NumberOrString::String("CW274".to_string()))),
+            "a rebuild must drop the deleted body: {diagnostics:?}"
+        );
+    }
+
+    /// Parent-mod bodies enter the registry under their own logical path, and the
+    /// install must keep layering them into workspace callers (#786, #1239).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_scan_keeps_parent_mod_inline_scripts_for_workspace_callers() {
+        let (backend, tmp) = setup_workspace(None);
+        backend.state.rules.write().ruleset = Some(Arc::new(inline_caller_ruleset()));
+        let parent = tempfile::TempDir::new().unwrap();
+        let parent_scripts = parent.path().join("common/inline_scripts");
+        std::fs::create_dir_all(&parent_scripts).unwrap();
+        std::fs::write(parent_scripts.join("bonus.txt"), "parent_key = { }\n").unwrap();
+        backend.state.config.write().parent_roots = vec![parent.path().to_path_buf()];
+        let caller_uri = write_inline_caller(&tmp);
+
+        assert!(backend.validate_entire_workspace(false).await);
+        let diagnostics = validate_inline_caller(&backend, &caller_uri).await;
+        assert!(
+            named_inline_body(&diagnostics, "parent_key"),
+            "the parent body must expand at the workspace caller: {diagnostics:?}"
+        );
+    }
+
+    /// Writes to one script under different path spellings replay in arrival order over
+    /// a scan snapshot, so the newest write wins however it is spelled (#1239).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn scan_install_replays_alias_spelled_inline_script_writes_in_arrival_order() {
+        let gate = HoldGate::new(HoldPoint::Pass2SnapshotDropped);
+        let (backend, tmp) = setup_workspace(Some(gate.clone()));
+        backend.state.rules.write().ruleset = Some(Arc::new(inline_caller_ruleset()));
+        let body_uri = write_inline_body(&tmp, "stale_key = { }\n");
+        let caller_uri = write_inline_caller(&tmp);
+        let alias_uri = body_uri.replace("/bonus.txt", "/Bonus.TXT");
+
+        let scan = spawn_scan(&backend);
+        wait_arrived(&gate, HoldPoint::Pass2SnapshotDropped).await;
+        assert_eq!(
+            backend.refresh_inline_script(&alias_uri, "alias_key = { }\n"),
+            Some("bonus".to_string())
+        );
+        assert_eq!(
+            backend.refresh_inline_script(&body_uri, "final_key = { }\n"),
+            Some("bonus".to_string())
+        );
+        gate.release();
+        assert!(scan.await.expect("scan panicked"), "scan must complete");
+
+        let diagnostics = validate_inline_caller(&backend, &caller_uri).await;
+        assert!(
+            named_inline_body(&diagnostics, "final_key"),
+            "the newest write must win: {diagnostics:?}"
+        );
+        assert!(
+            !named_inline_body(&diagnostics, "alias_key"),
+            "the older alias-spelled write must not replay last: {diagnostics:?}"
+        );
+    }
+
+    /// A delete is just another write in the window and must win over an earlier
+    /// alias-spelled refresh instead of being resurrected by it (#1239).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn scan_install_replays_a_delete_after_an_alias_spelled_refresh() {
+        let gate = HoldGate::new(HoldPoint::Pass2SnapshotDropped);
+        let (backend, tmp) = setup_workspace(Some(gate.clone()));
+        backend.state.rules.write().ruleset = Some(Arc::new(inline_caller_ruleset()));
+        let body_uri = write_inline_body(&tmp, "stale_key = { }\n");
+        let caller_uri = write_inline_caller(&tmp);
+        let alias_uri = body_uri.replace("/bonus.txt", "/Bonus.TXT");
+
+        let scan = spawn_scan(&backend);
+        wait_arrived(&gate, HoldPoint::Pass2SnapshotDropped).await;
+        assert_eq!(
+            backend.refresh_inline_script(&alias_uri, "alias_key = { }\n"),
+            Some("bonus".to_string())
+        );
+        assert_eq!(
+            backend.remove_inline_script(&body_uri),
+            Some("bonus".to_string())
+        );
+        gate.release();
+        assert!(scan.await.expect("scan panicked"), "scan must complete");
+
+        let diagnostics = validate_inline_caller(&backend, &caller_uri).await;
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.code == Some(NumberOrString::String("CW274".to_string()))),
+            "the delete must win over the earlier alias-spelled write: {diagnostics:?}"
+        );
+        assert!(
+            !named_inline_body(&diagnostics, "alias_key"),
+            "the delete must not replay before the older write: {diagnostics:?}"
+        );
+    }
+
+    /// Outside a scan's snapshot window no writes are retained: the live registry
+    /// already holds them and the next snapshot reads the same state (#1239).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn inline_script_writes_outside_a_scan_window_are_not_retained() {
+        let (backend, tmp) = setup_workspace(None);
+        backend.state.rules.write().ruleset = Some(Arc::new(inline_caller_ruleset()));
+        let body_uri = write_inline_body(&tmp, "stale_key = { }\n");
+        let caller_uri = write_inline_caller(&tmp);
+
+        assert_eq!(
+            backend.refresh_inline_script(&body_uri, "edited_key = { }\n"),
+            Some("bonus".to_string())
+        );
+        assert_eq!(
+            backend.remove_inline_script(&body_uri),
+            Some("bonus".to_string())
+        );
+        assert_eq!(
+            backend.state.inline_script_mutations.lock().captured_len(),
+            0,
+            "writes with no snapshot in flight must not be retained"
+        );
+
+        let diagnostics = validate_inline_caller(&backend, &caller_uri).await;
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.code == Some(NumberOrString::String("CW274".to_string()))),
+            "the live registry keeps the last write with no scan: {diagnostics:?}"
+        );
+    }
+
+    /// A scan that dies before its install clears its window instead of retaining the
+    /// bodies, and the writes it saw stay in the live registry (#1239).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_cancelled_scan_clears_its_inline_script_mutation_window() {
+        let gate = HoldGate::new(HoldPoint::Pass2Mid);
+        let (backend, tmp) = setup_workspace(Some(gate.clone()));
+        backend.state.rules.write().ruleset = Some(Arc::new(inline_caller_ruleset()));
+        let body_uri = write_inline_body(&tmp, "stale_key = { }\n");
+        let caller_uri = write_inline_caller(&tmp);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let scan_backend = clone_backend(&backend);
+        let scan_cancel = cancel.clone();
+        let scan = tokio::spawn(async move {
+            let progress = CommandProgress::for_tests(scan_backend.state.clone(), scan_cancel);
+            scan_backend
+                .validate_entire_workspace_tracked(false, Some(&progress))
+                .await
+        });
+        wait_arrived(&gate, HoldPoint::Pass2Mid).await;
+
+        // The window spans pass 2, so this write is captured for an install that never
+        // runs once the cancel lands.
+        assert_eq!(
+            backend.refresh_inline_script(&body_uri, "edited_key = { }\n"),
+            Some("bonus".to_string())
+        );
+        assert_eq!(
+            backend.state.inline_script_mutations.lock().captured_len(),
+            1,
+            "the open window captures the write"
+        );
+        cancel.store(true, Ordering::Relaxed);
+        gate.release();
+        assert_eq!(
+            scan.await.expect("scan panicked"),
+            ScanOutcome::Cancelled,
+            "the cancelled pass must end before its install"
+        );
+
+        assert_eq!(
+            backend.state.inline_script_mutations.lock().captured_len(),
+            0,
+            "a cancelled scan must clear its window"
+        );
+        let diagnostics = validate_inline_caller(&backend, &caller_uri).await;
+        assert!(
+            named_inline_body(&diagnostics, "edited_key"),
+            "the captured write must stay in the live registry: {diagnostics:?}"
         );
     }
 
