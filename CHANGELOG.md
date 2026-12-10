@@ -1,5 +1,6 @@
 ### Unreleased
 
+* Keep an inline script body edited or deleted during a workspace scan from being overwritten by the scan's stale registry snapshot. (#1239)
 * Recognize `[[NAME]` and `[[!NAME]` conditional parameter blocks in the parser instead of accidental bare values, so their boundaries stop reporting CW264, their statements validate in their surrounding context, and scripted effect parameters come from the block headers. (#1205)
 
 ### 4.0.14

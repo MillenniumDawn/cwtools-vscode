@@ -1086,7 +1086,10 @@ impl Backend {
         if !InlineScripts::is_script_path(&logical_path) {
             return None;
         }
-        let parsed = parse_string_without_comments(text, &self.state.string_table);
+        let parsed = Arc::new(parse_string_without_comments(
+            text,
+            &self.state.string_table,
+        ));
         let (mut registry, documents) = loop {
             let registry = self.state.inline_scripts.write();
             if parsed_version.is_none() {
@@ -1104,13 +1107,31 @@ impl Backend {
         {
             return None;
         }
-        registry.insert(&logical_path, parsed)
+        // Recorded under the registry guard, so a scan whose snapshot predates this
+        // write replays it at its install instead of clobbering it (#1239).
+        self.state.inline_script_mutations.lock().record(
+            crate::state::InlineScriptMutation::Changed {
+                logical_path: logical_path.clone(),
+                ast: Arc::clone(&parsed),
+            },
+        );
+        registry.insert_shared(&logical_path, parsed)
     }
 
     pub(crate) fn remove_inline_script(&self, uri: &str) -> Option<String> {
         let ws_prefix = self.state.config.read().workspace_prefix.clone();
         let logical_path = logical_path_from_uri(uri, &ws_prefix);
-        self.state.inline_scripts.write().remove(&logical_path)
+        let mut registry = self.state.inline_scripts.write();
+        // Logged even when nothing was registered: a scan whose snapshot still holds the
+        // deleted body must drop it at its install rather than resurrect it (#1239).
+        if InlineScripts::is_script_path(&logical_path) {
+            self.state.inline_script_mutations.lock().record(
+                crate::state::InlineScriptMutation::Removed {
+                    logical_path: logical_path.clone(),
+                },
+            );
+        }
+        registry.remove(&logical_path)
     }
 
     #[allow(clippy::too_many_arguments)]
