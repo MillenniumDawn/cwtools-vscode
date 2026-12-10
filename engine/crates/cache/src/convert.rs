@@ -1,8 +1,8 @@
 use crate::cache_format::*;
 use crate::io::CacheError;
 use cwtools_parser::ast::{
-    Arena, Child, ColorPrefix, Comment, CommentRange, Leaf, LeafValue, Operator, ParseError,
-    SourcePos, SourceRange, Value,
+    Arena, Child, ColorPrefix, Comment, CommentRange, ConditionalParam, Leaf, LeafValue, Operator,
+    ParseError, SourcePos, SourceRange, Value,
 };
 use cwtools_parser::parser::MAX_CLAUSE_DEPTH;
 use cwtools_string_table::string_table::{StringTable, StringTokens};
@@ -18,13 +18,20 @@ pub fn arena_to_cached(
     root_children: &[Child],
     string_table: &StringTable,
 ) -> CachedFile {
-    let mut string_tokens = Vec::with_capacity(arena.leaves.len() * 2 + arena.leaf_values.len());
+    let mut string_tokens = Vec::with_capacity(
+        arena.leaves.len() * 2 + arena.leaf_values.len() + arena.conditional_params.len(),
+    );
     for leaf in &arena.leaves {
         string_tokens.push(leaf.key);
         collect_value_tokens(&leaf.value, &mut string_tokens);
     }
     for leaf_value in &arena.leaf_values {
         collect_value_tokens(&leaf_value.value, &mut string_tokens);
+    }
+    for param in &arena.conditional_params {
+        if let Some(name) = param.name {
+            string_tokens.push(name);
+        }
     }
 
     // Only byte copies run under the shard read locks; the per-string
@@ -75,6 +82,11 @@ pub fn arena_to_cached(
             .map(|lv| leaf_value_to_cached(lv, &mut strings))
             .collect(),
         comments,
+        conditional_params: arena
+            .conditional_params
+            .iter()
+            .map(|p| conditional_param_to_cached(p, &mut strings))
+            .collect(),
         comment_text_pool,
     };
     debug_assert!(strings.next().is_none(), "resolved string count mismatch");
@@ -119,6 +131,11 @@ pub fn archived_to_arena(
     for lv in cached.leaf_values.iter() {
         collect_archived_value_strings(&lv.value, &mut to_intern);
     }
+    for p in cached.conditional_params.iter() {
+        if let Some(name) = p.name.as_ref() {
+            to_intern.push(name.as_str());
+        }
+    }
 
     let tokens = string_table.intern_batch(to_intern.iter().copied());
     let mut tokens = tokens.into_iter();
@@ -156,6 +173,23 @@ pub fn archived_to_arena(
                 lv.end_col.to_native(),
             ),
             color_prefix: lv.color_prefix.as_ref().map(archived_color_prefix),
+        });
+    }
+    for p in cached.conditional_params.iter() {
+        let name = p
+            .name
+            .as_ref()
+            .map(|_| next_token(&mut tokens))
+            .transpose()?;
+        arena.push_conditional_param(ConditionalParam {
+            name,
+            negated: p.negated,
+            pos: cached_to_range(
+                p.start_line.to_native(),
+                p.start_col.to_native(),
+                p.end_line.to_native(),
+                p.end_col.to_native(),
+            ),
         });
     }
     for c in cached.comments.iter() {
@@ -216,12 +250,14 @@ fn validate_archived_child_bounds(cached: &ArchivedCachedFile) -> Result<(), Cac
     let leaf_count = cached.leaves.len();
     let leaf_value_count = cached.leaf_values.len();
     let comment_count = cached.comments.len();
+    let conditional_param_count = cached.conditional_params.len();
 
     check_archived_child_list(
         &cached.root_children,
         leaf_count,
         leaf_value_count,
         comment_count,
+        conditional_param_count,
         ClauseOwner::Root,
     )?;
     for (index, leaf) in cached.leaves.iter().enumerate() {
@@ -231,6 +267,7 @@ fn validate_archived_child_bounds(cached: &ArchivedCachedFile) -> Result<(), Cac
                 leaf_count,
                 leaf_value_count,
                 comment_count,
+                conditional_param_count,
                 ClauseOwner::Leaf(index),
             )?;
         }
@@ -242,6 +279,7 @@ fn validate_archived_child_bounds(cached: &ArchivedCachedFile) -> Result<(), Cac
                 leaf_count,
                 leaf_value_count,
                 comment_count,
+                conditional_param_count,
                 ClauseOwner::LeafValue(index),
             )?;
         }
@@ -261,6 +299,7 @@ fn check_archived_child_list(
     leaf_count: usize,
     leaf_value_count: usize,
     comment_count: usize,
+    conditional_param_count: usize,
     owner: ClauseOwner,
 ) -> Result<(), CacheError> {
     for child in children.iter() {
@@ -282,6 +321,11 @@ fn check_archived_child_list(
                 },
             ),
             ArchivedCachedChild::Comment(i) => (i.to_native() as usize, comment_count, None),
+            // Conditional parameters live in their own arena vector and hold no
+            // children, so there is no ordering to enforce against an owner.
+            ArchivedCachedChild::ConditionalParam(i) => {
+                (i.to_native() as usize, conditional_param_count, None)
+            }
         };
         if index >= count {
             return Err(cache_rejected("cache child index out of bounds"));
@@ -330,7 +374,7 @@ fn validate_archived_clause_depth(cached: &ArchivedCachedFile) -> Result<(), Cac
                 ArchivedCachedChild::LeafValue(i) => {
                     ArchivedNode::LeafValue(i.to_native() as usize)
                 }
-                ArchivedCachedChild::Comment(_) => {
+                ArchivedCachedChild::Comment(_) | ArchivedCachedChild::ConditionalParam(_) => {
                     stack.push(frame);
                     continue;
                 }
@@ -435,6 +479,7 @@ fn children_from_archived(children: &rkyv::vec::ArchivedVec<ArchivedCachedChild>
             ArchivedCachedChild::Leaf(i) => Child::Leaf(i.to_native()),
             ArchivedCachedChild::LeafValue(i) => Child::LeafValue(i.to_native()),
             ArchivedCachedChild::Comment(i) => Child::Comment(i.to_native()),
+            ArchivedCachedChild::ConditionalParam(i) => Child::ConditionalParam(i.to_native()),
         })
         .collect()
 }
@@ -497,8 +542,24 @@ fn children_to_cached(children: &[Child]) -> Vec<CachedChild> {
             Child::Leaf(i) => CachedChild::Leaf(*i),
             Child::LeafValue(i) => CachedChild::LeafValue(*i),
             Child::Comment(i) => CachedChild::Comment(*i),
+            Child::ConditionalParam(i) => CachedChild::ConditionalParam(*i),
         })
         .collect()
+}
+
+fn conditional_param_to_cached(
+    p: &ConditionalParam,
+    strings: &mut impl Iterator<Item = String>,
+) -> CachedConditionalParam {
+    let (sl, sc, el, ec) = range_to_cached(&p.pos);
+    CachedConditionalParam {
+        name: p.name.map(|_| next_owned_string(strings)),
+        negated: p.negated,
+        start_line: sl,
+        start_col: sc,
+        end_line: el,
+        end_col: ec,
+    }
 }
 
 fn leaf_to_cached(l: &Leaf, strings: &mut impl Iterator<Item = String>) -> CachedLeaf {
@@ -590,7 +651,7 @@ fn op_to_cached(op: &Operator) -> CachedOperator {
 
 #[cfg(test)]
 mod tests {
-    use super::{arena_to_cached, next_token};
+    use super::{archived_to_arena, arena_to_cached, next_token};
     use crate::cache_format::CachedValue;
     use crate::io::CacheError;
     use cwtools_parser::parser::parse_string;
@@ -639,5 +700,24 @@ mod tests {
                 source: None,
             })
         ));
+    }
+
+    #[test]
+    fn conditional_param_boundaries_round_trip_through_the_cache() {
+        let table = StringTable::new();
+        let parsed = parse_string("blk = { [[OPEN] a = 1 ][[!NEG] b = 2 ] }\n", &table);
+        let cached = arena_to_cached(&parsed.arena, &parsed.root_children, &table);
+        assert_eq!(cached.conditional_params.len(), 4);
+        assert_eq!(cached.conditional_params[0].name.as_deref(), Some("OPEN"));
+        assert_eq!(cached.conditional_params[1].name, None);
+        assert!(cached.conditional_params[2].negated);
+
+        let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&cached).unwrap();
+        let archived =
+            rkyv::access::<crate::cache_format::ArchivedCachedFile, rkyv::rancor::Error>(&bytes)
+                .unwrap();
+        let (arena, root) = archived_to_arena(archived, &table).unwrap();
+        assert_eq!(arena.conditional_params, parsed.arena.conditional_params);
+        assert_eq!(root, parsed.root_children);
     }
 }

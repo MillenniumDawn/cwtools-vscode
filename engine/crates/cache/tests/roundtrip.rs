@@ -380,6 +380,7 @@ fn out_of_bounds_child_index_is_rejected() {
         leaves: vec![],
         leaf_values: vec![],
         comments: vec![],
+        conditional_params: vec![],
         comment_text_pool: String::new(),
     };
     let tmp = tempfile::NamedTempFile::with_suffix(".cwb").unwrap();

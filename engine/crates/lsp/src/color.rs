@@ -127,7 +127,7 @@ fn literal_from_ast(
                 _ => return None,
             },
             Child::Comment(_) => {}
-            Child::Leaf(_) => return None,
+            Child::Leaf(_) | Child::ConditionalParam(_) => return None,
         }
     }
     let channels: [f32; 3] = channels.try_into().ok()?;
@@ -427,7 +427,7 @@ fn colour_at_range(
                 let leaf_value = arena.leaf_values.get(*idx as usize)?;
                 (&leaf_value.value, leaf_value.color_prefix, leaf_value.pos)
             }
-            Child::Comment(_) => continue,
+            Child::Comment(_) | Child::ConditionalParam(_) => continue,
         };
         // Lines compare without a column conversion, which rules out most nodes.
         if range.start.line.checked_sub(1) == Some(target.start.line)

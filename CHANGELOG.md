@@ -1,5 +1,6 @@
 ### Unreleased
 
+* Recognize `[[NAME]` and `[[!NAME]` conditional parameter blocks in the parser instead of accidental bare values, so their boundaries stop reporting CW264, their statements validate in their surrounding context, and scripted effect parameters come from the block headers. (#1205)
 * Extract driver parent-layer discovery into its own module, reexported from the crate root so script and localisation layering and both front ends' entry points are unchanged. (#1441)
 
 ### 4.0.14

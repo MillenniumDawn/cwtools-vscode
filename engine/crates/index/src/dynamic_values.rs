@@ -150,9 +150,9 @@ fn is_scripted_effect_file(logical_path: &str) -> bool {
         .any(|dir| path_contains_segment(&path, dir))
 }
 
-/// Names between each `$` pair, and the name in each `[[NAME]` or `[[!NAME]`
-/// conditional block, in every key and scalar below `children`: the parameters a
-/// call to the effect or trigger can pass. `$NAME|default$` names `NAME`.
+/// Names between each `$` pair in every key and scalar below `children`, and the
+/// name in each `[[NAME]` or `[[!NAME]` conditional block header: the parameters
+/// a call to the effect or trigger can pass. `$NAME|default$` names `NAME`.
 fn collect_scripted_effect_params(
     children: &[Child],
     ast: &ParsedFile,
@@ -167,6 +167,14 @@ fn collect_scripted_effect_params(
             }
             Child::LeafValue(idx) => (None, &ast.arena.leaf_values[*idx as usize].value),
             Child::Comment(_) => continue,
+            Child::ConditionalParam(idx) => {
+                // The name in a `[[NAME]` / `[[!NAME]` header is a parameter of
+                // its own (#1205).
+                if let Some(name) = ast.arena.conditional_params[*idx as usize].name {
+                    table.with_string(name.normal, |text| out.push(text.to_string()));
+                }
+                continue;
+            }
         };
         if let Some(key) = key {
             table.with_string(key, |text| push_param_names(text, out));
@@ -188,17 +196,6 @@ fn push_param_names(text: &str, out: &mut Vec<String>) {
             break;
         };
         let name = name.split('|').next().unwrap_or(name);
-        if !name.is_empty() {
-            out.push(name.to_string());
-        }
-        rest = after_close;
-    }
-    let mut rest = text;
-    while let Some((_, after_open)) = rest.split_once("[[") {
-        let Some((name, after_close)) = after_open.split_once(']') else {
-            break;
-        };
-        let name = name.strip_prefix('!').unwrap_or(name);
         if !name.is_empty() {
             out.push(name.to_string());
         }
@@ -549,11 +546,23 @@ enums = {
 
     #[test]
     fn scripted_effect_params_include_conditional_blocks() {
-        // The parser reads `[[NAME]` as a bare value ahead of the block's leaves.
+        // Both kinds of name count: block headers and `$` pairs, even when one
+        // block contributes both (#1205).
         let source = "my_effect = {\n\t[[ONLY_COND] set_country_flag = yes ]\n\t[[!NEGATED]\n\t\tadd_x = 1\n\t]\n\tnested = { [[DEEP] add_y = 1 ] }\n\t[[BOTH] set_country_flag = $BOTH$ ]\n}\n";
         assert_eq!(
             scripted_effect_params(PARAMS_CALL_RULE, source, "common/scripted_triggers/a.txt"),
             ["BOTH", "DEEP", "NEGATED", "ONLY_COND"]
+        );
+    }
+
+    #[test]
+    fn scripted_effect_params_ignore_bracket_text_in_scalars_and_quotes() {
+        // Only a parsed `[[NAME]` block names a parameter; `[[`-shaped text in
+        // an ordinary value or a quoted string is not a block (#1205).
+        let source = "my_effect = {\n\tflag = \"[[NOT_A_PARAM]\"\n\tbare = [[ALSO_NOT]\n\tplain = a]b\n\tnamed = $REAL$\n}\n";
+        assert_eq!(
+            scripted_effect_params(PARAMS_CALL_RULE, source, "common/scripted_triggers/a.txt"),
+            ["REAL"]
         );
     }
 
