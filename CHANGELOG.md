@@ -1,5 +1,7 @@
 ### Unreleased
 
+### 4.0.15
+
 * Retain synthetic completion benchmark samples with their source revision, toolchain, runner, and sampling settings on scheduled and manual runs. (#1232)
 * Keep an inline script body edited or deleted during a workspace scan from being overwritten by the scan's stale registry snapshot. (#1239)
 * Recognize `[[NAME]` and `[[!NAME]` conditional parameter blocks in the parser instead of accidental bare values, so their boundaries stop reporting CW264, their statements validate in their surrounding context, and scripted effect parameters come from the block headers. (#1205)
