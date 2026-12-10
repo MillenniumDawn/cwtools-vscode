@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Extract driver parent-layer discovery into its own module, reexported from the crate root so script and localisation layering and both front ends' entry points are unchanged. (#1441)
+
 ### 4.0.14
 
 * Consolidate ignored document cleanup while preserving versioned diagnostics. (#1467)

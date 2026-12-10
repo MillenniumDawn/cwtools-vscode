@@ -72,7 +72,13 @@ updates; it does not own vanilla publication.
 
 ## The batch pipeline
 
-The full load pipeline lives in `crates/driver/src/lib.rs`:
+The full load pipeline lives in `crates/driver/src/lib.rs`. Parent-layer
+ownership sits in two modules beside it: `parent_mods` resolves which parent
+roots a workspace has, and `parent_discovery` decides which of a parent's files
+the primary still sees and how a file cap the primary walk already spent carries
+into it (`ContinuedScan`). Both front ends reach the second through the
+crate-root reexports, so scripts and localisation keep one layering rule.
+The steps:
 
 1. Load the `.cwt` rules into a `RuleSet`.
 2. Discover and parse the mod files (sharing one `StringTable`, so interned ids match).
