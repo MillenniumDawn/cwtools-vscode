@@ -44,6 +44,24 @@ fn dump(label: &str, input: &str) {
                     }
                 }
                 Child::Comment(_) => println!("{:indent$}comment", "", indent = depth * 2),
+                Child::ConditionalParam(i) => {
+                    let p = &arena.conditional_params[*i as usize];
+                    match p.name {
+                        Some(name) => {
+                            let neg = if p.negated { "!" } else { "" };
+                            println!(
+                                "{:indent$}conditional-param [{}{}]",
+                                "",
+                                neg,
+                                t.get_string(name.normal).unwrap_or_default(),
+                                indent = depth * 2
+                            )
+                        }
+                        None => {
+                            println!("{:indent$}conditional-param close", "", indent = depth * 2)
+                        }
+                    }
+                }
             }
         }
     }

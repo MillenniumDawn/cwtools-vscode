@@ -9,21 +9,22 @@ use cwtools_string_table::string_table::StringTable;
 use std::fmt::Write as _;
 
 const MAGIC: &[u8; 4] = b"CWB\0";
-const FORMAT_VERSION: u8 = 6;
+const FORMAT_VERSION: u8 = 7;
 const HEADER_LEN: usize = MAGIC.len() + 1;
 const SOURCE: &str = r#"# issue 520 layout fixture
 alpha = "one"
 nested = {
     count = 42
     enabled = yes
+    [[FEATURE_GATE] bonus = 1 ]
 }
 rgb = rgb { 255 0 0 }
 hsv = hsv { 0.5 1.0 1.0 }
 hsv_degrees = hsv360 { 340 60 55 }
 "#;
-const FIXTURE_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/layout-v6.cwb");
+const FIXTURE_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/layout-v7.cwb");
 /// The tracked previous-format fixture, kept as the old-layout rejection case.
-const OLD_FIXTURE_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/layout-v5.cwb");
+const OLD_FIXTURE_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/layout-v6.cwb");
 
 fn canonical(arena: &Arena, roots: &[Child], table: &StringTable) -> String {
     fn canonical_value(value: &Value, table: &StringTable, out: &mut String) {
@@ -77,6 +78,15 @@ fn canonical(arena: &Arena, roots: &[Child], table: &StringTable) -> String {
             arena.comment_text(comment).unwrap_or_default(),
             comment.text,
             comment.pos
+        );
+    }
+    for param in &arena.conditional_params {
+        let _ = write!(
+            out,
+            "|conditional_param name={:?} negated={} pos={:?}",
+            param.name.map(|name| table.get_string(name.normal)),
+            param.negated,
+            param.pos
         );
     }
     out
@@ -137,7 +147,7 @@ fn versioned_layout_fixture_has_expected_ast_and_rkyv_payload() {
     );
 }
 
-/// The tracked v5 fixture pins the previous on-disk layout: after the v6 bump
+/// The tracked v6 fixture pins the previous on-disk layout: after the v7 bump
 /// the io load path must reject it as an incompatible header, not reinterpret
 /// it. Same header refusal as `common::is_bad_header` in the corrupt target.
 #[test]

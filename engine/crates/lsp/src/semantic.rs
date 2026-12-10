@@ -363,6 +363,9 @@ fn collect(
                     out.push(t);
                 }
             }
+            // A conditional parameter boundary is structure, not a value to
+            // color (#1205).
+            Child::ConditionalParam(_) => {}
         }
     }
 }
@@ -386,6 +389,7 @@ fn child_source_range(child: &Child, arena: &Arena) -> cwtools_parser::ast::Sour
         Child::Leaf(i) => arena.leaves[*i as usize].pos,
         Child::LeafValue(i) => arena.leaf_values[*i as usize].pos,
         Child::Comment(i) => arena.comments[*i as usize].pos,
+        Child::ConditionalParam(i) => arena.conditional_params[*i as usize].pos,
     }
 }
 

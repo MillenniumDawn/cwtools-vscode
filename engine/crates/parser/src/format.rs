@@ -288,6 +288,7 @@ fn child_span(arena: &Arena, child: &Child) -> SourceRange {
         }
         Child::LeafValue(i) => arena.leaf_values[*i as usize].pos,
         Child::Comment(i) => arena.comments[*i as usize].pos,
+        Child::ConditionalParam(i) => arena.conditional_params[*i as usize].pos,
     }
 }
 
@@ -393,6 +394,7 @@ impl<'a> Printer<'a> {
         match child {
             Child::Leaf(i) => self.emit_leaf(*i),
             Child::LeafValue(i) => self.emit_leaf_value(*i),
+            Child::ConditionalParam(i) => self.emit_conditional_param(*i),
             Child::Comment(i) => {
                 let arena = self.arena;
                 if let Some(text) = arena.comment_text(&arena.comments[*i as usize]) {
@@ -423,6 +425,16 @@ impl<'a> Printer<'a> {
     fn emit_leaf_value(&mut self, idx: u32) {
         let lv = &self.arena.leaf_values[idx as usize];
         self.emit_value(&lv.value, lv.pos, lv.color_prefix);
+    }
+
+    fn emit_conditional_param(&mut self, idx: u32) {
+        let param = &self.arena.conditional_params[idx as usize];
+        let (name, negated, pos) = (param.name, param.negated, param.pos);
+        if self.emit_from_range(pos) {
+            return;
+        }
+        let text = conditional_param_text(name, negated, self.table);
+        self.push_str(&text);
     }
 
     fn emit_value(&mut self, value: &Value, pos: SourceRange, color_prefix: Option<ColorPrefix>) {
@@ -500,6 +512,9 @@ impl<'a> Printer<'a> {
                 Child::LeafValue(i) => {
                     !matches!(self.arena.leaf_values[*i as usize].value, Value::Clause(_))
                 }
+                // A conditional boundary renders like the bare value it used
+                // to parse as, so value lists keep their inline shape.
+                Child::ConditionalParam(_) => true,
                 _ => false,
             })
     }
@@ -507,12 +522,22 @@ impl<'a> Printer<'a> {
     fn rendered_values(&mut self, children: &[Child]) -> Vec<Cow<'a, str>> {
         children
             .iter()
-            .map(|child| {
-                let Child::LeafValue(i) = child else {
-                    unreachable!("bare values only contain leaf values")
-                };
-                let leaf_value = &self.arena.leaf_values[*i as usize];
-                self.rendered_value(&leaf_value.value, leaf_value.pos)
+            .map(|child| match child {
+                Child::LeafValue(i) => {
+                    let leaf_value = &self.arena.leaf_values[*i as usize];
+                    self.rendered_value(&leaf_value.value, leaf_value.pos)
+                }
+                Child::ConditionalParam(i) => {
+                    let param = &self.arena.conditional_params[*i as usize];
+                    let (name, negated, pos) = (param.name, param.negated, param.pos);
+                    match source_slice(self.input, &mut self.positions, pos) {
+                        Some(slice) => Cow::Borrowed(slice),
+                        None => Cow::Owned(conditional_param_text(name, negated, self.table)),
+                    }
+                }
+                _ => {
+                    unreachable!("bare values only contain leaf values and conditional parameters")
+                }
             })
             .collect()
     }
@@ -641,6 +666,25 @@ fn format_float(value: f64) -> String {
     }
 }
 
+/// The exact text of a conditional parameter boundary: `[[NAME]`, `[[!NAME]`,
+/// or the closing `]` (#1205). The fallback for ranges that cannot be sliced.
+fn conditional_param_text(
+    name: Option<cwtools_string_table::string_table::StringTokens>,
+    negated: bool,
+    table: &StringTable,
+) -> String {
+    let Some(name) = name else {
+        return "]".to_string();
+    };
+    let mut text = String::from("[[");
+    if negated {
+        text.push('!');
+    }
+    table.with_string(name.normal, |s| text.push_str(s));
+    text.push(']');
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -649,6 +693,10 @@ mod tests {
     #[derive(Debug, PartialEq)]
     enum AstChild {
         Comment(String),
+        ConditionalParam {
+            name: Option<String>,
+            negated: bool,
+        },
         LeafValue {
             color: Option<ColorPrefix>,
             value: AstValue,
@@ -681,6 +729,14 @@ mod tests {
 
     fn fmt_opts(input: &str, opts: FormatOptions) -> String {
         format_text(input, &table(), &opts).expect("parse")
+    }
+
+    #[test]
+    fn conditional_blocks_with_glued_closers_keep_their_ast_through_formatting() {
+        let input = "my_effect = {\n\t[[A] count = 3]\n\t[[B] [[C] flag = yes]]\n}\n";
+        let formatted = fmt(input);
+        assert_eq!(ast_signature(&formatted), ast_signature(input));
+        assert_eq!(fmt(&formatted), formatted);
     }
 
     #[test]
@@ -747,6 +803,15 @@ mod tests {
                     .unwrap_or_default()
                     .to_string(),
             ),
+            Child::ConditionalParam(i) => {
+                let param = &arena.conditional_params[*i as usize];
+                AstChild::ConditionalParam {
+                    name: param
+                        .name
+                        .map(|name| table.get_string(name.normal).unwrap_or_default()),
+                    negated: param.negated,
+                }
+            }
             Child::LeafValue(i) => {
                 let leaf_value = &arena.leaf_values[*i as usize];
                 AstChild::LeafValue {
