@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
-use cwtools_parser::ast::{Arena, Child, Leaf, LeafValue, ParsedFile, Value};
+use cwtools_parser::ast::{Arena, Child, ConditionalParam, Leaf, LeafValue, ParsedFile, Value};
 use cwtools_string_table::string_table::StringTable;
 
 use crate::common::leaf_value_to_string;
@@ -209,6 +209,14 @@ fn clone_children(
                 }))
             }
             Child::Comment(idx) => Child::Comment(out.push_comment(src.comments[*idx as usize])),
+            Child::ConditionalParam(idx) => {
+                let param = &src.conditional_params[*idx as usize];
+                Child::ConditionalParam(out.push_conditional_param(ConditionalParam {
+                    name: param.name.map(|name| substitute_tokens(name, table, args)),
+                    negated: param.negated,
+                    pos: param.pos,
+                }))
+            }
         })
         .collect()
 }

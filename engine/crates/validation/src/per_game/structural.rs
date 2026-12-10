@@ -84,7 +84,7 @@ fn is_empty_if(children: &[Child], ast: &ParsedFile, kw: &Keywords) -> bool {
                     return false;
                 }
             }
-            Child::LeafValue(_) => return false,
+            Child::LeafValue(_) | Child::ConditionalParam(_) => return false,
             Child::Comment(_) => {}
         }
     }
@@ -99,7 +99,7 @@ fn chain_follows(children: &[Child], idx: usize, ast: &ParsedFile, kw: &Keywords
                 let key = ast.arena.leaves[*i as usize].key.lower;
                 return key == kw.else_if || key == kw.else_;
             }
-            Child::LeafValue(_) => return false,
+            Child::LeafValue(_) | Child::ConditionalParam(_) => return false,
         }
     }
     false

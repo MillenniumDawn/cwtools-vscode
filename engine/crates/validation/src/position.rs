@@ -379,7 +379,7 @@ fn root_child_at_pos(ast: &ParsedFile, line: u32, col: u16) -> Option<&Child> {
             Child::LeafValue(idx) => {
                 pos_in_range(line, col, &ast.arena.leaf_values[*idx as usize].pos)
             }
-            Child::Comment(_) => false,
+            Child::Comment(_) | Child::ConditionalParam(_) => false,
         })
 }
 
@@ -388,6 +388,7 @@ fn child_source_range(child: &Child, arena: &cwtools_parser::ast::Arena) -> Sour
         Child::Leaf(idx) => arena.leaves[*idx as usize].pos,
         Child::LeafValue(idx) => arena.leaf_values[*idx as usize].pos,
         Child::Comment(idx) => arena.comments[*idx as usize].pos,
+        Child::ConditionalParam(idx) => arena.conditional_params[*idx as usize].pos,
     }
 }
 

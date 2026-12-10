@@ -23,6 +23,9 @@ struct Parser<'a> {
     comment_mode: CommentMode,
     /// Clauses currently open, bounded by [`MAX_CLAUSE_DEPTH`].
     depth: u32,
+    /// Conditional parameter blocks open in the statement list being parsed
+    /// (#1205). A statement-list boundary: a nested clause counts its own.
+    open_conditional_params: u32,
     /// Line of the first leaf-value quote read to end of line unclosed; the
     /// formatter refuses files carrying one.
     unclosed_leaf_value_quote_line: Option<u32>,
@@ -60,6 +63,7 @@ impl<'a> Parser<'a> {
             errors: Vec::new(),
             comment_mode,
             depth: 0,
+            open_conditional_params: 0,
             unclosed_leaf_value_quote_line: None,
             unclosed_meta_from: None,
             comment_pool: String::new(),
@@ -396,11 +400,7 @@ impl<'a> Parser<'a> {
             for _ in 0..3 {
                 self.advance();
             }
-            if let Some(c) = self.peek() {
-                if !is_value_char(c) {
-                    return Some(Value::Bool(true));
-                }
-            } else {
+            if self.bare_value_token_ends() {
                 return Some(Value::Bool(true));
             }
             self.restore(saved);
@@ -410,11 +410,7 @@ impl<'a> Parser<'a> {
             for _ in 0..2 {
                 self.advance();
             }
-            if let Some(c) = self.peek() {
-                if !is_value_char(c) {
-                    return Some(Value::Bool(false));
-                }
-            } else {
+            if self.bare_value_token_ends() {
                 return Some(Value::Bool(false));
             }
             self.restore(saved);
@@ -434,10 +430,7 @@ impl<'a> Parser<'a> {
         }
         let num_str = &self.input[num_start..self.byte_pos()];
 
-        let num_token_ends = match self.peek() {
-            None => true,
-            Some(c) => !is_value_char(c),
-        };
+        let num_token_ends = self.bare_value_token_ends();
 
         if num_token_ends && !num_str.is_empty() && num_str != "-" && num_str != "+" {
             if let Ok(i) = num_str.parse::<i64>() {
@@ -451,13 +444,71 @@ impl<'a> Parser<'a> {
         self.restore(num_saved);
 
         let start = self.byte_pos();
-        self.advance_while(is_value_char);
+        self.advance_bare_value();
         let s = &self.input[start..self.byte_pos()];
         if s.is_empty() {
             return None;
         }
         let tokens = self.table.intern(s);
         Some(Value::String(tokens))
+    }
+
+    /// Whether the bare value token at the cursor ends here: the next character
+    /// is not a value character, or it starts the `]` run that closes this
+    /// statement list's conditional blocks (#1205) — at the run's end there is
+    /// either no more token text or a `[[NAME]` header.
+    fn bare_value_token_ends(&self) -> bool {
+        match self.peek() {
+            None => true,
+            Some(']') if self.open_conditional_params > 0 => {
+                let after = self.chars.as_str().trim_start_matches(']');
+                !after.chars().next().is_some_and(is_value_char)
+                    || conditional_header_len(after).is_some()
+            }
+            Some(c) => !is_value_char(c),
+        }
+    }
+
+    /// Consume one bare value token. With conditional blocks open in this
+    /// statement list, the token stops before a `]` run at its end so the
+    /// statements after it can close them (#1205), and such a run is also a
+    /// boundary when a `[[NAME]` header follows (`x = 1][[B] y = 2]`). Every
+    /// other bracket is token text as always (`a]b`, `GFX[1]`).
+    fn advance_bare_value(&mut self) {
+        if self.open_conditional_params == 0 {
+            self.advance_while(is_value_char);
+            return;
+        }
+        let mut open_brackets = 0usize;
+        let mut close_run: Option<Cursor> = None;
+        while let Some(c) = self.peek() {
+            if !is_value_char(c) {
+                break;
+            }
+            if c == ']' {
+                if open_brackets == 0 {
+                    close_run.get_or_insert_with(|| self.save());
+                } else {
+                    open_brackets -= 1;
+                    close_run = None;
+                }
+                self.advance();
+                continue;
+            }
+            // The first non-`]` after a run decides its fate: the run stays
+            // token text unless a `[[NAME]` header starts here.
+            if close_run.is_some() && conditional_header_len(self.chars.as_str()).is_some() {
+                break;
+            }
+            close_run = None;
+            if c == '[' {
+                open_brackets += 1;
+            }
+            self.advance();
+        }
+        if let Some(run) = close_run {
+            self.restore(run);
+        }
     }
 
     fn parse_clause(&mut self) -> Option<Value> {
@@ -480,6 +531,9 @@ impl<'a> Parser<'a> {
         self.skip_whitespace();
 
         self.depth += 1;
+        // A conditional block closes in the statement list that opened it, so a
+        // nested clause's `]`s close its own blocks (#1205).
+        let outer_open_conditional_params = mem::replace(&mut self.open_conditional_params, 0);
         let mut children = Vec::new();
         loop {
             self.skip_whitespace();
@@ -500,6 +554,7 @@ impl<'a> Parser<'a> {
             }
         }
         self.depth -= 1;
+        self.open_conditional_params = outer_open_conditional_params;
 
         Some(Value::Clause(children))
     }
@@ -540,6 +595,10 @@ impl<'a> Parser<'a> {
             } else {
                 self.skip_comment();
             }
+            return;
+        }
+
+        if self.parse_conditional_boundary(out) {
             return;
         }
 
@@ -634,6 +693,61 @@ impl<'a> Parser<'a> {
         }
 
         self.advance();
+    }
+
+    /// Handle a statement-level conditional parameter block boundary (#1205):
+    /// a `[[NAME]` / `[[!NAME]` header opens a block, and one `]` closes the
+    /// innermost open block of this statement list. Consuming one `]` per
+    /// statement matches `]]` and `][[` runs, and a `]` with no block open here
+    /// stays the ordinary bare value it has always been. A bare value before
+    /// the run refuses to swallow it; see [`Parser::advance_bare_value`].
+    fn parse_conditional_boundary(&mut self, out: &mut Vec<Child>) -> bool {
+        if let Some(param) = self.parse_conditional_param_open() {
+            let idx = self.arena.push_conditional_param(param);
+            out.push(Child::ConditionalParam(idx));
+            self.open_conditional_params += 1;
+            return true;
+        }
+        if self.open_conditional_params > 0 && self.peek() == Some(']') {
+            let start = self.pos();
+            self.advance(); // ']'
+            let idx = self.arena.push_conditional_param(ConditionalParam {
+                name: None,
+                negated: false,
+                pos: SourceRange {
+                    start,
+                    end: self.pos(),
+                },
+            });
+            out.push(Child::ConditionalParam(idx));
+            self.open_conditional_params -= 1;
+            return true;
+        }
+        false
+    }
+
+    /// A statement-level `[[NAME]` / `[[!NAME]` header (#1205), as recognized
+    /// by [`conditional_header_len`].
+    fn parse_conditional_param_open(&mut self) -> Option<ConditionalParam> {
+        let input = self.input;
+        let header_start = self.byte_pos();
+        let len = conditional_header_len(self.chars.as_str())?;
+        let end_byte = header_start + len;
+        let negated = input[header_start + 2..].starts_with('!');
+        let name_start = header_start + 2 + if negated { 1 } else { 0 };
+        let start = self.pos();
+        while self.byte_pos() < end_byte {
+            self.advance();
+        }
+        let name = self.table.intern(&input[name_start..end_byte - 1]);
+        Some(ConditionalParam {
+            name: Some(name),
+            negated,
+            pos: SourceRange {
+                start,
+                end: self.pos(),
+            },
+        })
     }
 
     fn parse_color_clause(&mut self) -> Option<(Value, bool)> {
@@ -757,6 +871,28 @@ fn is_value_char(c: char) -> bool {
     } else {
         c.is_alphanumeric() || c == 'š' || c == 'Š' || c == '’'
     }
+}
+
+/// Parameter names in a `[[NAME]` header: value characters except the bracket
+/// and `!` delimiters, so the name cannot swallow the header's `]`, its own
+/// negation mark, or a bracket pair.
+fn is_conditional_param_name_char(c: char) -> bool {
+    is_value_char(c) && c != '[' && c != ']' && c != '!'
+}
+
+/// The byte length of the `[[NAME]` / `[[!NAME]` header at the start of `text`,
+/// or `None` when the text there is not one (#1205). The name runs to its `]`
+/// and must look like a parameter name, so ordinary bracketed text (`[[ X]`,
+/// `[]`, `[[a b]`, `[[X` mid-token) is never a header.
+fn conditional_header_len(text: &str) -> Option<usize> {
+    let rest = text.strip_prefix("[[")?;
+    let (negated_len, rest) = match rest.strip_prefix('!') {
+        Some(rest) => (1usize, rest),
+        None => (0usize, rest),
+    };
+    let name = rest.trim_start_matches(is_conditional_param_name_char);
+    let name_len = rest.len() - name.len();
+    (name_len > 0 && name.starts_with(']')).then_some(2 + negated_len + name_len + 1)
 }
 
 pub fn is_bare_string_value(value: &str) -> bool {
@@ -1971,6 +2107,202 @@ shorthand { nested = value }
             errs[0]
         );
         assert_eq!(result.root_children.len(), 1, "the root statement survives");
+    }
+
+    #[test]
+    fn conditional_parameter_blocks_are_statement_level_boundaries() {
+        let table = StringTable::new();
+        let source = "my_effect = {\n\t[[ONLY_COND] set_country_flag = yes ]\n\t[[!NEGATED]\n\t\tx = 1\n\t]\n}\n";
+        let result = parse_string(source, &table);
+        let Child::Leaf(root_idx) = result.root_children[0] else {
+            panic!("expected a keyed my_effect clause");
+        };
+        let Value::Clause(children) = &result.arena.leaves[root_idx as usize].value else {
+            panic!("expected a my_effect clause");
+        };
+        let param = |idx: &ConditionalParamIdx| &result.arena.conditional_params[*idx as usize];
+        match children.as_slice() {
+            [
+                Child::ConditionalParam(a),
+                Child::Leaf(_),
+                Child::ConditionalParam(b),
+                Child::ConditionalParam(c),
+                Child::Leaf(_),
+                Child::ConditionalParam(d),
+            ] => {
+                let open = param(a);
+                assert_eq!(
+                    table.get_string(open.name.expect("an opening header").normal),
+                    Some("ONLY_COND".to_string())
+                );
+                assert!(!open.negated);
+                assert_eq!(param(b).name, None);
+                let open = param(c);
+                assert_eq!(
+                    table.get_string(open.name.expect("an opening header").normal),
+                    Some("NEGATED".to_string())
+                );
+                assert!(open.negated);
+                assert_eq!(param(d).name, None);
+            }
+            other => panic!("unexpected children: {other:?}"),
+        }
+        assert!(
+            children.iter().all(|c| !matches!(c, Child::LeafValue(_))),
+            "block boundaries must not parse as bare values"
+        );
+    }
+
+    #[test]
+    fn nested_and_adjacent_conditional_blocks_pair_by_statement() {
+        let table = StringTable::new();
+        let source =
+            "my_effect = {\n\t[[A] [[B] x = 1 ][[C] y = 2 ] ]\n\t[[D] z = 3 ][[E] w = 4 ]\n}\n";
+        let result = parse_string(source, &table);
+        let Child::Leaf(root_idx) = result.root_children[0] else {
+            panic!("expected a keyed my_effect clause");
+        };
+        let Value::Clause(children) = &result.arena.leaves[root_idx as usize].value else {
+            panic!("expected a my_effect clause");
+        };
+        let shapes: Vec<String> = children
+            .iter()
+            .map(|child| match child {
+                Child::ConditionalParam(i) => {
+                    match result.arena.conditional_params[*i as usize].name {
+                        Some(name) => {
+                            format!("open:{}", table.get_string(name.normal).unwrap_or_default())
+                        }
+                        None => "close".to_string(),
+                    }
+                }
+                Child::Leaf(_) => "leaf".to_string(),
+                Child::LeafValue(_) => "bare value".to_string(),
+                Child::Comment(_) => "comment".to_string(),
+            })
+            .collect();
+        assert_eq!(
+            shapes,
+            [
+                "open:A", "open:B", "leaf", "close", "open:C", "leaf", "close", "close", "open:D",
+                "leaf", "close", "open:E", "leaf", "close",
+            ]
+        );
+    }
+
+    #[test]
+    fn conditional_blocks_close_glued_to_values_and_to_each_other() {
+        let table = StringTable::new();
+        let source = "my_effect = {\n\t[[A] count = 3]\n\t[[B] [[C] flag = yes]]\n\t[[D] plain = a]b bracketed = GFX[1]]\n\t[[E] x = 1][[F] y = 2]\n}\n";
+        let result = parse_string(source, &table);
+        let Child::Leaf(root_idx) = result.root_children[0] else {
+            panic!("expected a keyed my_effect clause");
+        };
+        let Value::Clause(children) = &result.arena.leaves[root_idx as usize].value else {
+            panic!("expected a my_effect clause");
+        };
+        let shapes: Vec<&str> = children
+            .iter()
+            .map(|child| match child {
+                Child::ConditionalParam(_) => "boundary",
+                Child::Leaf(_) => "leaf",
+                Child::LeafValue(_) => "bare value",
+                Child::Comment(_) => "comment",
+            })
+            .collect();
+        assert_eq!(
+            shapes,
+            [
+                "boundary", "leaf", "boundary", "boundary", "boundary", "leaf", "boundary",
+                "boundary", "boundary", "leaf", "leaf", "boundary", "boundary", "leaf", "boundary",
+                "boundary", "leaf", "boundary",
+            ]
+        );
+        // The glued `]` ends the assignment's value; the bracketed tokens keep
+        // their brackets.
+        let values: Vec<Value> = children
+            .iter()
+            .filter_map(|child| match child {
+                Child::Leaf(i) => Some(result.arena.leaves[*i as usize].value.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            values,
+            [
+                Value::Int(3),
+                Value::Bool(true),
+                Value::String(table.intern("a]b")),
+                Value::String(table.intern("GFX[1]")),
+                Value::Int(1),
+                Value::Int(2),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_unclosed_conditional_block_does_not_eat_the_structure_around_it() {
+        let table = StringTable::new();
+        let result = parse_string("my_effect = {\n\t[[A]\n\tx = 1\n}\nlast = 2\n", &table);
+        assert_eq!(result.root_children.len(), 2, "{:?}", result.root_children);
+        let Child::Leaf(root_idx) = result.root_children[0] else {
+            panic!("expected a keyed my_effect clause");
+        };
+        let Value::Clause(children) = &result.arena.leaves[root_idx as usize].value else {
+            panic!("expected a my_effect clause");
+        };
+        assert!(
+            matches!(
+                children.as_slice(),
+                [Child::ConditionalParam(_), Child::Leaf(_)]
+            ),
+            "the block's leaf must stay in the clause: {children:?}"
+        );
+        let last = value_of(&result, &table, 1);
+        assert_eq!(last, Value::Int(2));
+    }
+
+    #[test]
+    fn ordinary_brackets_and_quoted_text_are_not_conditional_blocks() {
+        let table = StringTable::new();
+        for source in [
+            "foo = [[X]",
+            "foo = \"[[X]\"",
+            "foo = a[[X]b",
+            "list = { [1] [2] }",
+            "foo = { ] }",
+        ] {
+            let result = parse_string(source, &table);
+            assert!(
+                result.arena.conditional_params.is_empty(),
+                "{source} must not open a conditional block"
+            );
+        }
+        for (source, expected) in [
+            ("foo = [[X]", Value::String(table.intern("[[X]"))),
+            ("foo = \"[[X]\"", Value::QString(table.intern("\"[[X]\""))),
+            ("foo = a[[X]b", Value::String(table.intern("a[[X]b"))),
+        ] {
+            let result = parse_string(source, &table);
+            let Child::Leaf(i) = result.root_children[0] else {
+                panic!("{source}: expected a keyed leaf");
+            };
+            assert_eq!(result.arena.leaves[i as usize].value, expected, "{source}");
+        }
+        for (source, expected) in [("list = { [1] [2] }", 2), ("foo = { ] }", 1)] {
+            let result = parse_string(source, &table);
+            let Child::Leaf(i) = result.root_children[0] else {
+                panic!("{source}: expected a keyed leaf");
+            };
+            let Value::Clause(children) = &result.arena.leaves[i as usize].value else {
+                panic!("{source}: expected a clause");
+            };
+            assert_eq!(children.len(), expected, "{source}");
+            assert!(
+                children.iter().all(|c| matches!(c, Child::LeafValue(_))),
+                "{source}: bare values must stay bare values"
+            );
+        }
     }
 
     #[test]

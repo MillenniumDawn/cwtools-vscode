@@ -159,7 +159,7 @@ fn collect_child(
                 }
             }
         }
-        Child::Comment(_) => {}
+        Child::Comment(_) | Child::ConditionalParam(_) => {}
     }
 }
 

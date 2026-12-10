@@ -20,7 +20,8 @@ mod common;
 use common::{is_bad_header, written_bytes};
 
 const MAGIC: [u8; 4] = *b"CWB\x00";
-const FORMAT_VERSION: u8 = 6;
+// Mirrors the private `io` constant; `sample_bytes_load_clean` catches drift.
+const FORMAT_VERSION: u8 = 7;
 const BAD_HEADER: &str = "incompatible or missing cache header";
 
 /// A small but structurally complete cache: leaves, a nested clause, a comment.
@@ -344,6 +345,7 @@ fn comment_entry(pool: &str, ranges: &[(u32, u32)]) -> CachedFile {
                 end_col: 10,
             })
             .collect(),
+        conditional_params: vec![],
         comment_text_pool: pool.to_string(),
     }
 }
@@ -450,6 +452,7 @@ fn out_of_bounds_index_inside_a_clause_is_rejected() {
         }],
         leaf_values: vec![],
         comments: vec![],
+        conditional_params: vec![],
         comment_text_pool: String::new(),
     };
 
@@ -484,6 +487,7 @@ fn a_clause_holding_its_own_leaf_is_rejected() {
         leaves: vec![leaf(CachedValue::Clause(vec![CachedChild::Leaf(0)]))],
         leaf_values: vec![],
         comments: vec![],
+        conditional_params: vec![],
         comment_text_pool: String::new(),
     };
 
@@ -506,6 +510,7 @@ fn a_forward_reference_inside_a_clause_is_rejected() {
         ],
         leaf_values: vec![],
         comments: vec![],
+        conditional_params: vec![],
         comment_text_pool: String::new(),
     };
 
@@ -533,6 +538,7 @@ fn a_cycle_across_the_two_vectors_is_rejected() {
             color_prefix: None,
         }],
         comments: vec![],
+        conditional_params: vec![],
         comment_text_pool: String::new(),
     };
 
@@ -555,6 +561,7 @@ fn clause_chain(depth: u32) -> CachedFile {
         leaves,
         leaf_values: vec![],
         comments: vec![],
+        conditional_params: vec![],
         comment_text_pool: String::new(),
     }
 }
