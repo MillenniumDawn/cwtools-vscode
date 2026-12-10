@@ -4,7 +4,7 @@
 * Keep an inline script body edited or deleted during a workspace scan from being overwritten by the scan's stale registry snapshot. (#1239)
 * Recognize `[[NAME]` and `[[!NAME]` conditional parameter blocks in the parser instead of accidental bare values, so their boundaries stop reporting CW264, their statements validate in their surrounding context, and scripted effect parameters come from the block headers. (#1205)
 * Extract driver parent-layer discovery into its own module, reexported from the crate root so script and localisation layering and both front ends' entry points are unchanged. (#1441)
-* Forward one rules-file change when VS Code 1.150 reports a single write twice, and update `@vscode/test-cli` to 0.0.16 so host coverage retries removing its temporary directory instead of failing after the tests pass. (#1539)
+* Forward one rules-file change when VS Code 1.150 reports a single write twice, and update `@vscode/test-cli` to 0.0.16 so host coverage retries removing its temporary directory instead of failing after the tests pass. Its test runner stays on mocha 11, which the VS Code 1.91 floor can still load. (#1539)
 
 ### 4.0.14
 
