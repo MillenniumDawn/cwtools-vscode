@@ -161,7 +161,7 @@ impl LinkWalk<'_> {
         let matcher = block_rules.map(|rules| RuleBodyMatcher::new(rules, self.ruleset));
         for child in children {
             match child {
-                Child::Comment(_) => {}
+                Child::Comment(_) | Child::ConditionalParam(_) => {}
                 Child::LeafValue(idx) => {
                     let lv = &self.ast.arena.leaf_values[*idx as usize];
                     if let Value::Clause(inner) = &lv.value {

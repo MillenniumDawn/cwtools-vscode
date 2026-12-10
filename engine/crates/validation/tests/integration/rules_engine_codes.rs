@@ -151,6 +151,47 @@ foo = {
     assert!(codes.contains(&"CW265".to_string()), "got: {:?}", codes);
 }
 
+#[test]
+fn conditional_parameter_blocks_are_not_bare_values() {
+    // `[[COND]`, `[[!NEGATED]` and their closing `]` are block syntax, not
+    // bare values to report, even glued to a value or to each other (#1205).
+    // A clean run also pins the assignment boundaries: `3][[!NEGATED]` and
+    // `ok]]` must leave their values as `3` and `ok`, or the int and scalar
+    // rules complain.
+    let errors = validate(
+        RULES,
+        r#"
+foo = {
+    [[COND] count = 3][[!NEGATED] name = x]
+    [[A] [[B] required_field = ok]]
+}
+"#,
+        &Opts::DEFAULT,
+    );
+    assert!(errors.is_empty(), "got: {errors:?}");
+}
+
+#[test]
+fn a_conditional_block_validates_its_children_in_the_surrounding_context() {
+    let codes = codes(
+        RULES,
+        r#"
+foo = {
+    required_field = ok
+    name = x
+    [[COND]
+        bogus_leaf = 3
+        count = notaninteger
+    ]
+}
+"#,
+        &Opts::DEFAULT,
+    );
+    assert!(codes.contains(&"CW263".to_string()), "got: {:?}", codes);
+    assert!(codes.contains(&"CW240".to_string()), "got: {:?}", codes);
+    assert!(!codes.contains(&"CW264".to_string()), "got: {:?}", codes);
+}
+
 const VALUE_CLAUSE_RULES: &str = r#"
 types = { type[foo] = { path = "game/common/foo" } }
 foo = {

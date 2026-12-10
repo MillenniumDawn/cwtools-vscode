@@ -8,6 +8,7 @@ pub struct CachedFile {
     pub leaves: Vec<CachedLeaf>,
     pub leaf_values: Vec<CachedLeafValue>,
     pub comments: Vec<CachedComment>,
+    pub conditional_params: Vec<CachedConditionalParam>,
     /// Every [`CachedComment`] ranges into this one pooled buffer, mirroring
     /// the arena's comment pool (#575).
     pub comment_text_pool: String,
@@ -43,6 +44,7 @@ pub enum CachedChild {
     Leaf(u32),
     LeafValue(u32),
     Comment(u32),
+    ConditionalParam(u32),
 }
 
 #[derive(Debug, Clone, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
@@ -89,6 +91,19 @@ pub struct CachedComment {
     /// text of this entry (#575).
     pub text_start: u32,
     pub text_end: u32,
+    pub start_line: u32,
+    pub start_col: u16,
+    pub end_line: u32,
+    pub end_col: u16,
+}
+
+/// A `[[NAME]` / `[[!NAME]` header or its closing `]` (#1205).
+#[derive(Debug, Clone, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+#[rkyv(derive(Debug))]
+pub struct CachedConditionalParam {
+    /// The header's name; `None` marks the closing `]`.
+    pub name: Option<String>,
+    pub negated: bool,
     pub start_line: u32,
     pub start_col: u16,
     pub end_line: u32,

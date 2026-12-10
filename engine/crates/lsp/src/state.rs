@@ -289,6 +289,88 @@ pub(crate) struct PendingExportSweep {
     pub(crate) names: NameTokens,
 }
 
+/// One write to the inline-script registry from an open-buffer refresh or a watched
+/// delete, kept so a full scan can replay it over the registry snapshot it built
+/// earlier (#1239).
+pub(crate) enum InlineScriptMutation {
+    Changed {
+        logical_path: String,
+        ast: Arc<ParsedFile>,
+    },
+    Removed {
+        logical_path: String,
+    },
+}
+
+/// Registry writes to replay over one scan's inline-script snapshot, in arrival order
+/// and only while that snapshot is in flight (#1239). The log keys nothing of its own:
+/// the replay runs through `InlineScripts`, whose canonical call names collapse path
+/// spellings, and arrival order is what makes the newest write per script win.
+#[derive(Default)]
+pub(crate) struct InlineScriptMutationLog {
+    capturing: bool,
+    mutations: Vec<InlineScriptMutation>,
+}
+
+impl InlineScriptMutationLog {
+    /// Keep `mutation` for the scan whose snapshot window is open. Outside one nothing
+    /// is retained: the live registry already holds the write and the next snapshot
+    /// reads the same state (#1239).
+    pub(crate) fn record(&mut self, mutation: InlineScriptMutation) {
+        if self.capturing {
+            self.mutations.push(mutation);
+        }
+    }
+
+    fn close(&mut self) -> Vec<InlineScriptMutation> {
+        self.capturing = false;
+        std::mem::take(&mut self.mutations)
+    }
+
+    /// How many writes the open window holds, so a test can see that nothing is
+    /// retained between scans or after a cancelled one (#1239).
+    #[cfg(test)]
+    pub(crate) fn captured_len(&self) -> usize {
+        self.mutations.len()
+    }
+}
+
+/// One scan's capture window over [`InlineScriptMutationLog`]. Opened just before the
+/// scan builds its registry snapshot and consumed by its install, so every write that
+/// can beat the snapshot is replayed over it. Dropping it unconsumed — a cancelled or
+/// failed pass — closes the window and clears the writes, so nothing outlives the
+/// snapshot it belonged to (#1239).
+pub(crate) struct InlineScriptMutationWindow<'a> {
+    log: &'a parking_lot::Mutex<InlineScriptMutationLog>,
+    consumed: bool,
+}
+
+impl<'a> InlineScriptMutationWindow<'a> {
+    pub(crate) fn open(log: &'a parking_lot::Mutex<InlineScriptMutationLog>) -> Self {
+        let mut state = log.lock();
+        state.capturing = true;
+        state.mutations.clear();
+        Self {
+            log,
+            consumed: false,
+        }
+    }
+
+    /// The writes recorded since [`open`](Self::open), in arrival order.
+    pub(crate) fn take(mut self) -> Vec<InlineScriptMutation> {
+        self.consumed = true;
+        self.log.lock().close()
+    }
+}
+
+impl Drop for InlineScriptMutationWindow<'_> {
+    fn drop(&mut self) {
+        if !self.consumed {
+            self.log.lock().close();
+        }
+    }
+}
+
 pub(crate) struct DocumentState {
     /// Orders versioned diagnostic sends against document version changes. A
     /// validation may finish while didChange is queued, so the version check
@@ -322,6 +404,10 @@ pub(crate) struct DocumentState {
     /// validates against them instead of standing unchecked (#259). The editor's counterpart
     /// of the batch driver's `Session::inline_scripts`, rebuilt wholesale on each full scan.
     pub(crate) inline_scripts: parking_lot::RwLock<InlineScripts>,
+    /// Registry writes from open-buffer refreshes and watched deletes, captured only
+    /// while a scan's registry snapshot is in flight and replayed over it at install
+    /// (#1239).
+    pub(crate) inline_script_mutations: parking_lot::Mutex<InlineScriptMutationLog>,
     pub(crate) loc_key_index: parking_lot::RwLock<Option<Arc<crate::completion::LocKeyIndex>>>,
     pub(crate) loc_text: parking_lot::RwLock<LocText>,
     pub(crate) loc_locations: parking_lot::RwLock<LocLocations>,
@@ -1994,6 +2080,7 @@ impl DocumentState {
             parent_loc: Mutex::new(None),
             loc_index: parking_lot::RwLock::new(None),
             inline_scripts: parking_lot::RwLock::new(InlineScripts::default()),
+            inline_script_mutations: parking_lot::Mutex::new(InlineScriptMutationLog::default()),
             loc_key_index: parking_lot::RwLock::new(None),
             loc_text: parking_lot::RwLock::new(LocText::default()),
             loc_locations: parking_lot::RwLock::new(LocLocations::default()),
