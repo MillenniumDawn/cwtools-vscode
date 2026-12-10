@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Retain synthetic completion benchmark samples with their source revision, toolchain, runner, and sampling settings on scheduled and manual runs. (#1232)
+
 ### 4.0.14
 
 * Consolidate ignored document cleanup while preserving versioned diagnostics. (#1467)

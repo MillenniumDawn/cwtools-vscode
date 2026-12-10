@@ -107,6 +107,13 @@ default linker and needs no extra install.
 The `build-bench` workflow (`.github/workflows/build-bench.yml`) measures clean
 release-build time across all three platforms. Run it from the Actions tab.
 
+The `runtime-bench` workflow (`.github/workflows/runtime-bench.yml`) keeps a
+weekly record of one small synthetic runtime workload, with the source revision,
+toolchain, runner and configuration it was measured under. It restores no build
+cache and gates nothing; see
+[PROFILING.md](PROFILING.md#scheduled-runtime-measurements) for what the record
+holds.
+
 The `Publish` workflow (`.github/workflows/publish.yml`) builds the server on
 every platform, packages one vsix per platform plus the universal fallback,
 smoke-tests them, and publishes them when a push to `main` cuts a release, and
