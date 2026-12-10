@@ -18,6 +18,25 @@ suite("served-root file watchers", function () {
 		assert.ok(root);
 		const file = path.join(root, "events", "open.txt");
 		const original = await fs.readFile(file, "utf8");
+		// What VS Code itself reported for the file, and whether the server
+		// restarted under the test (#1539).
+		const started = Date.now();
+		const hostEvents: string[] = [];
+		const hostWatcher = vscode.workspace.createFileSystemWatcher(
+			new vscode.RelativePattern(vscode.Uri.file(path.dirname(file)), path.basename(file)),
+		);
+		hostWatcher.onDidCreate(() => { hostEvents.push(`create@${Date.now() - started}`); });
+		hostWatcher.onDidChange(() => { hostEvents.push(`change@${Date.now() - started}`); });
+		hostWatcher.onDidDelete(() => { hostEvents.push(`delete@${Date.now() - started}`); });
+		const serverPid = api.serverProcessId();
+		const saves: number[] = [];
+		const evidence = () => JSON.stringify({
+			version: vscode.version,
+			serverPid,
+			serverPidNow: api.serverProcessId(),
+			saves,
+			hostEvents,
+		});
 		const readinessObserver = api.observeServerWatchedFileEvents(vscode.Uri.file(file).toString());
 		let saveObserver: ReturnType<typeof api.observeServerWatchedFileEvents> | undefined;
 		try {
@@ -34,19 +53,35 @@ suite("served-root file watchers", function () {
 				"the server's dynamic watcher never became active",
 			);
 			readinessObserver.dispose();
-			// Let the watched event finish before measuring one isolated save.
+			// Let the watched event finish before measuring the save.
 			await new Promise((resolve) => setTimeout(resolve, 500));
 			const serverObserver = api.observeServerWatchedFileEvents(vscode.Uri.file(file).toString());
 			saveObserver = serverObserver;
-			await fs.writeFile(file, `${original}\n# watched-file regression save\n`);
+			// VS Code 1.150 can drop a write's event for every listener (#1539), so
+			// save again until VS Code reports one, then require exactly one server
+			// event per reported change.
+			const hostBefore = hostEvents.length;
+			assert.ok(
+				await waitUntil(async () => {
+					if (hostEvents.length > hostBefore) return true;
+					const last = saves[saves.length - 1];
+					if (last === undefined || Date.now() - started - last >= 2_000) {
+						saves.push(Date.now() - started);
+						await fs.writeFile(file, `${original}\n# watched-file regression save ${saves.length}\n`);
+					}
+					return false;
+				}, 20_000),
+				`VS Code never reported the save: ${evidence()}`,
+			);
 			assert.ok(
 				await waitUntil(() => serverObserver.count() > 0),
-				"the server did not receive the script save",
+				`the server did not receive the script save: ${evidence()}`,
 			);
 			// Allow the duplicate host watcher callback to arrive before comparing.
 			await new Promise((resolve) => setTimeout(resolve, 500));
-			assert.strictEqual(serverObserver.count(), 1);
+			assert.strictEqual(serverObserver.count(), hostEvents.length - hostBefore, evidence());
 		} finally {
+			hostWatcher.dispose();
 			readinessObserver.dispose();
 			saveObserver?.dispose();
 			await fs.writeFile(file, original);

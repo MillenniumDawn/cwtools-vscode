@@ -44,6 +44,17 @@ export async function forwardWatchedFileEvent<T extends { uri: string }>(
 	await next(event);
 }
 
+// One write can arrive as two identical change events (#1539). Only a repeat of
+// the same file's latest pending type is dropped, so create/delete/create keeps
+// its order.
+export function appendWatchedChange<T extends { uri: string; type: number }>(
+	pending: T[],
+	change: T,
+): void {
+	const previous = [...pending].reverse().find((entry) => entry.uri === change.uri);
+	if (previous?.type !== change.type) pending.push(change);
+}
+
 // Each served root starts its own walk, so the deepest matching root wins. The
 // rules root counts for .cwt files only: other files below it are workspace
 // script. Outside known roots keep the whole-path check.

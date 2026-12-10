@@ -3,6 +3,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { suite, test } from "vitest";
 import {
+	appendWatchedChange,
 	CWT_WATCH_GLOB,
 	createWatchedPathExcluder,
 	forwardWatchedFileEvent,
@@ -124,6 +125,26 @@ suite("watchedFiles", () => {
 		const cwt = /fn is_cwt_file[^}]*ends_with\("\.(\w+)"\)/.exec(lspPaths);
 		assert.ok(cwt, "is_cwt_file moved; update this parser");
 		assert.strictEqual(CWT_WATCH_GLOB, `**/*.${cwt[1]}`);
+	});
+
+	test("collapses a repeated change to the same file but keeps the order of real transitions", () => {
+		const pending: Array<{ uri: string; type: number }> = [];
+		for (const change of [
+			{ uri: "a", type: 2 },
+			{ uri: "a", type: 2 },
+			{ uri: "b", type: 1 },
+			{ uri: "a", type: 2 },
+			{ uri: "b", type: 3 },
+			{ uri: "b", type: 1 },
+		]) {
+			appendWatchedChange(pending, change);
+		}
+		assert.deepStrictEqual(pending, [
+			{ uri: "a", type: 2 },
+			{ uri: "b", type: 1 },
+			{ uri: "b", type: 3 },
+			{ uri: "b", type: 1 },
+		]);
 	});
 
 	test("drops what the server's discovery walk would skip", () => {
