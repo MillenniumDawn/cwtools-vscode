@@ -46,6 +46,7 @@ import { DiagnosticsSignatureCache } from "./diagnosticsSignature";
 import { guardCodeActionEdit } from "./codeActionEdit";
 import type { RulesSetup } from "./rulesSetup";
 import {
+	appendWatchedChange,
 	CWT_WATCH_GLOB,
 	createWatchedPathExcluder,
 	forwardWatchedFileEvent,
@@ -491,7 +492,7 @@ export function createLanguageClient(
 			) {
 				return;
 			}
-			pendingRulesChanges.push({ uri: uri.toString(), type });
+			appendWatchedChange(pendingRulesChanges, { uri: uri.toString(), type });
 			if (rulesChangesTimer !== undefined) clearTimeout(rulesChangesTimer);
 			rulesChangesTimer = setTimeout(() => {
 				rulesChangesTimer = undefined;
