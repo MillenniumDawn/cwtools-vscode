@@ -224,7 +224,7 @@ fn collect_hints(children: &[Child], cx: &Ctx<'_>, out: &mut Vec<InlayHint>) {
                     out.push(hint);
                 }
             }
-            Child::Comment(_) => {}
+            Child::Comment(_) | Child::ConditionalParam(_) => {}
         }
     }
 }

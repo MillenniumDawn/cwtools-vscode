@@ -50,6 +50,7 @@ pub struct SourceRange {
 pub type LeafIdx = u32;
 pub type LeafValueIdx = u32;
 pub type CommentIdx = u32;
+pub type ConditionalParamIdx = u32;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
@@ -74,6 +75,7 @@ pub enum Child {
     Leaf(LeafIdx),
     LeafValue(LeafValueIdx),
     Comment(CommentIdx),
+    ConditionalParam(ConditionalParamIdx),
 }
 
 pub struct Leaf {
@@ -107,10 +109,27 @@ pub struct Comment {
     pub pos: SourceRange,
 }
 
+/// A `[[NAME]` / `[[!NAME]` conditional parameter block boundary at statement
+/// level (#1205). The opening header and the `]` that closes it are separate
+/// children, and the block's statements stay between them in the surrounding
+/// children list, so they validate in their surrounding context.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConditionalParam {
+    /// The header's name, with a `!` folded into [`Self::negated`]; `None`
+    /// marks the closing `]`.
+    pub name: Option<StringTokens>,
+    /// Whether the header was the `[[!NAME]` negated form (always false on a
+    /// closing `]`).
+    pub negated: bool,
+    /// The boundary token's own source range: the header, or the `]`.
+    pub pos: SourceRange,
+}
+
 pub struct Arena {
     pub leaves: Vec<Leaf>,
     pub leaf_values: Vec<LeafValue>,
     pub comments: Vec<Comment>,
+    pub conditional_params: Vec<ConditionalParam>,
     /// Comment texts; arenas sharing comments share the same handle. `None`
     /// for comment-free files and hand-built arenas.
     pub comment_pool: Option<Arc<String>>,
@@ -128,6 +147,7 @@ impl Arena {
             leaves: Vec::new(),
             leaf_values: Vec::new(),
             comments: Vec::new(),
+            conditional_params: Vec::new(),
             comment_pool: None,
         }
     }
@@ -155,6 +175,12 @@ impl Arena {
     pub fn push_comment(&mut self, comment: Comment) -> CommentIdx {
         let idx = self.comments.len() as u32;
         self.comments.push(comment);
+        idx
+    }
+
+    pub fn push_conditional_param(&mut self, param: ConditionalParam) -> ConditionalParamIdx {
+        let idx = self.conditional_params.len() as u32;
+        self.conditional_params.push(param);
         idx
     }
 }
