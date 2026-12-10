@@ -105,6 +105,64 @@ a changed or moved sample line is rejected rather than timed as another context.
 These checks do not compare
 machine, corpus, rules, toolchain, or cache state for you.
 
+## Scheduled runtime measurements
+
+`.github/workflows/runtime-bench.yml` runs one bounded synthetic workload on a
+weekly schedule and on demand, never on the PR path, and keeps the result as a
+build artifact for 90 days. `build-bench.yml` answers what a clean compile costs
+and how large the binaries are. This workflow measures no compilation, restores
+no target directory, and sets no threshold: the artifact is the record, not a
+gate.
+
+The workload is the `completion_synthetic` Criterion group in
+`engine/crates/lsp/benches/completion.rs`, which builds its ruleset, type index
+and scope registry in the bench source. The job therefore needs no corpus
+checkout, no rules checkout and no game install. `scripts/build/runtime_bench.py`
+runs it with `--locked`, 30 samples, a 1 s warm-up and a 3 s measurement per
+benchmark, plotting off, and points `CRITERION_HOME` at a directory the run
+creates, so no earlier file or restored cache can be recorded as its output. It
+refuses an output directory that already exists rather than reusing one. It also
+drops every `CWTOOLS_*` variable before the bench starts: inheriting
+`CWTOOLS_CORPUS` or `CWTOOLS_RULES` would mean measuring something else, and
+`CWTOOLS_PROFILE` would add spans to the loop.
+
+The artifact holds Criterion's own `estimates.json`, `sample.json` and
+`benchmark.json` trees under `criterion/`, the bench's console output, and a
+small `runtime-bench.json` manifest saying what they belong to:
+
+- the source revision, and whether the tree was modified
+- `rustc -Vv` and `cargo -V` verbatim: release, commit hash, host and LLVM
+  version, plus the bench profile
+- the runner label, architecture, CPU count and CPU model
+- the workload: package, bench target, group, filter, the SHA-256 of
+  `engine/crates/lsp/benches/completion.rs`, and `external_inputs: []`
+- the configuration: sample size, warm-up and measurement time, the exact
+  command, `CARGO_TARGET_DIR`, the build-cache policy, and which environment
+  overrides were dropped. The policy is `disabled` under GitHub Actions, where
+  the workflow restores no target directory, and `unknown` anywhere else: no
+  run claims a cache state it did not observe
+- the benchmarks Criterion recorded and their sample counts
+
+The run fails when Criterion recorded nothing, when a benchmark falls outside
+the configured group, when a benchmark has no estimates, when its `sample.json`
+is missing or unreadable, when iterations and timings do not pair up, or when it
+took fewer than the configured samples. An empty or half-written record is never
+reported as complete. Compare two runs only when the source revision, toolchain,
+runner and configuration match. The measurement is a component timing over
+synthetic fixtures, not editor latency.
+
+Reproduce a run locally from the repository root, with the arguments the
+workflow passes and a directory that does not exist yet:
+
+```sh
+python3 scripts/build/runtime_bench.py --output "$HOME/runtime-bench-run-1" \
+  --runner-label local
+```
+
+A local run on a modified tree records `dirty: true`, which is what keeps it
+from being read as a scheduled one later.
+
+
 ## Run a profiled validate
 
 ```plaintext

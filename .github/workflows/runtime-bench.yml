@@ -1,0 +1,66 @@
+name: Runtime bench
+
+# Retains runtime measurements of one small synthetic editor workload, because
+# build-bench.yml answers only what a clean compile costs and how big the
+# binaries are. `completion_synthetic` builds its ruleset and type index in the
+# bench source, so this job needs no corpus, no game install and no rules
+# checkout, and it reads none of the CWTOOLS_* overrides.
+#
+# Scheduled and on demand: it gates nothing, so it stays off the PR path. It
+# compares no run against another and holds no threshold. The artifact is the
+# record: Criterion's own JSON, the bench log, and the manifest
+# scripts/build/runtime_bench.py writes next to them (source revision,
+# toolchain, runner, workload, sampling, build-cache policy). Compare runs only
+# when those fields match.
+on:
+  schedule:
+    - cron: "37 5 * * 0"
+  workflow_dispatch:
+
+concurrency:
+  group: runtime-bench-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  runtime-bench:
+    name: completion_synthetic (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: engine
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Registry sources are cached; compiled artifacts are not, so a restored
+      # target directory cannot make one week's job look like another's. The
+      # compile is not what this workflow measures.
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-target-path: ""
+
+      - name: Run the workload and record it
+        run: >-
+          python3 ../scripts/build/runtime_bench.py
+          --output runtime-bench
+          --runner-label ubuntu-latest
+
+      # Retention is the point: a scheduled run's numbers are read months later,
+      # next to the metadata that says what they were measured on.
+      - name: Upload the runtime record
+        if: always()
+        # v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: runtime-bench
+          path: engine/runtime-bench
+          if-no-files-found: error
+          retention-days: 90
