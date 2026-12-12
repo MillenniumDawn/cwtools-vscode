@@ -5,7 +5,9 @@ use cwtools_parser::ast::{
     ParseError, SourcePos, SourceRange, Value,
 };
 use cwtools_parser::parser::MAX_CLAUSE_DEPTH;
-use cwtools_string_table::string_table::{StringTable, StringTokens};
+use cwtools_string_table::string_table::{StringId, StringTable, StringTokens};
+use rkyv::primitive::ArchivedU32;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// [`MAX_CLAUSE_DEPTH`] levels it descends into, plus the empty clause it leaves
@@ -18,38 +20,24 @@ pub fn arena_to_cached(
     root_children: &[Child],
     string_table: &StringTable,
 ) -> CachedFile {
-    let mut string_tokens = Vec::with_capacity(
-        arena.leaves.len() * 2 + arena.leaf_values.len() + arena.conditional_params.len(),
-    );
-    for leaf in &arena.leaves {
-        string_tokens.push(leaf.key);
-        collect_value_tokens(&leaf.value, &mut string_tokens);
-    }
-    for leaf_value in &arena.leaf_values {
-        collect_value_tokens(&leaf_value.value, &mut string_tokens);
-    }
-    for param in &arena.conditional_params {
-        if let Some(name) = param.name {
-            string_tokens.push(name);
-        }
-    }
-
-    // Only byte copies run under the shard read locks; the per-string
-    // allocations wait until they are released (#494).
-    let mut text = String::new();
-    let mut ends = Vec::with_capacity(string_tokens.len());
-    string_table.with_read(|table| {
-        for token in &string_tokens {
-            text.push_str(table.get(token.normal).unwrap_or_default());
-            ends.push(text.len());
-        }
-    });
-    let mut start = 0;
-    let mut strings = ends.into_iter().map(|end| {
-        let string = text[start..end].to_string();
-        start = end;
-        string
-    });
+    // Leaves, then leaf values, then params: the order fixes the pool's layout.
+    let mut pool = StringPool::default();
+    let leaves: Vec<CachedLeaf> = arena
+        .leaves
+        .iter()
+        .map(|l| leaf_to_cached(l, &mut pool))
+        .collect();
+    let leaf_values: Vec<CachedLeafValue> = arena
+        .leaf_values
+        .iter()
+        .map(|lv| leaf_value_to_cached(lv, &mut pool))
+        .collect();
+    let conditional_params: Vec<CachedConditionalParam> = arena
+        .conditional_params
+        .iter()
+        .map(|p| conditional_param_to_cached(p, &mut pool))
+        .collect();
+    let strings = pool.resolve(string_table);
 
     let mut comment_text_pool = String::new();
     let mut comments = Vec::with_capacity(arena.comments.len());
@@ -69,28 +57,54 @@ pub fn arena_to_cached(
         });
     }
 
-    let cached = CachedFile {
+    CachedFile {
         root_children: children_to_cached(root_children),
-        leaves: arena
-            .leaves
-            .iter()
-            .map(|l| leaf_to_cached(l, &mut strings))
-            .collect(),
-        leaf_values: arena
-            .leaf_values
-            .iter()
-            .map(|lv| leaf_value_to_cached(lv, &mut strings))
-            .collect(),
+        leaves,
+        leaf_values,
         comments,
-        conditional_params: arena
-            .conditional_params
-            .iter()
-            .map(|p| conditional_param_to_cached(p, &mut strings))
-            .collect(),
+        conditional_params,
         comment_text_pool,
-    };
-    debug_assert!(strings.next().is_none(), "resolved string count mismatch");
-    cached
+        strings,
+    }
+}
+
+/// The distinct string ids of one file, numbered in first-use order.
+#[derive(Default)]
+struct StringPool {
+    index_of: HashMap<StringId, u32>,
+    ids: Vec<StringId>,
+}
+
+impl StringPool {
+    /// The pool index of `token`'s original spelling, added on first use.
+    fn index(&mut self, token: StringTokens) -> u32 {
+        let ids = &mut self.ids;
+        *self.index_of.entry(token.normal).or_insert_with(|| {
+            ids.push(token.normal);
+            (ids.len() - 1) as u32
+        })
+    }
+
+    fn resolve(self, string_table: &StringTable) -> Vec<String> {
+        // Only byte copies run under the shard read locks; the per-string
+        // allocations wait until they are released (#494).
+        let mut text = String::new();
+        let mut ends = Vec::with_capacity(self.ids.len());
+        string_table.with_read(|table| {
+            for id in &self.ids {
+                text.push_str(table.get(*id).unwrap_or_default());
+                ends.push(text.len());
+            }
+        });
+        let mut start = 0;
+        ends.into_iter()
+            .map(|end| {
+                let string = text[start..end].to_string();
+                start = end;
+                string
+            })
+            .collect()
+    }
 }
 
 pub fn errors_to_cached(errors: &[ParseError], source: Option<CachedSource>) -> CachedErrors {
@@ -113,8 +127,8 @@ pub fn cached_errors_to_parse(cached: CachedErrors) -> Vec<ParseError> {
         .collect()
 }
 
-/// Rebuild an arena AST from the rkyv archived view, interning strings straight
-/// the per-string shared-lock probe via
+/// Rebuild an arena AST from the rkyv archived view. The string pool is
+/// interned once, in one batch, and every site takes its token by index.
 pub fn archived_to_arena(
     cached: &ArchivedCachedFile,
     string_table: &StringTable,
@@ -122,31 +136,17 @@ pub fn archived_to_arena(
     validate_archived_child_bounds(cached)?;
     validate_archived_clause_depth(cached)?;
     validate_archived_comment_pool(cached)?;
+    validate_archived_string_bounds(cached)?;
 
-    let mut to_intern: Vec<&str> = Vec::new();
-    for l in cached.leaves.iter() {
-        to_intern.push(l.key.as_str());
-        collect_archived_value_strings(&l.value, &mut to_intern);
-    }
-    for lv in cached.leaf_values.iter() {
-        collect_archived_value_strings(&lv.value, &mut to_intern);
-    }
-    for p in cached.conditional_params.iter() {
-        if let Some(name) = p.name.as_ref() {
-            to_intern.push(name.as_str());
-        }
-    }
-
-    let tokens = string_table.intern_batch(to_intern.iter().copied());
-    let mut tokens = tokens.into_iter();
+    let pool = string_table.intern_batch(cached.strings.iter().map(|s| s.as_str()));
 
     let mut arena = Arena::new();
     arena.comment_pool = (!cached.comment_text_pool.is_empty())
         .then(|| Arc::new(cached.comment_text_pool.as_str().to_owned()));
     for l in cached.leaves.iter() {
         arena.push_leaf(Leaf {
-            key: next_token(&mut tokens)?,
-            value: archived_value_to_value(&l.value, &mut tokens)?,
+            key: pooled(&pool, &l.key),
+            value: archived_value_to_value(&l.value, &pool),
             op: archived_op_to_op(&l.op),
             pos: cached_to_range(
                 l.start_line.to_native(),
@@ -165,7 +165,7 @@ pub fn archived_to_arena(
     }
     for lv in cached.leaf_values.iter() {
         arena.push_leaf_value(LeafValue {
-            value: archived_value_to_value(&lv.value, &mut tokens)?,
+            value: archived_value_to_value(&lv.value, &pool),
             pos: cached_to_range(
                 lv.start_line.to_native(),
                 lv.start_col.to_native(),
@@ -176,13 +176,8 @@ pub fn archived_to_arena(
         });
     }
     for p in cached.conditional_params.iter() {
-        let name = p
-            .name
-            .as_ref()
-            .map(|_| next_token(&mut tokens))
-            .transpose()?;
         arena.push_conditional_param(ConditionalParam {
-            name,
+            name: p.name.as_ref().map(|name| pooled(&pool, name)),
             negated: p.negated,
             pos: cached_to_range(
                 p.start_line.to_native(),
@@ -206,7 +201,6 @@ pub fn archived_to_arena(
             ),
         });
     }
-    debug_assert!(tokens.next().is_none(), "interned token count mismatch");
 
     let root = children_from_archived(&cached.root_children);
     Ok((arena, root))
@@ -242,6 +236,50 @@ fn validate_archived_comment_pool(cached: &ArchivedCachedFile) -> Result<(), Cac
         return Err(cache_rejected(
             "cache comment text pool is not fully covered by comment ranges",
         ));
+    }
+    Ok(())
+}
+
+/// Every string index must name a pool entry. The rebuild indexes the interned
+/// pool without a check of its own, and this runs before anything is interned, so
+/// a rejected entry leaves the string table untouched. An unused entry is fine.
+fn validate_archived_string_bounds(cached: &ArchivedCachedFile) -> Result<(), CacheError> {
+    let count = cached.strings.len();
+    for leaf in cached.leaves.iter() {
+        check_archived_string_index(&leaf.key, count)?;
+        check_archived_value_string(&leaf.value, count)?;
+    }
+    for leaf_value in cached.leaf_values.iter() {
+        check_archived_value_string(&leaf_value.value, count)?;
+    }
+    for name in cached
+        .conditional_params
+        .iter()
+        .filter_map(|p| p.name.as_ref())
+    {
+        check_archived_string_index(name, count)?;
+    }
+    Ok(())
+}
+
+fn check_archived_value_string(
+    value: &ArchivedCachedValue,
+    count: usize,
+) -> Result<(), CacheError> {
+    match value {
+        ArchivedCachedValue::String(index) | ArchivedCachedValue::QString(index) => {
+            check_archived_string_index(index, count)
+        }
+        ArchivedCachedValue::Float(_)
+        | ArchivedCachedValue::Int(_)
+        | ArchivedCachedValue::Bool(_)
+        | ArchivedCachedValue::Clause(_) => Ok(()),
+    }
+}
+
+fn check_archived_string_index(index: &ArchivedU32, count: usize) -> Result<(), CacheError> {
+    if index.to_native() as usize >= count {
+        return Err(cache_rejected("cache string index out of bounds"));
     }
     Ok(())
 }
@@ -462,16 +500,6 @@ fn cache_rejected(msg: &'static str) -> CacheError {
     CacheError::Deserialize { msg, source: None }
 }
 
-fn collect_archived_value_strings<'a>(v: &'a ArchivedCachedValue, out: &mut Vec<&'a str>) {
-    match v {
-        ArchivedCachedValue::String(s) | ArchivedCachedValue::QString(s) => out.push(s.as_str()),
-        ArchivedCachedValue::Float(_)
-        | ArchivedCachedValue::Int(_)
-        | ArchivedCachedValue::Bool(_)
-        | ArchivedCachedValue::Clause(_) => {}
-    }
-}
-
 fn children_from_archived(children: &rkyv::vec::ArchivedVec<ArchivedCachedChild>) -> Vec<Child> {
     children
         .iter()
@@ -484,18 +512,21 @@ fn children_from_archived(children: &rkyv::vec::ArchivedVec<ArchivedCachedChild>
         .collect()
 }
 
-fn archived_value_to_value(
-    v: &ArchivedCachedValue,
-    tokens: &mut impl Iterator<Item = StringTokens>,
-) -> Result<Value, CacheError> {
-    Ok(match v {
-        ArchivedCachedValue::String(_) => Value::String(next_token(tokens)?),
-        ArchivedCachedValue::QString(_) => Value::QString(next_token(tokens)?),
+fn archived_value_to_value(v: &ArchivedCachedValue, pool: &[StringTokens]) -> Value {
+    match v {
+        ArchivedCachedValue::String(index) => Value::String(pooled(pool, index)),
+        ArchivedCachedValue::QString(index) => Value::QString(pooled(pool, index)),
         ArchivedCachedValue::Float(f) => Value::Float(f.to_native()),
         ArchivedCachedValue::Int(i) => Value::Int(i.to_native()),
         ArchivedCachedValue::Bool(b) => Value::Bool(*b),
         ArchivedCachedValue::Clause(children) => Value::Clause(children_from_archived(children)),
-    })
+    }
+}
+
+/// The interned token at `index`, which `validate_archived_string_bounds` has
+/// already checked against the pool.
+fn pooled(pool: &[StringTokens], index: &ArchivedU32) -> StringTokens {
+    pool[index.to_native() as usize]
 }
 
 fn archived_op_to_op(op: &ArchivedCachedOperator) -> Operator {
@@ -509,13 +540,6 @@ fn archived_op_to_op(op: &ArchivedCachedOperator) -> Operator {
         ArchivedCachedOperator::EqualEqual => Operator::EqualEqual,
         ArchivedCachedOperator::QuestionEqual => Operator::QuestionEqual,
     }
-}
-
-fn next_token(tokens: &mut impl Iterator<Item = StringTokens>) -> Result<StringTokens, CacheError> {
-    tokens.next().ok_or(CacheError::Deserialize {
-        msg: "interned token underrun",
-        source: None,
-    })
 }
 
 fn range_to_cached(r: &SourceRange) -> (u32, u16, u32, u16) {
@@ -549,11 +573,11 @@ fn children_to_cached(children: &[Child]) -> Vec<CachedChild> {
 
 fn conditional_param_to_cached(
     p: &ConditionalParam,
-    strings: &mut impl Iterator<Item = String>,
+    pool: &mut StringPool,
 ) -> CachedConditionalParam {
     let (sl, sc, el, ec) = range_to_cached(&p.pos);
     CachedConditionalParam {
-        name: p.name.map(|_| next_owned_string(strings)),
+        name: p.name.map(|name| pool.index(name)),
         negated: p.negated,
         start_line: sl,
         start_col: sc,
@@ -562,12 +586,14 @@ fn conditional_param_to_cached(
     }
 }
 
-fn leaf_to_cached(l: &Leaf, strings: &mut impl Iterator<Item = String>) -> CachedLeaf {
+fn leaf_to_cached(l: &Leaf, pool: &mut StringPool) -> CachedLeaf {
     let (sl, sc, el, ec) = range_to_cached(&l.pos);
     let (vsl, vsc, vel, vec_) = range_to_cached(&l.value_pos);
+    let key = pool.index(l.key);
+    let value = value_to_cached(&l.value, pool);
     CachedLeaf {
-        key: next_owned_string(strings),
-        value: value_to_cached(&l.value, strings),
+        key,
+        value,
         op: op_to_cached(&l.op),
         start_line: sl,
         start_col: sc,
@@ -581,13 +607,10 @@ fn leaf_to_cached(l: &Leaf, strings: &mut impl Iterator<Item = String>) -> Cache
     }
 }
 
-fn leaf_value_to_cached(
-    lv: &LeafValue,
-    strings: &mut impl Iterator<Item = String>,
-) -> CachedLeafValue {
+fn leaf_value_to_cached(lv: &LeafValue, pool: &mut StringPool) -> CachedLeafValue {
     let (sl, sc, el, ec) = range_to_cached(&lv.pos);
     CachedLeafValue {
-        value: value_to_cached(&lv.value, strings),
+        value: value_to_cached(&lv.value, pool),
         start_line: sl,
         start_col: sc,
         end_line: el,
@@ -612,28 +635,15 @@ fn archived_color_prefix(prefix: &ArchivedCachedColorPrefix) -> ColorPrefix {
     }
 }
 
-fn value_to_cached(v: &Value, strings: &mut impl Iterator<Item = String>) -> CachedValue {
+fn value_to_cached(v: &Value, pool: &mut StringPool) -> CachedValue {
     match v {
-        Value::String(_) => CachedValue::String(next_owned_string(strings)),
-        Value::QString(_) => CachedValue::QString(next_owned_string(strings)),
+        Value::String(token) => CachedValue::String(pool.index(*token)),
+        Value::QString(token) => CachedValue::QString(pool.index(*token)),
         Value::Float(f) => CachedValue::Float(*f),
         Value::Int(i) => CachedValue::Int(*i),
         Value::Bool(b) => CachedValue::Bool(*b),
         Value::Clause(children) => CachedValue::Clause(children_to_cached(children)),
     }
-}
-
-fn collect_value_tokens(value: &Value, out: &mut Vec<StringTokens>) {
-    match value {
-        Value::String(tokens) | Value::QString(tokens) => out.push(*tokens),
-        Value::Float(_) | Value::Int(_) | Value::Bool(_) | Value::Clause(_) => {}
-    }
-}
-
-fn next_owned_string(strings: &mut impl Iterator<Item = String>) -> String {
-    strings
-        .next()
-        .expect("all arena string tokens were resolved before cache conversion")
 }
 
 fn op_to_cached(op: &Operator) -> CachedOperator {
@@ -651,11 +661,10 @@ fn op_to_cached(op: &Operator) -> CachedOperator {
 
 #[cfg(test)]
 mod tests {
-    use super::{archived_to_arena, arena_to_cached, next_token};
+    use super::{archived_to_arena, arena_to_cached};
     use crate::cache_format::CachedValue;
-    use crate::io::CacheError;
     use cwtools_parser::parser::parse_string;
-    use cwtools_string_table::string_table::{StringTable, StringTokens};
+    use cwtools_string_table::string_table::StringTable;
 
     #[test]
     fn arena_to_cached_preserves_spelling_with_overlay_strings() {
@@ -668,37 +677,26 @@ mod tests {
 
         let cached = arena_to_cached(&parsed.arena, &parsed.root_children, &overlay);
 
+        let text = |index: u32| cached.strings[index as usize].as_str();
         let leaf = |key: &str| {
             cached
                 .leaves
                 .iter()
-                .find(|leaf| leaf.key == key)
+                .find(|leaf| text(leaf.key) == key)
                 .unwrap_or_else(|| panic!("missing cached leaf {key}"))
         };
         assert!(matches!(
             &leaf("MixedKey").value,
-            CachedValue::String(value) if value == "MiXeDValue"
+            CachedValue::String(value) if text(*value) == "MiXeDValue"
         ));
         assert!(matches!(
             &leaf("Quoted").value,
-            CachedValue::QString(value) if value == "\"Quoted Value\""
+            CachedValue::QString(value) if text(*value) == "\"Quoted Value\""
         ));
         assert!(matches!(&leaf("outer").value, CachedValue::Clause(_)));
         assert!(matches!(
             &leaf("ChildKey").value,
-            CachedValue::String(value) if value == "ChildValue"
-        ));
-    }
-
-    #[test]
-    fn missing_interned_token_is_a_cache_error() {
-        let mut tokens = std::iter::empty::<StringTokens>();
-        assert!(matches!(
-            next_token(&mut tokens),
-            Err(CacheError::Deserialize {
-                msg: "interned token underrun",
-                source: None,
-            })
+            CachedValue::String(value) if text(*value) == "ChildValue"
         ));
     }
 
@@ -708,7 +706,8 @@ mod tests {
         let parsed = parse_string("blk = { [[OPEN] a = 1 ][[!NEG] b = 2 ] }\n", &table);
         let cached = arena_to_cached(&parsed.arena, &parsed.root_children, &table);
         assert_eq!(cached.conditional_params.len(), 4);
-        assert_eq!(cached.conditional_params[0].name.as_deref(), Some("OPEN"));
+        let open = cached.conditional_params[0].name.expect("a named header");
+        assert_eq!(cached.strings[open as usize], "OPEN");
         assert_eq!(cached.conditional_params[1].name, None);
         assert!(cached.conditional_params[2].negated);
 

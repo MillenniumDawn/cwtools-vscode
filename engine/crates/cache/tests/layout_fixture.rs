@@ -9,22 +9,27 @@ use cwtools_string_table::string_table::StringTable;
 use std::fmt::Write as _;
 
 const MAGIC: &[u8; 4] = b"CWB\0";
-const FORMAT_VERSION: u8 = 7;
+const FORMAT_VERSION: u8 = 8;
 const HEADER_LEN: usize = MAGIC.len() + 1;
 const SOURCE: &str = r#"# issue 520 layout fixture
 alpha = "one"
+beta = "one"
 nested = {
     count = 42
     enabled = yes
     [[FEATURE_GATE] bonus = 1 ]
 }
+again = { count = 7 }
 rgb = rgb { 255 0 0 }
 hsv = hsv { 0.5 1.0 1.0 }
 hsv_degrees = hsv360 { 340 60 55 }
 "#;
-const FIXTURE_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/layout-v7.cwb");
-/// The tracked previous-format fixture, kept as the old-layout rejection case.
-const OLD_FIXTURE_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/layout-v6.cwb");
+const FIXTURE_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/layout-v8.cwb");
+/// The tracked previous-format fixtures, kept as the old-layout rejection cases.
+const OLD_FIXTURE_PATHS: [&str; 2] = [
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/layout-v7.cwb"),
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/layout-v6.cwb"),
+];
 
 fn canonical(arena: &Arena, roots: &[Child], table: &StringTable) -> String {
     fn canonical_value(value: &Value, table: &StringTable, out: &mut String) {
@@ -147,27 +152,30 @@ fn versioned_layout_fixture_has_expected_ast_and_rkyv_payload() {
     );
 }
 
-/// The tracked v6 fixture pins the previous on-disk layout: after the v7 bump
-/// the io load path must reject it as an incompatible header, not reinterpret
-/// it. Same header refusal as `common::is_bad_header` in the corrupt target.
+/// The tracked v7 and v6 fixtures pin the previous on-disk layouts: after the v8
+/// bump the io load path must reject them as an incompatible header, not
+/// reinterpret them. Same header refusal as `common::is_bad_header` in the
+/// corrupt target.
 #[test]
-fn previous_layout_fixture_is_rejected_as_an_incompatible_header() {
-    let previous = std::fs::read(OLD_FIXTURE_PATH).expect("committed previous-layout fixture");
-    let tmp = tempfile::NamedTempFile::with_suffix(".cwb").unwrap();
-    std::fs::write(tmp.path(), &previous).unwrap();
-    let table = StringTable::new();
-    let err = io::with_archived_file(tmp.path(), |archived| {
-        convert::archived_to_arena(archived, &table).map(|_| ())
-    })
-    .expect_err("the previous layout must not load");
-    assert!(
-        matches!(
-            err,
-            CacheError::Deserialize {
-                msg: "incompatible or missing cache header",
-                source: None
-            }
-        ),
-        "got {err:?}"
-    );
+fn previous_layout_fixtures_are_rejected_as_an_incompatible_header() {
+    for path in OLD_FIXTURE_PATHS {
+        let previous = std::fs::read(path).expect("committed previous-layout fixture");
+        let tmp = tempfile::NamedTempFile::with_suffix(".cwb").unwrap();
+        std::fs::write(tmp.path(), &previous).unwrap();
+        let table = StringTable::new();
+        let err = io::with_archived_file(tmp.path(), |archived| {
+            convert::archived_to_arena(archived, &table).map(|_| ())
+        })
+        .expect_err("the previous layout must not load");
+        assert!(
+            matches!(
+                err,
+                CacheError::Deserialize {
+                    msg: "incompatible or missing cache header",
+                    source: None
+                }
+            ),
+            "{path}: got {err:?}"
+        );
+    }
 }

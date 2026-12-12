@@ -17,6 +17,7 @@
 * Build the localization key index for all languages in parallel, with the same keys, languages and chosen entries as before. (#1598)
 * Classify alias-key references from the pattern matches already made while indexing instead of comparing every site with every pattern again. (#1558)
 * Keep only the earliest distinct graph seeds that fit the node budget instead of copying and sorting every instance. (#1550)
+* Store each distinct key and string value once per parse cache file and refer to it by index, so a warm load looks up far fewer strings. Existing parse caches are rebuilt once. (#1601)
 * Read a script's indexed source for the validate report only when one of its diagnostics passes the code filters, so a file whose diagnostics are all excluded is not read. (#1572)
 
 ### 4.0.15

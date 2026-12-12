@@ -117,11 +117,11 @@ key_a key_b = { x = 1 }
     let ref_table = StringTable::new();
     let mut expected = Vec::new();
     for l in &cached.leaves {
-        expected.push(ref_table.intern(&l.key));
-        push_value(&l.value, &ref_table, &mut expected);
+        expected.push(ref_table.intern(&cached.strings[l.key as usize]));
+        push_value(&l.value, &cached.strings, &ref_table, &mut expected);
     }
     for lv in &cached.leaf_values {
-        push_value(&lv.value, &ref_table, &mut expected);
+        push_value(&lv.value, &cached.strings, &ref_table, &mut expected);
     }
 
     // Collect the archived arena's tokens in the identical order and compare.
@@ -148,12 +148,15 @@ key_a key_b = { x = 1 }
 
     fn push_value(
         v: &cwtools_cache::cache_format::CachedValue,
+        strings: &[String],
         t: &StringTable,
         out: &mut Vec<cwtools_string_table::string_table::StringTokens>,
     ) {
         use cwtools_cache::cache_format::CachedValue;
         match v {
-            CachedValue::String(s) | CachedValue::QString(s) => out.push(t.intern(s)),
+            CachedValue::String(i) | CachedValue::QString(i) => {
+                out.push(t.intern(&strings[*i as usize]))
+            }
             _ => {}
         }
     }
@@ -240,11 +243,11 @@ fn archived_to_arena_matches_reference_over_corpus() {
         let ref_table = StringTable::new();
         let mut expected = Vec::new();
         for l in &cached.leaves {
-            expected.push(ref_table.intern(&l.key));
-            push_value(&l.value, &ref_table, &mut expected);
+            expected.push(ref_table.intern(&cached.strings[l.key as usize]));
+            push_value(&l.value, &cached.strings, &ref_table, &mut expected);
         }
         for lv in &cached.leaf_values {
-            push_value(&lv.value, &ref_table, &mut expected);
+            push_value(&lv.value, &cached.strings, &ref_table, &mut expected);
         }
         let mut actual = Vec::new();
         for l in &arch_arena.leaves {
@@ -269,12 +272,15 @@ fn archived_to_arena_matches_reference_over_corpus() {
 
     fn push_value(
         v: &cwtools_cache::cache_format::CachedValue,
+        strings: &[String],
         t: &StringTable,
         out: &mut Vec<cwtools_string_table::string_table::StringTokens>,
     ) {
         use cwtools_cache::cache_format::CachedValue;
         match v {
-            CachedValue::String(s) | CachedValue::QString(s) => out.push(t.intern(s)),
+            CachedValue::String(i) | CachedValue::QString(i) => {
+                out.push(t.intern(&strings[*i as usize]))
+            }
             _ => {}
         }
     }
@@ -382,6 +388,7 @@ fn out_of_bounds_child_index_is_rejected() {
         comments: vec![],
         conditional_params: vec![],
         comment_text_pool: String::new(),
+        strings: vec![],
     };
     let tmp = tempfile::NamedTempFile::with_suffix(".cwb").unwrap();
     io::serialize_to_file(&cached, tmp.path()).unwrap();
