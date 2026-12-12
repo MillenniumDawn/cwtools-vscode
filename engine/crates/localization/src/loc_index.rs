@@ -1,6 +1,8 @@
-use crate::commands::{Lang, LocEntry};
+use crate::commands::{Lang, LocEntry, LocFile};
 use crate::service::LocService;
+use rayon::iter::{IntoParallelIterator, IntoParallelRefIterator, ParallelIterator};
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::cmp::Reverse;
 use std::sync::Arc;
 
 pub type LocKey = Arc<str>;
@@ -20,51 +22,10 @@ impl LocIndex {
     }
 
     pub fn build_scoped(service: &LocService, langs: Option<&[Lang]>) -> Self {
-        let mut per_language: FxHashMap<Lang, LocKeySet> = FxHashMap::default();
-        let mut union = LocKeySet::default();
-        let mut entries: FxHashMap<LocKey, LocEntry> = FxHashMap::default();
+        let files = service.files();
         let mut languages_with_data = service.languages();
-        // The memo pays off across translations, not in single-language indexes.
-        let mut normalized =
-            (languages_with_data.len() > 1).then(FxHashMap::<&str, LocKey>::default);
-
-        for file in service.files() {
-            let Some(lang) = file.lang else { continue };
-            let set = per_language.entry(lang).or_default();
-            for entry in &file.entries {
-                let lower =
-                    match normalized.as_mut() {
-                        Some(cache) => Arc::clone(cache.entry(&entry.key).or_insert_with(|| {
-                            Self::intern_key(&mut union, entry.key.to_lowercase())
-                        })),
-                        None => Self::intern_key(&mut union, entry.key.to_lowercase()),
-                    };
-                set.insert(lower);
-            }
-        }
-        let english = per_language.get(&Lang::English);
-        for file in service.files() {
-            let Some(lang) = file.lang else { continue };
-            for entry in &file.entries {
-                if entry.commands.is_empty() && entry.jomini_commands.is_empty() {
-                    continue;
-                }
-                let lower = match normalized.as_ref() {
-                    Some(cache) => cache.get(entry.key.as_str()).cloned(),
-                    None => union.get(entry.key.to_lowercase().as_str()).cloned(),
-                };
-                let Some(lower) = lower else { continue };
-                if lang != Lang::English && english.is_some_and(|s| s.contains(&lower)) {
-                    continue;
-                }
-                match entries.get(&lower) {
-                    Some(_) if lang != Lang::English => {}
-                    _ => {
-                        entries.insert(lower, entry.clone());
-                    }
-                }
-            }
-        }
+        let (union, per_language) = Self::index_keys(files, &languages_with_data);
+        let entries = Self::index_entries(files, &union, per_language.get(&Lang::English));
 
         if let Some(set) = langs {
             languages_with_data.retain(|l| set.contains(l));
@@ -77,8 +38,128 @@ impl LocIndex {
         }
     }
 
-    fn intern_key(union: &mut LocKeySet, key: String) -> LocKey {
-        if let Some(existing) = union.get(key.as_str()) {
+    /// The union of all lowercased keys and each language's share of it, one `Arc` per key.
+    ///
+    /// The language with the most entries seeds the union. The others look their keys up in
+    /// it in parallel and only the few it lacks are interned afterwards, in language order,
+    /// so nothing here depends on thread timing.
+    fn index_keys(
+        files: &[LocFile],
+        languages: &[Lang],
+    ) -> (LocKeySet, FxHashMap<Lang, LocKeySet>) {
+        let mut groups: Vec<(Lang, Vec<&LocFile>)> = languages
+            .iter()
+            .map(|&lang| {
+                let files = files.iter().filter(|file| file.lang == Some(lang));
+                (lang, files.collect())
+            })
+            .collect();
+        let Some(seed) = (0..groups.len()).min_by_key(|&i| Reverse(entry_count(&groups[i].1)))
+        else {
+            return Default::default();
+        };
+        let (seed_lang, seed_files) = groups.remove(seed);
+
+        // Allocate the seed's keys in parallel; inserting them is the serial part, and a
+        // repeated key keeps the first `Arc`.
+        let seed_keys: Vec<Vec<LocKey>> = seed_files
+            .par_iter()
+            .map(|file| {
+                let mut buf = String::new();
+                file.entries
+                    .iter()
+                    .map(|entry| LocKey::from(lowercase(&entry.key, &mut buf)))
+                    .collect()
+            })
+            .collect();
+        let mut union = LocKeySet::with_capacity_and_hasher(
+            seed_keys.iter().map(Vec::len).sum(),
+            Default::default(),
+        );
+        for key in seed_keys.into_iter().flatten() {
+            union.insert(key);
+        }
+
+        let (seed_set, others) = rayon::join(
+            || union.clone(),
+            || {
+                groups
+                    .par_iter()
+                    .map(|(lang, files)| {
+                        let capacity = entry_count(files).min(union.len());
+                        let mut set =
+                            LocKeySet::with_capacity_and_hasher(capacity, Default::default());
+                        let mut missing = Vec::new();
+                        let mut buf = String::new();
+                        for entry in files.iter().flat_map(|file| &file.entries) {
+                            match union.get(lowercase(&entry.key, &mut buf)) {
+                                Some(key) => {
+                                    set.insert(Arc::clone(key));
+                                }
+                                None => missing.push(entry.key.as_str()),
+                            }
+                        }
+                        (*lang, set, missing)
+                    })
+                    .collect::<Vec<_>>()
+            },
+        );
+
+        let mut per_language = FxHashMap::from_iter([(seed_lang, seed_set)]);
+        let mut buf = String::new();
+        for (lang, mut set, missing) in others {
+            for raw in missing {
+                set.insert(Self::intern_key(&mut union, lowercase(raw, &mut buf)));
+            }
+            per_language.insert(lang, set);
+        }
+        (union, per_language)
+    }
+
+    /// One command-bearing entry per key: the last English one, or when English does not
+    /// define the key, the first from another language. Both follow file order.
+    fn index_entries(
+        files: &[LocFile],
+        union: &LocKeySet,
+        english: Option<&LocKeySet>,
+    ) -> FxHashMap<LocKey, LocEntry> {
+        let candidates: Vec<Vec<(&LocKey, &LocEntry)>> = files
+            .par_iter()
+            .map(|file| {
+                let Some(lang) = file.lang else {
+                    return Vec::new();
+                };
+                let mut buf = String::new();
+                file.entries
+                    .iter()
+                    .filter(|entry| !entry.commands.is_empty() || !entry.jomini_commands.is_empty())
+                    .filter_map(|entry| {
+                        let key = union.get(lowercase(&entry.key, &mut buf))?;
+                        let defined_in_english = english.is_some_and(|set| set.contains(key));
+                        (lang == Lang::English || !defined_in_english).then_some((key, entry))
+                    })
+                    .collect()
+            })
+            .collect();
+
+        let mut winners: FxHashMap<&LocKey, &LocEntry> = FxHashMap::default();
+        for (file, candidates) in files.iter().zip(candidates) {
+            for (key, entry) in candidates {
+                if file.lang == Some(Lang::English) {
+                    winners.insert(key, entry);
+                } else {
+                    winners.entry(key).or_insert(entry);
+                }
+            }
+        }
+        winners
+            .into_par_iter()
+            .map(|(key, entry)| (Arc::clone(key), entry.clone()))
+            .collect()
+    }
+
+    fn intern_key(union: &mut LocKeySet, key: &str) -> LocKey {
+        if let Some(existing) = union.get(key) {
             Arc::clone(existing)
         } else {
             let key: LocKey = Arc::from(key);
@@ -95,7 +176,7 @@ impl LocIndex {
         for (lang, keys) in per_language {
             let set = self.per_language.entry(lang).or_default();
             for key in keys {
-                let key = Self::intern_key(&mut self.union, key);
+                let key = Self::intern_key(&mut self.union, &key);
                 set.insert(key);
             }
             let allowed = langs.map(|ls| ls.contains(&lang)).unwrap_or(true);
@@ -176,17 +257,27 @@ impl LocIndex {
     /// `key`, lowercasing an ASCII key into `lower` instead of a new string. Other keys
     /// keep `str::to_lowercase`, so Unicode case handling is unchanged.
     pub fn key_reusing(&self, key: &str, lower: &mut String) -> Option<LocKey> {
-        if !key.is_ascii() {
-            return self.union.get(key.to_lowercase().as_str()).cloned();
-        }
-        if !key.bytes().any(|byte| byte.is_ascii_uppercase()) {
-            return self.union.get(key).cloned();
-        }
+        self.union.get(lowercase(key, lower)).cloned()
+    }
+}
+
+/// `key` lowercased as `str::to_lowercase` does, using `lower` instead of a new string
+/// for an ASCII key and borrowing `key` itself when it has nothing to change.
+fn lowercase<'a>(key: &'a str, lower: &'a mut String) -> &'a str {
+    if !key.is_ascii() {
+        *lower = key.to_lowercase();
+    } else if key.bytes().any(|byte| byte.is_ascii_uppercase()) {
         lower.clear();
         lower.push_str(key);
         lower.make_ascii_lowercase();
-        self.union.get(lower.as_str()).cloned()
+    } else {
+        return key;
     }
+    lower
+}
+
+fn entry_count(files: &[&LocFile]) -> usize {
+    files.iter().map(|file| file.entries.len()).sum()
 }
 
 pub fn per_language_keys(service: &LocService) -> Vec<(String, Vec<String>)> {
@@ -508,5 +599,232 @@ mod tests {
         );
         assert!(!idx.exists_any("b_key"), "original must not see merged key");
         assert!(snap.exists_any("a_key"));
+    }
+
+    /// Today's serial build, kept verbatim as the reference the parallel build must match.
+    fn serial_reference(service: &LocService, langs: Option<&[Lang]>) -> LocIndex {
+        let mut per_language: FxHashMap<Lang, LocKeySet> = FxHashMap::default();
+        let mut union = LocKeySet::default();
+        let mut entries: FxHashMap<LocKey, LocEntry> = FxHashMap::default();
+        let mut languages_with_data = service.languages();
+        let mut normalized =
+            (languages_with_data.len() > 1).then(FxHashMap::<&str, LocKey>::default);
+
+        for file in service.files() {
+            let Some(lang) = file.lang else { continue };
+            let set = per_language.entry(lang).or_default();
+            for entry in &file.entries {
+                let lower = match normalized.as_mut() {
+                    Some(cache) => Arc::clone(cache.entry(&entry.key).or_insert_with(|| {
+                        LocIndex::intern_key(&mut union, &entry.key.to_lowercase())
+                    })),
+                    None => LocIndex::intern_key(&mut union, &entry.key.to_lowercase()),
+                };
+                set.insert(lower);
+            }
+        }
+        let english = per_language.get(&Lang::English);
+        for file in service.files() {
+            let Some(lang) = file.lang else { continue };
+            for entry in &file.entries {
+                if entry.commands.is_empty() && entry.jomini_commands.is_empty() {
+                    continue;
+                }
+                let lower = match normalized.as_ref() {
+                    Some(cache) => cache.get(entry.key.as_str()).cloned(),
+                    None => union.get(entry.key.to_lowercase().as_str()).cloned(),
+                };
+                let Some(lower) = lower else { continue };
+                if lang != Lang::English && english.is_some_and(|s| s.contains(&lower)) {
+                    continue;
+                }
+                match entries.get(&lower) {
+                    Some(_) if lang != Lang::English => {}
+                    _ => {
+                        entries.insert(lower, entry.clone());
+                    }
+                }
+            }
+        }
+
+        if let Some(set) = langs {
+            languages_with_data.retain(|l| set.contains(l));
+        }
+        LocIndex {
+            per_language,
+            union,
+            languages_with_data,
+            entries,
+        }
+    }
+
+    fn assert_matches_reference(service: &LocService, langs: Option<&[Lang]>, label: &str) {
+        let built = LocIndex::build_scoped(service, langs);
+        let reference = serial_reference(service, langs);
+        assert_eq!(
+            built.languages_with_data, reference.languages_with_data,
+            "{label}"
+        );
+        assert!(built.union == reference.union, "{label}: union differs");
+        assert!(
+            built.per_language == reference.per_language,
+            "{label}: per_language differs"
+        );
+        assert!(
+            built.entries == reference.entries,
+            "{label}: entries differ"
+        );
+        // One shared allocation per key, and no owner beyond the ones the reference has.
+        for key in &built.union {
+            let counterpart = reference.union.get(key).unwrap();
+            assert_eq!(
+                Arc::strong_count(key),
+                Arc::strong_count(counterpart),
+                "{label}: owners of {key:?}"
+            );
+        }
+        for set in built.per_language.values() {
+            for key in set {
+                assert!(Arc::ptr_eq(key, built.union.get(key).unwrap()), "{label}");
+            }
+        }
+        for key in built.entries.keys() {
+            assert!(Arc::ptr_eq(key, built.union.get(key).unwrap()), "{label}");
+        }
+    }
+
+    /// Deterministic pseudo-random numbers, so a failure reproduces.
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self, below: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 % below as u64) as usize
+        }
+    }
+
+    /// Languages that mostly share keys but spell them in different cases, plus keys of
+    /// their own, so that every branch of the build runs.
+    fn generated_files() -> Vec<(String, String)> {
+        const SPELLINGS: [&str; 6] = [
+            "key_{i}",
+            "Key_{i}",
+            "KEY_{i}",
+            "\u{c4}_key_{i}",
+            "\u{130}tem_{i}",
+            "\u{212a}ey_{i}",
+        ];
+        let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+        let mut files = Vec::new();
+        let plans = [
+            ("english", 3, 2500),
+            ("french", 2, 2000),
+            ("german", 2, 1800),
+            ("braz_por", 1, 900),
+            ("russian", 1, 2200),
+        ];
+        for (language, file_count, per_file) in plans {
+            for file in 0..file_count {
+                let mut text = format!("l_{language}:\n");
+                for n in 0..per_file {
+                    let i = rng.next(3000);
+                    let key = if rng.next(10) == 0 {
+                        format!("only_{language}_{i}")
+                    } else {
+                        SPELLINGS[rng.next(SPELLINGS.len())].replace("{i}", &i.to_string())
+                    };
+                    let value = if rng.next(4) == 0 {
+                        format!("\"[Root.Get{language}{file}_{n}]\"")
+                    } else {
+                        format!("\"plain {language} {file} {n}\"")
+                    };
+                    text.push_str(&format!(" {key}:0 {value}\n"));
+                }
+                files.push((format!("{language}_{file}_l_{language}.yml"), text));
+            }
+        }
+        let header_only = ("empty_l_french.yml", "l_french:\n");
+        let unknown = (
+            "unknown.yml",
+            "l_unknown:\n key_1: \"[Ignored]\"\n only_unknown: \"x\"\n",
+        );
+        let csv = (
+            "names.csv",
+            "#CODE;English;French;German\nKey_1;Hello [GetName];Bonjour [GetName];Hallo\nCSV_ONLY;a;b;c\n",
+        );
+        files.extend(
+            [header_only, unknown, csv].map(|(path, text)| (path.to_string(), text.to_string())),
+        );
+        files
+    }
+
+    #[test]
+    fn build_matches_the_serial_reference_in_any_file_order() {
+        let files = generated_files();
+        let mut reversed = files.clone();
+        reversed.reverse();
+        let interleaved: Vec<_> = files
+            .iter()
+            .step_by(2)
+            .chain(files.iter().skip(1).step_by(2))
+            .cloned()
+            .collect();
+        let (english, others): (Vec<_>, Vec<_>) = files
+            .iter()
+            .cloned()
+            .partition(|(path, _)| path.starts_with("english"));
+        let english_last = [others, english].concat();
+
+        // Both kinds of representative must occur, or the comparison proves little.
+        let sample = serial_reference(&LocService::from_files(files.clone()), None);
+        let english_winners = sample
+            .entries
+            .values()
+            .filter(|entry| entry.position.stream_name.starts_with("english"))
+            .count();
+        assert!(english_winners > 0 && english_winners < sample.entries.len());
+
+        for (label, order) in [
+            ("forward", files),
+            ("reversed", reversed),
+            ("interleaved", interleaved),
+            ("english last", english_last),
+        ] {
+            let service = LocService::from_files(order);
+            assert!(service.errors().is_empty(), "{:?}", service.errors());
+            assert!(service.languages().len() > 2, "{label}");
+            assert_matches_reference(&service, None, label);
+            assert_matches_reference(
+                &service,
+                Some(&[Lang::German, Lang::English]),
+                &format!("{label}, scoped"),
+            );
+        }
+    }
+
+    #[test]
+    fn build_matches_the_serial_reference_for_one_language() {
+        let english: Vec<_> = generated_files()
+            .into_iter()
+            .filter(|(path, _)| path.starts_with("english"))
+            .collect();
+        let service = LocService::from_files(english);
+        assert_eq!(service.languages(), [Lang::English]);
+        assert_matches_reference(&service, None, "english only");
+        assert_matches_reference(&LocService::from_files(Vec::new()), None, "no files");
+    }
+
+    #[test]
+    fn a_language_with_only_a_header_still_gets_an_empty_set() {
+        let svc = service_from(&[
+            ("a_l_english.yml", "l_english:\n key: \"a\"\n"),
+            ("b_l_german.yml", "l_german:\n"),
+        ]);
+        let idx = LocIndex::build(&svc);
+        assert_eq!(idx.languages_with_data(), &[Lang::English, Lang::German]);
+        assert!(idx.per_language[&Lang::German].is_empty());
+        assert_eq!(idx.missing_synced_languages("key"), vec![Lang::German]);
     }
 }
