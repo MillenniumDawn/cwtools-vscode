@@ -283,12 +283,13 @@ fn value_without_trailing_comment(desc: &str) -> &str {
         let mut escaped = false;
         let mut quotes = 0;
         let mut last_quote = 0;
-        for (pos, ch) in desc.char_indices() {
-            if ch == '"' && !escaped {
+        // `"` and `\` are ASCII, so a byte walk sees the same positions as a char walk.
+        for (pos, byte) in desc.bytes().enumerate() {
+            if byte == b'"' && !escaped {
                 quotes += 1;
                 last_quote = pos;
             }
-            escaped = ch == '\\' && !escaped;
+            escaped = byte == b'\\' && !escaped;
         }
         if quotes < 2 {
             return desc;
@@ -302,46 +303,89 @@ fn value_without_trailing_comment(desc: &str) -> &str {
         .map_or(desc, |offset| &desc[..search + offset])
 }
 
+/// Whether `c` may appear in a localization value.
 pub fn is_loc_value_char(c: char) -> bool {
+    if c.is_ascii() {
+        return matches!(c, ' '..='~');
+    }
     let u = c as u32;
-    c.is_ascii_alphabetic()
-        || (0x0020..=0x007E).contains(&u)
-        || (0x00A0..=0x024F).contains(&u)
-        || (0x0400..=0x052F).contains(&u)
-        || (0x1E00..=0x1EFF).contains(&u)
-        || (0x2010..=0x2044).contains(&u)
-        || (0x2460..=0x24FF).contains(&u)
-        || (0x4E00..=0x9FFF).contains(&u)
-        || (0x3000..=0x30FF).contains(&u)
-        || (0x3400..=0x4DBF).contains(&u)
-        || (0xFE30..=0xFE4F).contains(&u)
-        || (0xFF00..=0xFFEF).contains(&u)
-        || (0x1100..=0x11FF).contains(&u)
-        || (0x3130..=0x318F).contains(&u)
-        || (0xAC00..=0xD7A3).contains(&u)
-        || (0x0600..=0x06FF).contains(&u)
-        || (0x0750..=0x077F).contains(&u)
-        || (0xFB50..=0xFDFF).contains(&u)
-        || (0xFE70..=0xFEFF).contains(&u)
-        || (0x0250..=0x02FF).contains(&u)
-        || (0x0300..=0x036F).contains(&u)
-        || (0x0370..=0x03FF).contains(&u)
-        || (0x0531..=0x058F).contains(&u)
-        || (0x0900..=0x097F).contains(&u)
-        || (0x1200..=0x137F).contains(&u)
-        || (0x20A0..=0x20CF).contains(&u)
-        || (0x2100..=0x218F).contains(&u)
-        || (0x2190..=0x21FF).contains(&u)
-        || (0x2D30..=0x2D7F).contains(&u)
+    let first_not_below = NON_ASCII_VALUE_RANGES.partition_point(|&(_, last)| last < u);
+    NON_ASCII_VALUE_RANGES
+        .get(first_not_below)
+        .is_some_and(|&(first, _)| first <= u)
 }
 
+/// Inclusive ranges of the non-ASCII code points a value may hold. Sorted and
+/// disjoint, with touching blocks merged into one row, as the search needs.
+const NON_ASCII_VALUE_RANGES: &[(u32, u32)] = &[
+    (0x00A0, 0x052F), // Latin, IPA, combining marks, Greek, Cyrillic
+    (0x0531, 0x058F), // Armenian
+    (0x0600, 0x06FF), // Arabic
+    (0x0750, 0x077F), // Arabic Supplement
+    (0x0900, 0x097F), // Devanagari
+    (0x1100, 0x137F), // Hangul Jamo, Ethiopic
+    (0x1E00, 0x1EFF), // Latin Extended Additional
+    (0x2010, 0x2044), // dashes, quotes, general punctuation
+    (0x20A0, 0x20CF), // currency symbols
+    (0x2100, 0x21FF), // letterlike symbols, number forms, arrows
+    (0x2460, 0x24FF), // enclosed alphanumerics
+    (0x2D30, 0x2D7F), // Tifinagh
+    (0x3000, 0x30FF), // CJK punctuation, Hiragana, Katakana
+    (0x3130, 0x318F), // Hangul Compatibility Jamo
+    (0x3400, 0x4DBF), // CJK Extension A
+    (0x4E00, 0x9FFF), // CJK Unified Ideographs
+    (0xAC00, 0xD7A3), // Hangul Syllables
+    (0xFB50, 0xFDFF), // Arabic Presentation Forms-A
+    (0xFE30, 0xFE4F), // CJK Compatibility Forms
+    (0xFE70, 0xFFEF), // Arabic Presentation Forms-B, halfwidth and fullwidth forms
+];
+
 pub fn find_invalid_loc_char(desc: &str) -> Option<usize> {
-    for (offset, c) in desc.char_indices() {
+    let mut rest = desc;
+    loop {
+        // A run of ASCII bytes is whole chars, so this split is on a char boundary.
+        rest = &rest[printable_ascii_len(rest.as_bytes())..];
+        let mut chars = rest.chars();
+        let c = chars.next()?;
         if !is_loc_value_char(c) {
-            return Some(offset);
+            return Some(desc.len() - rest.len());
         }
+        rest = chars.as_str();
     }
-    None
+}
+
+/// Length of the leading run of printable ASCII (0x20 to 0x7E) in `bytes`.
+fn printable_ascii_len(bytes: &[u8]) -> usize {
+    // Skip the word test at a non-ASCII char, where runs between chars are short.
+    if !bytes.first().is_some_and(|&b| is_printable_ascii(b)) {
+        return 0;
+    }
+    let (words, _) = bytes.as_chunks::<8>();
+    let skipped = words
+        .iter()
+        .take_while(|&&word| is_printable_ascii_word(u64::from_le_bytes(word)))
+        .count()
+        * 8;
+    let tail = bytes[skipped..]
+        .iter()
+        .take_while(|&&b| is_printable_ascii(b))
+        .count();
+    skipped + tail
+}
+
+fn is_printable_ascii(b: u8) -> bool {
+    matches!(b, 0x20..=0x7E)
+}
+
+/// Whether all eight bytes of `word` are printable ASCII, tested a lane at a time.
+fn is_printable_ascii_word(word: u64) -> bool {
+    const HIGH: u64 = 0x8080_8080_8080_8080;
+    let low = word & !HIGH;
+    // The high bit of a lane is set when its low seven bits are below 0x20 or equal 0x7F.
+    // Neither sum can carry out of a lane.
+    let below_space = !(low + 0x6060_6060_6060_6060);
+    let del = low + 0x0101_0101_0101_0101;
+    (word | below_space | del) & HIGH == 0
 }
 
 /* ======================================================================== */
@@ -352,6 +396,181 @@ pub fn find_invalid_loc_char(desc: &str) -> Option<usize> {
 mod tests {
     use super::*;
     use crate::commands::Lang;
+
+    // The pre-optimization implementations, kept as oracles for the fast paths.
+
+    fn reference_is_loc_value_char(c: char) -> bool {
+        let u = c as u32;
+        c.is_ascii_alphabetic()
+            || (0x0020..=0x007E).contains(&u)
+            || (0x00A0..=0x024F).contains(&u)
+            || (0x0400..=0x052F).contains(&u)
+            || (0x1E00..=0x1EFF).contains(&u)
+            || (0x2010..=0x2044).contains(&u)
+            || (0x2460..=0x24FF).contains(&u)
+            || (0x4E00..=0x9FFF).contains(&u)
+            || (0x3000..=0x30FF).contains(&u)
+            || (0x3400..=0x4DBF).contains(&u)
+            || (0xFE30..=0xFE4F).contains(&u)
+            || (0xFF00..=0xFFEF).contains(&u)
+            || (0x1100..=0x11FF).contains(&u)
+            || (0x3130..=0x318F).contains(&u)
+            || (0xAC00..=0xD7A3).contains(&u)
+            || (0x0600..=0x06FF).contains(&u)
+            || (0x0750..=0x077F).contains(&u)
+            || (0xFB50..=0xFDFF).contains(&u)
+            || (0xFE70..=0xFEFF).contains(&u)
+            || (0x0250..=0x02FF).contains(&u)
+            || (0x0300..=0x036F).contains(&u)
+            || (0x0370..=0x03FF).contains(&u)
+            || (0x0531..=0x058F).contains(&u)
+            || (0x0900..=0x097F).contains(&u)
+            || (0x1200..=0x137F).contains(&u)
+            || (0x20A0..=0x20CF).contains(&u)
+            || (0x2100..=0x218F).contains(&u)
+            || (0x2190..=0x21FF).contains(&u)
+            || (0x2D30..=0x2D7F).contains(&u)
+    }
+
+    fn reference_find_invalid_loc_char(desc: &str) -> Option<usize> {
+        desc.char_indices()
+            .find(|&(_, c)| !reference_is_loc_value_char(c))
+            .map(|(offset, _)| offset)
+    }
+
+    fn reference_value_without_trailing_comment(desc: &str) -> &str {
+        let search = if desc.trim_start().starts_with('"') {
+            let mut escaped = false;
+            let mut quotes = 0;
+            let mut last_quote = 0;
+            for (pos, ch) in desc.char_indices() {
+                if ch == '"' && !escaped {
+                    quotes += 1;
+                    last_quote = pos;
+                }
+                escaped = ch == '\\' && !escaped;
+            }
+            if quotes < 2 {
+                return desc;
+            }
+            last_quote + 1
+        } else {
+            0
+        };
+        desc[search..]
+            .find('#')
+            .map_or(desc, |offset| &desc[..search + offset])
+    }
+
+    #[test]
+    fn is_loc_value_char_matches_the_original_ranges_for_every_char() {
+        for c in '\0'..=char::MAX {
+            assert_eq!(
+                is_loc_value_char(c),
+                reference_is_loc_value_char(c),
+                "char U+{:04X}",
+                c as u32
+            );
+        }
+    }
+
+    #[test]
+    fn find_invalid_loc_char_matches_the_reference_around_chunk_boundaries() {
+        // Each filler is cycled char by char, so prefixes put the probe at every char
+        // position across several chunk widths in ASCII, Cyrillic, CJK, Hangul and a mix.
+        let fillers = ["a", "ж", "日", "한", "ab ж日한é"];
+        let probes = [
+            '\t',
+            '\0',
+            '\u{1F}',
+            '\u{7F}',
+            '\u{80}',
+            '\u{9F}',
+            '\u{530}',
+            '\u{200B}',
+            '\u{FE0F}',
+            '\u{FFFD}',
+            '\u{1F600}',
+            '\u{A0}',
+            '\u{FEFF}',
+            '~',
+            ' ',
+        ];
+        for filler in fillers {
+            for before_len in 0..=40 {
+                let before: String = filler.chars().cycle().take(before_len).collect();
+                for probe in probes {
+                    for after_len in [0, 9] {
+                        let after: String = filler.chars().cycle().take(after_len).collect();
+                        // The second invalid char checks that the first one wins.
+                        for tail in ["", "\u{200B}"] {
+                            let text = format!("{before}{probe}{after}{tail}");
+                            assert_eq!(
+                                find_invalid_loc_char(&text),
+                                reference_find_invalid_loc_char(&text),
+                                "{text:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn printable_ascii_len_stops_at_every_byte_in_every_lane() {
+        // The fill bytes sit at both ends of the printable range.
+        for &fill in b" a~" {
+            for len in [0, 1, 7, 8, 9, 16, 17, 24] {
+                for lane in 0..len {
+                    for byte in 0..=u8::MAX {
+                        let mut bytes = vec![fill; len];
+                        bytes[lane] = byte;
+                        let expected = if matches!(byte, 0x20..=0x7E) {
+                            len
+                        } else {
+                            lane
+                        };
+                        assert_eq!(printable_ascii_len(&bytes), expected, "{bytes:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn value_without_trailing_comment_matches_the_reference_for_short_strings() {
+        // Every string up to six chars over quotes, escapes, hashes, spaces, and one-,
+        // two- and three-byte chars (including U+3000, which `trim_start` strips).
+        let alphabet = ['"', '\\', '#', 'a', ' ', 'é', '中', '\u{3000}'];
+        let check = |layer: &[String]| {
+            for desc in layer {
+                assert_eq!(
+                    value_without_trailing_comment(desc),
+                    reference_value_without_trailing_comment(desc),
+                    "{desc:?}"
+                );
+            }
+        };
+        let mut layer = vec![String::new()];
+        for _ in 0..6 {
+            check(&layer);
+            layer = layer
+                .iter()
+                .flat_map(|desc| alphabet.map(|c| format!("{desc}{c}")))
+                .collect();
+        }
+        check(&layer);
+    }
+
+    #[test]
+    fn error_column_counts_chars_before_the_invalid_one() {
+        let text = "l_english:\n key: \"жа\tb\"\n";
+        let file = parse_loc_text(text, "test.yml").unwrap();
+        let error = file.entries[0].error_range.as_ref().unwrap();
+        // One leading space, `key: ` (5), then `"жа` (3 chars, 5 bytes) before the tab.
+        assert_eq!((error.line, error.column), (2, 10));
+    }
 
     #[test]
     fn test_loc_value_char_accepts_supported_scripts() {
