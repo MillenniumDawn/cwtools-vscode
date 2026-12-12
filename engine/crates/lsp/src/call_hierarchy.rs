@@ -51,24 +51,47 @@ fn is_whole_file(location: SourceLocation) -> bool {
     location.line == 1 && location.col == 0 && location.end == (1, 0)
 }
 
-/// The innermost definition containing a site, as the graph's owner lookup picks it:
-/// a focus inside its focus tree is the focus. A whole-file instance owns the rest.
-fn owner_of<'a>(
-    instances: &[(&'a str, &'a TypeInstance)],
-    site: SourceLocation,
-) -> Option<(&'a str, &'a TypeInstance)> {
-    instances
-        .iter()
-        .filter(|(_, instance)| in_definition(instance.location, site.line, u32::from(site.col)))
-        .max_by_key(|(type_name, instance)| {
-            (instance.location.line, instance.location.col, *type_name)
-        })
-        .or_else(|| {
-            instances
-                .iter()
-                .find(|(_, instance)| is_whole_file(instance.location))
-        })
-        .copied()
+/// One file's instances, ordered by start so each site finds its owner without a full scan.
+struct FileOwners<'a> {
+    by_start: Vec<(&'a str, &'a TypeInstance)>,
+    whole_file: Option<(&'a str, &'a TypeInstance)>,
+}
+
+impl<'a> FileOwners<'a> {
+    fn new(mut instances: Vec<(&'a str, &'a TypeInstance)>) -> Self {
+        // Taken before the sort so the first whole-file instance is the one in index order.
+        let whole_file = instances
+            .iter()
+            .find(|(_, instance)| is_whole_file(instance.location))
+            .copied();
+        // Stable, so equal keys keep index order and the last one wins below.
+        instances.sort_by_key(|&(type_name, instance)| {
+            (instance.location.line, instance.location.col, type_name)
+        });
+        Self {
+            by_start: instances,
+            whole_file,
+        }
+    }
+
+    /// The innermost definition containing a site, as the graph's owner lookup picks it:
+    /// a focus inside its focus tree is the focus. A whole-file instance owns the rest.
+    ///
+    /// Walks back from the last instance starting at or before the site, so the walk is
+    /// short when definitions nest shallowly. It reaches every earlier instance when none
+    /// contains the site, or when the site follows many closed definitions inside a long one.
+    fn owner_of(&self, site: SourceLocation) -> Option<(&'a str, &'a TypeInstance)> {
+        let (line, col) = (site.line, u32::from(site.col));
+        let started = self.by_start.partition_point(|(_, instance)| {
+            (instance.location.line, u32::from(instance.location.col)) <= (line, col)
+        });
+        self.by_start[..started]
+            .iter()
+            .rev()
+            .find(|(_, instance)| in_definition(instance.location, line, col))
+            .or(self.whole_file.as_ref())
+            .copied()
+    }
 }
 
 /// One entry per distinct callable with every one of its ranges, in definition order.
@@ -162,13 +185,13 @@ impl Backend {
         let sites = self.collect_use_sites(&target.type_name, &target.name);
         let edges = {
             let info = self.state.info_service.read();
-            let mut by_file: HashMap<&str, Vec<(&str, &TypeInstance)>> = HashMap::new();
+            let mut by_file: HashMap<&str, FileOwners> = HashMap::new();
             let mut edges = Vec::new();
             for site in &sites {
-                let instances = by_file
-                    .entry(&site.file)
-                    .or_insert_with(|| info.type_index.instances_in_file(&site.file));
-                if let Some((type_name, owner)) = owner_of(instances, site.key) {
+                let owners = by_file.entry(&site.file).or_insert_with(|| {
+                    FileOwners::new(info.type_index.instances_in_file(&site.file))
+                });
+                if let Some((type_name, owner)) = owners.owner_of(site.key) {
                     edges.push((Callable::new(&site.file, type_name, owner), site.value));
                 }
             }
@@ -325,5 +348,194 @@ impl Backend {
         open_ast
             .and_then(|ast| self.reference_sites_for_open_ast(uri, &ast))
             .unwrap_or_else(|| self.state.info_service.read().file_reference_sites(uri))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type Entries<'a> = Vec<(&'a str, &'a TypeInstance)>;
+    type Fixture = Vec<(&'static str, TypeInstance)>;
+
+    const MAX_LINE: u32 = 14;
+    const MAX_COL: u16 = 10;
+
+    /// The linear scan `FileOwners` replaced, kept as the oracle for its picks.
+    fn reference_owner<'a>(
+        instances: &[(&'a str, &'a TypeInstance)],
+        site: SourceLocation,
+    ) -> Option<(&'a str, &'a TypeInstance)> {
+        instances
+            .iter()
+            .filter(|(_, instance)| {
+                in_definition(instance.location, site.line, u32::from(site.col))
+            })
+            .max_by_key(|(type_name, instance)| {
+                (instance.location.line, instance.location.col, *type_name)
+            })
+            .or_else(|| {
+                instances
+                    .iter()
+                    .find(|(_, instance)| is_whole_file(instance.location))
+            })
+            .copied()
+    }
+
+    fn entry(
+        type_name: &'static str,
+        name: &str,
+        (line, col): (u32, u16),
+        end: (u32, u16),
+    ) -> (&'static str, TypeInstance) {
+        let instance = TypeInstance {
+            name: name.to_string(),
+            location: SourceLocation { line, col, end },
+            primary_loc_key: None,
+            required_loc_keys: Vec::new(),
+        };
+        (type_name, instance)
+    }
+
+    fn whole_file(type_name: &'static str, name: &str) -> (&'static str, TypeInstance) {
+        entry(type_name, name, (1, 0), (1, 0))
+    }
+
+    fn site(line: u32, col: u16) -> SourceLocation {
+        SourceLocation {
+            line,
+            col,
+            end: (line, col),
+        }
+    }
+
+    fn entries(fixture: &Fixture) -> Entries<'_> {
+        fixture
+            .iter()
+            .map(|(type_name, instance)| (*type_name, instance))
+            .collect()
+    }
+
+    /// The address tells apart same-named duplicates.
+    fn picked<'a>(
+        owner: Option<(&'a str, &'a TypeInstance)>,
+    ) -> Option<(&'a str, &'a str, *const TypeInstance)> {
+        owner.map(|(type_name, instance)| {
+            (
+                type_name,
+                instance.name.as_str(),
+                std::ptr::from_ref(instance),
+            )
+        })
+    }
+
+    fn owner_name<'a>(owners: &FileOwners<'a>, line: u32, col: u16) -> Option<&'a str> {
+        owners
+            .owner_of(site(line, col))
+            .map(|(_, instance)| instance.name.as_str())
+    }
+
+    /// Nested, adjacent and empty definitions, with gaps before, between and after them.
+    fn nested_fixture() -> Fixture {
+        vec![
+            entry("focus_tree", "tree", (2, 0), (12, 1)),
+            entry("focus", "a", (3, 2), (6, 3)),
+            entry("focus", "b", (6, 3), (9, 3)),
+            entry("focus", "inner", (4, 4), (5, 6)),
+            entry("focus", "empty", (7, 0), (7, 0)),
+            entry("scripted_effect", "tail", (13, 0), (14, 1)),
+        ]
+    }
+
+    #[test]
+    fn indexed_owner_matches_the_linear_rule_at_every_position() {
+        let fixtures: [Fixture; 5] = [
+            nested_fixture(),
+            vec![
+                entry("scripted_effect", "effect", (2, 0), (6, 1)),
+                entry("scripted_trigger", "trigger", (2, 0), (6, 1)),
+                entry("scripted_effect", "wide", (2, 0), (8, 1)),
+                entry("scripted_effect", "narrow", (2, 0), (4, 1)),
+                entry("event", "ev", (2, 0), (4, 1)),
+            ],
+            vec![
+                whole_file("zeta_file", "z"),
+                whole_file("alpha_file", "a"),
+                entry("focus", "f", (3, 0), (5, 1)),
+                entry("focus", "g", (3, 0), (9, 1)),
+            ],
+            vec![whole_file("zeta_file", "z"), whole_file("alpha_file", "a")],
+            Vec::new(),
+        ];
+        for fixture in &fixtures {
+            // Production order is hash order, so run every rotation forward and reversed.
+            let given = entries(fixture);
+            let reversed: Entries = given.iter().rev().copied().collect();
+            for base in [given, reversed] {
+                for shift in 0..base.len().max(1) {
+                    let mut order = base.clone();
+                    order.rotate_left(shift);
+                    let owners = FileOwners::new(order.clone());
+                    for line in 0..=MAX_LINE {
+                        for col in 0..=MAX_COL {
+                            assert_eq!(
+                                picked(owners.owner_of(site(line, col))),
+                                picked(reference_owner(&order, site(line, col))),
+                                "site {line}:{col} over {:?}",
+                                order.iter().map(|(_, i)| &i.name).collect::<Vec<_>>(),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn owner_is_the_innermost_definition_with_exclusive_ends() {
+        let fixture = nested_fixture();
+        let owners = FileOwners::new(entries(&fixture));
+        assert_eq!(owner_name(&owners, 4, 4), Some("inner"));
+        assert_eq!(owner_name(&owners, 5, 5), Some("inner"));
+        assert_eq!(owner_name(&owners, 5, 6), Some("a"));
+        assert_eq!(owner_name(&owners, 6, 2), Some("a"));
+        assert_eq!(owner_name(&owners, 6, 3), Some("b"));
+        assert_eq!(owner_name(&owners, 7, 0), Some("b"));
+        assert_eq!(owner_name(&owners, 11, 0), Some("tree"));
+        assert_eq!(owner_name(&owners, 12, 1), None);
+        assert_eq!(owner_name(&owners, 1, 0), None);
+    }
+
+    #[test]
+    fn equal_starts_pick_the_greater_type_then_the_last_in_index_order() {
+        let fixture = vec![
+            entry("scripted_effect", "effect", (2, 0), (6, 1)),
+            entry("scripted_trigger", "trigger", (2, 0), (6, 1)),
+            entry("scripted_effect", "wide", (2, 0), (8, 1)),
+        ];
+        let owners = FileOwners::new(entries(&fixture));
+        assert_eq!(owner_name(&owners, 3, 0), Some("trigger"));
+        assert_eq!(owner_name(&owners, 7, 0), Some("wide"));
+
+        let fixture = vec![
+            entry("scripted_effect", "wide", (2, 0), (8, 1)),
+            entry("scripted_effect", "effect", (2, 0), (6, 1)),
+        ];
+        let owners = FileOwners::new(entries(&fixture));
+        assert_eq!(owner_name(&owners, 3, 0), Some("effect"));
+        assert_eq!(owner_name(&owners, 7, 0), Some("wide"));
+    }
+
+    #[test]
+    fn whole_file_instance_owns_the_rest_in_index_order() {
+        let fixture = vec![
+            whole_file("zeta_file", "z"),
+            whole_file("alpha_file", "a"),
+            entry("focus", "f", (3, 0), (5, 1)),
+        ];
+        let owners = FileOwners::new(entries(&fixture));
+        assert_eq!(owner_name(&owners, 4, 0), Some("f"));
+        assert_eq!(owner_name(&owners, 5, 1), Some("z"));
+        assert_eq!(owner_name(&owners, 1, 0), Some("z"));
     }
 }

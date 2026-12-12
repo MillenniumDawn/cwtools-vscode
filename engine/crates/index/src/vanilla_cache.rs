@@ -599,6 +599,32 @@ mod tests {
         assert!(strays.is_empty(), "temp file left behind: {strays:?}");
     }
 
+    // Relies on the 255-byte file name limit; Windows adds MAX_PATH rules on top of it.
+    #[cfg(unix)]
+    #[test]
+    fn a_save_that_cannot_create_its_temp_keeps_the_previous_cache() {
+        let tmp = tempfile::tempdir().unwrap();
+        let empty = HashMap::new();
+        let short = tmp.path().join("old.cwv");
+        save_per_type(&empty, "hoi4", "old", &short, VanillaCacheAux::default()).unwrap();
+        // The temp name is the cache name plus a suffix, so a cache name at the limit
+        // lets the cache exist while its temp file cannot.
+        let name = format!("{}.cwv", "a".repeat(250));
+        let path = tmp.path().join(&name);
+        std::fs::rename(&short, &path).unwrap();
+
+        save_per_type(&empty, "hoi4", "new", &path, VanillaCacheAux::default())
+            .expect_err("the temp file name is over the limit");
+
+        let (_, fingerprint, _) = load(&path).unwrap();
+        assert_eq!(fingerprint, "old", "the previous cache must stay loadable");
+        let files: Vec<_> = std::fs::read_dir(tmp.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(files, [name], "temp file left behind");
+    }
+
     #[test]
     fn cache_file_name_sanitises_both_halves() {
         assert_eq!(

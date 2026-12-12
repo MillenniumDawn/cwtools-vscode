@@ -14,8 +14,8 @@ mod references;
 pub use position::{PositionElement, ReferenceHint, element_at_position};
 use references::{
     AliasKeyCache, CollectedRef, FileAliasSites, TypeRefRule, build_schema_keys,
-    build_type_ref_keys, classify_alias_key_sites, collect_alias_key_candidates,
-    collect_type_ref_uses, strip_affix,
+    build_type_ref_keys, candidate_ref, classify_alias_key_sites, collect_alias_key_candidates,
+    collect_type_ref_uses,
 };
 pub use references::{
     IndexedUseSite, ReferenceIndex, TypePatternAlias, UseSite, build_type_patterns,
@@ -570,6 +570,9 @@ impl InfoService {
 
         self.reference_index.merge(uri, type_refs);
 
+        // Classify before the cache takes the matches. `collector` built them,
+        // so its patterns are the list their indices belong to.
+        let alias_refs = alias_sites.classify(&collector.type_patterns, &self.type_index);
         let candidate_names = self.alias_key_cache.merge_prepared(alias_sites);
         for (type_name, lower_name) in candidate_names {
             if !self.type_index.contains(&type_name, &lower_name)
@@ -581,40 +584,20 @@ impl InfoService {
                     .mark_instance_name_dirty(&type_name, Arc::from(lower_name));
             }
         }
-        self.classify_alias_keys_with(uri, &collector.type_patterns);
+        self.alias_key_index.remove_file(uri);
+        self.alias_key_index.merge(uri, alias_refs);
 
         self.files.insert(uri.to_string(), info);
     }
 
-    pub fn classify_file_alias_keys(&mut self, uri: &str, ruleset: &RuleSet) {
-        let collector = self.file_collector(ruleset);
-        self.classify_alias_keys_with(uri, &collector.type_patterns);
-    }
-
-    fn classify_alias_keys_with(&mut self, uri: &str, patterns: &[TypePatternAlias]) {
-        if patterns.is_empty() {
-            self.alias_key_index.remove_file(uri);
-            return;
-        }
-        let refs = classify_alias_key_sites(
-            self.alias_key_cache.sites(uri),
-            uri,
-            patterns,
-            &self.type_index,
-        );
-        self.alias_key_index.remove_file(uri);
-        self.alias_key_index.merge(uri, refs);
-    }
-
     pub fn rebuild_alias_key_index(&mut self, ruleset: &RuleSet) {
         self.alias_key_index = ReferenceIndex::default();
-        let uris: Vec<String> = self
+        let collector = self.file_collector(ruleset);
+        let classified = self
             .alias_key_cache
-            .file_uris()
-            .map(|uri| uri.to_string())
-            .collect();
-        for uri in uris {
-            self.classify_file_alias_keys(&uri, ruleset);
+            .classify_all(&collector.type_patterns, &self.type_index);
+        for (file, refs) in classified {
+            self.alias_key_index.merge(file, refs);
         }
         // A full rebuild covers every name that was still pending.
         self.type_index.take_instance_name_changes();
@@ -648,31 +631,14 @@ impl InfoService {
                 else {
                     continue;
                 };
-                let Some(pattern) = patterns.get(candidate.pattern_index) else {
-                    continue;
-                };
-                let Some(middle) = strip_affix(&site.key, &pattern.prefix, &pattern.suffix) else {
-                    continue;
-                };
-                // The definition itself is not a reference to the name.
-                if self.type_index.is_instance_at(
-                    type_name,
-                    &candidate.file,
-                    middle,
-                    site.location.line,
-                    site.location.col,
-                ) {
-                    continue;
+                if let Some(reference) =
+                    candidate_ref(&self.type_index, patterns, type_name, name, candidate, site)
+                {
+                    refs_by_file
+                        .entry(Arc::clone(&candidate.file))
+                        .or_default()
+                        .push(reference);
                 }
-                refs_by_file
-                    .entry(Arc::clone(&candidate.file))
-                    .or_default()
-                    .push(CollectedRef {
-                        ref_type: Arc::from(type_name.as_str()),
-                        name: middle.to_string(),
-                        key: site.location,
-                        value: site.location,
-                    });
             }
         }
         for (file, refs) in refs_by_file {
