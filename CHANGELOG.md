@@ -13,6 +13,7 @@
 * Stop looking for document links after the first 200 candidates, including missing targets. (#1542)
 * Check NOT and limit blocks for a second or any non-comment child without counting all of their children. (#1561)
 * Use the current text of open scripts for type renames without first scanning their cached syntax trees. (#1544)
+* Build the localization key index for all languages in parallel, with the same keys, languages and chosen entries as before. (#1598)
 * Classify alias-key references from the pattern matches already made while indexing instead of comparing every site with every pattern again. (#1558)
 * Keep only the earliest distinct graph seeds that fit the node budget instead of copying and sorting every instance. (#1550)
 * Read a script's indexed source for the validate report only when one of its diagnostics passes the code filters, so a file whose diagnostics are all excluded is not read. (#1572)
