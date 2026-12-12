@@ -65,11 +65,8 @@ fn is_math_expression(children: &[Child], ast: &ParsedFile, kw: &Keywords) -> bo
     })
 }
 
-fn non_comment_count(children: &[Child]) -> usize {
-    children
-        .iter()
-        .filter(|c| !matches!(c, Child::Comment(_)))
-        .count()
+fn non_comments(children: &[Child]) -> impl Iterator<Item = &Child> {
+    children.iter().filter(|c| !matches!(c, Child::Comment(_)))
 }
 
 fn is_empty_if(children: &[Child], ast: &ParsedFile, kw: &Keywords) -> bool {
@@ -261,7 +258,7 @@ fn walk(
             continue;
         }
 
-        if key == kw.not && non_comment_count(block.children) > 1 {
+        if key == kw.not && non_comments(block.children).nth(1).is_some() {
             push(
                 errors,
                 &error_codes::CW223_INCORRECT_NOT_USAGE,
@@ -296,7 +293,7 @@ fn walk(
             }
         }
 
-        if key == kw.limit && non_comment_count(block.children) == 0 {
+        if key == kw.limit && non_comments(block.children).next().is_none() {
             push_fix(
                 errors,
                 &error_codes::CW281_EMPTY_LIMIT,
@@ -698,6 +695,132 @@ mod tests {
             codes_at("events/test.txt", src),
             ["CW223", "CW107", "CW238"]
         );
+    }
+
+    fn span(range: SourceRange) -> String {
+        let (start, end) = (range.start, range.end);
+        format!("{}:{}-{}:{}", start.line, start.col, end.line, end.col)
+    }
+
+    /// One line per diagnostic with every field the pass sets, in emission order.
+    fn render(errors: &[ValidationError]) -> Vec<String> {
+        errors
+            .iter()
+            .map(|e| {
+                let code = e.code.expect("structural diagnostics carry a code");
+                let (end_line, end_col) = e.end.expect("structural diagnostics carry an end");
+                let fix = e.fix.as_ref().map_or_else(
+                    || "no fix".to_string(),
+                    |fix| {
+                        let edits: Vec<String> = fix
+                            .edits
+                            .iter()
+                            .map(|edit| format!("{} -> {:?}", span(edit.range), edit.replacement))
+                            .collect();
+                        format!("fix {} [{}]", fix.title, edits.join(", "))
+                    },
+                );
+                let related: String = e
+                    .related
+                    .iter()
+                    .map(|r| {
+                        format!(
+                            " | related {}:{}-{}:{} {}",
+                            r.line, r.col, r.end.0, r.end.1, r.message
+                        )
+                    })
+                    .collect();
+                format!(
+                    "{code} {}:{}-{end_line}:{end_col} {} | {fix}{related}",
+                    e.line, e.col, e.message
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn mixed_structural_diagnostics_keep_their_order_ranges_and_fixes() {
+        let src = "\
+a_event = {
+    NOT = {
+        # the comment does not count
+        a = 1
+        else = { x = 1 }
+    }
+    if = {
+        # only a comment
+    }
+    else_if = {
+        limit = { }
+    }
+    # between the else_if and the else
+    else = { y = 1 }
+    OR = {
+        # math keeps this out of CW251
+        value = 3
+        OR = { c = 1 }
+        else = { e = 1 }
+    }
+    limit = {
+        # nothing here
+    }
+    AND = {
+        AND = { d = 1 }
+        if = { limit = { t = 1 } }
+        else_if = {
+            # trailing comment
+        }
+        if = {
+            limit = {
+                # a comment is not a trigger
+                t = 1
+            }
+            z = 1
+        }
+    }
+    NOT = {
+        # one real child
+        AND = { v = 1 }
+    }
+    else = { w = 1 }
+}
+";
+        let table = StringTable::new();
+        let ast = parse_string(src, &table);
+        let mut errors = Vec::new();
+        validate_structural(
+            &ast,
+            &table,
+            &"events/test.txt".into(),
+            Game::Hoi4,
+            &mut errors,
+        );
+
+        let not_msg = error_codes::cw223_hoi4_message();
+        let empty_if = error_codes::CW121_EMPTY_IF.message();
+        let empty_limit = error_codes::CW281_EMPTY_LIMIT.message();
+        let and_msg = error_codes::CW251_UNNECESSARY_BOOLEAN.format(&["AND"]);
+        let every_tick = error_codes::CW107_EVENT_EVERY_TICK.message();
+        let order = error_codes::CW238_IF_ELSE_ORDER.message();
+        let remove_if = cwtools_i18n::t(cwtools_i18n::Key::ActionRemoveEmptyIf);
+        let remove_limit = cwtools_i18n::t(cwtools_i18n::Key::ActionRemoveEmptyLimit);
+        let no_if = "this else has no preceding if";
+        let expected = [
+            format!("CW223 2:4-2:7 {not_msg} | no fix"),
+            format!("CW121 7:4-10:4 {empty_if} | no fix"),
+            format!("CW121 10:4-13:4 {empty_if} | no fix"),
+            format!("CW281 11:8-12:4 {empty_limit} | fix {remove_limit} [11:8-12:4 -> \"\"]"),
+            format!("CW281 21:4-24:4 {empty_limit} | fix {remove_limit} [21:4-24:4 -> \"\"]"),
+            format!("CW251 24:4-24:7 {and_msg} | no fix"),
+            format!("CW251 25:8-25:11 {and_msg} | no fix"),
+            format!("CW121 26:8-27:8 {empty_if} | no fix"),
+            format!("CW121 27:8-30:8 {empty_if} | fix {remove_if} [27:8-30:8 -> \"\"]"),
+            format!("CW107 1:0-1:7 {every_tick} | no fix"),
+            format!("CW238 1:0-1:7 {order} | no fix | related 42:4-42:8 {no_if}"),
+            format!("CW238 2:4-2:7 {order} | no fix | related 5:8-5:12 {no_if}"),
+            format!("CW238 15:4-15:6 {order} | no fix | related 19:8-19:12 {no_if}"),
+        ];
+        assert_eq!(render(&errors), expected);
     }
 
     #[test]

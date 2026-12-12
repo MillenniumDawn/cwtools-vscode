@@ -1,8 +1,9 @@
-use super::common::{as_block, child_key_eq, walk_blocks};
+use super::common::{Block, as_block, child_key_eq, walk_blocks};
 use crate::{ValidationError, error_codes};
 use cwtools_parser::ast::{Child, ParsedFile, Value};
 use cwtools_parser::fix::SuggestedFix;
 use cwtools_string_table::string_table::{StringId, StringTable};
+use std::cell::LazyCell;
 
 fn sole_always_value(children: &[Child], ast: &ParsedFile, table: &StringTable) -> Option<bool> {
     let mut found: Option<bool> = None;
@@ -49,42 +50,25 @@ pub fn validate_hoi4(
     file_path: &crate::FilePath,
     errors: &mut Vec<ValidationError>,
 ) {
-    validate_equipment_icons(ast, table, file_path, errors);
+    let [variant, pool] = equipment_icon_keys(table);
     let defaults = redundant_block_defaults(table);
+    let designer_file = LazyCell::new(|| is_designer_file(file_path));
+    // Held back so every CW284 still precedes every CW280.
+    let mut redundant = Vec::new();
 
     walk_blocks(&ast.root_children, ast, &mut |block| {
-        let Some(&(_, default)) = defaults.iter().find(|(id, _)| *id == block.key_lower) else {
-            return;
-        };
-        if sole_always_value(block.children, ast, table) == Some(default) {
-            let key = block.key_string_lower(table);
-            let fix = SuggestedFix::delete(
-                cwtools_i18n::format(cwtools_i18n::Key::ActionRemoveRedundant, &[&key]),
-                block.range,
-            );
-            errors.push(
-                ValidationError::from_code(
-                    &error_codes::CW280_REDUNDANT_DEFAULT_FIELD,
-                    file_path,
-                    block.range.start.line,
-                    block.range.start.col,
-                    &[&key],
-                )
-                .with_fix(fix)
-                .with_end(block.range.end),
-            );
+        if block.key_lower == variant {
+            warn_variant_icons(block, ast, table, file_path, errors);
+        } else if block.key_lower == pool && *designer_file {
+            warn_pool_icons(block, ast, table, file_path, errors);
         }
+        warn_redundant_default(block, &defaults, ast, table, file_path, &mut redundant);
     });
+    errors.append(&mut redundant);
 }
 
-fn validate_equipment_icons(
-    ast: &ParsedFile,
-    table: &StringTable,
-    file_path: &crate::FilePath,
-    errors: &mut Vec<ValidationError>,
-) {
-    let [variant, pool] = equipment_icon_keys(table);
-    let designer_file = file_path.to_ascii_lowercase().ends_with(".txt")
+fn is_designer_file(file_path: &str) -> bool {
+    file_path.to_ascii_lowercase().ends_with(".txt")
         && file_path
             .replace('\\', "/")
             .split('/')
@@ -95,37 +79,80 @@ fn validate_equipment_icons(
                     .iter()
                     .zip(["gfx", "interface", "equipmentdesigner", "graphic_db"])
                     .all(|(part, expected)| part.eq_ignore_ascii_case(expected))
-            });
-    walk_blocks(&ast.root_children, ast, &mut |block| {
-        if block.key_lower == variant {
-            for child in block.children {
-                if child_key_eq(child, ast, table, "icon") {
-                    let Child::Leaf(idx) = child else { continue };
-                    let leaf = &ast.arena.leaves[*idx as usize];
-                    warn_raw_icon(&leaf.value, leaf.pos, table, file_path, errors);
-                }
+            })
+}
+
+fn warn_redundant_default(
+    block: &Block<'_>,
+    defaults: &[(StringId, bool)],
+    ast: &ParsedFile,
+    table: &StringTable,
+    file_path: &crate::FilePath,
+    errors: &mut Vec<ValidationError>,
+) {
+    let Some(&(_, default)) = defaults.iter().find(|(id, _)| *id == block.key_lower) else {
+        return;
+    };
+    if sole_always_value(block.children, ast, table) == Some(default) {
+        let key = block.key_string_lower(table);
+        let fix = SuggestedFix::delete(
+            cwtools_i18n::format(cwtools_i18n::Key::ActionRemoveRedundant, &[&key]),
+            block.range,
+        );
+        errors.push(
+            ValidationError::from_code(
+                &error_codes::CW280_REDUNDANT_DEFAULT_FIELD,
+                file_path,
+                block.range.start.line,
+                block.range.start.col,
+                &[&key],
+            )
+            .with_fix(fix)
+            .with_end(block.range.end),
+        );
+    }
+}
+
+fn warn_variant_icons(
+    block: &Block<'_>,
+    ast: &ParsedFile,
+    table: &StringTable,
+    file_path: &crate::FilePath,
+    errors: &mut Vec<ValidationError>,
+) {
+    for child in block.children {
+        if child_key_eq(child, ast, table, "icon") {
+            let Child::Leaf(idx) = child else { continue };
+            let leaf = &ast.arena.leaves[*idx as usize];
+            warn_raw_icon(&leaf.value, leaf.pos, table, file_path, errors);
+        }
+    }
+}
+
+fn warn_pool_icons(
+    block: &Block<'_>,
+    ast: &ParsedFile,
+    table: &StringTable,
+    file_path: &crate::FilePath,
+    errors: &mut Vec<ValidationError>,
+) {
+    for child in block.children {
+        let Some(icons) = as_block(child, ast) else {
+            continue;
+        };
+        if !table
+            .with_string(icons.key_lower, |key| key == "icons")
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        for child in icons.children {
+            if let Child::LeafValue(idx) = child {
+                let entry = &ast.arena.leaf_values[*idx as usize];
+                warn_raw_icon(&entry.value, entry.pos, table, file_path, errors);
             }
         }
-        if designer_file && block.key_lower == pool {
-            for child in block.children {
-                let Some(icons) = as_block(child, ast) else {
-                    continue;
-                };
-                if !table
-                    .with_string(icons.key_lower, |key| key == "icons")
-                    .unwrap_or(false)
-                {
-                    continue;
-                }
-                for child in icons.children {
-                    if let Child::LeafValue(idx) = child {
-                        let entry = &ast.arena.leaf_values[*idx as usize];
-                        warn_raw_icon(&entry.value, entry.pos, table, file_path, errors);
-                    }
-                }
-            }
-        }
-    });
+    }
 }
 
 fn warn_raw_icon(
@@ -233,6 +260,64 @@ mod tests {
         assert!(
             !errors2.iter().any(|e| e.code == Some("CW280")),
             "CW280 must be gone after applying the fix"
+        );
+    }
+
+    const MIXED_SOURCE: &str = concat!(
+        "wrapper = {\n",
+        " allowed_civil_war = { always = no }\n",
+        " create_equipment_variant = {\n",
+        "  icon = \"gfx/a.dds\"\n",
+        " }\n",
+        " Allowed_Civil_War = { Always = no }\n",
+        " nested = { pool = { icons = {\n",
+        "  \"gfx/b.dds\"\n",
+        " } } }\n",
+        "}\n",
+        "Create_Equipment_Variant = { icon = \"PLANE.TGA\" }\n",
+        "allowed_civil_war = { always = no }\n",
+    );
+
+    fn located(path: &str) -> Vec<(&'static str, u32, u16)> {
+        let table = StringTable::new();
+        let ast = parse_string(MIXED_SOURCE, &table);
+        let ruleset = cwtools_rules::rules_types::RuleSet::new();
+        let mut errors = Vec::new();
+        validate_hoi4(&ast, &ruleset, &table, &path.into(), &mut errors);
+        errors
+            .iter()
+            .map(|e| {
+                (
+                    e.code.expect("every HOI4 diagnostic has a code"),
+                    e.line,
+                    e.col,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn icon_warnings_precede_redundant_defaults_in_traversal_order() {
+        assert_eq!(
+            located("GFX\\Interface\\EquipmentDesigner\\Graphic_DB\\planes.TXT"),
+            [
+                ("CW284", 4, 2),
+                ("CW284", 8, 2),
+                ("CW284", 11, 29),
+                ("CW280", 2, 1),
+                ("CW280", 6, 1),
+                ("CW280", 12, 0),
+            ]
+        );
+        assert_eq!(
+            located("events/usa.txt"),
+            [
+                ("CW284", 4, 2),
+                ("CW284", 11, 29),
+                ("CW280", 2, 1),
+                ("CW280", 6, 1),
+                ("CW280", 12, 0),
+            ]
         );
     }
 }
