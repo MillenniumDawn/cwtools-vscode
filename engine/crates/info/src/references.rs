@@ -753,6 +753,13 @@ pub(crate) struct AliasKeyCandidate {
     pub(crate) pattern_index: usize,
 }
 
+impl AliasKeyCandidate {
+    /// Source order, then pattern order: the order a full scan emits matches.
+    fn order(&self) -> (usize, usize) {
+        (self.site_index, self.pattern_index)
+    }
+}
+
 /// One file's alias-key sites with the candidate buckets they fall into. The
 /// pattern matching is done here so it can run off the cache, which only has to
 /// merge the result in.
@@ -794,14 +801,31 @@ impl FileAliasSites {
         }
         for candidates in per_instance.values_mut() {
             // Restore source/pattern order across case-folded and overlapping groups.
-            candidates
-                .sort_unstable_by_key(|candidate| (candidate.site_index, candidate.pattern_index));
+            candidates.sort_unstable_by_key(AliasKeyCandidate::order);
         }
         Self {
             file,
             sites,
             per_instance,
         }
+    }
+
+    /// The references [`classify_alias_key_sites`] finds for these sites, read
+    /// from the matches `new` made, so no site meets a pattern a second time.
+    /// `patterns` must be the list `new` was given.
+    pub(crate) fn classify(
+        &self,
+        patterns: &[TypePatternAlias],
+        type_index: &TypeIndex,
+    ) -> Vec<CollectedRef> {
+        let mut found = Vec::new();
+        for (key, candidates) in &self.per_instance {
+            // Membership is the same for every candidate filed under one key.
+            if type_index.contains(&key.0, &key.1) {
+                found.extend(candidates.iter().map(|candidate| (candidate, key)));
+            }
+        }
+        refs_in_scan_order(found, &self.sites, patterns, type_index)
     }
 }
 
@@ -853,8 +877,33 @@ impl AliasKeyCache {
         keys
     }
 
-    pub(crate) fn file_uris(&self) -> impl Iterator<Item = &Arc<str>> {
-        self.sites.keys()
+    /// Every file's references, as [`classify_alias_key_sites`] finds them,
+    /// read from the candidates held here. One pass over `by_instance` checks
+    /// each name once and visits only the sites it names, where scanning every
+    /// file's sites against every pattern would compare them all. A file with
+    /// no candidate under a present name is left out. `patterns` must be the
+    /// list the cache was filled under, which `InfoService::update_ruleset_data`
+    /// resets with it.
+    pub(crate) fn classify_all<'a>(
+        &'a self,
+        patterns: &'a [TypePatternAlias],
+        type_index: &'a TypeIndex,
+    ) -> impl Iterator<Item = (&'a Arc<str>, Vec<CollectedRef>)> {
+        let mut by_file: HashMap<&Arc<str>, Vec<_>> = HashMap::new();
+        for (key, candidates) in &self.by_instance {
+            if type_index.contains(&key.0, &key.1) {
+                for candidate in candidates {
+                    by_file
+                        .entry(&candidate.file)
+                        .or_default()
+                        .push((candidate, key));
+                }
+            }
+        }
+        by_file.into_iter().map(move |(file, found)| {
+            let refs = refs_in_scan_order(found, self.sites(file), patterns, type_index);
+            (file, refs)
+        })
     }
 
     pub(crate) fn sites(&self, file_uri: &str) -> &[AliasKeySite] {
@@ -873,7 +922,16 @@ impl AliasKeyCache {
     }
 }
 
+// Counts `strip_affix` calls on this thread, so a test can show how many
+// site-to-pattern comparisons a classification makes.
+#[cfg(test)]
+thread_local! {
+    static STRIP_AFFIX_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub fn strip_affix<'a>(key: &'a str, prefix: &str, suffix: &str) -> Option<&'a str> {
+    #[cfg(test)]
+    STRIP_AFFIX_CALLS.set(STRIP_AFFIX_CALLS.get() + 1);
     let rest = key.strip_prefix(prefix)?;
     let middle = rest.strip_suffix(suffix)?;
     if middle.is_empty() {
@@ -1031,24 +1089,79 @@ pub(crate) fn classify_alias_key_sites(
             if !type_index.contains(&pat.type_name, middle) {
                 continue;
             }
-            if type_index.is_instance_at(
-                &pat.type_name,
+            out.extend(alias_ref(
+                type_index,
                 file_uri,
+                &pat.type_name,
                 middle,
-                site.location.line,
-                site.location.col,
-            ) {
-                continue;
-            }
-            out.push(CollectedRef {
-                ref_type: Arc::from(pat.type_name.as_str()),
-                name: middle.to_string(),
-                key: site.location,
-                value: site.location,
-            });
+                site,
+            ));
         }
     }
     out
+}
+
+/// One file's references from the candidates under names the index holds, each
+/// with its `(type, lowercased name)` key, in source order then pattern order.
+fn refs_in_scan_order(
+    mut found: Vec<(&AliasKeyCandidate, &(String, String))>,
+    sites: &[AliasKeySite],
+    patterns: &[TypePatternAlias],
+    type_index: &TypeIndex,
+) -> Vec<CollectedRef> {
+    found.sort_unstable_by_key(|(candidate, _)| candidate.order());
+    found
+        .into_iter()
+        .filter_map(|(candidate, (type_name, lower_name))| {
+            let site = sites.get(candidate.site_index)?;
+            candidate_ref(type_index, patterns, type_name, lower_name, candidate, site)
+        })
+        .collect()
+}
+
+/// The reference `candidate` makes at `site` to `lower_name` of `type_name`,
+/// or `None` when the site is that instance's own definition. A pattern list
+/// other than the one the candidate was built from does not reproduce the
+/// name, so it gives `None` rather than a wrong reference.
+pub(crate) fn candidate_ref(
+    type_index: &TypeIndex,
+    patterns: &[TypePatternAlias],
+    type_name: &str,
+    lower_name: &str,
+    candidate: &AliasKeyCandidate,
+    site: &AliasKeySite,
+) -> Option<CollectedRef> {
+    let pattern = patterns.get(candidate.pattern_index)?;
+    let middle = strip_affix(&site.key, &pattern.prefix, &pattern.suffix)?;
+    if pattern.type_name != type_name || !middle.eq_ignore_ascii_case(lower_name) {
+        return None;
+    }
+    alias_ref(type_index, &candidate.file, type_name, middle, site)
+}
+
+/// A reference to `name` at `site`, unless that site defines the instance.
+fn alias_ref(
+    type_index: &TypeIndex,
+    file_uri: &str,
+    type_name: &str,
+    name: &str,
+    site: &AliasKeySite,
+) -> Option<CollectedRef> {
+    if type_index.is_instance_at(
+        type_name,
+        file_uri,
+        name,
+        site.location.line,
+        site.location.col,
+    ) {
+        return None;
+    }
+    Some(CollectedRef {
+        ref_type: Arc::from(type_name),
+        name: name.to_string(),
+        key: site.location,
+        value: site.location,
+    })
 }
 
 #[cfg(test)]
@@ -1065,10 +1178,14 @@ mod tests {
     use cwtools_validation::position::FilePositionResolver;
 
     use super::{
-        CollectedRef, ReferenceIndex, TypeRefKind, build_type_ref_keys, collect_type_ref_uses,
-        mark_contextual_refs, value_location,
+        AliasKeyCache, AliasKeySite, CollectedRef, FileAliasSites, ReferenceIndex,
+        STRIP_AFFIX_CALLS, TypePatternAlias, TypeRefKind, build_type_ref_keys,
+        classify_alias_key_sites, collect_type_ref_uses, mark_contextual_refs, value_location,
     };
-    use crate::{InfoService, SourceLocation, TypeInstance};
+    use crate::{
+        CollectedTypeInstances, InfoService, SourceLocation, TypeIndex, TypeInstance,
+        collect_type_instances,
+    };
 
     fn collected(ref_type: &str, name: &str, line: u32) -> CollectedRef {
         let at = SourceLocation {
@@ -1934,5 +2051,327 @@ alias[effect:log] = scalar
                 .references("scripted_effect", "my_se")
                 .is_empty()
         );
+    }
+
+    type RefShape = (String, String, u32);
+
+    fn shape(refs: &[CollectedRef]) -> Vec<RefShape> {
+        refs.iter()
+            .map(|found| {
+                (
+                    found.ref_type.to_string(),
+                    found.name.clone(),
+                    found.key.line,
+                )
+            })
+            .collect()
+    }
+
+    fn expected(refs: &[(&str, &str, u32)]) -> Vec<RefShape> {
+        refs.iter()
+            .map(|&(ref_type, name, line)| (ref_type.to_string(), name.to_string(), line))
+            .collect()
+    }
+
+    /// Overlapping and duplicated patterns: two share an affix, one of them
+    /// under another type, and the empty-affix pattern appears twice.
+    fn alias_patterns() -> Vec<TypePatternAlias> {
+        [
+            ("", "", "effect"),
+            ("pre_", "_post", "effect"),
+            ("pre_", "_post", "other"),
+            ("", "", "effect"),
+        ]
+        .into_iter()
+        .map(|(prefix, suffix, type_name)| TypePatternAlias {
+            prefix: prefix.to_string(),
+            suffix: suffix.to_string(),
+            type_name: type_name.to_string(),
+        })
+        .collect()
+    }
+
+    /// Nine sites on lines 1 to 9: one spelling in three cases, a duplicate
+    /// key, an empty middle, a non-ASCII pair and an empty key.
+    fn alias_sites() -> Vec<AliasKeySite> {
+        [
+            "pre_FOO_post",
+            "plain",
+            "pre_foo_post",
+            "pre_FOO_post",
+            "Pre_FOO_post",
+            "pre__post",
+            "ÄBC",
+            "äbc",
+            "",
+        ]
+        .into_iter()
+        .zip(1..)
+        .map(|(key, line)| AliasKeySite {
+            key: key.to_string(),
+            location: SourceLocation {
+                line,
+                col: 0,
+                end: (line, 0),
+            },
+        })
+        .collect()
+    }
+
+    fn instance(name: &str, line: u32) -> TypeInstance {
+        TypeInstance {
+            name: name.to_string(),
+            location: SourceLocation {
+                line,
+                col: 0,
+                end: (line, 0),
+            },
+            primary_loc_key: None,
+            required_loc_keys: Vec::new(),
+        }
+    }
+
+    /// `defs.txt` defines names the sites reference. `caller.txt`, the file the
+    /// sites belong to, defines two names on the lines of its own sites 4 and
+    /// 5, which are definitions and not references.
+    fn alias_type_index() -> TypeIndex {
+        let mut type_index = TypeIndex::new();
+        type_index.merge(
+            "defs.txt",
+            HashMap::from([
+                (
+                    "effect".to_string(),
+                    vec![instance("plain", 1), instance("ÄBC", 2)],
+                ),
+                ("other".to_string(), vec![instance("foo", 1)]),
+            ]),
+        );
+        type_index.merge(
+            "caller.txt",
+            HashMap::from([(
+                "effect".to_string(),
+                vec![instance("FOO", 4), instance("pre_foo_post", 5)],
+            )]),
+        );
+        type_index
+    }
+
+    fn assert_prepared_equals_full_scan(
+        prepared: &FileAliasSites,
+        sites: &[AliasKeySite],
+        patterns: &[TypePatternAlias],
+        type_index: &TypeIndex,
+    ) -> Vec<RefShape> {
+        let full_scan = classify_alias_key_sites(sites, "caller.txt", patterns, type_index);
+        let from_prepared = prepared.classify(patterns, type_index);
+        assert_eq!(shape(&from_prepared), shape(&full_scan));
+        shape(&from_prepared)
+    }
+
+    #[test]
+    fn prepared_classification_equals_the_full_scan_as_names_come_and_go() {
+        let patterns = alias_patterns();
+        let sites = alias_sites();
+        let prepared = FileAliasSites::new("caller.txt", sites.clone(), &patterns);
+        let mut type_index = alias_type_index();
+
+        // Site order, then pattern order; each spelling kept; the definitions
+        // on lines 4 and 5 left out; `äbc` is not `ÄBC`.
+        assert_eq!(
+            assert_prepared_equals_full_scan(&prepared, &sites, &patterns, &type_index),
+            expected(&[
+                ("effect", "pre_FOO_post", 1),
+                ("effect", "FOO", 1),
+                ("other", "FOO", 1),
+                ("effect", "pre_FOO_post", 1),
+                ("effect", "plain", 2),
+                ("effect", "plain", 2),
+                ("effect", "pre_foo_post", 3),
+                ("effect", "foo", 3),
+                ("other", "foo", 3),
+                ("effect", "pre_foo_post", 3),
+                ("effect", "pre_FOO_post", 4),
+                ("other", "FOO", 4),
+                ("effect", "pre_FOO_post", 4),
+                ("effect", "ÄBC", 7),
+                ("effect", "ÄBC", 7),
+            ])
+        );
+
+        // The prepared matches hold no membership, so names leaving the index
+        // are seen without preparing again.
+        type_index.remove_file("defs.txt");
+        let after_removal =
+            assert_prepared_equals_full_scan(&prepared, &sites, &patterns, &type_index);
+        assert_eq!(after_removal.len(), 8);
+        assert!(after_removal.iter().all(|(_, name, _)| name != "plain"));
+
+        // And a name entering it.
+        type_index.merge(
+            "late.txt",
+            HashMap::from([("effect".to_string(), vec![instance("äbc", 8)])]),
+        );
+        let after_addition =
+            assert_prepared_equals_full_scan(&prepared, &sites, &patterns, &type_index);
+        assert_eq!(after_addition.len(), 10);
+        assert_eq!(
+            after_addition.last(),
+            Some(&("effect".to_string(), "äbc".to_string(), 8))
+        );
+    }
+
+    #[test]
+    fn empty_pattern_list_prepares_and_classifies_nothing() {
+        let sites = alias_sites();
+        let prepared = FileAliasSites::new("caller.txt", sites, &[]);
+        assert!(prepared.classify(&[], &alias_type_index()).is_empty());
+    }
+
+    #[test]
+    fn prepared_classification_compares_only_candidates_under_present_names() {
+        let patterns = alias_patterns();
+        let sites = alias_sites();
+        let prepared = FileAliasSites::new("caller.txt", sites.clone(), &patterns);
+        let type_index = alias_type_index();
+
+        STRIP_AFFIX_CALLS.set(0);
+        classify_alias_key_sites(&sites, "caller.txt", &patterns, &type_index);
+        assert_eq!(STRIP_AFFIX_CALLS.get(), sites.len() * patterns.len());
+
+        // 22 of the 36 pairs match a pattern and 18 of those name an instance
+        // the index holds. The other 4 matches and the 14 non-matches cost nothing.
+        STRIP_AFFIX_CALLS.set(0);
+        prepared.classify(&patterns, &type_index);
+        assert_eq!(STRIP_AFFIX_CALLS.get(), 18);
+    }
+
+    #[test]
+    fn cache_wide_classification_equals_each_files_full_scan() {
+        let patterns = alias_patterns();
+        let sites = alias_sites();
+        let type_index = alias_type_index();
+        let quiet = vec![AliasKeySite {
+            key: "nothing".to_string(),
+            location: SourceLocation {
+                line: 1,
+                col: 0,
+                end: (1, 0),
+            },
+        }];
+        let mut cache = AliasKeyCache::default();
+        cache.merge_file("caller.txt", sites.clone(), &patterns);
+        cache.merge_file("other.txt", sites.clone(), &patterns);
+        cache.merge_file("quiet.txt", quiet, &patterns);
+
+        STRIP_AFFIX_CALLS.set(0);
+        let swept: HashMap<String, Vec<RefShape>> = cache
+            .classify_all(&patterns, &type_index)
+            .map(|(file, refs)| (file.to_string(), shape(&refs)))
+            .collect();
+        let sweep_calls = STRIP_AFFIX_CALLS.get();
+
+        STRIP_AFFIX_CALLS.set(0);
+        for uri in ["caller.txt", "other.txt", "quiet.txt"] {
+            let full_scan = classify_alias_key_sites(cache.sites(uri), uri, &patterns, &type_index);
+            assert_eq!(
+                swept.get(uri).cloned().unwrap_or_default(),
+                shape(&full_scan),
+                "{uri}"
+            );
+        }
+        // `other.txt` defines nothing, so none of its 18 candidates is excluded.
+        assert_eq!(swept["caller.txt"].len(), 15);
+        assert_eq!(swept["other.txt"].len(), 18);
+        assert!(!swept.contains_key("quiet.txt"));
+        assert_eq!(sweep_calls, 18 + 18);
+        assert_eq!(STRIP_AFFIX_CALLS.get(), (9 + 9 + 1) * patterns.len());
+    }
+
+    #[test]
+    fn merge_and_rebuild_classify_from_matches_not_a_second_scan() {
+        let table = StringTable::new();
+        let rules = ast_to_ruleset(&parse_string(RULES, &table), &table);
+        let mut svc = InfoService::new();
+        svc.index_file_with_path(
+            "e.txt",
+            &parse_string("my_se = { log = hi }\n", &table),
+            &table,
+            &rules,
+            "common/scripted_effects/e.txt",
+        );
+        assert_eq!(svc.file_collector(&rules).type_patterns.len(), 1);
+
+        // 51 distinct keys over 52 sites, and the one pattern takes any key.
+        let source: String = (0..50)
+            .map(|n| format!("other_{n} = yes\n"))
+            .chain(["my_se = yes\n".repeat(2)])
+            .collect();
+        STRIP_AFFIX_CALLS.set(0);
+        svc.index_file_with_path(
+            "caller.txt",
+            &parse_string(&source, &table),
+            &table,
+            &rules,
+            "common/decisions/caller.txt",
+        );
+        // Grouping the sites compares each distinct key once. Classifying then
+        // compares only the two sites naming `my_se`; scanning again compared
+        // all 52.
+        assert_eq!(STRIP_AFFIX_CALLS.get(), 51 + 2);
+        let merged = svc.alias_key_index.references("scripted_effect", "my_se");
+        assert_eq!(lines(&merged), [("caller.txt", 51), ("caller.txt", 52)]);
+
+        // The rebuild meets the same two plus the definition it then excludes.
+        STRIP_AFFIX_CALLS.set(0);
+        svc.rebuild_alias_key_index(&rules);
+        assert_eq!(STRIP_AFFIX_CALLS.get(), 3);
+        let rebuilt = svc.alias_key_index.references("scripted_effect", "my_se");
+        assert_eq!(lines(&rebuilt), lines(&merged));
+    }
+
+    #[test]
+    fn a_ruleset_reload_cannot_pair_matches_with_another_pattern_list() {
+        let table = StringTable::new();
+        let old_rules = ast_to_ruleset(&parse_string(RULES, &table), &table);
+        let reloaded = RULES.replace("alias[effect:<scripted", "alias[effect:do_<scripted");
+        let new_rules = ast_to_ruleset(&parse_string(&reloaded, &table), &table);
+        let definition = parse_string("my_se = { log = hi }\n", &table);
+        let bare_call = parse_string("my_se = yes\n", &table);
+        let prefixed_call = parse_string("do_my_se = yes\n", &table);
+
+        // Collected under the old patterns, which take any key, and merged
+        // after the reload.
+        let mut svc = InfoService::new();
+        let stale = svc.file_collector(&old_rules).collect(
+            "stale.txt",
+            &bare_call,
+            &table,
+            &old_rules,
+            "common/decisions/stale.txt",
+            CollectedTypeInstances {
+                instances: collect_type_instances(
+                    &old_rules,
+                    &bare_call,
+                    "common/decisions/stale.txt",
+                    &table,
+                ),
+                ..CollectedTypeInstances::default()
+            },
+        );
+        svc.update_ruleset_data(HashSet::new());
+        for (uri, ast, logical_path) in [
+            ("e.txt", &definition, "common/scripted_effects/e.txt"),
+            ("bare.txt", &bare_call, "common/decisions/bare.txt"),
+            ("caller.txt", &prefixed_call, "common/decisions/caller.txt"),
+        ] {
+            svc.index_file_with_path(uri, ast, &table, &new_rules, logical_path);
+        }
+        assert!(!svc.merge_collected_file(stale, false));
+
+        let merged = svc.alias_key_index.references("scripted_effect", "my_se");
+        assert_eq!(lines(&merged), [("caller.txt", 1)]);
+        svc.rebuild_alias_key_index(&new_rules);
+        let rebuilt = svc.alias_key_index.references("scripted_effect", "my_se");
+        assert_eq!(lines(&rebuilt), [("caller.txt", 1)]);
     }
 }
