@@ -1,5 +1,5 @@
 use std::cmp::Ordering as CmpOrdering;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -136,7 +136,14 @@ pub(crate) struct GraphEntity {
     pub(crate) location: SourceLocation,
 }
 
-pub(crate) trait GraphSource {
+trait GraphSource {
+    fn unrooted_seeds(
+        &self,
+        type_name: &str,
+        builder: &mut GraphBuilder,
+        budget: usize,
+    ) -> (usize, Vec<GraphEntity>);
+    #[cfg(test)]
     fn instances(&self, type_name: &str) -> Vec<GraphEntity>;
     /// Instances of `type_name` named `name`, ignoring ASCII case, filtered before any copy.
     fn instances_named(&self, type_name: &str, name: &str) -> Vec<GraphEntity>;
@@ -249,6 +256,56 @@ impl GraphBuilder {
             edge_cap,
             edge_cap_reached: false,
         }
+    }
+
+    // Only winners need locations. Keep every omitted ID for the walk's truncation count.
+    fn select_seeds<'a>(
+        &mut self,
+        type_name: &str,
+        instances: impl Iterator<Item = (&'a str, &'a str, SourceLocation)>,
+        budget: usize,
+    ) -> (usize, Vec<GraphEntity>) {
+        let remaining = budget - self.nodes.len();
+        let mut total = 0;
+        let mut ordered = BTreeMap::new();
+        let mut selected = HashMap::new();
+        for (file, name, location) in instances {
+            total += 1;
+            let id = name.to_ascii_lowercase();
+            if self.by_id.contains_key(&id) {
+                continue;
+            }
+            let key = (file, location.line, location.col, name);
+            if let Some(previous) = selected.get(&id) {
+                if *previous <= key {
+                    continue;
+                }
+                ordered.remove(previous);
+            } else if ordered.len() == remaining {
+                let Some(last) = ordered.last_entry().filter(|entry| key < *entry.key()) else {
+                    self.dropped.insert(id);
+                    continue;
+                };
+                let evicted = last.key().3.to_ascii_lowercase();
+                selected.remove(&evicted);
+                self.dropped.insert(evicted);
+                last.remove();
+            }
+            // An earlier spelling of an omitted ID can still win a slot.
+            self.dropped.remove(&id);
+            selected.insert(id, key);
+            ordered.insert(key, location);
+        }
+        let seeds = ordered
+            .into_iter()
+            .map(|((file, _, _, name), location)| GraphEntity {
+                type_name: type_name.to_string(),
+                name: name.to_string(),
+                file_uri: file.to_string(),
+                location,
+            })
+            .collect();
+        (total, seeds)
     }
 
     fn push(&mut self, entity: GraphEntity, req: &GraphRequest, limit: usize) -> Slot {
@@ -396,7 +453,7 @@ impl OwnerIndex {
     }
 }
 
-pub(crate) fn build_graph<S: GraphSource + ?Sized>(src: &S, req: &GraphRequest) -> GraphBuild {
+fn build_graph<S: GraphSource + ?Sized>(src: &S, req: &GraphRequest) -> GraphBuild {
     let mut builder = GraphBuilder::new(req.max_edges);
     let mut queue: VecDeque<(usize, u32)> = VecDeque::new();
     let mut seed_total = 0;
@@ -414,17 +471,13 @@ pub(crate) fn build_graph<S: GraphSource + ?Sized>(src: &S, req: &GraphRequest) 
     }
 
     for type_name in &seed_types {
-        let instances: Vec<GraphEntity> = match &req.root_instance {
-            Some(root) if type_name.eq_ignore_ascii_case(&req.entity_type) => {
-                rooted_seed(src, type_name, root).into_iter().collect()
-            }
-            _ => {
-                let mut instances = src.instances(type_name);
-                instances.sort_by(seed_order);
-                instances
-            }
+        let (total, instances) = if let Some(root) = &req.root_instance {
+            let seed = rooted_seed(src, type_name, root);
+            (usize::from(seed.is_some()), seed.into_iter().collect())
+        } else {
+            src.unrooted_seeds(type_name, &mut builder, seed_budget)
         };
-        seed_total += instances.len();
+        seed_total += total;
         for entity in instances {
             if let Slot::New(idx) = builder.push(entity, req, seed_budget) {
                 queue.push_back((idx, 0));
@@ -579,6 +632,24 @@ struct BackendGraphSource<'a> {
 }
 
 impl GraphSource for BackendGraphSource<'_> {
+    fn unrooted_seeds(
+        &self,
+        type_name: &str,
+        builder: &mut GraphBuilder,
+        budget: usize,
+    ) -> (usize, Vec<GraphEntity>) {
+        let index = Arc::clone(&self.backend.state.info_service.read().type_index);
+        builder.select_seeds(
+            type_name,
+            index
+                .instances(type_name)
+                .iter()
+                .map(|(file, inst)| (file.as_ref(), inst.name.as_str(), inst.location)),
+            budget,
+        )
+    }
+
+    #[cfg(test)]
     fn instances(&self, type_name: &str) -> Vec<GraphEntity> {
         let info = self.backend.state.info_service.read();
         info.type_index
@@ -686,6 +757,23 @@ impl BenchGraph {
 }
 
 impl GraphSource for BenchGraph {
+    fn unrooted_seeds(
+        &self,
+        type_name: &str,
+        builder: &mut GraphBuilder,
+        budget: usize,
+    ) -> (usize, Vec<GraphEntity>) {
+        builder.select_seeds(
+            type_name,
+            self.entities
+                .iter()
+                .filter(|e| e.type_name == type_name)
+                .map(|e| (e.file_uri.as_str(), e.name.as_str(), e.location)),
+            budget,
+        )
+    }
+
+    #[cfg(test)]
     fn instances(&self, type_name: &str) -> Vec<GraphEntity> {
         if type_name != self.type_name {
             return Vec::new();
@@ -1047,6 +1135,22 @@ mod tests {
     }
 
     impl GraphSource for FakeSource {
+        fn unrooted_seeds(
+            &self,
+            type_name: &str,
+            builder: &mut GraphBuilder,
+            budget: usize,
+        ) -> (usize, Vec<GraphEntity>) {
+            builder.select_seeds(
+                type_name,
+                self.entities
+                    .iter()
+                    .filter(|e| e.type_name == type_name)
+                    .map(|e| (e.file_uri.as_str(), e.name.as_str(), e.location)),
+                budget,
+            )
+        }
+
         fn instances(&self, type_name: &str) -> Vec<GraphEntity> {
             self.entities
                 .iter()
@@ -1667,11 +1771,21 @@ mod tests {
             .find(|entity| entity.name.eq_ignore_ascii_case(root))
     }
 
-    /// Seeds a rooted request from the oracle and delegates the rest, so
-    /// `build_graph` walks the same way over either seed.
+    /// Preserve the old full stable sort for both kinds of request.
     struct LegacySource<'a, S: GraphSource + ?Sized>(&'a S);
 
     impl<S: GraphSource + ?Sized> GraphSource for LegacySource<'_, S> {
+        fn unrooted_seeds(
+            &self,
+            type_name: &str,
+            _: &mut GraphBuilder,
+            _: usize,
+        ) -> (usize, Vec<GraphEntity>) {
+            let mut instances = self.0.instances(type_name);
+            instances.sort_by(seed_order);
+            (instances.len(), instances)
+        }
+
         fn instances(&self, type_name: &str) -> Vec<GraphEntity> {
             self.0.instances(type_name)
         }
@@ -1990,7 +2104,40 @@ mod tests {
     }
 
     #[test]
-    fn test_unrooted_seeding_still_sorts_every_instance() {
+    fn test_unrooted_seeding_matches_full_sort_at_and_above_the_cap() {
+        let mut src = FakeSource::with_entities(vec![
+            focus("late", "file:///z.txt", 1, 0),
+            focus("alternate", "file:///z.txt", 2, 0),
+            focus("winner", "file:///a.txt", 1, 0),
+            focus("WINNER", "file:///a.txt", 1, 0),
+            focus("ALTERNATE", "file:///a.txt", 2, 0),
+            focus("altErnate", "file:///b.txt", 2, 0),
+            entity("decision", "Winner", "file:///0.txt", loc(1, 0, 5, 0)),
+            entity("decision", "extra", "file:///0.txt", loc(6, 0, 8, 0)),
+        ]);
+        src.add_site("focus", "WINNER", "file:///z.txt", loc(1, 1, 1, 4));
+        let mut req = request("focus", 2);
+        req.related_types = vec!["decision".to_string()];
+        for cap in [1, 3, 4, 6, 7, 8] {
+            req.max_nodes = cap;
+            assert_matches_legacy(&format!("cap {cap}"), &src, &req);
+        }
+        req.max_nodes = 4;
+        let result = build_graph(&src, &req);
+        assert_eq!(result.seed_total, 8);
+        assert_eq!(result.omitted, 2);
+        assert_eq!(
+            result
+                .nodes
+                .iter()
+                .map(|node| node.id.as_str())
+                .collect::<Vec<_>>(),
+            ["WINNER", "ALTERNATE", "late"]
+        );
+    }
+
+    #[test]
+    fn test_unrooted_seeding_preserves_source_order_by_file_and_position() {
         let src = FakeSource::with_entities(vec![
             focus("focus_c", "file:///b.txt", 1, 0),
             focus("focus_b", "file:///a.txt", 9, 0),
@@ -2180,6 +2327,10 @@ mod tests {
                 .instances_named("other_type", "my_instance")
                 .is_empty()
         );
+
+        let mut unrooted = request("my_type", 1);
+        unrooted.max_nodes = 3;
+        assert_matches_legacy("backend unrooted", &source, &unrooted);
 
         let req = rooted("my_type", "MY_instance");
         assert_matches_legacy("backend", &source, &req);

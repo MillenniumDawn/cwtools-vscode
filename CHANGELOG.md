@@ -1,5 +1,10 @@
 ### Unreleased
 
+* Track the last change to each rules file in a batch instead of copying and searching the pending events for every edit. (#1541)
+* Stop looking for document links after the first 200 candidates, including missing targets. (#1542)
+* Use the current text of open scripts for type renames without first scanning their cached syntax trees. (#1544)
+* Keep only the earliest distinct graph seeds that fit the node budget instead of copying and sorting every instance. (#1550)
+
 ### 4.0.15
 
 * Retain synthetic completion benchmark samples with their source revision, toolchain, runner, and sampling settings on scheduled and manual runs. (#1232)

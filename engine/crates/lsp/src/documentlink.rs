@@ -97,7 +97,7 @@ impl Backend {
             let lines = DocLines::new(&text, encoding);
             let mut ranges = Vec::new();
             let mut rels = Vec::new();
-            for c in candidates.into_iter().take(MAX_LINKS) {
+            for c in candidates {
                 let value = unquote(&c.raw_value);
                 let line0 = c.key_line.saturating_sub(1);
                 let line = lines.line(line0);
@@ -160,6 +160,10 @@ impl LinkWalk<'_> {
     ) {
         let matcher = block_rules.map(|rules| RuleBodyMatcher::new(rules, self.ruleset));
         for child in children {
+            // Count candidates before range and target filtering, including missing files.
+            if out.len() >= MAX_LINKS {
+                return;
+            }
             match child {
                 Child::Comment(_) | Child::ConditionalParam(_) => {}
                 Child::LeafValue(idx) => {
@@ -217,7 +221,7 @@ impl LinkWalk<'_> {
                     out.push(LinkCandidate {
                         key_line: leaf.pos.start.line,
                         key_col: leaf.pos.start.col,
-                        raw_value: raw_value.clone(),
+                        raw_value,
                         rel_path,
                     });
                 }
@@ -267,6 +271,41 @@ fn icon_link_candidate(folder: &str, value: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nested_blocks_share_one_candidate_limit() {
+        use cwtools_parser::parser::parse_string;
+        let table = StringTable::new();
+        let rules = cwtools_rules::rules_converter::ast_to_ruleset(
+            &parse_string(
+                r#"types = { type[decision] = { path = "game/common/decisions" } }
+                decision = { nested = { picture = filepath[gfx/,.dds] } }"#,
+                &table,
+            ),
+            &table,
+        );
+        let text = format!(
+            "item = {{ nested = {{ {} }} }}\n",
+            "picture = pic\n".repeat(100)
+        )
+        .repeat(50);
+        let ast = parse_string(&text, &table);
+        let index = cwtools_info::TypeIndex::new();
+        let keys = Default::default();
+        let prepared = crate::validate::make_prepared(
+            &rules, &table, None, &index, &keys, None, None, None, None, false, false,
+        );
+        let walk = LinkWalk {
+            ast: &ast,
+            table: &table,
+            prepared: &prepared,
+            ruleset: &rules,
+            logical_path: "common/decisions/d.txt",
+        };
+        let mut out = Vec::new();
+        walk.collect(&ast.root_children, None, &mut out);
+        assert_eq!(out.len(), MAX_LINKS);
+    }
 
     #[test]
     fn filepath_candidate_applies_prefix_and_extension() {
