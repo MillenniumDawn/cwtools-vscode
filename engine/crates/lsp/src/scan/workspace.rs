@@ -894,14 +894,15 @@ impl Backend {
                 .collect()
         });
         cwtools_profiling::log_rss("parse_collect_done");
-        if cancel.is_cancelled() {
-            return false;
-        }
+        // Before the cancel check, so a cancelled scan still prunes what it wrote.
         let wrote_cache = outcomes
             .iter()
             .any(|outcome| outcome.as_ref().is_some_and(|outcome| !outcome.cache_hit));
         if wrote_cache && let Some((cache_dir, fingerprint)) = cache_info.as_ref() {
             workspace_cache::prune(cache_dir, *fingerprint);
+        }
+        if cancel.is_cancelled() {
+            return false;
         }
 
         let mut parsed_files: Vec<Option<Arc<cwtools_parser::ast::ParsedFile>>> =

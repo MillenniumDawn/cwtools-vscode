@@ -14,7 +14,8 @@
 //! group always runs.
 //!
 //! `prune` needs no checkout: it builds four fingerprint dirs of 1000 entries each
-//! and times the prune that `validate_or_clear` runs on every cache hit.
+//! and times a warm `validate_or_clear` hit, which lists nothing, beside the `prune`
+//! a scan that wrote entries runs afterward.
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use cwtools_cache::{convert, io, workspace};
@@ -85,8 +86,9 @@ fn prune_text(fingerprint: u64, entry: usize) -> String {
     format!("entry_{fingerprint}_{entry} = {{ value = {entry} }}\n")
 }
 
-/// `validate_or_clear` on a warm cache that is under every cap: the per-scan
-/// prune lists each fingerprint dir, `.cwb` and `.cwe` pairs alike, and evicts nothing.
+/// A warm cache that is under every cap. A `validate_or_clear` hit only reads the
+/// signature; `prune`, which a scan that wrote entries runs, lists each fingerprint
+/// dir, `.cwb` and `.cwe` pairs alike, and evicts nothing.
 fn bench_prune(c: &mut Criterion) {
     let table = StringTable::new();
     let cache = tempfile::tempdir().expect("prune benchmark temp directory");
@@ -108,6 +110,9 @@ fn bench_prune(c: &mut Criterion) {
     let mut group = c.benchmark_group("prune");
     group.bench_function("validate_or_clear_hit", |b| {
         b.iter(|| workspace::validate_or_clear(black_box(cache.path()), 1))
+    });
+    group.bench_function("prune_after_writes", |b| {
+        b.iter(|| workspace::prune(black_box(cache.path()), 1))
     });
     group.finish();
 }

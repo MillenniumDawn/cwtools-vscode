@@ -11,7 +11,9 @@ use std::path::Path;
 #[derive(Default)]
 pub(crate) struct SourceLines {
     file: String,
-    lines: Vec<String>,
+    text: String,
+    /// Byte range of each trimmed line. `usize` because `read_text` has no size cap.
+    lines: Vec<(usize, usize)>,
     inline_ignored: cwtools_validation::inline_ignore::InlineIgnoreMap,
 }
 
@@ -31,23 +33,36 @@ impl SourceLines {
 
     fn trimmed_from(&mut self, key: &str, path: &Path, line: u32) -> &str {
         if self.file != key {
-            let text = cwtools_file_manager::read_text(path).ok();
-            self.set_text(key, text.as_deref());
+            // The read owns its text, so it moves in without a copy.
+            self.text = cwtools_file_manager::read_text(path).unwrap_or_default();
+            self.index(key);
         }
         line.checked_sub(1)
             .and_then(|i| self.lines.get(i as usize))
-            .map_or("", String::as_str)
+            .and_then(|&(start, end)| self.text.get(start..end))
+            .unwrap_or("")
     }
 
     /// Seed `key` from a source already read through its indexed snapshot, so
     /// the next lookup for it needs no second read. `None` memoizes an empty file.
     pub(crate) fn set_text(&mut self, key: &str, text: Option<&str>) {
-        self.lines = text
-            .map(|text| text.lines().map(|line| line.trim().to_string()).collect())
-            .unwrap_or_default();
-        self.file = key.to_string();
+        self.text.clear();
+        self.text.push_str(text.unwrap_or_default());
+        self.index(key);
+    }
+
+    /// Index the text now in the slot under `key`, reusing the buffers' capacity.
+    fn index(&mut self, key: &str) {
+        self.file.clear();
+        self.file.push_str(key);
+        self.lines.clear();
         self.inline_ignored.clear();
-        for (i, line) in self.lines.iter().enumerate() {
+        let base = self.text.as_ptr() as usize;
+        for (i, line) in self.text.lines().enumerate() {
+            let line = line.trim();
+            // `lines` and `trim` only narrow the slice, so its address gives the offset.
+            let start = line.as_ptr() as usize - base;
+            self.lines.push((start, start + line.len()));
             if let Some(codes) = cwtools_validation::inline_ignore::inline_directive_codes(line) {
                 self.inline_ignored
                     .insert(i as u32 + 1, codes.into_iter().collect());
@@ -700,6 +715,113 @@ mod tests {
         assert_eq!(sources.trimmed("/no/such/file.txt", 1), "");
         // The slot re-fills when the file changes back.
         assert_eq!(sources.trimmed(path, 1), "first");
+    }
+
+    /// Every 1-based line of the slot for `key` equals the `lines` plus `trim`
+    /// reference, and lines 0 and one past the end are empty.
+    fn assert_matches_reference(sources: &mut SourceLines, key: &str, text: &str) {
+        let expected: Vec<&str> = text.lines().map(str::trim).collect();
+        assert_eq!(sources.lines.len(), expected.len(), "{text:?}");
+        for (i, want) in expected.iter().enumerate() {
+            let line = i as u32 + 1;
+            assert_eq!(sources.trimmed(key, line), *want, "{text:?}, line {line}");
+        }
+        assert_eq!(sources.trimmed(key, 0), "", "{text:?}, line 0");
+        let past_end = expected.len() as u32 + 1;
+        assert_eq!(sources.trimmed(key, past_end), "", "{text:?}, past the end");
+    }
+
+    #[test]
+    fn source_lines_match_lines_and_trim_for_every_line_ending() {
+        let mut sources = SourceLines::default();
+        for text in [
+            "",
+            "\n",
+            "\r\n\r\n",
+            "only",
+            "no trailing newline\nlast",
+            "crlf\r\n  indented  \r\n\r\nlast\r\n",
+            "lone\rcr in the middle\nand at the end\r",
+            "blank\n\n   \n\t\nlines\n\n",
+            "\u{feff}bom stays on line one\n  next\n",
+            "  caf\u{e9} \u{1f600} w\u{f6}rld  \n\u{a0}\u{3000}nbsp edges\u{3000}\u{a0}\n\u{85}nel\u{2028}\n",
+        ] {
+            // One slot reused across texts, as it is across files.
+            sources.set_text("memo", Some(text));
+            assert_matches_reference(&mut sources, "memo", text);
+        }
+    }
+
+    #[test]
+    fn source_lines_read_from_disk_match_lines_and_trim() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut sources = SourceLines::default();
+        // The BOM is kept on a UTF-8 file and stripped from a CP1252 one.
+        for (name, bytes, first) in [
+            (
+                "bom_utf8",
+                b"\xef\xbb\xbfkey = 1\r\n  \xc3\xa9 = 2  \r\nlast".as_slice(),
+                "\u{feff}key = 1",
+            ),
+            (
+                "bom_cp1252",
+                b"\xef\xbb\xbfcaf\xe9 = no\r\n  \x93q\x94 \r\nlast\r",
+                "caf\u{e9} = no",
+            ),
+            ("cp1252", b"caf\xe9 = no\n\n  \x80 \n", "caf\u{e9} = no"),
+        ] {
+            let file = tmp.path().join(name);
+            std::fs::write(&file, bytes).unwrap();
+            let text = cwtools_file_manager::read_text(&file).unwrap();
+            assert_eq!(sources.trimmed_path(name, &file, 1), first);
+            assert_matches_reference(&mut sources, name, &text);
+        }
+    }
+
+    #[test]
+    fn source_lines_second_file_replaces_the_first_with_its_suppressions() {
+        let tmp = tempfile::tempdir().unwrap();
+        let second = tmp.path().join("second.txt");
+        std::fs::write(&second, "x = 1\ny = 2\n").unwrap();
+
+        let mut sources = SourceLines::default();
+        sources.set_text(
+            "first",
+            Some("a = 1\n# cwtools-ignore CW100\nb = 2\nc = 3\nd = 4\ne = 5\n"),
+        );
+        for line in 1..=3 {
+            assert!(sources.inline_suppressed("first", line, "CW100"), "{line}");
+        }
+        assert!(!sources.inline_suppressed("first", 4, "CW100"));
+        assert_eq!(sources.trimmed("first", 6), "e = 5");
+
+        for line in 1..=3 {
+            assert!(
+                !sources.inline_suppressed_path("second", &second, line, "CW100"),
+                "{line}"
+            );
+        }
+        assert!(sources.inline_ignored.is_empty());
+        assert_eq!(sources.lines.len(), 2);
+        assert_eq!(sources.trimmed("second", 2), "y = 2");
+        assert_eq!(sources.trimmed("second", 3), "");
+        assert_eq!(sources.trimmed("second", 6), "");
+
+        sources.set_text("third", None);
+        assert!(sources.lines.is_empty());
+        assert_eq!(sources.trimmed("third", 1), "");
+    }
+
+    /// The buffers keep their allocation when a smaller source replaces a larger one.
+    #[test]
+    fn set_text_reuses_buffers_for_a_smaller_source() {
+        let mut sources = SourceLines::default();
+        sources.set_text("big", Some("a = 1\nb = 2\nc = 3\nd = 4\n"));
+        let (text, lines) = (sources.text.as_ptr(), sources.lines.as_ptr());
+        sources.set_text("small", Some("e = 5\n"));
+        assert_eq!(sources.text.as_ptr(), text);
+        assert_eq!(sources.lines.as_ptr(), lines);
+        assert_eq!(sources.trimmed("small", 1), "e = 5");
     }
 
     #[test]

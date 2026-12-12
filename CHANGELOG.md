@@ -1,12 +1,20 @@
 ### Unreleased
 
+* Keep each CLI report source in one reused text buffer with line offsets instead of one string per line. (#1573)
 * Normalize each file path once when matching complex enums, reference rules, root completions or file types. (#1557)
+* Skip the parse cache listing on a warm start that writes nothing, and prune the cache after a cancelled scan's writes instead of at the next start. (#1568)
 * Share the code that fills `from` and `prev` scope slots without dropping deeper entries. (#1566)
+* Write the base-game cache through one temporary file instead of staging it twice. (#1569)
 * Borrow localization and modifier blocks while reading type rules instead of copying them before subtype resolution. (#1567)
+* Order each caller file's definitions once to find the owner of every incoming call, instead of scanning them all for each call. (#1551)
 * Track the last change to each rules file in a batch instead of copying and searching the pending events for every edit. (#1541)
+* Check HOI4 equipment icons and redundant defaults in one walk of each file's blocks, and work out the designer-file path match only when a `pool` block appears. (#1560)
 * Stop looking for document links after the first 200 candidates, including missing targets. (#1542)
+* Check NOT and limit blocks for a second or any non-comment child without counting all of their children. (#1561)
 * Use the current text of open scripts for type renames without first scanning their cached syntax trees. (#1544)
+* Classify alias-key references from the pattern matches already made while indexing instead of comparing every site with every pattern again. (#1558)
 * Keep only the earliest distinct graph seeds that fit the node budget instead of copying and sorting every instance. (#1550)
+* Read a script's indexed source for the validate report only when one of its diagnostics passes the code filters, so a file whose diagnostics are all excluded is not read. (#1572)
 
 ### 4.0.15
 
