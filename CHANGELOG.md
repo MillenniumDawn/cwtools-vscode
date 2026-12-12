@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Track the last change to each rules file in a batch instead of copying and searching the pending events for every edit. (#1541)
+
 ### 4.0.15
 
 * Retain synthetic completion benchmark samples with their source revision, toolchain, runner, and sampling settings on scheduled and manual runs. (#1232)
