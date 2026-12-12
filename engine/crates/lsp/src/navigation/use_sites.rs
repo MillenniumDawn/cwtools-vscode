@@ -4,6 +4,7 @@ use std::sync::Arc;
 #[cfg(test)]
 thread_local! {
     static AST_LEAF_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static POSITION_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -185,8 +186,9 @@ struct TypeRefSearch<'a> {
     definitions: &'a [(String, cwtools_info::SourceLocation)],
     ast: &'a ParsedFile,
     /// Key locations of the file's references to the target, classified as the
-    /// reference index classifies them. Filled by the first leaf whose value
-    /// names the target, so a file that never does costs only the walk.
+    /// reference index classifies them, sorted by position. Filled by the first
+    /// leaf whose value names the target, so a file that never does costs only
+    /// the walk.
     references: OnceCell<Vec<cwtools_info::SourceLocation>>,
 }
 
@@ -233,19 +235,22 @@ fn scan_ast_for_type_ref<S: UseSiteSink>(
             _ => None,
         };
         if let Some(quoted) = quoted
-            && references
-                .get_or_init(|| {
-                    cwtools_info::type_ref_key_locations(
+            && is_reference(
+                references.get_or_init(|| {
+                    let mut keys = cwtools_info::type_ref_key_locations(
                         ast,
                         table,
                         ruleset,
                         logical_path,
                         type_name,
                         instance_name,
-                    )
-                })
-                .iter()
-                .any(|site| site.line == key_loc.line && site.col == key_loc.col)
+                    );
+                    // The collector's order is not part of its contract.
+                    keys.sort_unstable_by_key(position);
+                    keys
+                }),
+                &key_loc,
+            )
         {
             out.push(
                 file_uri,
@@ -269,6 +274,24 @@ fn scan_ast_for_type_ref<S: UseSiteSink>(
             scan_ast_for_type_ref(ch, search, out);
         }
     }
+}
+
+fn position(loc: &cwtools_info::SourceLocation) -> (u32, u16) {
+    (loc.line, loc.col)
+}
+
+/// Whether `key` starts at one of the `references`, which are sorted by position.
+fn is_reference(
+    references: &[cwtools_info::SourceLocation],
+    key: &cwtools_info::SourceLocation,
+) -> bool {
+    references
+        .binary_search_by_key(&position(key), |site| {
+            #[cfg(test)]
+            POSITION_PROBES.set(POSITION_PROBES.get() + 1);
+            position(site)
+        })
+        .is_ok()
 }
 
 #[cfg(test)]
@@ -381,6 +404,122 @@ alias[effect:country_event] = { id = <event> }
         assert_eq!(bounded.total, 64);
         assert_eq!(bounded.sites[0].key.line, 1);
         assert_eq!(bounded.sites[2].key.line, 3);
+    }
+
+    const FANOUT: usize = 64;
+
+    /// One reference per line, each followed by an `other` leaf that names the
+    /// target but is not a reference.
+    fn fanout_source() -> String {
+        (0..FANOUT)
+            .map(|idx| format!("foo_{idx} = {{ base = my_instance other = my_instance }}\n"))
+            .collect()
+    }
+
+    /// `(line, key col, value col)` of each site.
+    fn spots(sites: &[cwtools_info::UseSite]) -> Vec<(u32, u16, u16)> {
+        sites
+            .iter()
+            .map(|site| (site.key.line, site.key.col, site.value.col))
+            .collect()
+    }
+
+    /// Walks `source` like [`scan_use_sites`] for one document, and also reports
+    /// whether the walk classified the file's references.
+    fn walk(source: &str) -> (Vec<cwtools_info::UseSite>, bool) {
+        let table = StringTable::new();
+        let ast = parse_string(source, &table);
+        let ruleset = type_ref_ruleset();
+        let ws_uri: Option<Arc<str>> = Some("file:///".into());
+        let logical_path = logical_path_from_uri(IN_PATH, &ws_uri);
+        let patterns = cwtools_info::build_type_patterns(&ruleset);
+        let search = TypeRefSearch {
+            type_name: "my_type",
+            instance_name: "my_instance",
+            file_uri: IN_PATH,
+            ruleset: &ruleset,
+            logical_path: &logical_path,
+            table: &table,
+            patterns: &patterns,
+            definitions: &[],
+            ast: &ast,
+            references: OnceCell::new(),
+        };
+        let mut sites = Vec::new();
+        scan_ast_for_type_ref(&ast.root_children, &search, &mut sites);
+        (sites, search.references.get().is_some())
+    }
+
+    #[test]
+    fn high_fanout_scan_keeps_ordered_sites_and_bounded_totals() {
+        let source = fanout_source();
+        let expected: Vec<(u32, u16, u16)> = (0..FANOUT)
+            .map(|idx| {
+                let key_col = format!("foo_{idx} = {{ ").len() as u16;
+                (idx as u32 + 1, key_col, key_col + 7)
+            })
+            .collect();
+        assert_eq!(spots(&scan(&source)), expected);
+
+        let table = StringTable::new();
+        let docs = vec![(IN_PATH.to_string(), Arc::new(parse_string(&source, &table)))];
+        let ws_uri: Option<Arc<str>> = Some("file:///".into());
+        let ruleset = type_ref_ruleset();
+        let bounded = scan_use_sites_bounded(
+            BoundedUseSiteScan {
+                type_name: "my_type",
+                instance_name: "my_instance",
+                docs: &docs,
+                ruleset: &ruleset,
+                workspace_prefix: &ws_uri,
+                string_table: &table,
+                definitions: &[],
+            },
+            5,
+        );
+        assert_eq!(spots(&bounded.sites), expected[..5]);
+        assert_eq!(bounded.total, FANOUT);
+    }
+
+    #[test]
+    fn high_fanout_membership_cost_grows_with_the_log_of_the_references() {
+        POSITION_PROBES.set(0);
+        scan(&fanout_source());
+        // Every `my_instance` value is looked up once, and a binary search over
+        // the references reads at most `log2(n) + 1` of them.
+        let lookups = 2 * FANOUT;
+        let bound = lookups * (FANOUT.ilog2() as usize + 1);
+        let probes = POSITION_PROBES.get();
+        assert!(probes <= bound, "{probes} probes for {lookups} lookups");
+    }
+
+    #[test]
+    fn several_references_on_one_line_are_told_apart_by_column() {
+        let source = "a = { base = my_instance } b = { other = my_instance } \
+            c = { base = \"my_instance\" base = my_instance }\n";
+        // The quoted reference's name starts one column past its opening quote.
+        let expected: Vec<(u32, u16, u16)> = source
+            .match_indices("base")
+            .zip([7, 8, 7])
+            .map(|((col, _), offset)| (1, col as u16, col as u16 + offset))
+            .collect();
+        assert_eq!(expected.len(), 3);
+        assert_eq!(spots(&scan(source)), expected);
+    }
+
+    #[test]
+    fn a_file_that_never_names_the_target_is_never_classified() {
+        let source: String = (0..FANOUT)
+            .map(|idx| format!("foo_{idx} = {{ base = other_{idx} }}\n"))
+            .collect();
+        POSITION_PROBES.set(0);
+        let (sites, classified) = walk(&source);
+        assert!(sites.is_empty(), "no value names the target: {sites:?}");
+        assert!(!classified, "classifying waits for a value that names it");
+        assert_eq!(POSITION_PROBES.get(), 0);
+
+        let (_, classified) = walk("foo = { base = my_instance }\n");
+        assert!(classified, "the first value naming the target classifies");
     }
 
     #[test]
