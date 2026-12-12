@@ -2,6 +2,7 @@
 
 * Keep each CLI report source in one reused text buffer with line offsets instead of one string per line. (#1573)
 * Normalize each file path once when matching complex enums, reference rules, root completions or file types. (#1557)
+* Look up a reference's position by binary search while scanning open documents for use sites. (#1547)
 * Skip the parse cache listing on a warm start that writes nothing, and prune the cache after a cancelled scan's writes instead of at the next start. (#1568)
 * Share the code that fills `from` and `prev` scope slots without dropping deeper entries. (#1566)
 * Write the base-game cache through one temporary file instead of staging it twice. (#1569)
