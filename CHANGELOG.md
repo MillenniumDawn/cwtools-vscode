@@ -1,5 +1,6 @@
 ### Unreleased
 
+* Keep each CLI report source in one reused text buffer with line offsets instead of one string per line. (#1573)
 * Normalize each file path once when matching complex enums, reference rules, root completions or file types. (#1557)
 * Share the code that fills `from` and `prev` scope slots without dropping deeper entries. (#1566)
 * Borrow localization and modifier blocks while reading type rules instead of copying them before subtype resolution. (#1567)
