@@ -1404,8 +1404,9 @@ pub fn value_completions(
 pub(crate) fn root_type_snippets(ruleset: &RuleSet, logical_path: &str) -> Vec<CompletionItem> {
     let mut items = Vec::new();
 
+    let matches_path = cwtools_info::path_matcher(logical_path);
     for td in &ruleset.types {
-        if !cwtools_info::check_path_dir(&td.path_options, logical_path) {
+        if !matches_path(&td.path_options) {
             continue;
         }
 

@@ -1,5 +1,9 @@
 ### Unreleased
 
+* Normalize each file path once when matching complex enums, reference rules, root completions or file types. (#1557)
+* Share the code that fills `from` and `prev` scope slots without dropping deeper entries. (#1566)
+* Borrow localization and modifier blocks while reading type rules instead of copying them before subtype resolution. (#1567)
+
 ### 4.0.15
 
 * Retain synthetic completion benchmark samples with their source revision, toolchain, runner, and sampling settings on scheduled and manual runs. (#1232)

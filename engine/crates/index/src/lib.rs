@@ -20,7 +20,8 @@ pub use collect::{
 };
 pub use derived::{DerivedNames, DuplicateArchetype, InheritedSubtype};
 pub use path_match::{
-    NormalizedPath, check_path_dir, check_path_dir_norm, dir_matches_pattern, path_contains_segment,
+    NormalizedPath, check_path_dir, check_path_dir_norm, dir_matches_pattern,
+    path_contains_segment, path_matcher,
 };
 pub use type_index::{FileIndex, ScriptedNameIndex, TypeIndex, TypeInstance, VarIndex};
 pub use variables::{

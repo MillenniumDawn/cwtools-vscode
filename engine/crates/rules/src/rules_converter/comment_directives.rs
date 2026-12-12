@@ -170,6 +170,13 @@ pub(crate) fn options_from_comments(comments: &[String], is_comparison: bool) ->
     }
 }
 
+fn set_scope_at(scopes: &mut Vec<String>, index: usize, value: &str) {
+    while scopes.len() <= index {
+        scopes.push(String::new());
+    }
+    value.clone_into(&mut scopes[index]);
+}
+
 pub(crate) fn parse_replace_scopes_from_comments(comments: &[String]) -> Option<ReplaceScopes> {
     let rhs = find_directive(comments, "replace_scopes")
         .or_else(|| find_directive(comments, "replace_scope"))?;
@@ -199,56 +206,14 @@ pub(crate) fn parse_replace_scopes_from_comments(comments: &[String]) -> Option<
         match key.to_ascii_lowercase().as_str() {
             "this" => this = Some(value.to_string()),
             "root" => root = Some(value.to_string()),
-            "from" => {
-                if froms.is_empty() {
-                    froms.push(value.to_string());
-                } else {
-                    froms[0] = value.to_string();
-                }
-            }
-            "fromfrom" => {
-                while froms.len() < 2 {
-                    froms.push(String::new());
-                }
-                froms[1] = value.to_string();
-            }
-            "fromfromfrom" => {
-                while froms.len() < 3 {
-                    froms.push(String::new());
-                }
-                froms[2] = value.to_string();
-            }
-            "fromfromfromfrom" => {
-                while froms.len() < 4 {
-                    froms.push(String::new());
-                }
-                froms[3] = value.to_string();
-            }
-            "prev" => {
-                if prevs.is_empty() {
-                    prevs.push(value.to_string());
-                } else {
-                    prevs[0] = value.to_string();
-                }
-            }
-            "prevprev" => {
-                while prevs.len() < 2 {
-                    prevs.push(String::new());
-                }
-                prevs[1] = value.to_string();
-            }
-            "prevprevprev" => {
-                while prevs.len() < 3 {
-                    prevs.push(String::new());
-                }
-                prevs[2] = value.to_string();
-            }
-            "prevprevprevprev" => {
-                while prevs.len() < 4 {
-                    prevs.push(String::new());
-                }
-                prevs[3] = value.to_string();
-            }
+            "from" => set_scope_at(&mut froms, 0, value),
+            "fromfrom" => set_scope_at(&mut froms, 1, value),
+            "fromfromfrom" => set_scope_at(&mut froms, 2, value),
+            "fromfromfromfrom" => set_scope_at(&mut froms, 3, value),
+            "prev" => set_scope_at(&mut prevs, 0, value),
+            "prevprev" => set_scope_at(&mut prevs, 1, value),
+            "prevprevprev" => set_scope_at(&mut prevs, 2, value),
+            "prevprevprevprev" => set_scope_at(&mut prevs, 3, value),
             _ => {}
         }
     }
@@ -390,6 +355,20 @@ mod tests {
         assert_eq!(rs.this.as_deref(), Some("state"));
         assert_eq!(rs.root.as_deref(), Some("country"));
         assert_eq!(rs.prevs.first().map(String::as_str), Some("state"));
+    }
+
+    #[test]
+    fn replacement_depths_keep_gaps_and_later_assignments_win() {
+        let comments = s(&[
+            "## replace_scopes = { FROMFROMFROMFROM = fourth From = first fromfrom = old fromfrom = second PREVPREVPREV = third prev = previous unknown = ignored }",
+        ]);
+        let scopes = parse_replace_scopes_from_comments(&comments).expect("replacement scopes");
+        assert_eq!(scopes.froms, ["first", "second", "", "fourth"]);
+        assert_eq!(scopes.prevs, ["previous", "", "third"]);
+        let unknown = s(&[
+            "## replace_scope = { fromfromfromfromfrom = x prevprevprevprevprev = y fromprev = z }",
+        ]);
+        assert!(parse_replace_scopes_from_comments(&unknown).is_none());
     }
 
     #[test]

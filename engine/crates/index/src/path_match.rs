@@ -92,6 +92,12 @@ pub fn check_path_dir(opts: &PathOptions, logical_path: &str) -> bool {
     check_path_dir_norm(opts, &NormalizedPath::new(logical_path))
 }
 
+/// Match many rules against one file. Alias-only and empty rule sets never need the path.
+pub fn path_matcher(logical_path: &str) -> impl Fn(&PathOptions) -> bool {
+    let path = std::cell::LazyCell::new(|| NormalizedPath::new(logical_path));
+    move |opts| check_path_dir_norm(opts, &path)
+}
+
 /// A logical path pre-split into lowercase directory + basename. Compute once
 /// per file and reuse across every type's [`check_path_dir_norm`] probe instead
 /// of re-normalising and re-lowercasing the same path per type.
@@ -100,8 +106,15 @@ pub struct NormalizedPath {
     basename_lower: String,
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static NORMALIZATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl NormalizedPath {
     pub fn new(logical_path: &str) -> Self {
+        #[cfg(test)]
+        NORMALIZATIONS.set(NORMALIZATIONS.get() + 1);
         let norm = logical_path.replace('\\', "/");
         let basename = norm.rsplit('/').next().unwrap_or(&norm);
         let basename_lower = basename.to_ascii_lowercase();

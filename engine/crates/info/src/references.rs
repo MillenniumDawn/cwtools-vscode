@@ -12,7 +12,7 @@ use cwtools_validation::Prepared;
 use cwtools_validation::position::{FilePositionResolver, RuleBodyMatcher};
 use rustc_hash::FxHashMap;
 
-use crate::{SourceLocation, check_path_dir};
+use crate::{SourceLocation, path_matcher};
 
 /// One recorded reference to a type instance: the file it appears in, the
 /// referenced instance name, the leaf's KEY location, and where the referenced
@@ -467,30 +467,6 @@ pub(crate) fn build_type_ref_keys(ruleset: &RuleSet) -> HashMap<String, Vec<Type
     map
 }
 
-fn matching_type_ref_rules<'a>(
-    map: &'a HashMap<String, Vec<TypeRefRule>>,
-    ruleset: &'a RuleSet,
-    key: &str,
-    logical_path: &'a str,
-) -> impl Iterator<Item = &'a TypeRefRule> {
-    let entries = map.get(key).or_else(|| {
-        key.bytes()
-            .any(|b| b.is_ascii_uppercase())
-            .then(|| map.get(&key.to_ascii_lowercase()))
-            .flatten()
-    });
-    entries
-        .into_iter()
-        .flatten()
-        .filter(move |entry| match &entry.root_type {
-            None => true,
-            Some(root) => ruleset
-                .type_by_name()
-                .get(root.as_ref())
-                .is_some_and(|&idx| check_path_dir(&ruleset.types[idx].path_options, logical_path)),
-        })
-}
-
 /// Walk a file's AST recording every type-instance reference (a `key = value`
 /// leaf whose key classifies as a `<type>` ref and whose value is a string).
 /// Records the KEY location and the position of the referenced name itself, so
@@ -517,8 +493,15 @@ pub(crate) fn collect_type_ref_uses(
         var_checks: false,
     };
     let mut keys = HashMap::new();
-    for key in map.keys() {
-        let mut candidates = matching_type_ref_rules(map, ruleset, key, logical_path);
+    let matches_path = path_matcher(logical_path);
+    for (key, entries) in map {
+        let mut candidates = entries.iter().filter(|entry| match &entry.root_type {
+            None => true,
+            Some(root) => ruleset
+                .type_by_name()
+                .get(root.as_ref())
+                .is_some_and(|&idx| matches_path(&ruleset.types[idx].path_options)),
+        });
         let Some(first) = candidates.next() else {
             continue;
         };
@@ -1311,6 +1294,36 @@ mod tests {
         cache.remove_file("no-patterns.txt");
         assert!(cache.file_keys.is_empty());
         assert!(cache.sites.is_empty());
+    }
+
+    #[test]
+    fn shared_reference_keys_respect_strict_paths_and_filename_filters() {
+        let table = StringTable::new();
+        let rules = ast_to_ruleset(
+            &parse_string(
+                r#"types = {
+                    type[event] = { path = "game/events" path_strict = yes path_file = main.txt }
+                    type[other] = { path = "game/events" path_extension = .gui }
+                }
+                event = { owner = <country> }
+                other = { owner = <state> }"#,
+                &table,
+            ),
+            &table,
+        );
+        let ast = parse_string("entry = { OWNER = target }", &table);
+        let map = build_type_ref_keys(&rules);
+        for (path, expected) in [
+            (r"DLC\pack/Events\MAIN.txt", Some("country")),
+            ("events/main.GUI", Some("state")),
+            ("events/nested/main.txt", None),
+            ("events/other.txt", None),
+        ] {
+            let mut refs = Vec::new();
+            collect_type_ref_uses(&ast, &table, &map, &rules, path, &mut refs);
+            let actual: Vec<&str> = refs.iter().map(|r| r.ref_type.as_ref()).collect();
+            assert_eq!(actual, expected.as_slice(), "{path}");
+        }
     }
 
     #[test]
