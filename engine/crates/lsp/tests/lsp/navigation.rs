@@ -250,6 +250,35 @@ fn test_document_links_resolve_filepath_and_icon_leaves() {
 }
 
 #[test]
+fn test_document_links_count_missing_targets_against_the_candidate_limit() {
+    let doc = format!(
+        "first = {{\n{}picture = missing\n}}\nsecond = {{ picture = pic }}\n",
+        "picture = pic\n".repeat(199),
+    );
+    let result = feature_request(
+        LINK_RULES,
+        &[("gfx/pic.dds", "dds"), ("common/decisions/d.txt", &doc)],
+        &["common/decisions/d.txt"],
+        serde_json::json!({}),
+        "common/decisions/d.txt",
+        "textDocument/documentLink",
+        serde_json::json!({}),
+    );
+    let links = result.as_array().expect("document links");
+    assert_eq!(links.len(), 199);
+    for (i, link) in links.iter().enumerate() {
+        assert_eq!(
+            link["range"],
+            serde_json::json!({
+                "start": { "line": i + 1, "character": 10 },
+                "end": { "line": i + 1, "character": 13 },
+            })
+        );
+        assert!(link["target"].as_str().unwrap().ends_with("gfx/pic.dds"));
+    }
+}
+
+#[test]
 fn test_workspace_symbols_rank_and_cover_all_sources() {
     // Three symbol sources match "my": a focus instance (exact-prefix rank on
     // "my_focus"), a loc key (prefix), and an @-constant (substring). The

@@ -59,9 +59,7 @@ fn navigation_snapshot_changed_error() -> tower_lsp::jsonrpc::Error {
     }
 }
 
-/// ASCII-insensitive substring check without allocating a lowercase copy.
-/// Localization keys are matched with ASCII case folding in script tokens, so
-/// this is only a candidate filter; the full token scan still decides results.
+/// Only a candidate filter; the full token scan still decides results.
 fn has_ascii_case_insensitive_substring(text: &str, needle: &str) -> bool {
     let needle = needle.as_bytes();
     let text = text.as_bytes();
@@ -86,6 +84,27 @@ fn has_ascii_case_insensitive_substring(text: &str, needle: &str) -> bool {
         offset += 1;
     }
     false
+}
+
+/// Exact value references precede case-insensitive alias keys. Open text wins over both.
+fn closed_use_sites(
+    info: &cwtools_info::InfoService,
+    type_name: &str,
+    instance_name: &str,
+    open_uris: &HashSet<String>,
+    limit: usize,
+) -> (Vec<cwtools_info::UseSite>, usize) {
+    let (mut sites, total) =
+        info.reference_index
+            .references_bounded(type_name, instance_name, limit, open_uris);
+    let (aliases, alias_total) = info.alias_key_index.references_ci_bounded(
+        type_name,
+        instance_name,
+        limit - sites.len(),
+        open_uris,
+    );
+    sites.extend(aliases);
+    (sites, total + alias_total)
 }
 
 impl Backend {
@@ -654,12 +673,54 @@ impl Backend {
                 docs.keys().cloned().collect(),
             )
         };
-        let ruleset = self.state.rules.read().ruleset.clone();
-        let ws_prefix = self.state.config.read().workspace_prefix.clone();
+        self.use_sites_from_snapshot(type_name, instance_name, &asts, &open_uris)
+    }
+
+    /// Rename reparses matching open scripts from current text. Only other buffers
+    /// need their stored ASTs, and no open file should contribute indexed sites.
+    pub(super) fn type_rename_candidates(
+        &self,
+        reference_types: &[String],
+        instance_name: &str,
+    ) -> (Vec<String>, Vec<cwtools_info::UseSite>) {
+        let (open_uris, open_matches, other_asts) = {
+            let docs = self.state.documents.lock();
+            let mut matches = Vec::new();
+            let mut other_asts = Vec::new();
+            for (uri, doc) in docs.iter() {
+                if crate::paths::is_script_file(uri) {
+                    if has_ascii_case_insensitive_substring(&doc.text, instance_name) {
+                        matches.push(uri.clone());
+                    }
+                } else if let Some(ast) = &doc.ast {
+                    other_asts.push((uri.clone(), Arc::clone(ast)));
+                }
+            }
+            (docs.keys().cloned().collect(), matches, other_asts)
+        };
+        let sites = reference_types
+            .iter()
+            .flat_map(|reference_type| {
+                self.use_sites_from_snapshot(reference_type, instance_name, &other_asts, &open_uris)
+            })
+            .collect();
+        (open_matches, sites)
+    }
+
+    fn use_sites_from_snapshot(
+        &self,
+        type_name: &str,
+        instance_name: &str,
+        asts: &[(String, Arc<ParsedFile>)],
+        open_uris: &HashSet<String>,
+    ) -> Vec<cwtools_info::UseSite> {
         let (closed_sites, definitions) = {
             let info = self.state.info_service.read();
-            let mut closed = info.reference_index.references(type_name, instance_name);
-            closed.extend(info.alias_key_index.references_ci(type_name, instance_name));
+            let (closed, _) =
+                closed_use_sites(&info, type_name, instance_name, open_uris, usize::MAX);
+            if asts.is_empty() {
+                return closed;
+            }
             let definitions = info
                 .type_index
                 .instances(type_name)
@@ -669,23 +730,20 @@ impl Backend {
                 .collect::<Vec<_>>();
             (closed, definitions)
         };
-        let mut sites: Vec<cwtools_info::UseSite> = Vec::new();
-        if let Some(rs) = ruleset {
-            sites.extend(scan_use_sites(
-                type_name,
-                instance_name,
-                &asts,
-                &rs,
-                &ws_prefix,
-                &self.state.string_table,
-                &definitions,
-            ));
-        }
-        sites.extend(
-            closed_sites
-                .into_iter()
-                .filter(|site| !open_uris.contains(site.file.as_ref())),
+        let Some(ruleset) = self.state.rules.read().ruleset.clone() else {
+            return closed_sites;
+        };
+        let ws_prefix = self.state.config.read().workspace_prefix.clone();
+        let mut sites = scan_use_sites(
+            type_name,
+            instance_name,
+            asts,
+            &ruleset,
+            &ws_prefix,
+            &self.state.string_table,
+            &definitions,
         );
+        sites.extend(closed_sites);
         sites
     }
 
@@ -735,24 +793,13 @@ impl Backend {
         });
         let mut sites = open.sites;
         let remaining = limit.saturating_sub(sites.len());
-        let (closed, closed_total) = {
-            let info = self.state.info_service.read();
-            let (mut exact, exact_total) = info.reference_index.references_bounded(
-                type_name,
-                instance_name,
-                remaining,
-                &open_uris,
-            );
-            let remaining = remaining.saturating_sub(exact.len());
-            let (alias, alias_total) = info.alias_key_index.references_ci_bounded(
-                type_name,
-                instance_name,
-                remaining,
-                &open_uris,
-            );
-            exact.extend(alias);
-            (exact, exact_total + alias_total)
-        };
+        let (closed, closed_total) = closed_use_sites(
+            &self.state.info_service.read(),
+            type_name,
+            instance_name,
+            &open_uris,
+            remaining,
+        );
         sites.extend(closed);
         let total = open.total + closed_total;
         (sites, total.saturating_sub(limit))
@@ -1603,6 +1650,102 @@ mod tests {
             error.code,
             tower_lsp::jsonrpc::ErrorCode::ServerError(-32803)
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn rename_scans_only_matching_open_text_once_per_reference_type() {
+        use crate::navigation::{ast_leaf_visits, reset_ast_leaf_visits};
+        use cwtools_parser::parser::parse_string;
+
+        let fixture = indexed_type_navigation_fixture(3);
+        let state = &fixture.state;
+        let rules = r#"
+            types = { type[my_type] = {
+                path = "game/events"
+                name_field = id
+                subtype[alpha] = { kind = alpha }
+            } }
+            my_type = { id = scalar kind = scalar base = <my_type> child = <my_type.alpha> }
+        "#;
+        let rules = cwtools_rules::rules_converter::ast_to_ruleset(
+            &parse_string(rules, &state.string_table),
+            &state.string_table,
+        );
+        assert_eq!(rules.types[0].subtypes.len(), 1);
+        state.rules.write().ruleset = Some(Arc::new(rules));
+        for (uri, text) in fixture.use_uris.iter().zip([
+            "my_type = { base = removed }\n",
+            "my_type = { child = \"my_instance\" }\n",
+        ]) {
+            let stale = parse_string(&fixture.use_text, &state.string_table);
+            state
+                .documents
+                .lock()
+                .open(
+                    uri.clone(),
+                    ParsedDoc {
+                        version: 2,
+                        text: Arc::from(text),
+                        ast: Some(Arc::new(stale)),
+                        ast_version: Some(1),
+                        ast_source_bytes: fixture.use_text.len(),
+                        loc_cache: None,
+                    },
+                )
+                .unwrap();
+        }
+
+        reset_ast_leaf_visits();
+        let changes = fixture
+            .backend
+            .rename_impl(fixture.rename_params())
+            .await
+            .unwrap()
+            .expect("rename resolves")
+            .changes
+            .unwrap();
+        let edit = |start, end| {
+            vec![TextEdit::new(
+                Range::new(Position::new(0, start), Position::new(0, end)),
+                "renamed_instance".to_string(),
+            )]
+        };
+        assert_eq!(
+            changes,
+            HashMap::from([
+                (fixture.source_uri, edit(19, 30)),
+                (Url::parse(&fixture.definition_uri).unwrap(), edit(17, 28)),
+                (Url::parse(&fixture.use_uris[1]).unwrap(), edit(20, 33)),
+                (Url::parse(&fixture.use_uris[2]).unwrap(), edit(19, 30)),
+            ])
+        );
+        // Two matching buffers, two leaves each, base type and one subtype.
+        assert_eq!(ast_leaf_visits(), 8);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn rename_skips_non_script_text_without_references_when_budgeting() {
+        let fixture = indexed_type_navigation_fixture(0);
+        let state = &fixture.state;
+        let budget = fixture.one_closed_file_budget();
+        *state.navigation_snapshot_budget_override.lock() = Some(budget);
+        let text = format!("# my_instance {}", "x".repeat(budget));
+        let ast = cwtools_parser::parser::parse_string(&text, &state.string_table);
+        let uri = fixture.source_uri.join("notes.cwt").unwrap();
+        crate::testing::open_document(&fixture.backend, uri.as_str(), &text);
+        assert!(
+            state
+                .documents
+                .lock()
+                .set_ast(uri.as_str(), 1, Arc::new(ast))
+        );
+        let edit = fixture
+            .backend
+            .rename_impl(fixture.rename_params())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(edit.changes.unwrap().len(), 2);
     }
 
     #[tokio::test(flavor = "multi_thread")]
