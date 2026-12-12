@@ -5,6 +5,7 @@
 * Borrow localization and modifier blocks while reading type rules instead of copying them before subtype resolution. (#1567)
 * Track the last change to each rules file in a batch instead of copying and searching the pending events for every edit. (#1541)
 * Stop looking for document links after the first 200 candidates, including missing targets. (#1542)
+* Check NOT and limit blocks for a second or any non-comment child without counting all of their children. (#1561)
 * Use the current text of open scripts for type renames without first scanning their cached syntax trees. (#1544)
 * Keep only the earliest distinct graph seeds that fit the node budget instead of copying and sorting every instance. (#1550)
 
