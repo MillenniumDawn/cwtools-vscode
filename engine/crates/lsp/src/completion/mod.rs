@@ -576,6 +576,26 @@ mod tests {
     }
 
     #[test]
+    fn root_snippets_keep_matching_types_in_declaration_order() {
+        let mut rs = bool_enum_ruleset();
+        rs.types[0].path_options.path_strict = true;
+        let mut other = rs.types[0].clone();
+        other.name = "other".into();
+        other.path_options.path_file = Some("other.txt".into());
+        rs.types.push(other);
+        rs.reindex();
+        let labels = |path| {
+            root_type_snippets(&rs, path)
+                .into_iter()
+                .map(|item| item.label)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(labels(r"DLC\pack/Events\OTHER.txt"), ["my_type", "other"]);
+        assert_eq!(labels("events/a.txt"), ["my_type"]);
+        assert!(labels("events/sub/other.txt").is_empty());
+    }
+
+    #[test]
     fn test_root_type_snippets_path_mismatch() {
         let rs = bool_enum_ruleset();
         let items = root_type_snippets(&rs, "common/foo.txt");

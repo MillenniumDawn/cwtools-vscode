@@ -6,7 +6,7 @@ use serde_json::Value;
 use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::*;
 
-use cwtools_info::check_path_dir;
+use cwtools_info::path_matcher;
 use cwtools_rules::rules_types::RuleSet;
 use cwtools_rules::ruleset_loader::load_ruleset_from_dir;
 use cwtools_validation::build_scope_registry_arc;
@@ -1677,10 +1677,11 @@ impl Backend {
 
         if let Some(rs) = rules.ruleset.as_ref() {
             let logical_path = crate::paths::logical_path_from_uri(uri, &ws_prefix);
+            let matches_path = path_matcher(&logical_path);
             let types: Vec<String> = rs
                 .types
                 .iter()
-                .filter(|td| check_path_dir(&td.path_options, &logical_path))
+                .filter(|td| matches_path(&td.path_options))
                 .map(|td| td.name.clone())
                 .collect();
             if !types.is_empty() {

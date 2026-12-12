@@ -11,7 +11,7 @@ use cwtools_rules::rules_types::{
 };
 use cwtools_string_table::string_table::{StringId, StringTable};
 
-use crate::{check_path_dir, path_contains_segment};
+use crate::{path_contains_segment, path_matcher};
 
 type NameValuePair = (Arc<str>, Arc<str>);
 
@@ -105,8 +105,9 @@ pub fn collect_complex_enum_values(
     table: &StringTable,
 ) -> HashMap<String, Vec<String>> {
     let mut out: HashMap<String, Vec<String>> = HashMap::new();
+    let matches_path = path_matcher(logical_path);
     for def in &ruleset.complex_enums {
-        if !check_path_dir(&def.path_options, logical_path) {
+        if !matches_path(&def.path_options) {
             continue;
         }
         let mut values = Vec::new();
@@ -409,6 +410,29 @@ mod tests {
         assert!(index.contains("flag", "shared"));
         index.remove_file("b.txt");
         assert!(index.is_empty());
+    }
+
+    #[test]
+    fn complex_enums_share_one_path_only_when_there_are_probes() {
+        use crate::path_match::NORMALIZATIONS;
+        let table = StringTable::new();
+        let file = parse_string("BRA = brazil", &table);
+        let mut rules = ruleset_from(
+            r#"enums = {
+                complex_enum[tags] = { path = "game/common/tags" path_strict = yes path_file = tags.txt start_from_root = yes name = { enum_name = scalar } }
+                complex_enum[other] = { path = "game/common/tags" path_extension = .gui start_from_root = yes name = { enum_name = scalar } }
+            }"#,
+            &table,
+        );
+        let path = r"DLC\pack/Common\Tags/TAGS.TXT";
+        NORMALIZATIONS.set(0);
+        let got = collect_complex_enum_values(&rules, &file, path, &table);
+        assert_eq!(got, HashMap::from([("tags".into(), vec!["BRA".into()])]));
+        assert_eq!(NORMALIZATIONS.get(), 1);
+        rules.complex_enums.clear();
+        NORMALIZATIONS.set(0);
+        assert!(collect_complex_enum_values(&rules, &file, path, &table).is_empty());
+        assert_eq!(NORMALIZATIONS.get(), 0);
     }
 
     #[test]

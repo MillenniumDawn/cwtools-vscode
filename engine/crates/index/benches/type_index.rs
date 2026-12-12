@@ -4,8 +4,12 @@
 //! type's entire instance list per call (#129).
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
+use cwtools_index::dynamic_values::collect_complex_enum_values;
 use cwtools_index::vanilla_cache::{self, VanillaCacheAux};
 use cwtools_index::{SourceLocation, TypeIndex, TypeInstance};
+use cwtools_parser::parser::parse_string;
+use cwtools_rules::rules_converter::ast_to_ruleset;
+use cwtools_string_table::string_table::StringTable;
 use std::collections::HashMap;
 use std::hint::black_box;
 use std::sync::Arc;
@@ -166,6 +170,28 @@ fn bench_vanilla_cache_load(c: &mut Criterion) {
     });
 }
 
+// Keep the AST and output fixed while varying the number of path probes.
+fn bench_complex_enum_paths(c: &mut Criterion) {
+    let table = StringTable::new();
+    let parsed = parse_string("item = value", &table);
+    let path = r"DLC\pack/common/ideas/example.txt";
+    for count in [0, 1, 128] {
+        let mut rules = String::from("enums = {\n");
+        for i in 0..count {
+            rules.push_str(&format!(
+                "complex_enum[e{i}] = {{ path = \"game/common/other_{i}\" start_from_root = yes name = {{ enum_name = scalar }} }}\n"
+            ));
+        }
+        rules.push('}');
+        let rs = ast_to_ruleset(&parse_string(&rules, &table), &table);
+        assert_eq!(rs.complex_enums.len(), count);
+        assert!(collect_complex_enum_values(&rs, &parsed, path, &table).is_empty());
+        c.bench_function(&format!("complex_enum_paths/{count}"), |b| {
+            b.iter(|| collect_complex_enum_values(&rs, &parsed, black_box(path), &table))
+        });
+    }
+}
+
 criterion_group! {
     name = benches;
     config = Criterion::default().sample_size(30);
@@ -173,6 +199,7 @@ criterion_group! {
         bench_remove_file,
         bench_name_lookups,
         bench_build_and_clone,
-        bench_vanilla_cache_load
+        bench_vanilla_cache_load,
+        bench_complex_enum_paths
 }
 criterion_main!(benches);

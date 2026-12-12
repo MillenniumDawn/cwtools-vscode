@@ -61,8 +61,9 @@ pub(crate) fn process_type_node(
     apply_option_directives(&mut def, comments);
 
     if let Value::Clause(children) = &leaf.value {
-        let mut localisation_children: Option<Vec<Child>> = None;
-        let mut modifiers_children: Option<Vec<Child>> = None;
+        // Subtypes referenced by these blocks may be declared later.
+        let mut localisation_children: Option<&[Child]> = None;
+        let mut modifiers_children: Option<&[Child]> = None;
 
         let precomputed = precompute_comments(children, ast, table);
         for (cidx, child) in children.iter().enumerate() {
@@ -85,9 +86,9 @@ pub(crate) fn process_type_node(
                 } else if k == "localisation" || k == "modifiers" {
                     if let Value::Clause(clause_ch) = &l.value {
                         if k == "localisation" {
-                            localisation_children = Some(clause_ch.clone());
+                            localisation_children = Some(clause_ch);
                         } else {
-                            modifiers_children = Some(clause_ch.clone());
+                            modifiers_children = Some(clause_ch);
                         }
                     }
                 } else {
@@ -145,8 +146,8 @@ pub(crate) fn process_type_node(
         }
 
         if let Some(loc_children) = localisation_children {
-            def.localisation = parse_localisation_block(&loc_children, ast, table);
-            let subtype_locs = parse_subtype_localisation(&loc_children, ast, table);
+            def.localisation = parse_localisation_block(loc_children, ast, table);
+            let subtype_locs = parse_subtype_localisation(loc_children, ast, table);
             for (st_name, locs) in subtype_locs {
                 if let Some(st) = def.subtypes.iter_mut().find(|s| s.name == st_name) {
                     st.localisation.extend(locs);
@@ -155,8 +156,8 @@ pub(crate) fn process_type_node(
         }
 
         if let Some(mod_children) = modifiers_children {
-            def.modifiers = parse_modifiers_block(&mod_children, ast, table);
-            let subtype_mods = parse_subtype_modifiers(&mod_children, ast, table);
+            def.modifiers = parse_modifiers_block(mod_children, ast, table);
+            let subtype_mods = parse_subtype_modifiers(mod_children, ast, table);
             for (st_name, mods) in subtype_mods {
                 if let Some(st) = def.subtypes.iter_mut().find(|s| s.name == st_name) {
                     st.modifiers.extend(mods);
@@ -419,6 +420,30 @@ mod option_directive_tests {
             .into_iter()
             .next()
             .expect("no type parsed")
+    }
+
+    #[test]
+    fn deferred_blocks_use_the_last_clause_regardless_of_subtype_order() {
+        let subtype = "subtype[worker] = { active = yes }";
+        let blocks = r#"
+            localisation = { label = "$_name" subtype[worker] = { title = "$_title" } }
+            modifiers = { "job_$_add" = Planet subtype[worker] = { "job_$_bonus" = Country } }
+        "#;
+        let parse = |body: &str| parse_typedef(&format!("types = {{ type[job] = {{ {body} }} }}"));
+        let expected = parse(&format!("{subtype} {blocks}"));
+        assert_eq!(expected.localisation[0].suffix, "_name");
+        assert_eq!(expected.modifiers[0].suffix, "_add");
+        assert_eq!(expected.subtypes[0].localisation[0].suffix, "_title");
+        assert_eq!(expected.subtypes[0].modifiers[0].suffix, "_bonus");
+        let repeated = format!(
+            "localisation = {{ old = field }} modifiers = {{ Old = Planet }} {blocks} {subtype}"
+        );
+        assert_eq!(parse(&repeated), expected);
+        let empty = parse(subtype);
+        assert!(empty.localisation.is_empty() && empty.modifiers.is_empty());
+        assert!(
+            empty.subtypes[0].localisation.is_empty() && empty.subtypes[0].modifiers.is_empty()
+        );
     }
 
     #[test]
