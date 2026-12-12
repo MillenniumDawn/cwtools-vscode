@@ -8,6 +8,7 @@
 * Borrow localization and modifier blocks while reading type rules instead of copying them before subtype resolution. (#1567)
 * Order each caller file's definitions once to find the owner of every incoming call, instead of scanning them all for each call. (#1551)
 * Track the last change to each rules file in a batch instead of copying and searching the pending events for every edit. (#1541)
+* Check localization values for unsupported characters eight plain-text bytes at a time, and look up other characters in one sorted range table. (#1600)
 * Check HOI4 equipment icons and redundant defaults in one walk of each file's blocks, and work out the designer-file path match only when a `pool` block appears. (#1560)
 * Stop looking for document links after the first 200 candidates, including missing targets. (#1542)
 * Check NOT and limit blocks for a second or any non-comment child without counting all of their children. (#1561)
