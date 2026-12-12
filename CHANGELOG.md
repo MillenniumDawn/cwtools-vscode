@@ -6,6 +6,7 @@
 * Write the base-game cache through one temporary file instead of staging it twice. (#1569)
 * Borrow localization and modifier blocks while reading type rules instead of copying them before subtype resolution. (#1567)
 * Track the last change to each rules file in a batch instead of copying and searching the pending events for every edit. (#1541)
+* Check HOI4 equipment icons and redundant defaults in one walk of each file's blocks, and work out the designer-file path match only when a `pool` block appears. (#1560)
 * Stop looking for document links after the first 200 candidates, including missing targets. (#1542)
 * Use the current text of open scripts for type renames without first scanning their cached syntax trees. (#1544)
 * Classify alias-key references from the pattern matches already made while indexing instead of comparing every site with every pattern again. (#1558)
