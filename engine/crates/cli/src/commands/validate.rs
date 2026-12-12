@@ -175,6 +175,7 @@ pub(super) fn run(args: ValidateArgs) {
         only_codes,
         scope,
         allow_empty,
+        cache_dir: cwtools_driver::default_cache_dir(),
     };
     let Analysis {
         diags,
@@ -318,6 +319,8 @@ fn prepare_script_source(
     source: &cwtools_driver::SourceFile,
     key: &str,
 ) {
+    #[cfg(test)]
+    probe::PREPARED.with_borrow_mut(|keys| keys.push(key.to_string()));
     match session.read_source_text(source) {
         Ok(text) => sources.set_text(key, Some(&text)),
         Err(error) => {
@@ -352,6 +355,8 @@ struct Job {
     only_codes: Vec<String>,
     scope: Option<FileScope>,
     allow_empty: bool,
+    /// Where the parse cache lives; tests pass `None` to keep it off the user's disk.
+    cache_dir: Option<PathBuf>,
 }
 
 /// What a pass found.
@@ -390,6 +395,7 @@ fn analyze(job: &Job, first_run: bool) -> Analysis {
         only_codes,
         scope,
         allow_empty,
+        cache_dir,
     } = job;
     let game_id = *game_id;
 
@@ -491,7 +497,7 @@ fn analyze(job: &Job, first_run: bool) -> Analysis {
             case_sensitive_files: *case_sensitive_files,
             on_rules_diagnostic: Some(&mut |e: RuleParseError| rule_errors.push(e)),
         },
-        cwtools_driver::default_cache_dir(),
+        cache_dir.clone(),
     );
     let ruleset = session.ruleset();
     note(format!(
@@ -609,25 +615,26 @@ fn analyze(job: &Job, first_run: bool) -> Analysis {
         if !scope::wanted(scope.as_ref(), &display_file) {
             continue;
         }
-        if !errors.is_empty() {
-            let source = indexed_sources
-                .get(path.as_path())
-                .expect("validation only returns indexed sources");
-            prepare_script_source(&mut sources, &session, source, &file_key);
-        }
+        let mut prepared = false;
         for err in errors {
             // Same placement as the hash baseline: a suppressed code
             // never reaches the counts, the report or --output-hashes.
+            let code = err.code.unwrap_or_default();
+            if !codes::wanted(code, only_codes, ignore_codes) {
+                continue;
+            }
+            // Read the indexed source on the first wanted diagnostic only. An
+            // unseeded slot would be read natively, unbound to the snapshot.
+            if !prepared {
+                let source = indexed_sources
+                    .get(path.as_path())
+                    .expect("validation only returns indexed sources");
+                prepare_script_source(&mut sources, &session, source, &file_key);
+                prepared = true;
+            }
             // The inline `# cwtools-ignore` directive suppresses the same
             // way, scoped to the diagnostic's own line and its neighbours.
-            if !codes::wanted(err.code.unwrap_or_default(), only_codes, ignore_codes)
-                || sources.inline_suppressed_path(
-                    &file_key,
-                    &path,
-                    err.line,
-                    err.code.unwrap_or_default(),
-                )
-            {
+            if sources.inline_suppressed_path(&file_key, &path, err.line, code) {
                 continue;
             }
             let line_text = sources.trimmed_path(&file_key, &path, err.line);
@@ -732,12 +739,168 @@ fn analyze(job: &Job, first_run: bool) -> Analysis {
     }
 }
 
+/// Per-thread record of the sources `prepare_script_source` read. The report loop
+/// runs on the calling thread, so parallel tests do not mix.
+#[cfg(test)]
+mod probe {
+    use std::cell::RefCell;
+
+    thread_local! {
+        pub(super) static PREPARED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::test_support::{ChangeAt, changed_source};
-    use super::prepare_script_source;
+    use super::{Job, analyze, prepare_script_source, probe};
     use crate::diag::SourceLines;
     use cwtools_file_manager::path_identity;
+    use cwtools_game::Game;
+    use std::collections::HashSet;
+    use std::path::{Path, PathBuf};
+
+    /// A mod's event files: CW107 only, CW107 and CW121, both with an inline
+    /// directive, and nothing to report.
+    const FILES: [(&str, &str); 4] = [
+        (
+            "excluded.txt",
+            "namespace = test_events\n\ncountry_event = {\n\tid = test.1\n}\n",
+        ),
+        (
+            "mixed.txt",
+            "namespace = test_events\n\ncountry_event = {\n\tid = test.2\n\timmediate = { if = { } }\n}\n",
+        ),
+        (
+            "suppressed.txt",
+            "namespace = test_events\n\ncountry_event = { # cwtools-ignore CW107\n\tid = test.3\n\timmediate = { if = { } } # cwtools-ignore CW121\n}\n",
+        ),
+        ("clean.txt", "namespace = test_events\n"),
+    ];
+
+    /// File, code, line, hash and legacy hash: what tells two report rows apart.
+    type Row = (String, &'static str, u32, String, String);
+
+    /// Run a pass over `FILES` with `only` and `ignore` as the code policy. Returns
+    /// the report rows in report order and the sorted names of the files read.
+    fn report(only: &[&str], ignore: &[&str]) -> (Vec<Row>, Vec<String>) {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("mod");
+        let events = root.join("events");
+        std::fs::create_dir_all(&events).unwrap();
+        for (name, text) in FILES {
+            std::fs::write(events.join(name), text).unwrap();
+        }
+        let strings = |codes: &[&str]| codes.iter().map(ToString::to_string).collect();
+        let job = Job {
+            game: "stellaris".to_string(),
+            game_id: Game::Stellaris,
+            directory: root,
+            rules: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rules"),
+            vanilla: None,
+            parent_roots: vec![],
+            vanilla_cache: None,
+            no_vanilla_cache: true,
+            refresh_vanilla_cache: false,
+            // Never matches a row, but turns the legacy hash on.
+            ignored: HashSet::from(["unused".to_string()]),
+            ignore_files: vec![],
+            ignore_dirs: vec![],
+            loc_language: vec![],
+            case_sensitive_files: false,
+            min_severity: None,
+            ignore_codes: strings(ignore),
+            only_codes: strings(only),
+            scope: None,
+            allow_empty: false,
+            cache_dir: None,
+        };
+        probe::PREPARED.with_borrow_mut(Vec::clear);
+        let analysis = analyze(&job, false);
+        let mut reads: Vec<_> =
+            probe::PREPARED.with_borrow(|keys| keys.iter().map(|key| file_name(key)).collect());
+        reads.sort();
+        let rows = analysis
+            .diags
+            .iter()
+            .map(|d| {
+                let (hash, legacy_hash) = (d.hash.clone(), d.legacy_hash.clone());
+                (file_name(&d.file), d.code, d.line, hash, legacy_hash)
+            })
+            .collect();
+        (rows, reads)
+    }
+
+    fn file_name(path: &str) -> String {
+        Path::new(path)
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    #[test]
+    fn an_unfiltered_run_reads_each_file_with_diagnostics_once() {
+        let (rows, reads) = report(&[], &[]);
+        assert_eq!(reads, ["excluded.txt", "mixed.txt", "suppressed.txt"]);
+        let codes: Vec<_> = rows.iter().map(|row| (row.0.as_str(), row.1)).collect();
+        assert_eq!(codes.len(), 3, "{codes:?}");
+        for expected in [
+            ("excluded.txt", "CW107"),
+            ("mixed.txt", "CW107"),
+            ("mixed.txt", "CW121"),
+        ] {
+            assert!(codes.contains(&expected), "{codes:?}");
+        }
+    }
+
+    #[test]
+    fn a_file_reported_only_through_excluded_codes_is_not_read() {
+        let (_, reads) = report(&["CW121"], &[]);
+        assert_eq!(reads, ["mixed.txt", "suppressed.txt"]);
+
+        let (rows, reads) = report(&[], &["CW107", "CW121"]);
+        assert!(rows.is_empty() && reads.is_empty());
+    }
+
+    #[test]
+    fn a_filtered_run_keeps_the_rows_hashes_and_order_of_an_unfiltered_one() {
+        let (all, _) = report(&[], &[]);
+        let (only, _) = report(&["CW121"], &[]);
+        let (rest, _) = report(&[], &["CW121"]);
+        let keep = |wanted: bool| -> Vec<Row> {
+            all.iter()
+                .filter(|row| (row.1 == "CW121") == wanted)
+                .cloned()
+                .collect()
+        };
+        assert!(!only.is_empty() && !rest.is_empty());
+        assert!(all.iter().all(|row| !row.3.is_empty() && !row.4.is_empty()));
+        assert_eq!(only, keep(true));
+        assert_eq!(rest, keep(false));
+        assert!(
+            all.iter().all(|row| row.0 != "suppressed.txt"),
+            "inline directives still suppress both codes"
+        );
+    }
+
+    // Validation flags an edit made before it ran, so skipping the report read
+    // for an excluded file keeps the exit code.
+    #[test]
+    fn a_source_changed_before_validation_is_flagged_without_a_report_read() {
+        let (_tmp, session, _path) =
+            changed_source(ChangeAt::BeforeValidation, &"changed = ".repeat(1024));
+        assert!(session.is_incomplete());
+    }
+
+    // Only the report read notices an edit made after validation, so a file
+    // whose diagnostics are all excluded no longer marks the run incomplete.
+    #[test]
+    fn a_source_changed_after_validation_is_flagged_only_by_a_report_read() {
+        let (_tmp, session, _path) =
+            changed_source(ChangeAt::AfterValidation, &"changed = ".repeat(1024));
+        assert!(!session.is_incomplete());
+    }
 
     #[test]
     fn reporting_never_rereads_a_grown_script_without_its_snapshot_bound() {

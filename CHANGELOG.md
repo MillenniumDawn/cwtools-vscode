@@ -7,6 +7,7 @@
 * Stop looking for document links after the first 200 candidates, including missing targets. (#1542)
 * Use the current text of open scripts for type renames without first scanning their cached syntax trees. (#1544)
 * Keep only the earliest distinct graph seeds that fit the node budget instead of copying and sorting every instance. (#1550)
+* Read a script's indexed source for the validate report only when one of its diagnostics passes the code filters, so a file whose diagnostics are all excluded is not read. (#1572)
 
 ### 4.0.15
 
