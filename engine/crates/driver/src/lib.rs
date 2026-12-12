@@ -1541,24 +1541,7 @@ pub fn replacement_aware_vanilla_fingerprint(
     }
 }
 
-fn write_vanilla_cache(
-    index: &TypeIndex,
-    game: &str,
-    fingerprint: &str,
-    path: &Path,
-    aux: cwtools_index::vanilla_cache::VanillaCacheAux,
-) -> std::io::Result<usize> {
-    let tmp = path.with_extension(format!("cwv.tmp{}", std::process::id()));
-    let written = vanilla_cache::save(index, game, fingerprint, &tmp, aux)?;
-    match std::fs::rename(&tmp, path) {
-        Ok(()) => Ok(written),
-        Err(e) => {
-            let _ = std::fs::remove_file(&tmp);
-            Err(e)
-        }
-    }
-}
-
+// `save` already writes a temp file and renames it into place.
 fn write_vanilla_cache_checked(
     index: &TypeIndex,
     game: &str,
@@ -1566,7 +1549,7 @@ fn write_vanilla_cache_checked(
     path: &Path,
     aux: Result<cwtools_index::vanilla_cache::VanillaCacheAux, FileError>,
 ) -> Result<usize, FileError> {
-    Ok(write_vanilla_cache(index, game, fingerprint, path, aux?)?)
+    Ok(vanilla_cache::save(index, game, fingerprint, path, aux?)?)
 }
 
 /// Read a cached base-game index, but only if it was built for this game from this
@@ -1989,14 +1972,15 @@ fn index_game_dir_with_cache_and_shadow(
         .into_iter()
         .filter(|file| !shadow.is_some_and(|shadow| shadow.hides(&file.logical_path)))
         .collect();
-    let files = parse_discovered_files_for_index(discovered, table, cache, &mgr.config)?;
+    let files = parse_discovered_files_for_index(discovered, table, cache, &mgr.config);
+    // Before `?`, so a scan that fails on one file still prunes what it wrote.
     if let Some(cache) = cache
         && cache.wrote.swap(false, Ordering::Relaxed)
     {
         workspace_cache::prune(&cache.dir, cache.fingerprint);
     }
     Ok(index_discovered_files(
-        files,
+        files?,
         ruleset,
         table,
         Some(var_effects),
@@ -2514,6 +2498,31 @@ mod tests {
         .unwrap();
         assert!(aux(1).is_err(), "script and loc files share one file cap");
         assert!(aux(2).is_ok());
+    }
+
+    #[test]
+    fn vanilla_cache_write_replaces_the_cache_and_keeps_the_old_one_on_failure() {
+        let tmp = tempfile::tempdir().unwrap();
+        let name = vanilla_cache::cache_file_name("hoi4", "fp");
+        let cache = tmp.path().join(&name);
+        let write = |fingerprint, aux| {
+            write_vanilla_cache_checked(&TypeIndex::new(), "hoi4", fingerprint, &cache, aux)
+        };
+        let stored = || vanilla_cache::load(&cache).unwrap().1;
+
+        write("v1", Ok(Default::default())).unwrap();
+        assert_eq!(stored(), "v1");
+        write("v2", Ok(Default::default())).unwrap();
+        assert_eq!(stored(), "v2", "a second write replaces the first");
+        let missing = FileError::MissingRoot(tmp.path().join("gone"));
+        write("v3", Err(missing)).unwrap_err();
+        assert_eq!(stored(), "v2", "a failed write keeps the previous cache");
+
+        let files: Vec<_> = std::fs::read_dir(tmp.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(files, [name], "no temp file may outlive a write");
     }
 
     #[test]
