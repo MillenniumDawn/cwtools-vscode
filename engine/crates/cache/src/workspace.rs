@@ -229,10 +229,8 @@ fn try_validate_or_clear(cache_dir: &Path, fingerprint: u64) -> std::io::Result<
     }
     let sig_path = settings_sig_path(&dir);
     match read_settings_sig(&dir) {
-        Ok(Some(stored)) if stored == fingerprint => {
-            prune(cache_dir, fingerprint);
-            Ok(true)
-        }
+        // A hit lists nothing: whoever writes entries calls `prune` afterward.
+        Ok(Some(stored)) if stored == fingerprint => Ok(true),
         Ok(_) => {
             tracing::debug!(path = %sig_path.display(), "parse cache settings signature miss; clearing");
             clear_cache_dir(&dir)?;
@@ -245,6 +243,7 @@ fn try_validate_or_clear(cache_dir: &Path, fingerprint: u64) -> std::io::Result<
 }
 
 /// Enforce the per-fingerprint and global cache caps after a batch of writes.
+/// Call it after any scan that stored an entry: [`validate_or_clear`] does not.
 pub fn prune(cache_dir: &Path, fingerprint: u64) {
     let dir = workspace_cache_dir(cache_dir, fingerprint);
     let entries = prune_cache_dir(&dir);
@@ -1492,6 +1491,75 @@ mod tests {
         assert_eq!(count_cwb(&dirs[0]), 2);
         assert_eq!(count_cwb(&dirs[1]), 2);
         assert_eq!(count_cwb(&dirs[2]), 1);
+    }
+
+    #[test]
+    fn a_warm_hit_leaves_other_cache_dirs_alone_until_a_writer_prunes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let table = StringTable::new();
+        let fp = 31;
+        assert!(!validate_or_clear(tmp.path(), fp).unwrap());
+        // Made after the miss, whose sweep would have taken it.
+        let stale = dir_with_entries(tmp.path(), 32, 0);
+
+        assert!(validate_or_clear(tmp.path(), fp).unwrap());
+        assert!(stale.exists(), "a hit that wrote nothing swept another dir");
+
+        // A scan killed after its writes and before its prune leaves entries behind.
+        let text = "k = 1\n";
+        store(tmp.path(), fp, text, &parse_string(text, &table), &table);
+        assert!(validate_or_clear(tmp.path(), fp).unwrap());
+        assert!(stale.exists(), "a hit swept another dir");
+        assert!(load(tmp.path(), fp, text, &table).is_some());
+
+        // The next scan that writes prunes: the stale dir goes, the live one stays.
+        prune(tmp.path(), fp);
+        assert!(!stale.exists(), "a writer's prune left the stale dir");
+        assert!(load(tmp.path(), fp, text, &table).is_some());
+    }
+
+    #[test]
+    fn a_settings_miss_sweeps_a_stale_empty_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        let stale = dir_with_entries(tmp.path(), 1, 0);
+
+        assert!(!validate_or_clear(tmp.path(), 2).unwrap());
+
+        assert!(!stale.exists());
+    }
+
+    // A sparse file reaches the real byte cap without writing 2 GiB; Windows would allocate it.
+    #[cfg(unix)]
+    #[test]
+    fn an_interrupted_scans_overage_waits_for_the_next_writers_prune() {
+        let tmp = tempfile::tempdir().unwrap();
+        let table = StringTable::new();
+        let fp = 33;
+        validate_or_clear(tmp.path(), fp).unwrap();
+        let dir = workspace_cache_dir(tmp.path(), fp);
+        // A scan wrote this entry and its sidecar, then died before it pruned.
+        let old = file_cache_path(&dir, 1);
+        let sidecar = error_cache_path(&dir, 1);
+        fs::File::create(&old)
+            .unwrap()
+            .set_len(MAX_CACHE_BYTES + 1)
+            .unwrap();
+        fs::write(&sidecar, b"x").unwrap();
+        filetime_set(
+            &old,
+            std::time::SystemTime::now() - std::time::Duration::from_secs(60),
+        );
+
+        assert!(validate_or_clear(tmp.path(), fp).unwrap());
+        assert!(old.exists(), "a hit pruned instead of the next writer");
+
+        let text = "k = 1\n";
+        store(tmp.path(), fp, text, &parse_string(text, &table), &table);
+        prune(tmp.path(), fp);
+
+        assert!(!old.exists(), "the byte cap was not enforced");
+        assert!(!sidecar.exists(), "the evicted entry's sidecar survived");
+        assert!(load(tmp.path(), fp, text, &table).is_some());
     }
 
     // ── Ownership-checked removal (#159) ────────────────────────────────────
