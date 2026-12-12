@@ -1,6 +1,7 @@
 ### Unreleased
 
 * Normalize each file path once when matching complex enums, reference rules, root completions or file types. (#1557)
+* Skip the parse cache listing on a warm start that writes nothing, and prune the cache after a cancelled scan's writes instead of at the next start. (#1568)
 * Share the code that fills `from` and `prev` scope slots without dropping deeper entries. (#1566)
 * Borrow localization and modifier blocks while reading type rules instead of copying them before subtype resolution. (#1567)
 * Track the last change to each rules file in a batch instead of copying and searching the pending events for every edit. (#1541)

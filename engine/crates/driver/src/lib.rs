@@ -1989,14 +1989,15 @@ fn index_game_dir_with_cache_and_shadow(
         .into_iter()
         .filter(|file| !shadow.is_some_and(|shadow| shadow.hides(&file.logical_path)))
         .collect();
-    let files = parse_discovered_files_for_index(discovered, table, cache, &mgr.config)?;
+    let files = parse_discovered_files_for_index(discovered, table, cache, &mgr.config);
+    // Before `?`, so a scan that fails on one file still prunes what it wrote.
     if let Some(cache) = cache
         && cache.wrote.swap(false, Ordering::Relaxed)
     {
         workspace_cache::prune(&cache.dir, cache.fingerprint);
     }
     Ok(index_discovered_files(
-        files,
+        files?,
         ruleset,
         table,
         Some(var_effects),
