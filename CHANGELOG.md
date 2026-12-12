@@ -2,6 +2,7 @@
 
 * Normalize each file path once when matching complex enums, reference rules, root completions or file types. (#1557)
 * Share the code that fills `from` and `prev` scope slots without dropping deeper entries. (#1566)
+* Write the base-game cache through one temporary file instead of staging it twice. (#1569)
 * Borrow localization and modifier blocks while reading type rules instead of copying them before subtype resolution. (#1567)
 * Track the last change to each rules file in a batch instead of copying and searching the pending events for every edit. (#1541)
 * Stop looking for document links after the first 200 candidates, including missing targets. (#1542)
