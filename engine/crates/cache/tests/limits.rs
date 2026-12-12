@@ -15,7 +15,7 @@ use std::path::Path;
 
 const MAGIC: [u8; 4] = *b"CWB\x00";
 // Mirrors the private `io` constant, like the one in the corrupt target.
-const FORMAT_VERSION: u8 = 7;
+const FORMAT_VERSION: u8 = 8;
 const ERRORS_MAGIC: [u8; 4] = *b"CWE\x00";
 const ERRORS_FORMAT_VERSION: u8 = 3;
 

@@ -6,8 +6,8 @@
 //! down over a cache file that a crash, a full disk, or a stale format left behind.
 
 use cwtools_cache::cache_format::{
-    CachedChild, CachedComment, CachedFile, CachedLeaf, CachedLeafValue, CachedOperator,
-    CachedValue,
+    CachedChild, CachedComment, CachedConditionalParam, CachedFile, CachedLeaf, CachedLeafValue,
+    CachedOperator, CachedValue,
 };
 use cwtools_cache::convert;
 use cwtools_cache::io::{self, CacheError};
@@ -21,7 +21,7 @@ use common::{is_bad_header, written_bytes};
 
 const MAGIC: [u8; 4] = *b"CWB\x00";
 // Mirrors the private `io` constant; `sample_bytes_load_clean` catches drift.
-const FORMAT_VERSION: u8 = 7;
+const FORMAT_VERSION: u8 = 8;
 const BAD_HEADER: &str = "incompatible or missing cache header";
 
 /// A small but structurally complete cache: leaves, a nested clause, a comment.
@@ -102,19 +102,23 @@ fn is_rejection(e: &CacheError, expected: &str) -> bool {
 /// and rkyv stages accept anything well-formed, so what comes back is the arena
 /// rebuild's own verdict.
 fn convert_cached(cached: &CachedFile) -> Result<(), CacheError> {
+    convert_cached_into(cached, &StringTable::new())
+}
+
+fn convert_cached_into(cached: &CachedFile, table: &StringTable) -> Result<(), CacheError> {
     let tmp = tempfile::NamedTempFile::with_suffix(".cwb").unwrap();
     io::serialize_to_file(cached, tmp.path()).unwrap();
 
-    let table = StringTable::new();
     io::with_archived_file(tmp.path(), |archived| {
-        convert::archived_to_arena(archived, &table).map(|_| ())
+        convert::archived_to_arena(archived, table).map(|_| ())
     })
     .expect("header and rkyv access should succeed")
 }
 
+/// A leaf keyed by string 0, which its entry's pool must hold.
 fn leaf(value: CachedValue) -> CachedLeaf {
     CachedLeaf {
-        key: "a".to_string(),
+        key: 0,
         value,
         op: CachedOperator::Equals,
         start_line: 1,
@@ -347,6 +351,7 @@ fn comment_entry(pool: &str, ranges: &[(u32, u32)]) -> CachedFile {
             .collect(),
         conditional_params: vec![],
         comment_text_pool: pool.to_string(),
+        strings: vec![],
     }
 }
 
@@ -436,7 +441,7 @@ fn out_of_bounds_index_inside_a_clause_is_rejected() {
     let cached = CachedFile {
         root_children: vec![CachedChild::Leaf(0)],
         leaves: vec![CachedLeaf {
-            key: "outer".to_string(),
+            key: 0,
             // The clause points at leaf 7, and there is only leaf 0.
             value: CachedValue::Clause(vec![CachedChild::Leaf(7)]),
             op: CachedOperator::Equals,
@@ -454,6 +459,7 @@ fn out_of_bounds_index_inside_a_clause_is_rejected() {
         comments: vec![],
         conditional_params: vec![],
         comment_text_pool: String::new(),
+        strings: vec!["outer".to_string()],
     };
 
     let tmp = tempfile::NamedTempFile::with_suffix(".cwb").unwrap();
@@ -489,6 +495,7 @@ fn a_clause_holding_its_own_leaf_is_rejected() {
         comments: vec![],
         conditional_params: vec![],
         comment_text_pool: String::new(),
+        strings: vec!["a".to_string()],
     };
 
     let err = convert_cached(&cached).unwrap_err();
@@ -512,6 +519,7 @@ fn a_forward_reference_inside_a_clause_is_rejected() {
         comments: vec![],
         conditional_params: vec![],
         comment_text_pool: String::new(),
+        strings: vec!["a".to_string()],
     };
 
     let err = convert_cached(&cached).unwrap_err();
@@ -540,6 +548,7 @@ fn a_cycle_across_the_two_vectors_is_rejected() {
         comments: vec![],
         conditional_params: vec![],
         comment_text_pool: String::new(),
+        strings: vec!["a".to_string()],
     };
 
     let err = convert_cached(&cached).unwrap_err();
@@ -547,6 +556,94 @@ fn a_cycle_across_the_two_vectors_is_rejected() {
         is_rejection(&err, "cache clause nesting too deep"),
         "got {err:?}"
     );
+}
+
+/// One pool entry (`a`) and a string index in every position that can hold one:
+/// a leaf key and value, a bare value, and a conditional param name.
+fn string_sites(key: u32, value: CachedValue, bare: CachedValue, name: u32) -> CachedFile {
+    CachedFile {
+        root_children: vec![
+            CachedChild::Leaf(0),
+            CachedChild::LeafValue(0),
+            CachedChild::ConditionalParam(0),
+        ],
+        leaves: vec![CachedLeaf { key, ..leaf(value) }],
+        leaf_values: vec![CachedLeafValue {
+            value: bare,
+            start_line: 1,
+            start_col: 0,
+            end_line: 1,
+            end_col: 5,
+            color_prefix: None,
+        }],
+        comments: vec![],
+        conditional_params: vec![CachedConditionalParam {
+            name: Some(name),
+            negated: false,
+            start_line: 1,
+            start_col: 0,
+            end_line: 1,
+            end_col: 5,
+        }],
+        comment_text_pool: String::new(),
+        strings: vec!["a".to_string()],
+    }
+}
+
+/// The archive carries raw `u32` indexes, which rkyv accepts whatever they say,
+/// so only the load path's own bounds check stands between a bad one and a panic
+/// in the arena rebuild.
+#[test]
+fn a_string_index_past_the_pool_is_rejected_in_every_position() {
+    let (plain, quoted) = (CachedValue::String, CachedValue::QString);
+
+    convert_cached(&string_sites(0, plain(0), quoted(0), 0)).expect("in-range indexes load");
+
+    for bad in [1, 2, u32::MAX] {
+        let cases = [
+            ("leaf key", string_sites(bad, plain(0), plain(0), 0)),
+            ("leaf string", string_sites(0, plain(bad), plain(0), 0)),
+            ("leaf qstring", string_sites(0, quoted(bad), plain(0), 0)),
+            ("bare string", string_sites(0, plain(0), plain(bad), 0)),
+            ("bare qstring", string_sites(0, plain(0), quoted(bad), 0)),
+            ("param name", string_sites(0, plain(0), plain(0), bad)),
+        ];
+        for (position, cached) in cases {
+            let err = convert_cached(&cached).unwrap_err();
+            assert!(
+                is_rejection(&err, "cache string index out of bounds"),
+                "{position} index {bad} gave {err:?}"
+            );
+        }
+    }
+}
+
+/// Like the child-index check, the string check runs before anything is
+/// interned, so a rejected entry cannot grow the shared table. A pool entry no
+/// site names is harmless and still loads.
+#[test]
+fn a_rejected_string_index_interns_nothing() {
+    let pool = vec!["a".to_string(), "unused".to_string(), "b".to_string()];
+    let table = StringTable::new();
+    let initial_len = table.len();
+
+    let bad = CachedFile {
+        strings: pool.clone(),
+        ..string_sites(3, CachedValue::String(0), CachedValue::String(0), 0)
+    };
+    assert!(convert_cached_into(&bad, &table).is_err());
+    assert_eq!(
+        table.len(),
+        initial_len,
+        "a rejected cache interned strings"
+    );
+
+    let unused = CachedFile {
+        strings: pool,
+        ..string_sites(0, CachedValue::String(0), CachedValue::String(2), 0)
+    };
+    convert_cached_into(&unused, &table).expect("an unreferenced pool entry is harmless");
+    assert!(table.len() > initial_len);
 }
 
 /// A chain of `depth` nested clauses, the shape `a = { a = { ... } }` parses to:
@@ -563,6 +660,7 @@ fn clause_chain(depth: u32) -> CachedFile {
         comments: vec![],
         conditional_params: vec![],
         comment_text_pool: String::new(),
+        strings: vec!["a".to_string()],
     }
 }
 

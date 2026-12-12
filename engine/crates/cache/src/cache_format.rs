@@ -1,6 +1,6 @@
 /// Self-contained cached AST for a single file.
-/// All strings are stored inline (not as StringTable IDs) so the cache
-/// can be loaded without an external string table.
+/// Strings are stored once in [`CachedFile::strings`] (not as StringTable IDs)
+/// so the cache can be loaded without an external string table.
 #[derive(Debug, Clone, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 #[rkyv(derive(Debug))]
 pub struct CachedFile {
@@ -12,6 +12,9 @@ pub struct CachedFile {
     /// Every [`CachedComment`] ranges into this one pooled buffer, mirroring
     /// the arena's comment pool (#575).
     pub comment_text_pool: String,
+    /// Each distinct key and string value once, in first-use order. Leaves,
+    /// values and conditional params hold an index into it.
+    pub strings: Vec<String>,
 }
 
 #[derive(Debug, Clone, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
@@ -50,7 +53,8 @@ pub enum CachedChild {
 #[derive(Debug, Clone, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 #[rkyv(derive(Debug))]
 pub struct CachedLeaf {
-    pub key: String,
+    /// Index into [`CachedFile::strings`].
+    pub key: u32,
     pub value: CachedValue,
     pub op: CachedOperator,
     pub start_line: u32,
@@ -101,8 +105,9 @@ pub struct CachedComment {
 #[derive(Debug, Clone, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 #[rkyv(derive(Debug))]
 pub struct CachedConditionalParam {
-    /// The header's name; `None` marks the closing `]`.
-    pub name: Option<String>,
+    /// The header's name as an index into [`CachedFile::strings`]; `None` marks
+    /// the closing `]`.
+    pub name: Option<u32>,
     pub negated: bool,
     pub start_line: u32,
     pub start_col: u16,
@@ -114,8 +119,10 @@ pub struct CachedConditionalParam {
 #[rkyv(derive(Debug))]
 #[repr(u8)]
 pub enum CachedValue {
-    String(String),
-    QString(String),
+    /// `String` and `QString` carry an index into [`CachedFile::strings`]; a
+    /// quoted value keeps its quotes in the pooled text.
+    String(u32),
+    QString(u32),
     Float(f64),
     Int(i64),
     Bool(bool),
