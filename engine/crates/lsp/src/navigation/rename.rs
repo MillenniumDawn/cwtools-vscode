@@ -1012,57 +1012,32 @@ impl Backend {
             .instances(type_name)
             .iter()
             .filter(|(_, instance)| instance.name.eq_ignore_ascii_case(instance_name))
-            .cloned()
+            .map(|(uri, instance)| (uri.to_string(), instance.location))
             .collect::<Vec<_>>();
-        let (open_uris, open_matches): (HashSet<String>, Vec<String>) = {
-            let docs = self.state.documents.lock();
-            let open_uris = docs
-                .keys()
-                .filter(|uri| crate::paths::is_script_file(uri))
-                .cloned()
-                .collect();
-            let lower = instance_name.to_ascii_lowercase();
-            let matches = docs
-                .iter()
-                .filter(|(uri, doc)| {
-                    crate::paths::is_script_file(uri)
-                        && doc.text.to_ascii_lowercase().contains(&lower)
-                })
-                .map(|(uri, _)| uri.clone())
-                .collect();
-            (open_uris, matches)
-        };
-        let mut sites = reference_types
-            .iter()
-            .flat_map(|reference_type| self.collect_use_sites(reference_type, instance_name))
-            .collect::<Vec<_>>();
-        sites.retain(|site| !open_uris.contains(site.file.as_ref()));
-        let mut text_uris: Vec<String> =
-            definitions.iter().map(|(uri, _)| uri.to_string()).collect();
+        let (open_matches, mut sites) =
+            self.type_rename_candidates(&reference_types, instance_name);
+        let mut text_uris: Vec<String> = definitions.iter().map(|(uri, _)| uri.clone()).collect();
         text_uris.extend(sites.iter().map(|site| site.file.to_string()));
         text_uris.extend(open_matches.iter().cloned());
         let texts = self.file_text_snapshots_for_navigation(&text_uris).await?;
         if let Some(ruleset) = &ruleset {
             let prefix = self.state.config.read().workspace_prefix.clone();
-            let locations = definitions
-                .iter()
-                .map(|(uri, instance)| (uri.to_string(), instance.location))
-                .collect::<Vec<_>>();
             for uri in open_matches {
                 let text = texts
                     .get(&uri)
                     .ok_or_else(|| rename_error("an open reference could not be read"))?;
                 let table = self.state.string_table.with_overlay();
                 let ast = Arc::new(cwtools_parser::parser::parse_string(&text.text, &table));
+                let docs = [(uri, ast)];
                 for reference_type in &reference_types {
                     sites.extend(super::scan_use_sites(
                         reference_type,
                         instance_name,
-                        &[(uri.clone(), Arc::clone(&ast))],
+                        &docs,
                         ruleset,
                         &prefix,
                         &table,
-                        &locations,
+                        &definitions,
                     ));
                 }
             }
@@ -1073,7 +1048,7 @@ impl Backend {
                 continue;
             }
             let text = texts
-                .get(uri.as_ref())
+                .get(&uri)
                 .ok_or_else(|| rename_error("an entity definition could not be read"))?;
             let table = self.state.string_table.with_overlay();
             let ast = cwtools_parser::parser::parse_string(&text.text, &table);

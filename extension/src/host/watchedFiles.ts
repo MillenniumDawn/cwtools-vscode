@@ -1,3 +1,5 @@
+import type { FileChangeType, FileEvent } from "vscode-languageclient/node";
+
 // The server's workspace walk drops free-form text files and tooling
 // directories before it reads anything. Its watched-file path applies neither
 // (MillenniumDawn/cwtools#314), so mirror both lists here and drop the events
@@ -44,15 +46,23 @@ export async function forwardWatchedFileEvent<T extends { uri: string }>(
 	await next(event);
 }
 
-// One write can arrive as two identical change events (#1539). Only a repeat of
-// the same file's latest pending type is dropped, so create/delete/create keeps
-// its order.
-export function appendWatchedChange<T extends { uri: string; type: number }>(
-	pending: T[],
-	change: T,
-): void {
-	const previous = [...pending].reverse().find((entry) => entry.uri === change.uri);
-	if (previous?.type !== change.type) pending.push(change);
+export class WatchedFileChanges {
+	private pending: FileEvent[] = [];
+	private readonly latest = new Map<string, FileChangeType>();
+
+	append(change: FileEvent): void {
+		// Drop duplicate writes (#1539), but keep create/delete/create in order.
+		if (this.latest.get(change.uri) === change.type) return;
+		this.latest.set(change.uri, change.type);
+		this.pending.push(change);
+	}
+
+	drain(): FileEvent[] {
+		const changes = this.pending;
+		this.pending = [];
+		this.latest.clear();
+		return changes;
+	}
 }
 
 // Each served root starts its own walk, so the deepest matching root wins. The

@@ -17,6 +17,8 @@ import {
 } from "vscode";
 import type {
 	ErrorHandler,
+	FileChangeType,
+	FileEvent,
 	LanguageClientOptions,
 	ServerOptions,
 } from "vscode-languageclient/node";
@@ -46,8 +48,8 @@ import { DiagnosticsSignatureCache } from "./diagnosticsSignature";
 import { guardCodeActionEdit } from "./codeActionEdit";
 import type { RulesSetup } from "./rulesSetup";
 import {
-	appendWatchedChange,
 	CWT_WATCH_GLOB,
+	WatchedFileChanges,
 	createWatchedPathExcluder,
 	forwardWatchedFileEvent,
 } from "./watchedFiles";
@@ -77,9 +79,7 @@ export interface ClientConfig {
 }
 
 let watchedFileEventObserver: { uri: string; count: number } | undefined;
-let rulesNotificationObserver:
-	| { notifications: Array<Array<{ uri: string; type: 1 | 2 | 3 }>> }
-	| undefined;
+let rulesNotificationObserver: { notifications: FileEvent[][] } | undefined;
 
 /** Observe events for one URI forwarded to LSP, for extension-host regression tests. */
 export function observeWatchedFileEvents(uri: string): {
@@ -98,10 +98,10 @@ export function observeWatchedFileEvents(uri: string): {
 
 /** Observe external rules notifications forwarded to LSP, for host regression tests. */
 export function observeRulesFileNotifications(): {
-	notifications: () => Array<Array<{ uri: string; type: 1 | 2 | 3 }>>;
+	notifications: () => FileEvent[][];
 	dispose: () => void;
 } {
-	const observer = { notifications: [] as Array<Array<{ uri: string; type: 1 | 2 | 3 }>> };
+	const observer = { notifications: [] as FileEvent[][] };
 	rulesNotificationObserver = observer;
 	return {
 		notifications: () => observer.notifications.map((changes) => [...changes]),
@@ -397,7 +397,7 @@ export function createLanguageClient(
 	let rulesWatcherSubscriptions: Disposable[] = [];
 	let rulesReloadTimer: ReturnType<typeof setTimeout> | undefined;
 	let rulesChangesTimer: ReturnType<typeof setTimeout> | undefined;
-	let pendingRulesChanges: Array<{ uri: string; type: 1 | 2 | 3 }> = [];
+	const pendingRulesChanges = new WatchedFileChanges();
 	let rulesWatcherDisposed = false;
 	let rulesWatcherSuspended = false;
 	let rulesFolderChangeVersion = 0;
@@ -414,7 +414,7 @@ export function createLanguageClient(
 			clearTimeout(rulesChangesTimer);
 			rulesChangesTimer = undefined;
 		}
-		pendingRulesChanges = [];
+		pendingRulesChanges.drain();
 	};
 	const disposeRulesWatcher = () => {
 		clearRulesReloadTimer();
@@ -483,7 +483,7 @@ export function createLanguageClient(
 			new RelativePattern(Uri.file(watcherPath), "**/*.cwt"),
 		);
 		rulesWatcher = watcher;
-		const watchRulesFileChange = (uri: Uri, type: 1 | 2 | 3) => {
+		const watchRulesFileChange = (uri: Uri, type: FileChangeType) => {
 			if (
 				rulesWatcherDisposed ||
 				rulesWatcherSuspended ||
@@ -492,12 +492,11 @@ export function createLanguageClient(
 			) {
 				return;
 			}
-			appendWatchedChange(pendingRulesChanges, { uri: uri.toString(), type });
+			pendingRulesChanges.append({ uri: uri.toString(), type });
 			if (rulesChangesTimer !== undefined) clearTimeout(rulesChangesTimer);
 			rulesChangesTimer = setTimeout(() => {
 				rulesChangesTimer = undefined;
-				const changes = pendingRulesChanges;
-				pendingRulesChanges = [];
+				const changes = pendingRulesChanges.drain();
 				if (
 					rulesWatcherDisposed ||
 					rulesWatcherSuspended ||

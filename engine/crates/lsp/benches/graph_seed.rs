@@ -1,11 +1,8 @@
 //! Seeding a `getGraphData` request over a type with tens of thousands of
 //! instances (#1434).
 //!
-//! A rooted request wants one instance. It used to copy and sort every instance
-//! of the type to keep that one, so its cost tracked the size of the type
-//! instead of the size of the answer. `rooted` is that request and `unrooted` is
-//! the control: it seeds the whole type, so its cost should not move with a
-//! change to the rooted path.
+//! A rooted request wants one instance. An unrooted request counts every
+//! instance but keeps only the earliest distinct IDs up to the seed cap (#1550).
 //!
 //! The source is synthetic and has no use sites, so the walk adds nothing and
 //! the timings are seeding alone. Files are visited in a scrambled order, as an
@@ -56,7 +53,7 @@ fn bench_graph_seed(c: &mut Criterion) {
     assert_eq!(
         graph.build(None),
         (UNROOTED_NODES, total),
-        "the unrooted control must seed every instance"
+        "the unrooted request must count every instance and fill its seed budget"
     );
 
     c.bench_function("graph_seed/rooted", |b| {

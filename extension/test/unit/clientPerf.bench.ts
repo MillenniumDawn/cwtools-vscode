@@ -1,9 +1,11 @@
+import type { FileEvent } from "vscode-languageclient/node";
 import { expect, test } from "vitest";
 import { fileListSignature } from "../../src/host/fileListSignature";
 import { diagnosticsSignature } from "../../src/host/diagnosticsSignature";
 import type { DiagnosticLike } from "../../src/host/diagnosticsSignature";
 import { filesToTreeNodes } from "../../src/host/fileExplorer";
 import type { FileListItem } from "../../src/host/fileExplorer";
+import { WatchedFileChanges } from "../../src/host/watchedFiles";
 
 // ~7,400 entries matches a Millennium-Dawn-scale updateFileList payload.
 const FILE_COUNT = 7400;
@@ -58,6 +60,22 @@ function assertRan(
 	expect(result.state, name).toBe("completed");
 	expect(result.latency.mean, name).toBeGreaterThan(0);
 }
+
+test("watched-file batch", { timeout: BENCH_TIMEOUT_MS }, async ({ bench }) => {
+	const files: FileEvent[] = Array.from({ length: 2048 }, (_, i) => ({
+		uri: `file:///rules/config/file_${i}.cwt`,
+		type: 2,
+	}));
+	const events = [...files, ...files];
+	let batch: FileEvent[] = [];
+	const result = await bench("4,096 changes across 2,048 rules files", () => {
+		const pending = new WatchedFileChanges();
+		for (const event of events) pending.append(event);
+		batch = pending.drain();
+	}).run();
+	assertRan(result, result.name);
+	expect(batch).toEqual(files);
+});
 
 test("fileListSignature", { timeout: BENCH_TIMEOUT_MS }, async ({ bench }) => {
 	const result = await bench("fileListSignature (7,400 files)", () => {
