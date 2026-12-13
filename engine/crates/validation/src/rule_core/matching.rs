@@ -218,6 +218,7 @@ fn parsed_pattern_matches(
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
 pub(super) enum PatternMatch {
     No,
     Confident,
@@ -258,7 +259,7 @@ pub(super) fn classify_pattern_match(
                     PatternMatch::No
                 }
             }
-            _ => PatternMatch::PermissiveOnly, // enum absent/empty (game-derived)
+            _ => complex_enum_pattern_match(name, middle, type_index),
         },
         PatternKind::Value => match ruleset.value_set_lookup(name, middle) {
             Some(is_member) => {
@@ -270,6 +271,29 @@ pub(super) fn classify_pattern_match(
             }
             None => PatternMatch::PermissiveOnly, // value set not collected
         },
+    }
+}
+
+/// An enum the config leaves undefined is collected from the workspace as a
+/// complex enum. Its collected values decide the match; only an enum with no
+/// collected values stays permissive.
+fn complex_enum_pattern_match(
+    enum_name: &str,
+    middle: &str,
+    type_index: Option<&cwtools_index::TypeIndex>,
+) -> PatternMatch {
+    let Some(values) = type_index.map(|idx| &idx.complex_enum_values) else {
+        return PatternMatch::PermissiveOnly;
+    };
+    let mut collected = values.values(enum_name).peekable();
+    if collected.peek().is_none() {
+        PatternMatch::PermissiveOnly
+    } else if values.contains(enum_name, middle)
+        || collected.any(|value| value.eq_ignore_ascii_case(middle))
+    {
+        PatternMatch::Confident
+    } else {
+        PatternMatch::No
     }
 }
 
@@ -693,6 +717,50 @@ mod tests {
             &ruleset,
             Some(&idx)
         ));
+    }
+
+    fn enum_alias_match(key: &str, idx: Option<&TypeIndex>) -> PatternMatch {
+        let table = cwtools_string_table::string_table::StringTable::new();
+        let parsed = cwtools_parser::parser::parse_string(
+            "alias[trigger:enum[equipment_category]] = variable_field\n",
+            &table,
+        );
+        let ruleset = cwtools_rules::rules_converter::ast_to_ruleset(&parsed, &table);
+        let category = &ruleset.alias_categories()["trigger"];
+        let pat = category
+            .patterns_for_key(key)
+            .next()
+            .expect("enum alias pattern");
+        classify_pattern_match(pat, key, &ruleset, idx)
+    }
+
+    #[test]
+    fn complex_enum_alias_key_matches_collected_values_only() {
+        let mut idx = TypeIndex::new();
+        idx.complex_enum_values.merge_file(
+            "file://script_enums.txt",
+            HashMap::from([(
+                "equipment_category".to_string(),
+                vec!["Infantry".to_string()],
+            )]),
+        );
+        assert_eq!(
+            enum_alias_match("Infantry", Some(&idx)),
+            PatternMatch::Confident
+        );
+        assert_eq!(
+            enum_alias_match("infantry", Some(&idx)),
+            PatternMatch::Confident
+        );
+        assert_eq!(enum_alias_match("has_war", Some(&idx)), PatternMatch::No);
+        assert_eq!(
+            enum_alias_match("has_war", Some(&TypeIndex::new())),
+            PatternMatch::PermissiveOnly
+        );
+        assert_eq!(
+            enum_alias_match("has_war", None),
+            PatternMatch::PermissiveOnly
+        );
     }
 
     fn params_ruleset(extra: &str) -> RuleSet {

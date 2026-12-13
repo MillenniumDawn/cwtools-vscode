@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Match an alias key written as `enum[name]` against the values collected for a complex enum, so `alias[trigger:enum[equipment_category]]` no longer makes every trigger key and value pass. (#1610)
+
 ### 4.0.16
 
 * Keep each CLI report source in one reused text buffer with line offsets instead of one string per line. (#1573)
