@@ -85,7 +85,38 @@ def test_pr_gate_requires_all_pr_jobs_including_aggregate_producers() -> None:
         "npm-audit",  # schedule and manual dispatch only
     }
     assert "always() && github.event_name == 'pull_request'" in gate
-    assert 'all(.[]; .result == "success")' in gate
+    assert 'all(.[]; .result == "success" or .result == "skipped")' in gate
+
+
+def test_scope_keeps_every_event_but_pull_requests_on_the_full_suite() -> None:
+    workflow = CI.read_text(encoding="utf-8")
+    scope = job_scope(workflow, "scope")
+    assert "full=true\n          build=true\n" in scope
+    assert 'if [ "$EVENT" = pull_request ]; then' in scope
+    assert '[ "$SAME_REPO" = true ]' in scope
+    for job in (
+        "non-ui-native",
+        "lint-rs",
+        "test-rs",
+        "msrv-rs",
+        "fuzz-smoke",
+        "coverage-rs",
+        "vanilla",
+        "guard-cli",
+        "pins",
+    ):
+        assert "needs.scope.outputs.full == 'true'" in job_scope(workflow, job), job
+    assert "needs.scope.outputs.build == 'true'" in job_scope(workflow, "build")
+
+
+def test_macos_runs_on_main_pushes_only() -> None:
+    workflow = CI.read_text(encoding="utf-8")
+    for job in ("non-ui-native", "test-rs"):
+        matrix = job_scope(workflow, job)
+        assert "github.event_name == 'pull_request' && '[" in matrix
+        pr_list = matrix.split("== 'pull_request' && '", 1)[1].split("'", 1)[0]
+        assert "macos" not in pr_list
+        assert "macos-latest" in matrix
 
 
 def test_linux_guards_consume_one_cli_without_a_cross_run_cache() -> None:

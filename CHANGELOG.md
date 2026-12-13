@@ -1,5 +1,7 @@
 ### Unreleased
 
+* CI: the release PR runs only the build and cheap checks, docs-only PRs skip the build and engine jobs, macOS jobs run on main pushes only, and CodeQL scans only the languages a PR changes.
+
 ### 4.0.16
 
 * Keep each CLI report source in one reused text buffer with line offsets instead of one string per line. (#1573)

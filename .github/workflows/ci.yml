@@ -33,6 +33,48 @@ env:
   RULES_REPO: Kaiserreich/cwtools-hoi4-config
 
 jobs:
+  # Decides how much of the suite a pull request needs. The release PR only
+  # carries main plus a version bump, and main's own push run already tested
+  # that code, so it gets the build and the cheap checks. A PR that touches
+  # nothing but docs skips the build and the engine jobs. Every other event
+  # runs everything.
+  scope:
+    name: Change scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      full: ${{ steps.scope.outputs.full }}
+      build: ${{ steps.scope.outputs.build }}
+    steps:
+      - name: Classify the change
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          HEAD_REF: ${{ github.head_ref }}
+          SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          full=true
+          build=true
+          if [ "$EVENT" = pull_request ]; then
+            if [ "$HEAD_REF" = release/version-bump ] && [ "$SAME_REPO" = true ]; then
+              full=false
+            else
+              files="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[].filename')"
+              if ! grep -qvE '^(docs/|\.claude/)|^(AGENTS|CLAUDE)\.md$' <<< "$files"; then
+                full=false
+                build=false
+              fi
+            fi
+          fi
+          echo "full=$full build=$build"
+          echo "full=$full" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
   # The helpers under scripts/ are their own toolchain, so they get their own
   # job instead of riding along in the node and Rust ones. Versions come from
   # uv.lock and the config for every tool is in pyproject.toml, so this job
@@ -104,14 +146,16 @@ jobs:
 
   # Native non-UI coverage supplements the Linux check and Python jobs.
   non-ui-native:
-    if: github.event_name != 'schedule'
+    needs: scope
+    if: github.event_name != 'schedule' && needs.scope.outputs.full == 'true'
     name: Non-UI tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        # macOS runs on main pushes only: its runners are the org's scarcest.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["windows-latest"]' || '["windows-latest","macos-latest"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -191,7 +235,8 @@ jobs:
   # The engine lives in-repo at engine/, so this is the same tree the rust
   # jobs lint and test, built here the way the extension actually consumes it.
   build:
-    if: github.event_name != 'schedule'
+    needs: scope
+    if: github.event_name != 'schedule' && needs.scope.outputs.build == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
@@ -294,6 +339,8 @@ jobs:
           retention-days: 5
 
   lint-rs:
+    needs: scope
+    if: needs.scope.outputs.full == 'true'
     name: Rust format / clippy / unused-deps
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -345,12 +392,14 @@ jobs:
   # break must fail here before it ships. publish.yml separately builds the
   # server binaries the vsix bundles.
   test-rs:
-    if: github.event_name != 'schedule'
+    needs: scope
+    if: github.event_name != 'schedule' && needs.scope.outputs.full == 'true'
     name: Rust build & test (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # macOS runs on main pushes only: its runners are the org's scarcest.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:
@@ -373,7 +422,8 @@ jobs:
   # fine on a developer machine and break the MSRV silently. This job is
   # what makes `rust-version` in engine/Cargo.toml mean something.
   msrv-rs:
-    if: github.event_name != 'schedule'
+    needs: scope
+    if: github.event_name != 'schedule' && needs.scope.outputs.full == 'true'
     name: Rust MSRV build
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -426,7 +476,8 @@ jobs:
   # hours, not on the PR path where a fresh find would turn every unrelated
   # PR red.
   fuzz-smoke:
-    if: github.event_name != 'schedule'
+    needs: scope
+    if: github.event_name != 'schedule' && needs.scope.outputs.full == 'true'
     name: Fuzz seed-corpus smoke
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -513,7 +564,8 @@ jobs:
   # renders the coverage numbers without gating. The lcov artifact is the
   # record. The coverage-report job renders the comment.
   coverage-rs:
-    if: github.event_name != 'schedule'
+    needs: scope
+    if: github.event_name != 'schedule' && needs.scope.outputs.full == 'true'
     name: Rust coverage
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -558,7 +610,8 @@ jobs:
   # can only answer against a mod plus a base game and so never fire in the
   # md tier, which runs without one.
   vanilla:
-    if: github.event_name != 'schedule'
+    needs: scope
+    if: github.event_name != 'schedule' && needs.scope.outputs.full == 'true'
     name: Vanilla tier (windows-latest)
     runs-on: windows-latest
     timeout-minutes: 60
@@ -586,7 +639,8 @@ jobs:
         run: python scripts/guard.py vanilla --no-build
 
   guard-cli:
-    if: github.event_name != 'schedule'
+    needs: scope
+    if: github.event_name != 'schedule' && needs.scope.outputs.full == 'true'
     name: Build guard CLI and run Linux vanilla tier
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -619,7 +673,8 @@ jobs:
   # Reads the pinned revisions out of the committed baseline and resolves
   # them to full SHAs, because git cannot fetch an abbreviated one.
   pins:
-    if: github.event_name != 'schedule'
+    needs: scope
+    if: github.event_name != 'schedule' && needs.scope.outputs.full == 'true'
     name: Guard pins
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -842,6 +897,7 @@ jobs:
     name: PR checks
     if: always() && github.event_name == 'pull_request'
     needs: &ci-jobs
+      - scope
       - python
       - non-ui-native
       - dependency-review
@@ -861,10 +917,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require every PR job to succeed
+      # A job the change scope left out reports skipped. A job skipped
+      # because something it needs failed leaves that failure in the list.
+      - name: Require every PR job to succeed or be scoped out
         env:
           RESULTS: ${{ toJSON(needs) }}
-        run: jq -e 'all(.[]; .result == "success")' <<< "$RESULTS"
+        run: jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$RESULTS"
 
   notify-publish:
     # Notify on failure too so a failed stable release gets its recovery PR.
