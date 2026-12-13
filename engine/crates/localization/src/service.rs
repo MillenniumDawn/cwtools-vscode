@@ -208,10 +208,13 @@ pub fn parse_loc_files(
         .is_some_and(|e| e.eq_ignore_ascii_case("csv"));
     if is_csv {
         let entries_by_lang = parse_csv_loc_per_lang(text, path, None);
-        let mut by_lang: std::collections::HashMap<Lang, Vec<crate::commands::LocEntry>> =
-            std::collections::HashMap::new();
+        // A Vec keeps the column order, so every run lists the languages alike.
+        let mut by_lang: Vec<(Lang, Vec<crate::commands::LocEntry>)> = Vec::new();
         for (_key, lang, entry) in entries_by_lang {
-            by_lang.entry(lang).or_default().push(entry);
+            match by_lang.iter_mut().find(|(seen, _)| *seen == lang) {
+                Some((_, entries)) => entries.push(entry),
+                None => by_lang.push((lang, vec![entry])),
+            }
         }
         let loc_files: Vec<LocFile> = by_lang
             .into_iter()
@@ -253,6 +256,24 @@ fn loc_header_language(text: &str, path: &str) -> Option<Lang> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn csv_languages_follow_the_column_order() {
+        let text = "#CODE;ENGLISH;FRENCH;GERMAN;;SPANISH;x\n\
+                    key_a;a en;a fr;a de;;a es;x\n\
+                    key_b;b en;b fr;b de;;b es;x\n";
+        let expected: Vec<Lang> = crate::csv_parser::CK2_COLUMN_LANGS
+            .iter()
+            .flatten()
+            .copied()
+            .collect();
+        for _ in 0..32 {
+            let files = parse_loc_files("loc.csv", text, None).unwrap();
+            let langs: Vec<Lang> = files.iter().filter_map(|f| f.lang).collect();
+            assert_eq!(langs, expected);
+            assert!(files.iter().all(|f| f.entries.len() == 2));
+        }
+    }
 
     #[test]
     fn source_observer_receives_the_parsed_snapshot_once_per_file() {
