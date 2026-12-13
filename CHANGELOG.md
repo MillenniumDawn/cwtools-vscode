@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Keep the language server's span-capture tests from losing spans when many tests run in parallel, which made the transport profiling tests fail at random under load. (#1603)
+
 ### 4.0.16
 
 * Keep each CLI report source in one reused text buffer with line offsets instead of one string per line. (#1573)
