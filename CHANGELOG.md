@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Pick the graph entity under the cursor in one pass instead of collecting and sorting every containing instance. (#1555)
+
 ### 4.0.16
 
 * Keep each CLI report source in one reused text buffer with line offsets instead of one string per line. (#1573)
