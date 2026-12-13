@@ -734,16 +734,22 @@ pub(crate) struct AliasKeySite {
 pub struct TypePatternAlias {
     pub prefix: String,
     pub suffix: String,
-    pub type_name: String,
+    pub type_name: Arc<str>,
 }
+
+/// A possible aliased definition: the pattern's type and the lowercased name.
+/// Both are shared, so the same name under several patterns and files is one
+/// allocation.
+pub(crate) type AliasKey = (Arc<str>, Arc<str>);
 
 #[derive(Debug, Default)]
 pub(crate) struct AliasKeyCache {
     sites: HashMap<Arc<str>, Vec<AliasKeySite>>,
-    /// Reverse index from a possible aliased definition to the exact candidate
-    /// sites that could become references if that name is exported.
-    by_instance: HashMap<(String, String), Vec<AliasKeyCandidate>>,
-    file_keys: HashMap<Arc<str>, Vec<(String, String)>>,
+    /// Reverse index from a possible aliased definition, by type then
+    /// lowercased name, to the exact candidate sites that could become
+    /// references if that name is exported.
+    by_instance: FxHashMap<Arc<str>, FxHashMap<Arc<str>, Vec<AliasKeyCandidate>>>,
+    file_keys: HashMap<Arc<str>, Vec<AliasKey>>,
 }
 
 #[derive(Debug, Clone)]
@@ -766,7 +772,7 @@ impl AliasKeyCandidate {
 pub(crate) struct FileAliasSites {
     file: Arc<str>,
     sites: Vec<AliasKeySite>,
-    per_instance: HashMap<(String, String), Vec<AliasKeyCandidate>>,
+    per_instance: HashMap<AliasKey, Vec<AliasKeyCandidate>>,
 }
 
 impl FileAliasSites {
@@ -783,11 +789,22 @@ impl FileAliasSites {
                 grouped.entry(&site.key).or_default().push(site_index);
             }
             for (key, site_indices) in grouped {
+                // Most patterns are bare `<type>`, so one key yields the same
+                // name for several types; lowercase it once.
+                let mut names: Vec<(&str, Arc<str>)> = Vec::new();
                 for (pattern_index, pattern) in patterns.iter().enumerate() {
                     let Some(middle) = strip_affix(key, &pattern.prefix, &pattern.suffix) else {
                         continue;
                     };
-                    let key = (pattern.type_name.clone(), middle.to_ascii_lowercase());
+                    let name = match names.iter().find(|(m, _)| *m == middle) {
+                        Some((_, name)) => Arc::clone(name),
+                        None => {
+                            let name: Arc<str> = Arc::from(middle.to_ascii_lowercase());
+                            names.push((middle, Arc::clone(&name)));
+                            name
+                        }
+                    };
+                    let key = (Arc::clone(&pattern.type_name), name);
                     per_instance
                         .entry(key)
                         .or_default()
@@ -819,10 +836,14 @@ impl FileAliasSites {
         type_index: &TypeIndex,
     ) -> Vec<CollectedRef> {
         let mut found = Vec::new();
-        for (key, candidates) in &self.per_instance {
+        for ((type_name, name), candidates) in &self.per_instance {
             // Membership is the same for every candidate filed under one key.
-            if type_index.contains(&key.0, &key.1) {
-                found.extend(candidates.iter().map(|candidate| (candidate, key)));
+            if type_index.contains(type_name, name) {
+                found.extend(
+                    candidates
+                        .iter()
+                        .map(|candidate| (candidate, (&**type_name, &**name))),
+                );
             }
         }
         refs_in_scan_order(found, &self.sites, patterns, type_index)
@@ -835,11 +856,17 @@ impl AliasKeyCache {
         let Some(keys) = self.file_keys.remove(file_uri) else {
             return;
         };
-        for key in keys {
-            if let Some(candidates) = self.by_instance.get_mut(&key) {
+        for (type_name, name) in keys {
+            let Some(by_name) = self.by_instance.get_mut(&type_name) else {
+                continue;
+            };
+            if let Some(candidates) = by_name.get_mut(&name) {
                 candidates.retain(|candidate| candidate.file.as_ref() != file_uri);
                 if candidates.is_empty() {
-                    self.by_instance.remove(&key);
+                    by_name.remove(&name);
+                    if by_name.is_empty() {
+                        self.by_instance.remove(&type_name);
+                    }
                 }
             }
         }
@@ -850,11 +877,11 @@ impl AliasKeyCache {
         file_uri: &str,
         sites: Vec<AliasKeySite>,
         patterns: &[TypePatternAlias],
-    ) -> Vec<(String, String)> {
+    ) -> Vec<AliasKey> {
         self.merge_prepared(FileAliasSites::new(file_uri, sites, patterns))
     }
 
-    pub(crate) fn merge_prepared(&mut self, prepared: FileAliasSites) -> Vec<(String, String)> {
+    pub(crate) fn merge_prepared(&mut self, prepared: FileAliasSites) -> Vec<AliasKey> {
         let FileAliasSites {
             file,
             sites,
@@ -865,12 +892,18 @@ impl AliasKeyCache {
             return Vec::new();
         }
         let mut keys = Vec::with_capacity(per_instance.len());
-        for (key, mut candidates) in per_instance {
-            self.by_instance
-                .entry(key.clone())
+        for ((type_name, name), mut candidates) in per_instance {
+            let by_name = self.by_instance.entry(Arc::clone(&type_name)).or_default();
+            // Keep the name allocation already filed, so every file shares it.
+            let name = match by_name.get_key_value(&name) {
+                Some((filed, _)) => Arc::clone(filed),
+                None => name,
+            };
+            by_name
+                .entry(Arc::clone(&name))
                 .and_modify(|existing| existing.append(&mut candidates))
                 .or_insert(candidates);
-            keys.push(key);
+            keys.push((type_name, name));
         }
         self.file_keys.insert(Arc::clone(&file), keys.clone());
         self.sites.insert(file, sites);
@@ -890,13 +923,15 @@ impl AliasKeyCache {
         type_index: &'a TypeIndex,
     ) -> impl Iterator<Item = (&'a Arc<str>, Vec<CollectedRef>)> {
         let mut by_file: HashMap<&Arc<str>, Vec<_>> = HashMap::new();
-        for (key, candidates) in &self.by_instance {
-            if type_index.contains(&key.0, &key.1) {
-                for candidate in candidates {
-                    by_file
-                        .entry(&candidate.file)
-                        .or_default()
-                        .push((candidate, key));
+        for (type_name, by_name) in &self.by_instance {
+            for (name, candidates) in by_name {
+                if type_index.contains(type_name, name) {
+                    for candidate in candidates {
+                        by_file
+                            .entry(&candidate.file)
+                            .or_default()
+                            .push((candidate, (&**type_name, &**name)));
+                    }
                 }
             }
         }
@@ -911,9 +946,9 @@ impl AliasKeyCache {
     }
 
     pub(crate) fn candidates_for(&self, type_name: &str, name: &str) -> &[AliasKeyCandidate] {
-        let lower = name.to_ascii_lowercase();
         self.by_instance
-            .get(&(type_name.to_string(), lower))
+            .get(type_name)
+            .and_then(|by_name| by_name.get(&*ascii_lowercase(name)))
             .map_or(&[], Vec::as_slice)
     }
 
@@ -960,7 +995,7 @@ pub fn build_type_patterns(ruleset: &RuleSet) -> Vec<TypePatternAlias> {
             let pattern = TypePatternAlias {
                 prefix: pat.prefix.clone(),
                 suffix: pat.suffix.clone(),
-                type_name: type_name.to_string(),
+                type_name: Arc::from(type_name),
             };
             if seen.insert(pattern.clone()) {
                 out.push(pattern);
@@ -977,7 +1012,7 @@ pub fn key_matches_type_pattern(
     key: &str,
 ) -> bool {
     patterns.iter().any(|pat| {
-        if pat.type_name != type_name {
+        if *pat.type_name != *type_name {
             return false;
         }
         strip_affix(key, &pat.prefix, &pat.suffix)
@@ -1104,7 +1139,7 @@ pub(crate) fn classify_alias_key_sites(
 /// One file's references from the candidates under names the index holds, each
 /// with its `(type, lowercased name)` key, in source order then pattern order.
 fn refs_in_scan_order(
-    mut found: Vec<(&AliasKeyCandidate, &(String, String))>,
+    mut found: Vec<(&AliasKeyCandidate, (&str, &str))>,
     sites: &[AliasKeySite],
     patterns: &[TypePatternAlias],
     type_index: &TypeIndex,
@@ -1133,7 +1168,7 @@ pub(crate) fn candidate_ref(
 ) -> Option<CollectedRef> {
     let pattern = patterns.get(candidate.pattern_index)?;
     let middle = strip_affix(&site.key, &pattern.prefix, &pattern.suffix)?;
-    if pattern.type_name != type_name || !middle.eq_ignore_ascii_case(lower_name) {
+    if *pattern.type_name != *type_name || !middle.eq_ignore_ascii_case(lower_name) {
         return None;
     }
     alias_ref(type_index, &candidate.file, type_name, middle, site)
@@ -1314,7 +1349,7 @@ mod tests {
         .map(|(prefix, suffix, type_name)| super::TypePatternAlias {
             prefix: prefix.to_string(),
             suffix: suffix.to_string(),
-            type_name: type_name.to_string(),
+            type_name: Arc::from(type_name),
         })
         .collect();
         let keys = [
@@ -1349,7 +1384,10 @@ mod tests {
                 for (pattern_index, pattern) in patterns.iter().enumerate() {
                     if let Some(middle) = super::strip_affix(key, &pattern.prefix, &pattern.suffix)
                     {
-                        let key = (pattern.type_name.clone(), middle.to_ascii_lowercase());
+                        let key: (Arc<str>, Arc<str>) = (
+                            Arc::clone(&pattern.type_name),
+                            Arc::from(middle.to_ascii_lowercase()),
+                        );
                         expected.entry(key.clone()).or_default().push((
                             uri.to_string(),
                             site_index,
@@ -1364,9 +1402,14 @@ mod tests {
         let actual: HashMap<_, Vec<_>> = cache
             .by_instance
             .iter()
+            .flat_map(|(type_name, by_name)| {
+                by_name.iter().map(move |(name, candidates)| {
+                    ((Arc::clone(type_name), Arc::clone(name)), candidates)
+                })
+            })
             .map(|(key, candidates)| {
                 (
-                    key.clone(),
+                    key,
                     candidates
                         .iter()
                         .map(|candidate| {
@@ -2086,7 +2129,7 @@ alias[effect:log] = scalar
         .map(|(prefix, suffix, type_name)| TypePatternAlias {
             prefix: prefix.to_string(),
             suffix: suffix.to_string(),
-            type_name: type_name.to_string(),
+            type_name: Arc::from(type_name),
         })
         .collect()
     }
