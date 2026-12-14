@@ -527,30 +527,26 @@ pub(super) fn mark_exempt_technologies(ctx: &ValidationCtx) {
     }
 }
 
+/// One short-circuiting pass over the technology's children, one key lookup
+/// each. A zero `factor` counts only directly inside `weight_modifier`.
 fn technology_is_exempt(children: &[Child], ast: &ParsedFile, table: &StringTable) -> bool {
-    let has = |key: &str| children.iter().any(|c| child_key_eq(c, ast, table, key));
-    if has("prereqfor_desc") || has("modifier") || has("feature_flags") {
-        return true;
-    }
-    if children.iter().any(|c| {
+    children.iter().any(|c| {
         let Child::Leaf(idx) = c else { return false };
         let leaf = &ast.arena.leaves[*idx as usize];
-        child_key_eq(c, ast, table, "weight") && value_is_zero(&leaf.value)
-    }) {
-        return true;
-    }
-    children.iter().any(|c| {
-        let Some(block) = as_block(c, ast) else {
-            return false;
-        };
         table
-            .with_string(block.key_lower, |k| k == "weight_modifier")
-            .unwrap_or(false)
-            && block.children.iter().any(|wc| {
-                let Child::Leaf(idx) = wc else { return false };
-                let leaf = &ast.arena.leaves[*idx as usize];
-                child_key_eq(wc, ast, table, "factor") && value_is_zero(&leaf.value)
+            .with_string(leaf.key.lower, |key| match key {
+                "prereqfor_desc" | "modifier" | "feature_flags" => true,
+                "weight" => value_is_zero(&leaf.value),
+                "weight_modifier" => as_block(c, ast).is_some_and(|block| {
+                    block.children.iter().any(|wc| {
+                        let Child::Leaf(idx) = wc else { return false };
+                        let leaf = &ast.arena.leaves[*idx as usize];
+                        child_key_eq(wc, ast, table, "factor") && value_is_zero(&leaf.value)
+                    })
+                }),
+                _ => false,
             })
+            .unwrap_or(false)
     })
 }
 
@@ -592,6 +588,86 @@ mod tests {
     use cwtools_index::{SourceLocation, TypeInstance};
     use cwtools_parser::parser::parse_string;
     use cwtools_rules::rules_types::{NewField, Options, RuleType, ValueType};
+
+    /// The multi-pass check this function replaced, kept as the oracle.
+    fn technology_is_exempt_oracle(
+        children: &[Child],
+        ast: &ParsedFile,
+        table: &StringTable,
+    ) -> bool {
+        let has = |key: &str| children.iter().any(|c| child_key_eq(c, ast, table, key));
+        if has("prereqfor_desc") || has("modifier") || has("feature_flags") {
+            return true;
+        }
+        if children.iter().any(|c| {
+            let Child::Leaf(idx) = c else { return false };
+            let leaf = &ast.arena.leaves[*idx as usize];
+            child_key_eq(c, ast, table, "weight") && value_is_zero(&leaf.value)
+        }) {
+            return true;
+        }
+        children.iter().any(|c| {
+            let Some(block) = as_block(c, ast) else {
+                return false;
+            };
+            table
+                .with_string(block.key_lower, |k| k == "weight_modifier")
+                .unwrap_or(false)
+                && block.children.iter().any(|wc| {
+                    let Child::Leaf(idx) = wc else { return false };
+                    let leaf = &ast.arena.leaves[*idx as usize];
+                    child_key_eq(wc, ast, table, "factor") && value_is_zero(&leaf.value)
+                })
+        })
+    }
+
+    #[test]
+    fn technology_exemption_matches_the_multi_pass_oracle() {
+        let cases = [
+            ("prereqfor_desc = x", true),
+            ("Modifier = x", true),
+            ("feature_flags = x", true),
+            ("modifier = { }", true),
+            ("modifier = { a = 1 }", true),
+            ("prereqfor_desc = { title = t }", true),
+            ("weight = 0", true),
+            ("weight = 0.0", true),
+            ("WEIGHT = 0", true),
+            ("weight = 5", false),
+            ("weight = { 0 }", false),
+            ("factor = 0", false),
+            ("weight_modifier = 0", false),
+            ("weight_modifier = { factor = 0 }", true),
+            ("Weight_Modifier = { FACTOR = 0.0 }", true),
+            ("weight_modifier = { factor = 2 }", false),
+            ("weight_modifier = { modifier = { factor = 0 } }", false),
+            (
+                "weight_modifier = { factor = 2 } weight_modifier = { factor = 0 }",
+                true,
+            ),
+            (
+                "weight = 5 weight_modifier = { factor = 2 } cost = 3",
+                false,
+            ),
+            (
+                "cost = 3 area = physics tier = 1 weight = 1 feature_flags = y",
+                true,
+            ),
+            ("", false),
+        ];
+        for (body, expected) in cases {
+            let table = StringTable::new();
+            let ast = parse_string(&format!("tech = {{ {body} }}\n"), &table);
+            let block = as_block(&ast.root_children[0], &ast).expect("tech is a block");
+            let oracle = technology_is_exempt_oracle(block.children, &ast, &table);
+            assert_eq!(oracle, expected, "oracle on `{body}`");
+            assert_eq!(
+                technology_is_exempt(block.children, &ast, &table),
+                oracle,
+                "single pass on `{body}`"
+            );
+        }
+    }
 
     const EVENTS: &str = "events/test.txt";
     const TECH: &str = "common/technology/test.txt";
