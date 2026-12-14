@@ -1,6 +1,6 @@
 # cwtools guard baseline. Regenerate with python3 scripts/guard.py md --bless
 # corpus: Millennium-Dawn @ e28bb72afe
-# rules:  cwtools-hoi4-config/Config @ 3a0a4e9
+# rules:  cwtools-hoi4-config/Config @ 5bfaef1
 file,line,severity,code,message
 common/abilities/generic_leader_abilities.txt,104,Warning,CW100,Localisation key ABILITY_STAFF_OFFICE_PLAN is not defined for any language
 common/abilities/generic_leader_abilities.txt,105,Warning,CW100,Localisation key ABILITY_STAFF_OFFICE_PLAN_DESC is not defined for any language
@@ -86,8 +86,6 @@ common/achievements/MD_achievements.txt,498,Information,CW272,Alias for custom_o
 common/achievements/MD_achievements.txt,515,Information,CW272,Alias for custom_override_tooltip trigger (see that trigger for more info). Kept for backward compatibility.Prefer custom_override_tooltip instead.
 common/achievements/MD_ribbons.txt,541,Information,CW272,Alias for custom_override_tooltip trigger (see that trigger for more info). Kept for backward compatibility.Prefer custom_override_tooltip instead.
 common/achievements/MD_ribbons.txt,652,Information,CW272,Alias for custom_override_tooltip trigger (see that trigger for more info). Kept for backward compatibility.Prefer custom_override_tooltip instead.
-common/ai_strategy/default.txt,391,Error,CW262,Unexpected block 'check_expr'
-common/ai_strategy/default.txt,397,Error,CW262,Unexpected block 'strength_ratio'
 common/autonomous_states/MD_AFG_autonomies.txt,20,Warning,CW235,Modifier cic_to_overlord_factor has value 0. Modifiers are additive so likely doesn't do anything
 common/autonomous_states/MD_AFG_autonomies.txt,22,Warning,CW235,Modifier can_master_build_for_us has value 0. Modifiers are additive so likely doesn't do anything
 common/autonomous_states/MD_IRQ_autonomies.txt,22,Warning,CW235,Modifier can_master_build_for_us has value 0. Modifiers are additive so likely doesn't do anything
@@ -1082,18 +1080,12 @@ common/decisions/Germany.txt,2824,Information,CW272,Alias for custom_override_to
 common/decisions/Germany.txt,2866,Information,CW272,Alias for custom_override_tooltip trigger (see that trigger for more info). Kept for backward compatibility.Prefer custom_override_tooltip instead.
 common/decisions/Germany.txt,2907,Information,CW272,Alias for custom_override_tooltip trigger (see that trigger for more info). Kept for backward compatibility.Prefer custom_override_tooltip instead.
 common/decisions/Germany.txt,2948,Information,CW272,Alias for custom_override_tooltip trigger (see that trigger for more info). Kept for backward compatibility.Prefer custom_override_tooltip instead.
-common/decisions/Germany.txt,2978,Error,CW240,"Field 'neutrality_acceptance' has value '1.2', expected Int { min: -2147483648, max: 2147483647 }"
 common/decisions/Germany.txt,2992,Information,CW272,Alias for custom_override_tooltip trigger (see that trigger for more info). Kept for backward compatibility.Prefer custom_override_tooltip instead.
-common/decisions/Germany.txt,3023,Error,CW240,"Field 'neutrality_acceptance' has value '1.2', expected Int { min: -2147483648, max: 2147483647 }"
-common/decisions/Germany.txt,3025,Error,CW240,"Field 'communism_acceptance' has value '1.2', expected Int { min: -2147483648, max: 2147483647 }"
 common/decisions/Germany.txt,3040,Information,CW272,Alias for custom_override_tooltip trigger (see that trigger for more info). Kept for backward compatibility.Prefer custom_override_tooltip instead.
-common/decisions/Germany.txt,3069,Error,CW240,"Field 'nationalist_acceptance' has value '1.1', expected Int { min: -2147483648, max: 2147483647 }"
 common/decisions/Germany.txt,3085,Information,CW272,Alias for custom_override_tooltip trigger (see that trigger for more info). Kept for backward compatibility.Prefer custom_override_tooltip instead.
-common/decisions/Germany.txt,3114,Error,CW240,"Field 'nationalist_acceptance' has value '1.1', expected Int { min: -2147483648, max: 2147483647 }"
 common/decisions/Germany.txt,3130,Information,CW272,Alias for custom_override_tooltip trigger (see that trigger for more info). Kept for backward compatibility.Prefer custom_override_tooltip instead.
 common/decisions/Germany.txt,3172,Information,CW272,Alias for custom_override_tooltip trigger (see that trigger for more info). Kept for backward compatibility.Prefer custom_override_tooltip instead.
 common/decisions/Germany.txt,3213,Information,CW272,Alias for custom_override_tooltip trigger (see that trigger for more info). Kept for backward compatibility.Prefer custom_override_tooltip instead.
-common/decisions/Germany.txt,3245,Error,CW240,"Field 'nationalist_acceptance' has value '1.1', expected Int { min: -2147483648, max: 2147483647 }"
 common/decisions/Germany.txt,400,Information,CW272,Alias for custom_override_tooltip trigger (see that trigger for more info). Kept for backward compatibility.Prefer custom_override_tooltip instead.
 common/decisions/Germany.txt,406,Information,CW272,Alias for custom_override_tooltip trigger (see that trigger for more info). Kept for backward compatibility.Prefer custom_override_tooltip instead.
 common/decisions/Germany.txt,447,Information,CW272,Alias for custom_override_tooltip trigger (see that trigger for more info). Kept for backward compatibility.Prefer custom_override_tooltip instead.
@@ -2289,23 +2281,12 @@ common/ideas/Algerian.txt,1342,Warning,CW100,Localisation key ALG_sahara_expansi
 common/ideas/Algerian.txt,1354,Warning,CW100,Localisation key ALG_sahara_expansion is not defined for any language
 common/ideas/Algerian.txt,1366,Warning,CW100,Localisation key ALG_sahara_expansion is not defined for any language
 common/ideas/Algerian.txt,1378,Warning,CW100,Localisation key ALG_sahara_expansion is not defined for any language
-common/ideas/Algerian.txt,3140,Error,CW240,"Field 'state_resource_cost_chromium' has value '-2', expected Int { min: -2147483648, max: 2147483647 }"
-common/ideas/Algerian.txt,3151,Error,CW240,"Field 'state_resource_cost_chromium' has value '-2', expected Int { min: -2147483648, max: 2147483647 }"
 common/ideas/Fijian.txt,20,Information,CW272,Alias for custom_override_tooltip trigger (see that trigger for more info). Kept for backward compatibility.Prefer custom_override_tooltip instead.
-common/ideas/German.txt,2410,Error,CW240,"Field 'democratic_acceptance' has value '0.1', expected Int { min: -2147483648, max: 2147483647 }"
-common/ideas/German.txt,2418,Error,CW240,"Field 'democratic_acceptance' has value '0.2', expected Int { min: -2147483648, max: 2147483647 }"
-common/ideas/German.txt,2426,Error,CW240,"Field 'democratic_acceptance' has value '-0.2', expected Int { min: -2147483648, max: 2147483647 }"
-common/ideas/German.txt,2434,Error,CW240,"Field 'neutrality_acceptance' has value '0.1', expected Int { min: -2147483648, max: 2147483647 }"
 common/ideas/Indian.txt,771,Warning,CW100,Localisation key 207_sd_car_expense_effect_TT is not defined for any language
-common/ideas/Iranian.txt,1811,Error,CW240,"Field 'state_resource_cost_chromium' has value '-2', expected Int { min: -2147483648, max: 2147483647 }"
-common/ideas/Iranian.txt,1821,Error,CW240,"Field 'state_resource_cost_chromium' has value '-2', expected Int { min: -2147483648, max: 2147483647 }"
 common/ideas/Korea.txt,905,Warning,CW235,Modifier max_command_power has value 0. Modifiers are additive so likely doesn't do anything
-common/ideas/Russian.txt,3535,Error,CW240,"Field 'state_resource_cost_chromium' has value '-2', expected Int { min: -2147483648, max: 2147483647 }"
-common/ideas/Russian.txt,3543,Error,CW240,"Field 'state_resource_cost_chromium' has value '-4', expected Int { min: -2147483648, max: 2147483647 }"
 common/ideas/Sahrawi.txt,35,Warning,CW100,Localisation key SHA_algerian_education is not defined for any language
 common/ideas/Serbian.txt,3225,Warning,CW100,Localisation key KOS_international_aid_income_tt is not defined for any language
 common/ideas/Subject_Russia.txt,4886,Warning,CW242,"Field 'picture' appears 2 time(s), expected at most 1"
-common/ideas/Swedish.txt,1248,Error,CW240,"Field 'country_resource_cost_oil' has value '-0.05', expected Int { min: -2147483648, max: 2147483647 }"
 common/ideas/czech_republic.txt,4954,Warning,CW100,Localisation key Parliamentary_republic_idea is not defined for any language
 common/ideas/saudi_arabia.txt,586,Warning,CW235,Modifier power_balance_weekly has value 0. Modifiers are additive so likely doesn't do anything
 common/ideas/subparty_policies.txt,154,Warning,CW235,Modifier political_power_factor has value 0. Modifiers are additive so likely doesn't do anything
