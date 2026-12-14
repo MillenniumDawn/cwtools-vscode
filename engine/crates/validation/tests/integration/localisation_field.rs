@@ -103,6 +103,18 @@ fn unsynced_missing_key_warns_cw100() {
     );
 }
 
+/// `tech_effect|radio_detection` runs a localisation formatter on its argument.
+#[test]
+fn formatter_call_is_not_a_missing_key() {
+    let idx = loc_index(&[("a_l_english.yml", "l_english:\n other: \"hi\"\n")]);
+    let errs = validate(
+        CWT,
+        "mytype = {\n name = tech_effect|radio_detection\n}\n",
+        &with_loc(&idx),
+    );
+    assert_eq!(cw100s(&errs), 0, "got: {errs:?}");
+}
+
 #[test]
 fn inline_quoted_existing_key_warns_cw122() {
     use cwtools_parser::fix::apply_edits;

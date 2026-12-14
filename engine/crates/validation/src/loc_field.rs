@@ -15,6 +15,19 @@ pub fn build_modifier_keys(
     let mut mk = std::collections::HashSet::new();
     let mut expanded = String::new();
     for (m, _category) in &ruleset.modifiers {
+        if let Some((pre, rest)) = m.split_once("enum[")
+            && let Some((name, suf)) = rest.split_once(']')
+        {
+            let listed = ruleset
+                .enum_by_name()
+                .get(name)
+                .map_or(&[][..], |&idx| ruleset.enums[idx].values.as_slice());
+            let collected = type_index.complex_enum_values.values(name);
+            for value in listed.iter().map(String::as_str).chain(collected) {
+                mk.insert(format!("{pre}{value}{suf}").to_lowercase());
+            }
+            continue;
+        }
         match (m.find('<'), m.find('>')) {
             (Some(open), Some(close)) if open < close => {
                 let tn = &m[open + 1..close];
@@ -102,6 +115,8 @@ fn check_loc_key(
         || key_raw.contains(' ')
         || (key_raw.contains('[') && key_raw.contains(']'))
         || key_raw.contains('$')
+        // A formatter call, `tech_effect|radio_detection`, not a key.
+        || key_raw.contains('|')
         || key_raw.starts_with('@')
     {
         return;
