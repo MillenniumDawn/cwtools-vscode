@@ -113,6 +113,11 @@ pub(crate) fn alias_overloads_with_confidence<'a>(
             );
         }
     }
+    // A permissive match stands in for a name the index does not hold. It must
+    // not excuse a bad value on a key the rules do know.
+    if overloads.iter().any(|&(_, confident)| confident) {
+        overloads.retain(|&mut (_, confident)| confident);
+    }
     overloads
 }
 

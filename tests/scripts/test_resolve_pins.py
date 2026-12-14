@@ -185,7 +185,7 @@ def test_main_writes_outputs_and_succeeds(
     exit_code = resolve_pins.main(
         {
             "MD_REPO": "MillenniumDawn/Millennium-Dawn",
-            "RULES_REPO": "Kaiserreich/cwtools-hoi4-config",
+            "RULES_REPO": "MillenniumDawn/cwtools-hoi4-config",
             "GITHUB_REPOSITORY": "MillenniumDawn/cwtools-vscode",
             "GITHUB_OUTPUT": str(output_path),
         }
@@ -268,7 +268,7 @@ def test_main_fails_without_a_clean_pin(
     exit_code = resolve_pins.main(
         {
             "MD_REPO": "MillenniumDawn/Millennium-Dawn",
-            "RULES_REPO": "Kaiserreich/cwtools-hoi4-config",
+            "RULES_REPO": "MillenniumDawn/cwtools-hoi4-config",
             "GITHUB_REPOSITORY": "MillenniumDawn/cwtools-vscode",
             "GITHUB_OUTPUT": str(output_path),
         }

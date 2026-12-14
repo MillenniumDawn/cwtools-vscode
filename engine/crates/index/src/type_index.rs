@@ -367,8 +367,9 @@ impl VarIndex {
     }
 
     /// Normalized lookup key for a raw variable token: lowercased, unquoted, the base
-    /// before any `@`-concatenation, the last `.`-segment of that base, and before any
-    /// `?`/`^` selector. Mirrors F# `getVariableFromString` plus the read-side dot-split.
+    /// before any `@`-concatenation, the last `.`- or `:`-segment of that base, and before
+    /// any `?`/`^` selector. Mirrors F# `getVariableFromString` plus the read-side split:
+    /// `GER.x`, `var:x` and `my_card:x` all name `x`, in a scope read another way.
     pub fn normalize(raw: &str) -> String {
         let mut buf = String::new();
         Self::normalize_into(raw, &mut buf);
@@ -378,7 +379,7 @@ impl VarIndex {
     pub fn normalize_into(raw: &str, buf: &mut String) {
         let s = raw.trim().trim_matches('"');
         let before_amp = s.split('@').next().unwrap_or(s);
-        let last_seg = before_amp.rsplit('.').next().unwrap_or(before_amp);
+        let last_seg = before_amp.rsplit(['.', ':']).next().unwrap_or(before_amp);
         let core = last_seg.split(['?', '^']).next().unwrap_or(last_seg);
         buf.clear();
         buf.extend(core.trim().chars().map(|c| c.to_ascii_lowercase()));
@@ -403,7 +404,10 @@ impl VarIndex {
         NORM_BUF.with(|buf| {
             let mut buf = buf.borrow_mut();
             Self::normalize_into(raw, &mut buf);
-            self.names.contains_key(buf.as_str()) || self.vanilla_names.contains(buf.as_str())
+            let known =
+                |name: &str| self.names.contains_key(name) || self.vanilla_names.contains(name);
+            // `area_@GER` is kept as `area_`, and the game reads it back as `area_GER`.
+            known(&buf) || buf.rfind('_').is_some_and(|i| known(&buf[..=i]))
         })
     }
 
@@ -2140,11 +2144,31 @@ mod tests {
     }
 
     #[test]
+    fn var_index_scope_prefix_names_the_same_variable() {
+        let mut vi = VarIndex::new();
+        vi.add_name("my_card:total_copies");
+        assert!(vi.contains("total_copies"));
+        assert!(vi.contains("GER.total_copies"));
+        assert!(!vi.contains("my_card"));
+    }
+
+    #[test]
     fn var_index_vanilla_suffix_stripping() {
         let mut vi = VarIndex::new();
         vi.set_vanilla_names(&["my_var?100".to_string(), "my_var@GER".to_string()]);
         assert!(vi.contains("my_var"));
         assert_eq!(vi.len(), 1, "? and @ suffixes collapse to same key");
+    }
+
+    #[test]
+    fn var_index_at_suffix_reads_back_expanded() {
+        let mut vi = VarIndex::new();
+        vi.add_name("area_@GER");
+        vi.add_name("plain_var");
+        assert!(vi.contains("area_GER"));
+        assert!(vi.contains("area_64"));
+        assert!(!vi.contains("region_GER"));
+        assert!(!vi.contains("plain_other"));
     }
 
     #[test]

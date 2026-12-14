@@ -426,12 +426,15 @@ fn variable_def(name: String, value: Option<String>, pos: SourceRange) -> Define
 }
 
 /// Nonrecursive core for one effect body: collect explicit `var`/`variable`
-/// forms (and `array`) or shorthand assignments. The caller walks nested
-/// clauses to find effect blocks.
+/// forms (and `array`) or shorthand assignments. `outputs` pairs each field the
+/// rules give the effect with the value set it fills, so
+/// `find_highest_in_array = { value = top }` defines `top`. The caller walks
+/// nested clauses to find effect blocks.
 pub(crate) fn extract_set_variable_defs_block(
     children: &[Child],
     arena: &Arena,
     table: &StringTable,
+    outputs: &[(String, String)],
     out: &mut Vec<DefinedVariable>,
 ) {
     let mut explicit = false;
@@ -452,6 +455,19 @@ pub(crate) fn extract_set_variable_defs_block(
                     out.push(variable_def(v, sibling_value.clone(), leaf.pos));
                 }
                 explicit = true;
+            } else if table
+                .with_string(leaf.key.normal, |k| {
+                    outputs
+                        .iter()
+                        .any(|(field, ns)| ns == "variable" && k.eq_ignore_ascii_case(field))
+                })
+                .unwrap_or(false)
+            {
+                // `v` and `i` are every loop's default names, not definitions.
+                let v = leaf_value_string(&leaf.value, table);
+                if !matches!(v.as_str(), "" | "v" | "i") {
+                    out.push(variable_def(v, None, leaf.pos));
+                }
             }
         }
     }
