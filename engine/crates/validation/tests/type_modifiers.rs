@@ -207,6 +207,41 @@ fn type_and_global_modifier_templates_are_case_folded_together() {
     );
 }
 
+/// HOI4 lists `enum[project_tag]_speed_factor`, with the tags collected from
+/// `common/special_projects/project_tags`.
+#[test]
+fn enum_modifier_templates_expand_listed_and_collected_values() {
+    let table = StringTable::new();
+    let cwt = parse_string(
+        r#"enums = { enum[branch] = { army navy } }
+        modifiers = {
+            enum[branch]_cost_factor = country
+            enum[project_tag]_speed_factor = country
+        }"#,
+        &table,
+    );
+    let ruleset = ast_to_ruleset(&cwt, &table);
+    let mut index = TypeIndex::new();
+    index.complex_enum_values.merge_file(
+        "file:///game/common/special_projects/project_tags/tags.txt",
+        std::collections::HashMap::from([(
+            "project_tag".to_string(),
+            vec!["sp_tag_Radar".to_string()],
+        )]),
+    );
+
+    let keys = build_modifier_keys(&ruleset, &index);
+
+    let expected = [
+        "army_cost_factor",
+        "navy_cost_factor",
+        "sp_tag_radar_speed_factor",
+    ];
+    let mut keys: Vec<_> = keys.into_iter().collect();
+    keys.sort_unstable();
+    assert_eq!(keys, expected, "the templates themselves are not keys");
+}
+
 #[test]
 fn pinned_hoi4_modifiers_keep_the_global_only_set() {
     let table = StringTable::new();

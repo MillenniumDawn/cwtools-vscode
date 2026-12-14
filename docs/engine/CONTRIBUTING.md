@@ -136,8 +136,8 @@ dir (`XDG_CACHE_HOME`, `LOCALAPPDATA`, else `~/.cache` on every OS), and later
 runs read the cached copy, so the suite needs git and network access once per
 pin. A miss that cannot be fetched fails the test and names the commit. Rules a
 test's assertions spell out stay inline or in that crate's `tests/fixtures/`.
-The HOI4 pin is the upstream repo installed extensions fetch. The guard and the
-benches still read the sibling `cwtools-hoi4-config` checkout.
+The extension and engine tests use the same HOI4 pin from the Millennium Dawn
+fork. The guard and benches read the sibling `cwtools-hoi4-config` checkout.
 
 A helper that tests in more than one crate need belongs in `cwtools_test_support`
 (`engine/crates/test_support`), added as a dev-dependency where it is used:
@@ -172,7 +172,7 @@ Two inputs, both git checkouts, looked for side by side next to this repo
 (point `CWTOOLS_PROJECTS` at wherever you keep them):
 
 - corpus: [Millennium-Dawn](https://github.com/MillenniumDawn/Millennium-Dawn)
-- rules: [cwtools-hoi4-config](https://github.com/cwtools/cwtools-hoi4-config), the `Config` directory
+- rules: [cwtools-hoi4-config](https://github.com/MillenniumDawn/cwtools-hoi4-config), the `Config` directory
 
 Override either on its own with `--corpus` / `--rules` or `CWTOOLS_CORPUS` /
 `CWTOOLS_RULES`; `--help` lists the rest. The revisions the baseline was taken

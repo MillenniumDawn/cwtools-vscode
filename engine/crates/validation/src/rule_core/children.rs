@@ -550,7 +550,17 @@ fn count_and_validate_children<'r>(
                 if any_keyed && let Some(i) = block.card_index(key) {
                     block.cards[i].count += 1;
                 }
-                let candidates = block.matching_candidates(rules, key, ruleset, type_index);
+                let mut candidates = block.matching_candidates(rules, key, ruleset, type_index);
+                // A block rule cannot take a scalar, so a known modifier with a
+                // scalar value is a modifier even where a lenient `<type> = { }`
+                // or `enum[...] = { }` rule also matched its key. A block rule
+                // that spells the key out still reports the scalar.
+                if !matches!(leaf.value, Value::Clause(_)) && key_is_modifier(key) {
+                    candidates.retain(|(rule_type, _)| {
+                        !matches!(rule_type, RuleType::NodeRule { .. })
+                            || get_rule_key(rule_type).is_some()
+                    });
+                }
                 if let Value::Clause(math_children) = &leaf.value
                     && candidates.iter().any(|(rt, _)| rule_right_is_math_expr(rt))
                 {
