@@ -79,7 +79,7 @@ those paths are relative to the config file. If no `--parent` flag is present,
 the config list is used. Supplying one or more flags replaces that list.
 
 The `.cwt` rules are a separate repo, not bundled. HOI4 uses
-[cwtools-hoi4-config](https://github.com/cwtools/cwtools-hoi4-config); point
+[cwtools-hoi4-config](https://github.com/MillenniumDawn/cwtools-hoi4-config); point
 `--rules` at its `Config` directory.
 
 ## Where the code lives
