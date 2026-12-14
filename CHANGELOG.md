@@ -7,6 +7,7 @@
 * Expand `enum[...]` in modifier names, so `sp_tag_radar_speed_factor` and the other project tag modifiers are known. (#1610)
 * Stop reporting a localisation formatter call such as `tech_effect|radio_detection` as a missing key. (#1610)
 * Accept a known modifier with a plain value inside a block that also allows `<type> = { ... }` entries, instead of reporting it as a malformed block. (#1610)
+* Use the Millennium Dawn HOI4 rules in the extension, engine tests and CI. The new rules recognize `include_constructions`, `not_tooltip`, subdoctrine reward `mastery` and map mode `target_array`, and accept decimals in ideology acceptance and resource costs.
 
 ### 4.0.16
 

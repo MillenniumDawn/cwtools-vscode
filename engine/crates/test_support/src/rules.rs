@@ -20,7 +20,7 @@ pub fn stellaris_config() -> &'static Path {
 /// Panics like [`stellaris_config`].
 pub fn hoi4_config() -> &'static Path {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
-    DIR.get_or_init(|| checkout("hoi4", "cwtools/cwtools-hoi4-config").join("Config"))
+    DIR.get_or_init(|| checkout("hoi4", "MillenniumDawn/cwtools-hoi4-config").join("Config"))
 }
 
 /// The `config` directory of `cwtools-vic3-config` at the pinned commit.
