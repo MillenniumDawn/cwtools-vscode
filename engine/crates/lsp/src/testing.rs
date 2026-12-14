@@ -17,6 +17,18 @@ use tracing_subscriber::registry::LookupSpan;
 
 use crate::state::{Backend, DocumentState, HoldGate, HoldPoint};
 
+/// Keeps a second dispatcher registered for the whole test process.
+///
+/// With one live dispatcher, tracing-core caches a new callsite's interest
+/// from the calling thread's default alone. A callsite first hit on a thread
+/// without a capture is then cached as `never`, and parallel tests that do
+/// capture lose those spans until the next rebuild. With two or more live
+/// dispatchers it asks all of them, so a live capture keeps the callsite on.
+fn keep_callsite_interest_shared() {
+    static KEEPER: std::sync::OnceLock<tracing::Dispatch> = std::sync::OnceLock::new();
+    KEEPER.get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::new()));
+}
+
 /// One span opening or closing, as the capture saw it, with its fields as text.
 #[derive(Clone, Debug)]
 pub(crate) struct CapturedSpan {
@@ -42,6 +54,7 @@ pub(crate) struct SpanLog(Arc<parking_lot::Mutex<Vec<CapturedSpan>>>);
 impl SpanLog {
     /// Capture this thread's spans until the guard drops.
     pub(crate) fn capture() -> (Self, DefaultGuard) {
+        keep_callsite_interest_shared();
         let log = Self::default();
         let subscriber =
             tracing_subscriber::registry().with(log.clone().with_filter(LevelFilter::INFO));
