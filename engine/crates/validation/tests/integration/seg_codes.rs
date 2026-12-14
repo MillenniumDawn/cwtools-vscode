@@ -646,6 +646,44 @@ fn non_ascii_mixed_case_modifier_still_fires_cw235() {
     );
 }
 
+/// A `foo` body with a block rule keyed by a type that has no instances, which
+/// matches any key leniently, the way `<unit> = { ... }` does in a doctrine
+/// before the base game is indexed.
+const LENIENT_BLOCK_RULES: &str = r#"
+types = {
+    type[foo] = { path = "game/common/foo" }
+    type[unit] = { path = "game/common/units" }
+}
+foo = {
+    <unit> = {
+        dummy = scalar
+    }
+}
+"#;
+
+#[test]
+fn known_modifier_scalar_is_not_taken_for_a_lenient_block_rule() {
+    let modifiers = modifier_set(&["attack_factor"]);
+    let c = codes(
+        LENIENT_BLOCK_RULES,
+        "foo = { attack_factor = 0.05 }",
+        &with_modifiers(&modifiers),
+    );
+    assert!(c.is_empty(), "got: {:?}", c);
+    let c = codes(
+        LENIENT_BLOCK_RULES,
+        "foo = { attack_factor = 0 }",
+        &with_modifiers(&modifiers),
+    );
+    assert_eq!(c, vec!["CW235".to_string()]);
+    let c = codes(
+        LENIENT_BLOCK_RULES,
+        "foo = { other_key = 0.05 }",
+        &with_modifiers(&modifiers),
+    );
+    assert_eq!(c, vec!["CW267".to_string()]);
+}
+
 /// A `modifier = { ... }` block whose contents are matched through the
 /// `modifier` alias, plus a rule field of the type's own that shares a modifier
 /// name. The shape every real modifier block in the configs has.

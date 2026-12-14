@@ -1,6 +1,7 @@
 ### Unreleased
 
 * Match an alias key written as `enum[name]` against the values collected for a complex enum, so `alias[trigger:enum[equipment_category]]` no longer makes every trigger key and value pass. (#1610)
+* Accept a known modifier with a plain value inside a block that also allows `<type> = { ... }` entries, instead of reporting it as a malformed block when the base game is not loaded. (#1610)
 
 ### 4.0.16
 
