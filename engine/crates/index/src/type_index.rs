@@ -404,7 +404,10 @@ impl VarIndex {
         NORM_BUF.with(|buf| {
             let mut buf = buf.borrow_mut();
             Self::normalize_into(raw, &mut buf);
-            self.names.contains_key(buf.as_str()) || self.vanilla_names.contains(buf.as_str())
+            let known =
+                |name: &str| self.names.contains_key(name) || self.vanilla_names.contains(name);
+            // `area_@GER` is kept as `area_`, and the game reads it back as `area_GER`.
+            known(&buf) || buf.rfind('_').is_some_and(|i| known(&buf[..=i]))
         })
     }
 
@@ -2155,6 +2158,17 @@ mod tests {
         vi.set_vanilla_names(&["my_var?100".to_string(), "my_var@GER".to_string()]);
         assert!(vi.contains("my_var"));
         assert_eq!(vi.len(), 1, "? and @ suffixes collapse to same key");
+    }
+
+    #[test]
+    fn var_index_at_suffix_reads_back_expanded() {
+        let mut vi = VarIndex::new();
+        vi.add_name("area_@GER");
+        vi.add_name("plain_var");
+        assert!(vi.contains("area_GER"));
+        assert!(vi.contains("area_64"));
+        assert!(!vi.contains("region_GER"));
+        assert!(!vi.contains("plain_other"));
     }
 
     #[test]
