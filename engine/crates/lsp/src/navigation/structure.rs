@@ -252,62 +252,132 @@ impl Backend {
                 .state
                 .hierarchical_symbols
                 .load(std::sync::atomic::Ordering::Relaxed);
-            if hierarchical {
-                let mut syms: Vec<DocumentSymbol> = Vec::new();
-                for file in &files {
-                    for entry in &file.entries {
-                        let line0 = (entry.position.line.saturating_sub(1)) as u32;
-                        let line_text = lines.line(line0);
-                        let col = line_text
-                            .find(&entry.key)
-                            .map(|b| line_text[..b].chars().count() as u32)
-                            .unwrap_or(0);
-                        let range = lines.token_range(line0, col, &entry.key);
-                        #[allow(deprecated)]
-                        syms.push(DocumentSymbol {
-                            name: entry.key.clone(),
-                            detail: None,
-                            kind: SymbolKind::KEY,
-                            tags: None,
-                            deprecated: None,
-                            range,
-                            selection_range: range,
-                            children: None,
-                        });
-                    }
-                }
-                if syms.is_empty() {
-                    None
-                } else {
-                    Some(DocumentSymbolResponse::Nested(syms))
-                }
+            let entries = loc_symbol_ranges(&files, &lines);
+            let response = if hierarchical {
+                #[allow(deprecated)]
+                let syms: Vec<DocumentSymbol> = entries
+                    .map(|(key, range)| DocumentSymbol {
+                        name: key.to_string(),
+                        detail: None,
+                        kind: SymbolKind::KEY,
+                        tags: None,
+                        deprecated: None,
+                        range,
+                        selection_range: range,
+                        children: None,
+                    })
+                    .collect();
+                DocumentSymbolResponse::Nested(syms)
             } else {
-                let mut symbols: Vec<SymbolInformation> = Vec::new();
-                for file in &files {
-                    for entry in &file.entries {
-                        let line0 = (entry.position.line.saturating_sub(1)) as u32;
-                        let line_text = lines.line(line0);
-                        let col = line_text
-                            .find(&entry.key)
-                            .map(|b| line_text[..b].chars().count() as u32)
-                            .unwrap_or(0);
-                        symbols.push(make_symbol(
-                            entry.key.clone(),
+                let symbols: Vec<SymbolInformation> = entries
+                    .map(|(key, range)| {
+                        make_symbol(
+                            key.to_string(),
                             SymbolKind::KEY,
                             Location {
                                 uri: params.text_document.uri.clone(),
-                                range: lines.token_range(line0, col, &entry.key),
+                                range,
                             },
                             None,
-                        ));
-                    }
-                }
-                if symbols.is_empty() {
-                    None
-                } else {
-                    Some(DocumentSymbolResponse::Flat(symbols))
-                }
-            }
+                        )
+                    })
+                    .collect();
+                DocumentSymbolResponse::Flat(symbols)
+            };
+            Some(response)
         })
+    }
+}
+
+/// Each localisation entry's key with its range: the key's first occurrence
+/// on its line (column 0 when the line does not contain it), in file and
+/// entry order. Shared by the flat and hierarchical outlines.
+fn loc_symbol_ranges<'a>(
+    files: &'a [cwtools_localization::LocFile],
+    lines: &'a DocLines,
+) -> impl Iterator<Item = (&'a str, Range)> + 'a {
+    files.iter().flat_map(|file| &file.entries).map(|entry| {
+        let line0 = entry.position.line.saturating_sub(1) as u32;
+        let line_text = lines.line(line0);
+        let col = line_text
+            .find(&entry.key)
+            .map(|b| line_text[..b].chars().count() as u32)
+            .unwrap_or(0);
+        (
+            entry.key.as_str(),
+            lines.token_range(line0, col, &entry.key),
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ranges(path: &str, text: &str, encoding: PositionEncodingKind) -> Vec<(String, Range)> {
+        let files = cwtools_localization::parse_loc_files(path, text, None).unwrap_or_default();
+        let lines = DocLines::new(text, encoding);
+        loc_symbol_ranges(&files, &lines)
+            .map(|(key, range)| (key.to_string(), range))
+            .collect()
+    }
+
+    fn range(line: u32, start: u32, end: u32) -> Range {
+        Range::new(Position::new(line, start), Position::new(line, end))
+    }
+
+    #[test]
+    fn yml_keys_keep_order_and_indentation() {
+        let text = "l_english:\n first:0 \"a\"\n\t  second:1 \"b\"\n";
+        assert_eq!(
+            ranges(
+                "localisation/x_l_english.yml",
+                text,
+                PositionEncodingKind::UTF16
+            ),
+            [
+                ("first".to_string(), range(1, 1, 6)),
+                ("second".to_string(), range(2, 3, 9)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_non_ascii_key_is_measured_in_the_negotiated_encoding() {
+        let text = "l_english:\n cl\u{e9}_\u{1F600}:0 \"x\"\n";
+        for (encoding, end) in [
+            (PositionEncodingKind::UTF16, 7),
+            (PositionEncodingKind::UTF32, 6),
+        ] {
+            assert_eq!(
+                ranges("localisation/x_l_english.yml", text, encoding.clone()),
+                [("cl\u{e9}_\u{1F600}".to_string(), range(1, 1, end))],
+                "{encoding:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn csv_projection_finds_keys_on_their_rows() {
+        let text = "key;english;french\nalpha;A;Aa\nbeta;B;Bb\n";
+        let found = ranges("localisation/x.csv", text, PositionEncodingKind::UTF16);
+        let keys: Vec<(&str, u32, u32)> = found
+            .iter()
+            .map(|(k, r)| (k.as_str(), r.start.line, r.start.character))
+            .collect();
+        assert!(keys.contains(&("alpha", 1, 0)), "got: {keys:?}");
+        assert!(keys.contains(&("beta", 2, 0)), "got: {keys:?}");
+    }
+
+    #[test]
+    fn empty_text_has_no_symbols() {
+        assert!(
+            ranges(
+                "localisation/x_l_english.yml",
+                "",
+                PositionEncodingKind::UTF16
+            )
+            .is_empty()
+        );
     }
 }
