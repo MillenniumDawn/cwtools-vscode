@@ -236,22 +236,11 @@ pub(super) fn run(args: ValidateArgs) {
 
     // Write the surviving hashes for use as a future baseline.
     if let Some(p) = &output_hashes {
-        let mut hashes: Vec<&str> = diags.iter().map(|d| d.hash.as_str()).collect();
-        hashes.sort_unstable();
-        hashes.dedup();
-        if let Err(e) = std::fs::write(p, hashes.join("\n")) {
-            eprintln!("Error writing hashes {}: {}", p.display(), e);
-            write_failed = true;
-        } else {
-            status(
-                format!(
-                    "Wrote {} diagnostic hashes to {}",
-                    hashes.len(),
-                    p.display()
-                ),
-                report_owns_stdout(report_type, output_file.as_ref()),
-            );
-        }
+        write_failed |= crate::run::write_hashes(
+            p,
+            diags.iter().map(|d| d.hash.as_str()),
+            report_owns_stdout(report_type, output_file.as_ref()),
+        );
     }
 
     // A walk that failed on the first pass has nothing to watch: fall through

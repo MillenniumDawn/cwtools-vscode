@@ -427,3 +427,28 @@ fn test_loc_language_unknown_fails() {
         .code(2)
         .stderr(predicate::str::contains("invalid language 'klingon'"));
 }
+
+#[test]
+fn test_loc_output_hashes_status_leaves_a_sarif_stdout_clean() {
+    let tmp = tempfile::tempdir().unwrap();
+    let hashes = tmp.path().join("hashes.txt");
+    let loc_dir = fixtures_dir().join("loc_invalid");
+
+    let out = cwtools()
+        .args([
+            "loc",
+            loc_dir.to_str().unwrap(),
+            "--report-type",
+            "sarif",
+            "--output-hashes",
+            hashes.to_str().unwrap(),
+        ])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Wrote 1 diagnostic hashes to"))
+        .get_output()
+        .stdout
+        .clone();
+    serde_json::from_slice::<serde_json::Value>(&out).expect("stdout is only the SARIF");
+    assert_eq!(std::fs::read_to_string(&hashes).unwrap().lines().count(), 1);
+}
