@@ -224,7 +224,7 @@ impl GraphBuild {
 
 enum Slot {
     New(usize),
-    Existing(usize),
+    Existing,
     Full,
 }
 
@@ -310,13 +310,19 @@ impl GraphBuilder {
 
     fn push(&mut self, entity: GraphEntity, req: &GraphRequest, limit: usize) -> Slot {
         let key = entity.name.to_ascii_lowercase();
-        if let Some(&idx) = self.by_id.get(&key) {
-            return Slot::Existing(idx);
+        if self.by_id.contains_key(&key) {
+            return Slot::Existing;
         }
         if self.nodes.len() >= limit {
             self.dropped.insert(key);
             return Slot::Full;
         }
+        Slot::New(self.insert(key, entity, req))
+    }
+
+    /// Add `entity` as a new node under its lowercased `key`, which the caller
+    /// has checked is not already a node and fits the node budget.
+    fn insert(&mut self, key: String, entity: GraphEntity, req: &GraphRequest) -> usize {
         let idx = self.nodes.len();
         self.by_id.insert(key, idx);
         self.nodes.push(GraphNode {
@@ -341,11 +347,7 @@ impl GraphBuilder {
             abbreviation: Some(abbreviate_type_name(&entity.type_name)),
         });
         self.entities.push(entity);
-        Slot::New(idx)
-    }
-
-    fn existing_index(&self, entity: &GraphEntity) -> Option<usize> {
-        self.by_id.get(&entity.name.to_ascii_lowercase()).copied()
+        idx
     }
 
     fn has_edge_capacity(&self) -> bool {
@@ -506,8 +508,9 @@ fn build_graph<S: GraphSource + ?Sized>(src: &S, req: &GraphRequest) -> GraphBui
             if !type_allowed(req, &owner.type_name) {
                 continue;
             }
-            let owner = owner.clone();
-            if let Some(owner_idx) = builder.existing_index(&owner) {
+            // Borrowed from the file's owner index until it becomes a new node.
+            let key = owner.name.to_ascii_lowercase();
+            if let Some(&owner_idx) = builder.by_id.get(&key) {
                 if builder.add_edge(owner_idx, idx) == EdgeResult::Full {
                     break 'walk;
                 }
@@ -517,18 +520,15 @@ fn build_graph<S: GraphSource + ?Sized>(src: &S, req: &GraphRequest) -> GraphBui
                 builder.edge_cap_reached = true;
                 break 'walk;
             }
-            match builder.push(owner, req, req.max_nodes) {
-                Slot::New(owner_idx) => match builder.add_edge(owner_idx, idx) {
-                    EdgeResult::Added => queue.push_back((owner_idx, level + 1)),
-                    EdgeResult::Ignored => {}
-                    EdgeResult::Full => break 'walk,
-                },
-                Slot::Existing(owner_idx) => {
-                    if builder.add_edge(owner_idx, idx) == EdgeResult::Full {
-                        break 'walk;
-                    }
-                }
-                Slot::Full => {}
+            if builder.nodes.len() >= req.max_nodes {
+                builder.dropped.insert(key);
+                continue;
+            }
+            let owner_idx = builder.insert(key, owner.clone(), req);
+            match builder.add_edge(owner_idx, idx) {
+                EdgeResult::Added => queue.push_back((owner_idx, level + 1)),
+                EdgeResult::Ignored => {}
+                EdgeResult::Full => break 'walk,
             }
         }
     }
@@ -1730,6 +1730,32 @@ mod tests {
         assert_eq!(edges(&build), [("b".to_string(), "a".to_string())]);
         assert!(!build.edge_cap_reached);
         assert!(!build.truncated());
+    }
+
+    /// Owners met again through more use sites keep one edge, and owners past
+    /// the node budget are omitted once each however often they recur.
+    #[test]
+    fn test_graph_repeated_owners_past_the_node_budget_are_omitted_once() {
+        let mut src = FakeSource::with_entities(vec![
+            entity("focus", "target", "file:///t.txt", loc(1, 0, 5, 1)),
+            entity("focus", "o1", "file:///o.txt", loc(1, 0, 10, 1)),
+            entity("focus", "o2", "file:///o.txt", loc(11, 0, 20, 1)),
+            entity("focus", "o3", "file:///o.txt", loc(21, 0, 30, 1)),
+        ]);
+        for line in [2, 3, 12, 13, 22, 23, 4] {
+            src.add_site("focus", "target", "file:///o.txt", loc(line, 0, line, 1));
+        }
+        let mut req = request("focus", 1);
+        req.root_instance = Some("target".to_string());
+        req.max_nodes = 2;
+
+        let build = build_graph(&src, &req);
+        let ids: Vec<&str> = build.nodes.iter().map(|n| n.id.as_str()).collect();
+        assert_eq!(ids, ["target", "o1"]);
+        assert_eq!(edges(&build), [("o1".to_string(), "target".to_string())]);
+        assert_eq!(build.omitted, 2);
+        assert!(!build.edge_cap_reached);
+        assert!(build.truncated());
     }
 
     #[test]

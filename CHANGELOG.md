@@ -1,5 +1,6 @@
 ### Unreleased
 
+* While building the graph, copy a use site's owner only when it becomes a new node, not for every use site that points at an existing node or one past the node budget. (#1554)
 * Share type names and lowercased keys in the alias-key index instead of copying them for every pattern and file, which cuts about 0.8 s and 250 MiB from a Millennium Dawn workspace scan. (#1613)
 * List the languages of a CSV localization file in column order, so two runs over the same files report missing-language diagnostics in the same order. (#1607)
 * Pick the graph entity under the cursor in one pass instead of collecting and sorting every containing instance. (#1555)
