@@ -243,7 +243,7 @@ this repo under [`engine/`](https://github.com/MillenniumDawn/cwtools-vscode/tre
 * [vic3-config](https://github.com/cwtools/cwtools-vic3-config)
 * [ck2-config](https://github.com/cwtools/cwtools-ck2-config)
 * [eu4-config](https://github.com/cwtools/cwtools-eu4-config)
-* [hoi4-config](https://github.com/cwtools/cwtools-hoi4-config)
+* [hoi4-config](https://github.com/MillenniumDawn/cwtools-hoi4-config)
 * [stellaris-config](https://github.com/cwtools/cwtools-stellaris-config)
 * [ir-config](https://github.com/cwtools/cwtools-ir-config)
 * [ck3-config](https://github.com/cwtools/cwtools-ck3-config)

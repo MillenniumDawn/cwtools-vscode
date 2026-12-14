@@ -1,6 +1,6 @@
 ### Unreleased
 
-* Read the HOI4 rules for the Millennium Dawn guard in CI from `MillenniumDawn/cwtools-hoi4-config` instead of the Kaiserreich fork.
+* Use the Millennium Dawn HOI4 rules in the extension, engine tests and CI. The new rules recognize `include_constructions`, `not_tooltip`, subdoctrine reward `mastery` and map mode `target_array`, and accept decimals in ideology acceptance and resource costs.
 
 ### 4.0.16
 

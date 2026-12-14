@@ -1,6 +1,6 @@
 # cwtools guard baseline. Regenerate with python3 scripts/guard.py md --bless
 # corpus: Millennium-Dawn @ e28bb72afe
-# rules:  cwtools-hoi4-config/Config @ 3a0a4e9
+# rules:  cwtools-hoi4-config/Config @ 5bfaef1
 file,line,severity,code,message
 common/abilities/generic_leader_abilities.txt,104,Warning,CW100,Localisation key ABILITY_STAFF_OFFICE_PLAN is not defined for any language
 common/abilities/generic_leader_abilities.txt,105,Warning,CW100,Localisation key ABILITY_STAFF_OFFICE_PLAN_DESC is not defined for any language
