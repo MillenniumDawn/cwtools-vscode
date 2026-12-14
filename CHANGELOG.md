@@ -1,6 +1,14 @@
 ### Unreleased
 
 * CI: the release PR runs only the build and cheap checks, docs-only PRs skip the build and engine jobs unless they touch `ERROR_CODES.md`, which the CLI embeds, macOS jobs run on main pushes only, and CodeQL scans only the languages a PR changes.
+* Match an alias key written as `enum[name]` against the values collected for a complex enum, so `alias[trigger:enum[equipment_category]]` no longer makes every trigger key and value pass. Without the base game, an unknown trigger still passes but a bad value on a known one does not. (#1610)
+* Resolve `PREV` to the right scope inside `OR`, `AND` and `NOT`, which were mistaken for country tags. (#1610)
+* Accept variables where HOI4 reads a state, country or database object out of one: `controls_state = v`, `state = GER.my_state`, `has_tech = var:my_tech`. (#1610)
+* Index variables set inside unkeyed blocks, through another scope (`my_card:total`), or by `find_highest_in_array` and `find_lowest_in_array`, so they are not reported as unset. A variable set as `area_@GER` is also known as `area_GER`. (#1610)
+* Expand `enum[...]` in modifier names, so `sp_tag_radar_speed_factor` and the other project tag modifiers are known. (#1610)
+* Stop reporting a localisation formatter call such as `tech_effect|radio_detection` as a missing key. (#1610)
+* Accept a known modifier with a plain value inside a block that also allows `<type> = { ... }` entries, instead of reporting it as a malformed block. (#1610)
+* Use the Millennium Dawn HOI4 rules in the extension, engine tests and CI. The new rules recognize `include_constructions`, `not_tooltip`, subdoctrine reward `mastery` and map mode `target_array`, and accept decimals in ideology acceptance and resource costs.
 
 ### 4.0.16
 

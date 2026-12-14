@@ -30,7 +30,7 @@ env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: "1"
   MD_REPO: MillenniumDawn/Millennium-Dawn
-  RULES_REPO: Kaiserreich/cwtools-hoi4-config
+  RULES_REPO: MillenniumDawn/cwtools-hoi4-config
 
 jobs:
   # Decides how much of the suite a pull request needs. The release PR only
@@ -741,7 +741,7 @@ jobs:
       - name: Check out ruleset at the pinned revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: Kaiserreich/cwtools-hoi4-config
+          repository: ${{ env.RULES_REPO }}
           ref: ${{ needs.pins.outputs.rules_rev }}
           path: _guard-inputs/cwtools-hoi4-config
           persist-credentials: false

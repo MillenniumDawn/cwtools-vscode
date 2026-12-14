@@ -531,10 +531,11 @@ alias[ai_strategy_rule:ai_strategy] = {
 }
 
 #[test]
-fn scripted_loc_value_is_not_cw500() {
+fn runtime_value_is_not_cw500() {
     // A `[...]` value is inline scripted localisation / a defined_text reference
-    // resolved at runtime (e.g. `picture = "[GetCivilWarVictorPicture]"`), not a
-    // literal type instance, so it must not flag CW500.
+    // resolved at runtime (e.g. `picture = "[GetCivilWarVictorPicture]"`), and
+    // `var:name` reads the instance from a variable. Neither is a literal type
+    // instance, so neither may flag CW500.
     let cwt = r#"
 event = {
     requires_technology = <technology>
@@ -563,21 +564,26 @@ types = {
     idx.merge("file://tech.txt", map);
     idx.complete = true;
 
-    let script = "event = { requires_technology = \"[GetSomeTech]\" }\n";
-    let errs = validate(
-        cwt,
-        script,
-        &Opts {
-            path: "game/events/test.txt",
-            type_index: Some(&idx),
-            ..Opts::DEFAULT
-        },
-    );
-    assert!(
-        errs.iter().all(|e| e.code != Some("CW500")),
-        "scripted-loc [..] value must not flag CW500, got: {:?}",
-        errs
-    );
+    for (value, flagged) in [
+        ("\"[GetSomeTech]\"", false),
+        ("var:my_tech", false),
+        ("not_a_tech", true),
+    ] {
+        let errs = validate(
+            cwt,
+            &format!("event = {{ requires_technology = {value} }}\n"),
+            &Opts {
+                path: "game/events/test.txt",
+                type_index: Some(&idx),
+                ..Opts::DEFAULT
+            },
+        );
+        assert_eq!(
+            errs.iter().any(|e| e.code == Some("CW500")),
+            flagged,
+            "{value} got: {errs:?}"
+        );
+    }
 }
 
 #[test]

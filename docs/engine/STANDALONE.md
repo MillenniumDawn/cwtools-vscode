@@ -15,7 +15,7 @@ cargo build --release --manifest-path engine/Cargo.toml -p cwtools_lsp --bin cwt
 ```
 
 Use an explicit workspace root and a HOI4 rules checkout. Rules are not bundled;
-clone [cwtools-hoi4-config](https://github.com/cwtools/cwtools-hoi4-config) and
+clone [cwtools-hoi4-config](https://github.com/MillenniumDawn/cwtools-hoi4-config) and
 use its `Config` directory. A minimal JSON-RPC initialize request is:
 
 ```json

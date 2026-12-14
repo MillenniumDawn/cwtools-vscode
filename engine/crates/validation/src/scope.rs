@@ -1,5 +1,5 @@
 use cwtools_game::constants::Game;
-use cwtools_game::scope_engine::{SCOPE_ANY, ScopeContext, ScopeId};
+use cwtools_game::scope_engine::{SCOPE_ANY, ScopeContext, ScopeId, ScopeResult};
 use cwtools_game::scope_registry::ScopeRegistry;
 use cwtools_rules::rules_types::*;
 
@@ -42,6 +42,7 @@ pub(crate) fn validate_scope_target(
     ctx: &mut ScopeContext,
     value: &str,
     expected: &[String],
+    is_variable: impl Fn(&str) -> bool,
     leaf: &cwtools_parser::ast::Leaf,
     file_path: &crate::FilePath,
     errors: &mut Vec<ValidationError>,
@@ -64,7 +65,7 @@ pub(crate) fn validate_scope_target(
     ctx.restore(saved);
     let reg = ctx.registry.as_ref();
     let (code, message) = match result {
-        cwtools_game::scope_engine::ScopeResult::WrongScope {
+        ScopeResult::WrongScope {
             command,
             current,
             expected: exp,
@@ -76,7 +77,7 @@ pub(crate) fn validate_scope_target(
                 code.format(&[&command, &reg.name_of(current), &exp_names.join(" or ")]),
             )
         }
-        cwtools_game::scope_engine::ScopeResult::NewScope { scope, .. }
+        ScopeResult::NewScope { scope, .. }
             if !expected.is_empty() && !scope_matches_required(scope, reg, expected) =>
         {
             let code = &error_codes::CW243_TARGET_WRONG_SCOPE;
@@ -85,7 +86,8 @@ pub(crate) fn validate_scope_target(
                 code.format(&[value, &reg.name_of(scope), &expected.join(" or ")]),
             )
         }
-        cwtools_game::scope_engine::ScopeResult::NotFound => {
+        // A variable holding a scope is a target too: `state = GER.my_state`.
+        ScopeResult::NotFound if !is_variable(value) => {
             let code = &error_codes::CW244_INVALID_TARGET;
             (code, code.format(&[value, &expected.join(" or ")]))
         }
@@ -180,9 +182,14 @@ pub(crate) fn enter_block_scope(
         push_named_scope(ctx, push);
     } else {
         let before = ctx.scope_depth();
-        ctx.change_scope(key);
+        let result = ctx.change_scope(key);
         let indexed_instance = type_index.is_some_and(|index| index.is_any_instance(key));
         if ctx.scope_depth() == before && (looks_like_data_ref(key) || indexed_instance) {
+            // `OR`, `AND` and `NOT` pass for a country tag but add no scope
+            // level, so a `PREV` inside them must still reach the outer scope.
+            if matches!(result, ScopeResult::NewScope { .. }) {
+                ctx.scopes.pop();
+            }
             let state_id = if numeric_state_ok
                 && game == Some(Game::Hoi4)
                 && !key.is_empty()

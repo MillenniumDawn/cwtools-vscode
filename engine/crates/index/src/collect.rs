@@ -531,22 +531,46 @@ fn walk_variables_and_value_sets(
 ) {
     let arena = &file.arena;
     for child in children {
-        let Child::Leaf(li) = child else { continue };
-        let leaf = &arena.leaves[*li as usize];
+        let leaf = match child {
+            Child::Leaf(li) => &arena.leaves[*li as usize],
+            // An unkeyed block, such as one entry of a doctrine's `milestones`.
+            Child::LeafValue(li) => {
+                if let Value::Clause(ch) = &arena.leaf_values[*li as usize].value {
+                    walk_variables_and_value_sets(
+                        ch,
+                        file,
+                        ruleset,
+                        table,
+                        var_effects,
+                        vs_active,
+                        out,
+                    );
+                }
+                continue;
+            }
+            _ => continue,
+        };
 
         if let Some(effects) = var_effects
             && let Value::Clause(ch) = &leaf.value
         {
-            let in_effects = table
+            let outputs = table
                 .with_string(leaf.key.normal, |k| {
-                    effects.contains(k.to_ascii_lowercase().as_str())
+                    let key = k.to_ascii_lowercase();
+                    effects.contains(&key).then(|| {
+                        ruleset
+                            .value_set_effect_fields()
+                            .get(&key)
+                            .map_or(&[][..], Vec::as_slice)
+                    })
                 })
-                .unwrap_or(false);
-            if in_effects {
+                .flatten();
+            if let Some(outputs) = outputs {
                 crate::variables::extract_set_variable_defs_block(
                     ch,
                     arena,
                     table,
+                    outputs,
                     &mut out.variables,
                 );
             }
@@ -991,25 +1015,35 @@ unrelated_root = {
     fn reference_variables(
         children: &[Child],
         arena: &Arena,
+        ruleset: &RuleSet,
         table: &StringTable,
         effects: &HashSet<String>,
         out: &mut Vec<DefinedVariable>,
     ) {
         for child in children {
-            let Child::Leaf(li) = child else { continue };
-            let leaf = &arena.leaves[*li as usize];
-            let Value::Clause(ch) = &leaf.value else {
+            let (key, value) = match child {
+                Child::Leaf(li) => {
+                    let leaf = &arena.leaves[*li as usize];
+                    let key = table.get_string(leaf.key.normal).unwrap_or_default();
+                    (key.to_ascii_lowercase(), &leaf.value)
+                }
+                Child::LeafValue(li) => (String::new(), &arena.leaf_values[*li as usize].value),
+                _ => continue,
+            };
+            let Value::Clause(ch) = value else {
                 continue;
             };
-            let in_effects = table
-                .with_string(leaf.key.normal, |k| {
-                    effects.contains(k.to_ascii_lowercase().as_str())
-                })
-                .unwrap_or(false);
-            if in_effects {
-                crate::variables::extract_set_variable_defs_block(ch, arena, table, out);
+            if effects.contains(&key) {
+                let outputs = ruleset.value_set_effect_fields().get(&key);
+                crate::variables::extract_set_variable_defs_block(
+                    ch,
+                    arena,
+                    table,
+                    outputs.map_or(&[], Vec::as_slice),
+                    out,
+                );
             }
-            reference_variables(ch, arena, table, effects, out);
+            reference_variables(ch, arena, ruleset, table, effects, out);
         }
     }
 
@@ -1021,8 +1055,16 @@ unrelated_root = {
         out: &mut HashMap<String, Vec<String>>,
     ) {
         for child in children {
-            let Child::Leaf(li) = child else { continue };
-            let leaf = &file.arena.leaves[*li as usize];
+            let leaf = match child {
+                Child::Leaf(li) => &file.arena.leaves[*li as usize],
+                Child::LeafValue(li) => {
+                    if let Value::Clause(sub) = &file.arena.leaf_values[*li as usize].value {
+                        reference_value_sets(sub, file, ruleset, table, out);
+                    }
+                    continue;
+                }
+                _ => continue,
+            };
             let ns = dynamic_values::value_set_leaf(leaf, file, ruleset, table, out);
             if let Value::Clause(sub) = &leaf.value
                 && ns.as_deref() != Some("variable")
@@ -1068,6 +1110,11 @@ alias[effect:set_country_flag] = {
     flag = value_set[country_flag]
     value = int
 }
+alias[trigger:find_highest_in_array] = {
+    array = scalar
+    value = value_set[variable]
+    index = value_set[variable]
+}
 "#;
         const SCRIPT: &str = r#"
 first = {
@@ -1088,6 +1135,12 @@ second = {
     }
     set_country_flag = { flag = flagged set_variable = { var = in_flag_block } }
 }
+third = {
+    find_highest_in_array = { array = scores value = top_score index = i }
+    milestones = {
+        { set_variable = { var = in_unkeyed_block } set_country_flag = unkeyed_flag }
+    }
+}
 "#;
         let table = StringTable::new();
         let with_value_sets = ast_to_ruleset(&parse_string(RULES, &table), &table);
@@ -1105,6 +1158,7 @@ second = {
                     reference_variables(
                         &file.root_children,
                         &file.arena,
+                        ruleset,
                         &table,
                         effects,
                         &mut variables,
@@ -1141,12 +1195,21 @@ second = {
                 "nested_var",
                 "holder",
                 "deep_var",
-                "in_flag_block"
+                "in_flag_block",
+                "scores",
+                "top_score",
+                "in_unkeyed_block"
             ]
         );
         assert_eq!(
             both.value_sets["country_flag"],
-            ["plain_flag", "block_flag", "nested_flag", "flagged"],
+            [
+                "plain_flag",
+                "block_flag",
+                "nested_flag",
+                "flagged",
+                "unkeyed_flag"
+            ],
             "hidden_flag sits inside a variable-namespace block"
         );
     }
