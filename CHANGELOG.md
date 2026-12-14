@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Read the HOI4 rules for the Millennium Dawn guard in CI from `MillenniumDawn/cwtools-hoi4-config` instead of the Kaiserreich fork.
+
 ### 4.0.16
 
 * Keep each CLI report source in one reused text buffer with line offsets instead of one string per line. (#1573)
