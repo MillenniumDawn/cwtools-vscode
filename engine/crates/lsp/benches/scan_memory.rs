@@ -14,6 +14,10 @@
 //! above a linked worktree's folder too). When either is missing it prints why and
 //! measures nothing. No base game is configured. A run takes a few minutes, most
 //! of it the workspace scan.
+//!
+//! It loads English localisation only, as the extension does by default. Set
+//! `CWTOOLS_SCAN_LANGUAGES=all` to load every language instead; the header says
+//! which lane ran.
 
 #[path = "support/args.rs"]
 mod args;
@@ -47,12 +51,51 @@ const SCAN_TIMEOUT: Duration = Duration::from_secs(600);
 /// The server's profiling buffer (`PROFILE_BUFFER_CAP` in `cwtools_profiling`).
 const PROFILE_BUFFER_CAP: usize = 4 * 1024 * 1024;
 
+/// Which localisation languages the server loads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lane {
+    /// English only, the extension's default `cwtools.localisation.languages`.
+    English,
+    /// Every language the corpus ships (`CWTOOLS_SCAN_LANGUAGES=all`).
+    All,
+}
+
+impl Lane {
+    fn from_env(value: Option<&str>) -> Self {
+        match value.map(str::trim) {
+            Some(v) if v.eq_ignore_ascii_case("all") => Self::All,
+            None | Some("") => Self::English,
+            Some(v) if v.eq_ignore_ascii_case("english") => Self::English,
+            Some(other) => panic!(
+                "CWTOOLS_SCAN_LANGUAGES={other:?}: expected `all` or `english` (the default)"
+            ),
+        }
+    }
+
+    fn initialization_options(self, mut options: Value) -> Value {
+        if self == Self::English {
+            options["localisationLanguages"] = json!(["English"]);
+        }
+        options
+    }
+
+    fn describe(self) -> &'static str {
+        match self {
+            Self::English => {
+                "English only (the extension's default; CWTOOLS_SCAN_LANGUAGES=all for every language)"
+            }
+            Self::All => "all languages (CWTOOLS_SCAN_LANGUAGES=all)",
+        }
+    }
+}
+
 fn main() {
     args::dispatch(NAME, std::env::args().skip(1), run);
 }
 
 fn run() {
     let mut evidence = Evidence::new(NAME);
+    let lane = Lane::from_env(std::env::var("CWTOOLS_SCAN_LANGUAGES").ok().as_deref());
     let (Some(mod_path), Some(rules_dir)) = (
         checkout("CWTOOLS_CORPUS", "Millennium-Dawn"),
         checkout("CWTOOLS_RULES", "cwtools-hoi4-config/Config"),
@@ -98,11 +141,11 @@ fn run() {
                 "processId": std::process::id(),
                 "rootUri": file_uri(&mod_path),
                 "capabilities": {},
-                "initializationOptions": {
+                "initializationOptions": lane.initialization_options(json!({
                     "language": "hoi4",
                     "rulesCache": rules_dir.to_string_lossy(),
                     "cacheDir": cache_dir.path().to_string_lossy(),
-                },
+                })),
             }),
         ),
     );
@@ -145,6 +188,7 @@ fn run() {
     println!("\ncorpus: {} @ {}", mod_path.display(), revision(&mod_path));
     println!("rules:  {} @ {}", rules_dir.display(), revision(&rules_dir));
     println!("cache:  cold (fresh cacheDir and scratch HOME)");
+    println!("langs:  {}", lane.describe());
     println!(
         "scan:   {:.2} s, `initialized` sent to the closing loadingBar",
         scan_time.as_secs_f64()

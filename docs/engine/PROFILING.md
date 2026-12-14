@@ -67,8 +67,15 @@ cargo bench -p cwtools_lsp --bench scan_memory
 It starts the real server with `CWTOOLS_PROFILE=1` on a fresh cache and scratch
 home, so the scan is cold. After the scan it fetches the profiling log and prints
 the scan wall time, the corpus and rules git revisions, and one line per
-`rss sample` in order. Compare runs only when the revisions and the cache state
-match.
+`rss sample` in order. Compare runs only when the revisions, the cache state and
+the language lane match.
+
+By default the server loads English localisation only, which is what the
+extension sends unless `cwtools.localisation.languages` is changed. Set
+`CWTOOLS_SCAN_LANGUAGES=all` to load every language the corpus ships; the
+`langs:` line in the header says which lane ran. On Millennium Dawn the
+all-languages lane adds about 2 s and 700 MiB of peak RSS, nearly all of it in
+the localisation step.
 
 The `loc_display_start` and `loc_display_done` samples surround the primary
 localisation display collection before parent and vanilla fallback merges. The
