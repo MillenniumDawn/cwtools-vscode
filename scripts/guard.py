@@ -80,10 +80,9 @@ def relativize_file(file: str, roots: list[str]) -> str:
 
 
 def normalize_rows(raw: str, corpus: Path, rules: Path | None = None) -> list[str]:
-    lines = raw.splitlines()
-    if not lines:
+    reader = csv.reader(io.StringIO(raw, newline=""))
+    if next(reader, None) is None:
         return []
-    reader = csv.reader(io.StringIO("\n".join(lines[1:])))
     rows: list[str] = []
     roots: list[str] | None = None
     for row in reader:
@@ -96,19 +95,36 @@ def normalize_rows(raw: str, corpus: Path, rules: Path | None = None) -> list[st
         if roots is None:
             roots = report_roots(corpus, rules)
         row[0] = relativize_file(row[0], roots)
+        row = [c.replace("\r\n", "\n").replace("\r", "\n") for c in row]
         rows.append(",".join(csv_escape(c) for c in row))
     rows.sort()
     return rows
 
 
 def report_body(text: str) -> list[str]:
-    seen = False
+    """The CSV records after the `#` header, one entry per record even when a
+    quoted field spans lines, so a multiline message counts and diffs once."""
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
     out: list[str] = []
-    for line in text.splitlines():
-        if seen or not line.startswith("#"):
-            seen = True
+    seen = open_quote = False
+    for line in lines:
+        if not seen and line.startswith("#"):
+            continue
+        seen = True
+        if open_quote:
+            out[-1] += "\n" + line
+        else:
             out.append(line)
+        open_quote ^= line.count('"') % 2 == 1
     return out
+
+
+def diff_counts(diff_lines: list[str]) -> tuple[int, int]:
+    removed = sum(1 for d in diff_lines if d[:1] == "-" and not d.startswith("---"))
+    added = sum(1 for d in diff_lines if d[:1] == "+" and not d.startswith("+++"))
+    return removed, added
 
 
 def report_diff(
@@ -799,14 +815,7 @@ def run_guard(config: Config) -> int:
                 diff_path.write_text(
                     "\n".join(diff_lines) + "\n", encoding="utf-8", newline="\n"
                 )
-                removed = sum(
-                    line.startswith("-") and not line.startswith("---")
-                    for line in diff_lines
-                )
-                added = sum(
-                    line.startswith("+") and not line.startswith("+++")
-                    for line in diff_lines
-                )
+                removed, added = diff_counts(diff_lines)
                 print(
                     f"guard: re-blessing {config.baseline} "
                     f"({before} -> {after} diagnostics; -{removed} +{added} rows)"
@@ -901,16 +910,7 @@ def run_guard(config: Config) -> int:
             "\n".join(diff_lines) + "\n", encoding="utf-8", newline="\n"
         )
 
-        removed = sum(
-            1
-            for line in diff_lines
-            if line.startswith("-") and not line.startswith("---")
-        )
-        added = sum(
-            1
-            for line in diff_lines
-            if line.startswith("+") and not line.startswith("+++")
-        )
+        removed, added = diff_counts(diff_lines)
         base_n = max(len(baseline_body) - 1, 0)
         curr_n = max(len(current_body) - 1, 0)
 
