@@ -231,7 +231,6 @@ common/country_leader/01_air_chief_traits.txt,503,Warning,CW235,Modifier air_sup
 common/country_leader/01_air_chief_traits.txt,504,Warning,CW235,Modifier air_intercept_efficiency has value 0. Modifiers are additive so likely doesn't do anything
 common/country_leader/01_army_chief_traits.txt,289,Warning,CW235,Modifier army_morale_factor has value 0. Modifiers are additive so likely doesn't do anything
 common/country_leader/01_army_chief_traits.txt,330,Warning,CW235,Modifier army_org_factor has value 0. Modifiers are additive so likely doesn't do anything
-common/country_leader/01_intelligence_agency_traits.txt,50,Error,CW263,Unexpected field 'operation_steal_tech_outcome'
 common/country_leader/01_navy_chief_traits.txt,145,Warning,CW235,Modifier convoy_raiding_efficiency_factor has value 0. Modifiers are additive so likely doesn't do anything
 common/country_leader/01_navy_chief_traits.txt,190,Warning,CW235,Modifier experience_gain_navy_unit_factor has value 0. Modifiers are additive so likely doesn't do anything
 common/country_leader/01_navy_chief_traits.txt,53,Warning,CW235,Modifier navy_capital_ship_attack_factor has value 0. Modifiers are additive so likely doesn't do anything
@@ -1499,7 +1498,6 @@ common/decisions/Serbia.txt,349,Information,CW272,Alias for custom_override_tool
 common/decisions/Serbia.txt,51,Information,CW272,Alias for custom_override_tooltip trigger (see that trigger for more info). Kept for backward compatibility.Prefer custom_override_tooltip instead.
 common/decisions/Serbia.txt,6,Information,CW272,Alias for custom_override_tooltip trigger (see that trigger for more info). Kept for backward compatibility.Prefer custom_override_tooltip instead.
 common/decisions/Serbia.txt,83,Information,CW272,Alias for custom_override_tooltip trigger (see that trigger for more info). Kept for backward compatibility.Prefer custom_override_tooltip instead.
-common/decisions/Singapore.txt,937,Error,CW263,Unexpected field 'operation_risk'
 common/decisions/South_Ossetia.txt,917,Information,CW272,Alias for custom_override_tooltip trigger (see that trigger for more info). Kept for backward compatibility.Prefer custom_override_tooltip instead.
 common/decisions/South_Ossetia.txt,939,Information,CW272,Alias for custom_override_tooltip trigger (see that trigger for more info). Kept for backward compatibility.Prefer custom_override_tooltip instead.
 common/decisions/Spain.txt,17,Information,CW272,Alias for custom_override_tooltip trigger (see that trigger for more info). Kept for backward compatibility.Prefer custom_override_tooltip instead.
@@ -2309,7 +2307,6 @@ common/ideas/Serbian.txt,3225,Warning,CW100,Localisation key KOS_international_a
 common/ideas/Subject_Russia.txt,4886,Warning,CW242,"Field 'picture' appears 2 time(s), expected at most 1"
 common/ideas/Swedish.txt,1248,Error,CW240,"Field 'country_resource_cost_oil' has value '-0.05', expected Int { min: -2147483648, max: 2147483647 }"
 common/ideas/czech_republic.txt,4954,Warning,CW100,Localisation key Parliamentary_republic_idea is not defined for any language
-common/ideas/czech_republic.txt,720,Error,CW263,Unexpected field 'operation_risk'
 common/ideas/saudi_arabia.txt,586,Warning,CW235,Modifier power_balance_weekly has value 0. Modifiers are additive so likely doesn't do anything
 common/ideas/subparty_policies.txt,154,Warning,CW235,Modifier political_power_factor has value 0. Modifiers are additive so likely doesn't do anything
 common/ideas/subparty_policies.txt,634,Warning,CW235,Modifier political_power_gain has value 0. Modifiers are additive so likely doesn't do anything
@@ -2350,14 +2347,6 @@ common/ideologies/00_ideologies.txt,43,Warning,CW235,Modifier guarantee_tension 
 common/ideologies/00_ideologies.txt,44,Warning,CW235,Modifier annex_cost_factor has value 0. Modifiers are additive so likely doesn't do anything
 common/ideologies/00_ideologies.txt,45,Warning,CW235,Modifier puppet_cost_factor has value 0. Modifiers are additive so likely doesn't do anything
 common/intelligence_agency_upgrades/intelligence_agency_upgrades.txt,284,Information,CW272,Alias for custom_override_tooltip trigger (see that trigger for more info). Kept for backward compatibility.Prefer custom_override_tooltip instead.
-common/intelligence_agency_upgrades/intelligence_agency_upgrades.txt,704,Error,CW263,Unexpected field 'operation_steal_tech_outcome'
-common/intelligence_agency_upgrades/intelligence_agency_upgrades.txt,719,Error,CW263,Unexpected field 'operation_steal_tech_outcome'
-common/intelligence_agency_upgrades/intelligence_agency_upgrades.txt,734,Error,CW263,Unexpected field 'operation_steal_tech_outcome'
-common/map_modes/EU_map_mode.txt,69,Error,CW263,Unexpected field 'target_array'
-common/map_modes/EU_map_mode.txt,88,Error,CW263,Unexpected field 'target_array'
-common/map_modes/GCC_map_mode.txt,13,Error,CW263,Unexpected field 'target_array'
-common/map_modes/GCC_map_mode.txt,26,Error,CW263,Unexpected field 'target_array'
-common/map_modes/SCO_map_mode.txt,33,Error,CW263,Unexpected field 'target_array'
 common/military_industrial_organization/organizations/MD_ENG_organizations.txt,11318,Information,CW272,Alias for custom_override_tooltip trigger (see that trigger for more info). Kept for backward compatibility.Prefer custom_override_tooltip instead.
 common/military_industrial_organization/organizations/MD_ENG_organizations.txt,12044,Information,CW272,Alias for custom_override_tooltip trigger (see that trigger for more info). Kept for backward compatibility.Prefer custom_override_tooltip instead.
 common/military_industrial_organization/organizations/MD_ENG_organizations.txt,1513,Information,CW272,Alias for custom_override_tooltip trigger (see that trigger for more info). Kept for backward compatibility.Prefer custom_override_tooltip instead.
@@ -9061,8 +9050,6 @@ common/scripted_triggers/99_EH_scripted_triggers.txt,336,Information,CW272,Alias
 common/scripted_triggers/99_EH_scripted_triggers.txt,344,Information,CW272,Alias for custom_override_tooltip trigger (see that trigger for more info). Kept for backward compatibility.Prefer custom_override_tooltip instead.
 common/scripted_triggers/99_EH_scripted_triggers.txt,51,Information,CW272,Alias for custom_override_tooltip trigger (see that trigger for more info). Kept for backward compatibility.Prefer custom_override_tooltip instead.
 common/scripted_triggers/99_EH_scripted_triggers.txt,81,Information,CW272,Alias for custom_override_tooltip trigger (see that trigger for more info). Kept for backward compatibility.Prefer custom_override_tooltip instead.
-common/scripted_triggers/99_EU_scripted_triggers.txt,1232,Warning,CW246,The variable max_1_tmp has not been set
-common/scripted_triggers/99_EU_scripted_triggers.txt,1247,Warning,CW246,The variable max_2_tmp has not been set
 common/scripted_triggers/99_EU_scripted_triggers.txt,1272,Information,CW272,Alias for custom_override_tooltip trigger (see that trigger for more info). Kept for backward compatibility.Prefer custom_override_tooltip instead.
 common/scripted_triggers/99_EU_scripted_triggers.txt,1279,Information,CW272,Alias for custom_override_tooltip trigger (see that trigger for more info). Kept for backward compatibility.Prefer custom_override_tooltip instead.
 common/scripted_triggers/99_EU_scripted_triggers.txt,17,Information,CW272,Alias for custom_override_tooltip trigger (see that trigger for more info). Kept for backward compatibility.Prefer custom_override_tooltip instead.
@@ -9277,15 +9264,6 @@ common/special_projects/projects/zz_event_horizon_special_projects.txt,804,Error
 common/technology_sharing/00_tech_sharing_groups.txt,4,Warning,CW100,Localisation key continuous_tech_share_group_name is not defined for any language
 common/technology_sharing/00_tech_sharing_groups.txt,5,Warning,CW100,Localisation key continuous_tech_share_group_desc is not defined for any language
 common/unit_leader/01_army_leader_traits.txt,1343,Warning,CW246,The variable num_special_forces has not been set
-common/unit_leader/03_operative_traits.txt,163,Error,CW263,Unexpected field 'operation_steal_tech_risk'
-common/unit_leader/03_operative_traits.txt,164,Error,CW263,Unexpected field 'operation_steal_tech_outcome'
-common/unit_leader/03_operative_traits.txt,232,Error,CW263,Unexpected field 'target_sabotage_cost'
-common/unit_leader/03_operative_traits.txt,248,Error,CW263,Unexpected field 'target_sabotage_cost'
-common/unit_leader/03_operative_traits.txt,265,Error,CW263,Unexpected field 'operation_steal_tech_risk'
-common/unit_leader/03_operative_traits.txt,266,Error,CW263,Unexpected field 'operation_steal_tech_outcome'
-common/unit_leader/03_operative_traits.txt,42,Error,CW263,Unexpected field 'target_sabotage_risk'
-common/unit_leader/03_operative_traits.txt,54,Error,CW263,Unexpected field 'operation_infiltrate_risk'
-common/unit_leader/03_operative_traits.txt,82,Error,CW263,Unexpected field 'operation_infiltrate_risk'
 common/unit_medals/HOL_medals.txt,31,Warning,CW242,"Field 'unit_modifiers' appears 2 time(s), expected at most 1"
 common/unit_medals/MD_default.txt,116,Warning,CW242,"Field 'officer_xp' appears 0 time(s), expected at least 1"
 common/unit_medals/MD_default.txt,30,Warning,CW242,"Field 'officer_xp' appears 0 time(s), expected at least 1"

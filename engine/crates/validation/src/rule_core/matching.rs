@@ -275,16 +275,18 @@ pub(super) fn classify_pattern_match(
 }
 
 /// An enum the config leaves undefined is collected from the workspace as a
-/// complex enum. Its collected values decide the match; only an enum with no
-/// collected values stays permissive.
+/// complex enum. A key outside the collected values is only refused once the
+/// base game is loaded: without it, the key may be a vanilla value or any other
+/// vanilla name.
 fn complex_enum_pattern_match(
     enum_name: &str,
     middle: &str,
     type_index: Option<&cwtools_index::TypeIndex>,
 ) -> PatternMatch {
-    let Some(values) = type_index.map(|idx| &idx.complex_enum_values) else {
+    let Some(idx) = type_index else {
         return PatternMatch::PermissiveOnly;
     };
+    let values = &idx.complex_enum_values;
     let mut collected = values.values(enum_name).peekable();
     if collected.peek().is_none() {
         PatternMatch::PermissiveOnly
@@ -292,8 +294,10 @@ fn complex_enum_pattern_match(
         || collected.any(|value| value.eq_ignore_ascii_case(middle))
     {
         PatternMatch::Confident
-    } else {
+    } else if idx.complete {
         PatternMatch::No
+    } else {
+        PatternMatch::PermissiveOnly
     }
 }
 
@@ -737,6 +741,7 @@ mod tests {
     #[test]
     fn complex_enum_alias_key_matches_collected_values_only() {
         let mut idx = TypeIndex::new();
+        idx.complete = true;
         idx.complex_enum_values.merge_file(
             "file://script_enums.txt",
             HashMap::from([(
@@ -753,6 +758,12 @@ mod tests {
             PatternMatch::Confident
         );
         assert_eq!(enum_alias_match("has_war", Some(&idx)), PatternMatch::No);
+        idx.complete = false;
+        assert_eq!(
+            enum_alias_match("has_war", Some(&idx)),
+            PatternMatch::PermissiveOnly,
+            "the base game may define the key"
+        );
         assert_eq!(
             enum_alias_match("has_war", Some(&TypeIndex::new())),
             PatternMatch::PermissiveOnly

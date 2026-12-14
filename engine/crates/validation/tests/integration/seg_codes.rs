@@ -392,6 +392,61 @@ fn quoted_target_in_the_wrong_scope_is_still_cw243() {
     assert_eq!(c, ["CW243"]);
 }
 
+/// HOI4 reads a state or country out of a variable, with or without `var:`.
+#[test]
+fn variable_holding_a_scope_is_a_target() {
+    let mut index = TypeIndex::new();
+    index.var_index.add_name("my_country");
+    let opts = Opts {
+        type_index: Some(&index),
+        ..HOI4
+    };
+    for script in [
+        "foo = { tgt = my_country }",
+        "foo = { tgt = GER.my_country }",
+        "foo = { tgt = PREV.my_country^0 }",
+        "foo = { tgt = var:anything }",
+    ] {
+        let c = codes(TARGET_RULES, script, &opts);
+        assert!(c.is_empty(), "{script} got: {c:?}");
+    }
+    let c = codes(TARGET_RULES, "foo = { tgt = never_set }", &opts);
+    assert_eq!(c, ["CW244"]);
+}
+
+const FLOW_KEYWORD_RULES: &str = r#"
+scopes = {
+    Country = { aliases = { country } }
+    State = { aliases = { state } }
+}
+types = { type[foo] = { path = "game/common/foo" } }
+foo = { alias_name[trigger] = alias_match_left[trigger] }
+alias[trigger:scope_field] = { alias_name[trigger] = alias_match_left[trigger] }
+alias[trigger:OR] = { alias_name[trigger] = alias_match_left[trigger] }
+alias[trigger:AND] = { alias_name[trigger] = alias_match_left[trigger] }
+alias[trigger:NOT] = { alias_name[trigger] = alias_match_left[trigger] }
+## scope = country
+alias[trigger:country_only] = bool
+## scope = state
+alias[trigger:state_only] = bool
+"#;
+
+#[test]
+fn prev_reaches_the_outer_scope_from_inside_a_flow_keyword() {
+    for keyword in ["OR", "AND", "NOT"] {
+        for (trigger, wrong_scope) in [("country_only", false), ("state_only", true)] {
+            let script =
+                format!("foo = {{ 129 = {{ {keyword} = {{ PREV = {{ {trigger} = yes }} }} }} }}");
+            let c = codes(FLOW_KEYWORD_RULES, &script, &HOI4);
+            assert_eq!(
+                c.contains(&"CW104".to_string()),
+                wrong_scope,
+                "{script} got: {c:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn target_scope_probe_does_not_change_following_scope() {
     // The wrong-scope probe temporarily reaches state, but the next trigger is
@@ -682,6 +737,71 @@ fn known_modifier_scalar_is_not_taken_for_a_lenient_block_rule() {
         &with_modifiers(&modifiers),
     );
     assert_eq!(c, vec!["CW267".to_string()]);
+}
+
+#[test]
+fn known_modifier_scalar_is_still_wrong_for_a_block_rule_of_that_name() {
+    let c = codes(
+        r#"
+types = { type[foo] = { path = "game/common/foo" } }
+foo = {
+    attack_factor = {
+        dummy = scalar
+    }
+}
+"#,
+        "foo = { attack_factor = 0.05 }",
+        &with_modifiers(&modifier_set(&["attack_factor"])),
+    );
+    assert_eq!(c, vec!["CW267".to_string()]);
+}
+
+/// A trigger alias keyed by a complex enum, as HOI4's `equipment_category` is,
+/// beside a trigger the rules spell out.
+const COMPLEX_ENUM_ALIAS_RULES: &str = r#"
+enums = {
+    complex_enum[equipment_category] = {
+        path = "game/common"
+        path_file = "script_enums.txt"
+        name = { categories = { enum_name } }
+    }
+}
+types = { type[foo] = { path = "game/common/foo" } }
+foo = { alias_name[trigger] = alias_match_left[trigger] }
+alias[trigger:enum[equipment_category]] = variable_field
+alias[trigger:has_war] = bool
+"#;
+
+#[test]
+fn complex_enum_alias_does_not_excuse_a_known_trigger() {
+    let mut index = TypeIndex::new();
+    index.complex_enum_values.merge_file(
+        "file://script_enums.txt",
+        HashMap::from([(
+            "equipment_category".to_string(),
+            vec!["infantry".to_string()],
+        )]),
+    );
+    for (complete, script, expected) in [
+        (false, "foo = { infantry = 5 }", &[][..]),
+        (false, "foo = { has_war = maybe }", &["CW240"][..]),
+        // The base game may define it, and it is not loaded.
+        (false, "foo = { vanilla_scripted_trigger = yes }", &[][..]),
+        (true, "foo = { infantry = 5 }", &[][..]),
+        (true, "foo = { has_war = maybe }", &["CW240"][..]),
+        (true, "foo = { not_a_trigger = yes }", &["CW263"][..]),
+    ] {
+        index.complete = complete;
+        let c = codes(
+            COMPLEX_ENUM_ALIAS_RULES,
+            script,
+            &Opts {
+                type_index: Some(&index),
+                ..HOI4
+            },
+        );
+        assert_eq!(c, expected, "complete = {complete}: {script}");
+    }
 }
 
 /// A `modifier = { ... }` block whose contents are matched through the

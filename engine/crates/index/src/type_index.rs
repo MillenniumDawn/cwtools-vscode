@@ -367,8 +367,9 @@ impl VarIndex {
     }
 
     /// Normalized lookup key for a raw variable token: lowercased, unquoted, the base
-    /// before any `@`-concatenation, the last `.`-segment of that base, and before any
-    /// `?`/`^` selector. Mirrors F# `getVariableFromString` plus the read-side dot-split.
+    /// before any `@`-concatenation, the last `.`- or `:`-segment of that base, and before
+    /// any `?`/`^` selector. Mirrors F# `getVariableFromString` plus the read-side split:
+    /// `GER.x`, `var:x` and `my_card:x` all name `x`, in a scope read another way.
     pub fn normalize(raw: &str) -> String {
         let mut buf = String::new();
         Self::normalize_into(raw, &mut buf);
@@ -378,7 +379,7 @@ impl VarIndex {
     pub fn normalize_into(raw: &str, buf: &mut String) {
         let s = raw.trim().trim_matches('"');
         let before_amp = s.split('@').next().unwrap_or(s);
-        let last_seg = before_amp.rsplit('.').next().unwrap_or(before_amp);
+        let last_seg = before_amp.rsplit(['.', ':']).next().unwrap_or(before_amp);
         let core = last_seg.split(['?', '^']).next().unwrap_or(last_seg);
         buf.clear();
         buf.extend(core.trim().chars().map(|c| c.to_ascii_lowercase()));
@@ -2137,6 +2138,15 @@ mod tests {
         let mut vi = VarIndex::new();
         vi.set_vanilla_names(&["foo.bar^2".to_string()]);
         assert!(vi.contains("bar"));
+    }
+
+    #[test]
+    fn var_index_scope_prefix_names_the_same_variable() {
+        let mut vi = VarIndex::new();
+        vi.add_name("my_card:total_copies");
+        assert!(vi.contains("total_copies"));
+        assert!(vi.contains("GER.total_copies"));
+        assert!(!vi.contains("my_card"));
     }
 
     #[test]
