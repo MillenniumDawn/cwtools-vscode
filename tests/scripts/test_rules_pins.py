@@ -27,7 +27,7 @@ PINS = {
 
 REPOS = {
     "stellaris": "https://github.com/cwtools/cwtools-stellaris-config",
-    "hoi4": "https://github.com/cwtools/cwtools-hoi4-config",
+    "hoi4": "https://github.com/MillenniumDawn/cwtools-hoi4-config",
     "eu4": "https://github.com/cwtools/cwtools-eu4-config",
     "ck3": "https://github.com/cwtools/cwtools-ck3-config",
     "ck2": "https://github.com/cwtools/cwtools-ck2-config",
@@ -161,7 +161,7 @@ def test_parses_the_checked_in_games_file() -> None:
     assert "hoi4" in ids
     assert "stellaris" in ids
     hoi4 = next(game for game in games if game.game_id == "hoi4")
-    assert hoi4.repo.startswith("https://")
+    assert hoi4.repo == REPOS["hoi4"]
     assert re.fullmatch(r"[0-9a-f]{40}", hoi4.repo_ref)
 
 

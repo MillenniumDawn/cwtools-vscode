@@ -121,7 +121,8 @@ pub(super) fn validate_leaf(
                 if value_str.is_empty() {
                     return;
                 }
-                if value_str.starts_with('[') {
+                // `var:name` reads the instance from a variable at run time.
+                if value_str.starts_with('[') || starts_with_ci(value_str, "var:") {
                     return;
                 }
                 let type_name = match type_type {
@@ -352,7 +353,11 @@ pub(super) fn validate_leaf(
                         .unwrap_or(raw),
                     _ => raw,
                 };
-                validate_scope_target(sc, value, expected, leaf, file_path, errors);
+                let is_variable = |name: &str| {
+                    ctx.is_loop_var(name)
+                        || type_index.is_some_and(|idx| idx.var_index.contains(name))
+                };
+                validate_scope_target(sc, value, expected, is_variable, leaf, file_path, errors);
             });
         }
 
