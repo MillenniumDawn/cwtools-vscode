@@ -143,7 +143,7 @@ pub mod bench_support {
                         crate::references::strip_affix(&site.key, &pattern.prefix, &pattern.suffix)
                     {
                         pairs += 1;
-                        distinct.insert((pattern.type_name.as_str(), middle.to_ascii_lowercase()));
+                        distinct.insert((&*pattern.type_name, middle.to_ascii_lowercase()));
                     }
                 }
             }
@@ -581,7 +581,7 @@ impl InfoService {
                     .has_pending_instance_name_change(&type_name, &lower_name)
             {
                 self.type_index
-                    .mark_instance_name_dirty(&type_name, Arc::from(lower_name));
+                    .mark_instance_name_dirty(&type_name, lower_name);
             }
         }
         self.alias_key_index.remove_file(uri);
