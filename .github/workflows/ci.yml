@@ -64,8 +64,11 @@ jobs:
             if [ "$HEAD_REF" = release/version-bump ] && [ "$SAME_REPO" = true ]; then
               full=false
             else
-              files="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[].filename')"
-              if ! grep -qvE '^(docs/|\.claude/)|^(AGENTS|CLAUDE)\.md$' <<< "$files"; then
+              # A rename counts under both names, so moving source into docs/ still builds.
+              files="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)')"
+              # The CLI embeds ERROR_CODES.md and its tests check it, so that page is source.
+              if ! grep -qvE '^(docs/|\.claude/)|^(AGENTS|CLAUDE)\.md$' <<< "$files" \
+                && ! grep -qxF 'docs/engine/ERROR_CODES.md' <<< "$files"; then
                 full=false
                 build=false
               fi

@@ -109,6 +109,22 @@ def test_scope_keeps_every_event_but_pull_requests_on_the_full_suite() -> None:
     assert "needs.scope.outputs.build == 'true'" in job_scope(workflow, "build")
 
 
+def test_docs_the_engine_embeds_are_not_docs_only() -> None:
+    embedded = {
+        match
+        for source in (REPO_ROOT / "engine" / "crates").rglob("*.rs")
+        for match in re.findall(
+            r'include_str!\("(?:\.\./)+(docs/[^"]+)"\)',
+            source.read_text(encoding="utf-8"),
+        )
+    }
+    assert embedded
+    scope = job_scope(CI.read_text(encoding="utf-8"), "scope")
+    for page in embedded:
+        assert f"! grep -qxF '{page}'" in scope, page
+    assert ".previous_filename" in scope
+
+
 def test_macos_runs_on_main_pushes_only() -> None:
     workflow = CI.read_text(encoding="utf-8")
     for job in ("non-ui-native", "test-rs"):
