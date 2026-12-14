@@ -4,7 +4,7 @@ use std::sync::Arc;
 use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::*;
 
-use cwtools_parser::ast::{Child, ParsedFile, SourceRange, Value};
+use cwtools_parser::ast::{Child, Leaf, ParsedFile, SourceRange, Value};
 use cwtools_rules::rules_types::{NewField, RuleType, TypeDefinition};
 use cwtools_string_table::string_table::StringTable;
 use cwtools_validation::position::{FilePositionResolver, rules_at_pos_with_resolver};
@@ -64,8 +64,36 @@ fn add_rename<K: Eq + std::hash::Hash>(
     }
 }
 
+/// The keyed leaves of one parsed file by start position, built once so each
+/// instance in the file finds its defining leaf without a scan. The first
+/// leaf at a position wins, as a linear search would pick it.
+struct LeafStarts<'a> {
+    ast: &'a ParsedFile,
+    by_start: HashMap<(u32, u16), usize>,
+}
+
+impl<'a> LeafStarts<'a> {
+    fn new(ast: &'a ParsedFile) -> Self {
+        let mut by_start = HashMap::with_capacity(ast.arena.leaves.len());
+        for (idx, leaf) in ast.arena.leaves.iter().enumerate() {
+            by_start
+                .entry((leaf.pos.start.line, leaf.pos.start.col))
+                .or_insert(idx);
+        }
+        Self { ast, by_start }
+    }
+
+    fn at(&self, location: &cwtools_info::SourceLocation) -> Option<&'a Leaf> {
+        let idx = *self.by_start.get(&(location.line, location.col))?;
+        Some(&self.ast.arena.leaves[idx])
+    }
+}
+
+/// The span of `instance`'s editable identifier inside `node`, the leaf that
+/// defines it (`None` when no leaf starts at the instance).
 fn definition_span(
     ast: &ParsedFile,
+    node: Option<&Leaf>,
     table: &StringTable,
     td: &TypeDefinition,
     instance: &cwtools_info::TypeInstance,
@@ -73,9 +101,7 @@ fn definition_span(
     if td.type_per_file {
         return None;
     }
-    let node = ast.arena.leaves.iter().find(|leaf| {
-        leaf.pos.start.line == instance.location.line && leaf.pos.start.col == instance.location.col
-    })?;
+    let node = node?;
     if let Some(field) = &td.name_field {
         let Value::Clause(children) = &node.value else {
             return None;
@@ -686,6 +712,7 @@ impl Backend {
             &table,
             cwtools_validation::subtype_membership_for_instance,
         );
+        let leaf_starts = LeafStarts::new(&ast);
         for td in &ruleset.types {
             let Some(instances) = collected.instances.get(&td.name) else {
                 continue;
@@ -712,10 +739,9 @@ impl Backend {
                             .flat_map(|subtype| &subtype.localisation),
                     )
                     .collect::<Vec<_>>();
-                if let Some(node) = ast.arena.leaves.iter().find(|leaf| {
-                    leaf.pos.start.line == instance.location.line
-                        && leaf.pos.start.col == instance.location.col
-                }) && let Value::Clause(children) = &node.value
+                let node = leaf_starts.at(&instance.location);
+                if let Some(node) = node
+                    && let Value::Clause(children) = &node.value
                 {
                     for field in localisations
                         .iter()
@@ -743,7 +769,7 @@ impl Backend {
                         }
                     }
                 }
-                let Some(span) = definition_span(&ast, &table, td, instance) else {
+                let Some(span) = definition_span(&ast, node, &table, td, instance) else {
                     if localisations.iter().any(|loc| {
                         loc.explicit_field.is_none()
                             && targets
@@ -1064,6 +1090,7 @@ impl Backend {
             let logical_path = logical_path_from_uri(&uri, &prefix);
             let instances =
                 cwtools_info::collect_type_instances(ruleset, &ast, &logical_path, &table);
+            let leaf_starts = LeafStarts::new(&ast);
             let mut found = false;
             for instance in instances
                 .get(type_name)
@@ -1071,7 +1098,8 @@ impl Backend {
                 .flatten()
                 .filter(|instance| instance.name.eq_ignore_ascii_case(instance_name))
             {
-                let span = definition_span(&ast, &table, td, instance).ok_or_else(|| {
+                let node = leaf_starts.at(&instance.location);
+                let span = definition_span(&ast, node, &table, td, instance).ok_or_else(|| {
                     rename_error("an entity definition could not be located in text")
                 })?;
                 edits.push((
@@ -1223,6 +1251,39 @@ impl Backend {
 mod tests {
     use super::*;
     use crate::state::{DocumentState, ParsedDoc};
+
+    /// Every position finds the leaf a linear search from the start would,
+    /// on a wide file with nested blocks, quoted keys and several leaves a line.
+    #[test]
+    fn leaf_starts_match_a_linear_search() {
+        let table = StringTable::new();
+        let mut text = String::new();
+        for i in 0..200 {
+            text.push_str(&format!(
+                "e_{i} = {{ name = n_{i} \"q_{i}\" = {{ a = 1 b = {{ c = 2 }} }} }} x_{i} = y\n"
+            ));
+        }
+        let ast = cwtools_parser::parser::parse_string(&text, &table);
+        let starts = LeafStarts::new(&ast);
+        assert!(ast.arena.leaves.len() > 1000);
+        for leaf in &ast.arena.leaves {
+            let location = cwtools_info::SourceLocation {
+                line: leaf.pos.start.line,
+                col: leaf.pos.start.col,
+                end: (leaf.pos.end.line, leaf.pos.end.col),
+            };
+            let linear = ast.arena.leaves.iter().find(|other| {
+                other.pos.start.line == location.line && other.pos.start.col == location.col
+            });
+            assert!(std::ptr::eq(starts.at(&location).unwrap(), linear.unwrap()));
+        }
+        let nowhere = cwtools_info::SourceLocation {
+            line: 9_999,
+            col: 0,
+            end: (9_999, 1),
+        };
+        assert!(starts.at(&nowhere).is_none());
+    }
 
     fn backend() -> (Backend, Arc<DocumentState>) {
         let backend = crate::testing::test_backend();
