@@ -1,5 +1,6 @@
 ### Unreleased
 
+* The "fix all problems in workspace" command plans against the open and saved text it already captured instead of copying every file's text, and moves the planned edits into the workspace edit instead of copying them. (#1543)
 * Share type names and lowercased keys in the alias-key index instead of copying them for every pattern and file, which cuts about 0.8 s and 250 MiB from a Millennium Dawn workspace scan. (#1613)
 * List the languages of a CSV localization file in column order, so two runs over the same files report missing-language diagnostics in the same order. (#1607)
 * Pick the graph entity under the cursor in one pass instead of collecting and sorting every containing instance. (#1555)
