@@ -1,5 +1,6 @@
 ### Unreleased
 
+* The parse cache fuzz target rebuilds the syntax tree from every archive that passes the format checks, and its seeds now include valid archives with each kind of damaged index, so the CI replay reaches the rebuild's checks. A test keeps the seeds in step with the cache format. (#1608)
 * Share type names and lowercased keys in the alias-key index instead of copying them for every pattern and file, which cuts about 0.8 s and 250 MiB from a Millennium Dawn workspace scan. (#1613)
 * List the languages of a CSV localization file in column order, so two runs over the same files report missing-language diagnostics in the same order. (#1607)
 * Pick the graph entity under the cursor in one pass instead of collecting and sorting every containing instance. (#1555)

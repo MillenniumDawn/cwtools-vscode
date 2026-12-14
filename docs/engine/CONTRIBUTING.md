@@ -313,7 +313,12 @@ someone else's tooling produced. Six targets live in `fuzz/`:
   `parse_loc_elements` on every value, so the `$ref$` and `[...]` Jomini
   command parser is covered too.
 - `decode_capped` over the bounded zstd decoder shared by cache readers.
-- `with_archived_file` over the `.cwb` reader.
+- `with_archived_file` over the `.cwb` reader and the arena rebuild that
+  follows it. Its `archive-*.cwb` seeds are valid archives, one clean and one per
+  kind of damage the rebuild refuses, so the replay reaches those checks. They
+  come from `cargo test -p cwtools_cache --test fuzz_seeds`, which fails when a
+  format change leaves them stale; rewrite them with
+  `CWTOOLS_UPDATE_FUZZ_SEEDS=1` on that command.
 - `read_errors_from_file` over the `.cwe` reader.
 - `vanilla_cache_load` over the `.cwv` reader.
 
