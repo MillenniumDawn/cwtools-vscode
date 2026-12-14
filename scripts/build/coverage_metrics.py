@@ -142,12 +142,14 @@ def metric_covered(file: str, coverage: object, metric: str) -> int:
     return covered
 
 
-def validate_node_coverage_summary(value: object) -> None:
+def require_owned_sources(value: object, owner: str, expected: set[str]) -> None:
+    """Fail unless the summary is an object with an entry for every module
+    `owner` (Node or host) covers. Report keys are absolute POSIX or Windows
+    paths; a module matches only at a path-segment boundary."""
     record = _as_mapping(value)
     if record is None:
-        raise RuntimeError("Node coverage summary is not an object")
-    _, expected = executable_source_ownership()
-    actual = {str(path).replace("\\", "/") for path in record}
+        raise RuntimeError(f"{owner} coverage summary is not an object")
+    actual = [str(path).replace("\\", "/") for path in record]
     missing = sorted(
         source
         for source in expected
@@ -155,25 +157,19 @@ def validate_node_coverage_summary(value: object) -> None:
     )
     if missing:
         raise RuntimeError(
-            "Node coverage is missing executable Node modules: " + ", ".join(missing)
+            f"{owner} coverage is missing executable {owner} modules: "
+            + ", ".join(missing)
         )
+
+
+def validate_node_coverage_summary(value: object) -> None:
+    _, node_sources = executable_source_ownership()
+    require_owned_sources(value, "Node", node_sources)
 
 
 def validate_host_coverage_summary(value: object) -> None:
-    record = _as_mapping(value)
-    if record is None:
-        raise RuntimeError("host coverage summary is not an object")
-    expected, _ = executable_source_ownership()
-    actual = {str(path).replace("\\", "/") for path in record}
-    missing = sorted(
-        source
-        for source in expected
-        if not any(path.endswith("/" + source) for path in actual)
-    )
-    if missing:
-        raise RuntimeError(
-            "host coverage is missing executable host modules: " + ", ".join(missing)
-        )
+    host_sources, _ = executable_source_ownership()
+    require_owned_sources(value, "host", host_sources)
     validate_host_coverage_metrics(value)
 
 
