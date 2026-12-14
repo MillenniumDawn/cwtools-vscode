@@ -849,7 +849,7 @@ impl Backend {
         let entity = {
             let info = self.state.info_service.read();
             let instances = info.type_index.instances_in_file(&canonical_file_uri);
-            let mut containing: Vec<_> = instances
+            instances
                 .iter()
                 .filter(|(_, instance)| {
                     !(instance.location.line == 1
@@ -858,17 +858,7 @@ impl Backend {
                         && (instance.location.line, instance.location.col) <= cursor
                         && cursor <= instance.location.end
                 })
-                .collect();
-            containing.sort_by(|(left_type, left), (right_type, right)| {
-                (right.location.line, right.location.col)
-                    .cmp(&(left.location.line, left.location.col))
-                    .then_with(|| left.location.end.cmp(&right.location.end))
-                    .then_with(|| left_type.cmp(right_type))
-                    .then_with(|| left.name.cmp(&right.name))
-            });
-            containing
-                .first()
-                .copied()
+                .min_by(|left, right| innermost_first(left, right))
                 .or_else(|| {
                     instances
                         .iter()
@@ -1089,6 +1079,19 @@ impl Backend {
                 .map(|(_, text)| truncate_label(text));
         }
     }
+}
+
+/// Orders the instances around a cursor innermost first: latest start, then
+/// earliest end, then type and name.
+fn innermost_first(
+    (left_type, left): &(&str, &cwtools_info::TypeInstance),
+    (right_type, right): &(&str, &cwtools_info::TypeInstance),
+) -> std::cmp::Ordering {
+    (right.location.line, right.location.col)
+        .cmp(&(left.location.line, left.location.col))
+        .then_with(|| left.location.end.cmp(&right.location.end))
+        .then_with(|| left_type.cmp(right_type))
+        .then_with(|| left.name.cmp(&right.name))
 }
 
 #[cfg(test)]
@@ -2345,5 +2348,52 @@ mod tests {
         let absent = build_graph(&source, &rooted("my_type", "absent"));
         assert!(absent.nodes.is_empty());
         assert_eq!(absent.seed_total, 0);
+    }
+
+    #[test]
+    fn innermost_entity_matches_the_first_after_a_stable_sort() {
+        fn instance(name: &str, start: (u32, u16), end: (u32, u16)) -> cwtools_info::TypeInstance {
+            cwtools_info::TypeInstance {
+                name: name.to_string(),
+                location: cwtools_info::SourceLocation {
+                    line: start.0,
+                    col: start.1,
+                    end,
+                },
+                primary_loc_key: None,
+                required_loc_keys: Vec::new(),
+            }
+        }
+        // Nested ranges, equal starts, equal ends, and full ties on every key.
+        let outer = instance("outer", (1, 0), (20, 1));
+        let inner = instance("inner", (5, 4), (9, 1));
+        let inner_longer = instance("inner", (5, 4), (12, 1));
+        let tie_a = instance("same", (5, 4), (9, 1));
+        let tie_b = instance("same", (5, 4), (9, 1));
+        let base: Vec<(&str, &cwtools_info::TypeInstance)> = vec![
+            ("focus", &outer),
+            ("focus", &inner_longer),
+            ("idea", &inner),
+            ("focus", &inner),
+            ("focus", &tie_a),
+            ("focus", &tie_b),
+        ];
+        for rotation in 0..base.len() {
+            let mut entries = base.clone();
+            entries.rotate_left(rotation);
+            for reversed in [false, true] {
+                if reversed {
+                    entries.reverse();
+                }
+                let mut sorted = entries.clone();
+                sorted.sort_by(innermost_first);
+                let picked = entries.iter().copied().min_by(innermost_first);
+                let expected = sorted.first().copied();
+                assert_eq!(
+                    picked.map(|(t, i)| (t, std::ptr::from_ref(i))),
+                    expected.map(|(t, i)| (t, std::ptr::from_ref(i))),
+                );
+            }
+        }
     }
 }
