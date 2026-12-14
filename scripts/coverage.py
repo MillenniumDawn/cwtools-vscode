@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -44,98 +45,81 @@ def _metric(covered: int, total: int) -> Metric:
     }
 
 
-def _relpath(sf: str, repo_root: Path, workspace: Path) -> str:
+def _relpath(sf: str, resolved_root: Path, workspace: Path) -> str:
     raw = Path(sf)
     abs_path = raw if raw.is_absolute() else workspace / raw
     try:
-        return abs_path.resolve().relative_to(repo_root.resolve()).as_posix()
+        return abs_path.resolve().relative_to(resolved_root).as_posix()
     except ValueError:
         return raw.as_posix().replace("\\", "/")
 
 
+# The explicit LF/LH, FNF/FNH and BRF/BRH summary tags, in that order.
+SUMMARY_TAGS = ("LF", "LH", "FNF", "FNH", "BRF", "BRH")
+
+
 def lcov_to_summary(text: str, repo_root: Path, workspace: Path) -> dict[str, Any]:
+    return summarize_lcov_lines(text.splitlines(), repo_root, workspace)
+
+
+def summarize_lcov_lines(
+    lines: Iterable[str], repo_root: Path, workspace: Path
+) -> dict[str, Any]:
+    resolved_root = repo_root.resolve()
     files: dict[str, FileCoverage] = {}
     current: str | None = None
-    line_hits: list[int] = []
-    fn_hits: list[int] = []
-    br_hits: list[bool] = []
-    lf = lh = fnf = fnh = brf = brh = -1
+    # Counted from DA, FNDA and BRDA records as they arrive: total and hit,
+    # for lines, functions and branches. Used only where the record has no
+    # explicit summary tag for that value.
+    counted = [0] * 6
+    explicit: dict[str, int] = {}
 
     def flush() -> None:
-        nonlocal current, lf, lh, fnf, fnh, brf, brh
-        if current is None:
-            return
-        lines_total = lf if lf >= 0 else len(line_hits)
-        lines_covered = lh if lh >= 0 else sum(1 for n in line_hits if n > 0)
-        fn_total = fnf if fnf >= 0 else len(fn_hits)
-        fn_covered = fnh if fnh >= 0 else sum(1 for n in fn_hits if n > 0)
-        br_total = brf if brf >= 0 else len(br_hits)
-        br_covered = brh if brh >= 0 else sum(1 for hit in br_hits if hit)
-        if lines_total == 0:
-            current = None
-            line_hits.clear()
-            fn_hits.clear()
-            br_hits.clear()
-            lf = lh = fnf = fnh = brf = brh = -1
-            return
-        files[current] = {
-            "lines": _metric(lines_covered, lines_total),
-            "statements": _metric(lines_covered, lines_total),
-            "functions": _metric(fn_covered, fn_total),
-            "branches": _metric(br_covered, br_total),
-        }
+        nonlocal current
+        if current is not None:
+            lines_total, lines_covered, fn_total, fn_covered, br_total, br_covered = (
+                value if (value := explicit.get(tag, -1)) >= 0 else fallback
+                for tag, fallback in zip(SUMMARY_TAGS, counted, strict=True)
+            )
+            if lines_total != 0:
+                files[current] = {
+                    "lines": _metric(lines_covered, lines_total),
+                    "statements": _metric(lines_covered, lines_total),
+                    "functions": _metric(fn_covered, fn_total),
+                    "branches": _metric(br_covered, br_total),
+                }
         current = None
-        line_hits.clear()
-        fn_hits.clear()
-        br_hits.clear()
-        lf = lh = fnf = fnh = brf = brh = -1
+        counted[:] = [0] * 6
+        explicit.clear()
 
-    for raw_line in text.splitlines():
+    for raw_line in lines:
         line = raw_line.strip()
         if line == "end_of_record":
             flush()
             continue
-        if ":" not in line:
+        tag, sep, value = line.partition(":")
+        if not sep:
             continue
-        tag, value = line.split(":", 1)
         if tag == "SF":
             flush()
-            current = _relpath(value, repo_root, workspace)
+            current = _relpath(value, resolved_root, workspace)
         elif tag == "DA":
-            count = _int(value.split(",")[1] if "," in value else "0")
-            if count is not None:
-                line_hits.append(count)
+            hits = _int(value.split(",")[1] if "," in value else "0")
+            if hits is not None:
+                counted[0] += 1
+                counted[1] += hits > 0
         elif tag == "FNDA":
-            count = _int(value.split(",")[0] if "," in value else "0")
-            if count is not None:
-                fn_hits.append(count)
+            hits = _int(value.split(",")[0] if "," in value else "0")
+            if hits is not None:
+                counted[2] += 1
+                counted[3] += hits > 0
         elif tag == "BRDA":
-            taken = value.rsplit(",", 1)[-1]
-            br_hits.append(taken not in {"-", "0"})
-        elif tag == "LF":
+            counted[4] += 1
+            counted[5] += value.rsplit(",", 1)[-1] not in {"-", "0"}
+        elif tag in SUMMARY_TAGS:
             parsed = _int(value)
             if parsed is not None:
-                lf = parsed
-        elif tag == "LH":
-            parsed = _int(value)
-            if parsed is not None:
-                lh = parsed
-        elif tag == "FNF":
-            parsed = _int(value)
-            if parsed is not None:
-                fnf = parsed
-        elif tag == "FNH":
-            parsed = _int(value)
-            if parsed is not None:
-                fnh = parsed
-        elif tag == "BRF":
-            parsed = _int(value)
-            if parsed is not None:
-                brf = parsed
-        elif tag == "BRH":
-            parsed = _int(value)
-            if parsed is not None:
-                brh = parsed
+                explicit[tag] = parsed
     flush()
 
     totals = {
@@ -154,7 +138,9 @@ def lcov_to_summary(text: str, repo_root: Path, workspace: Path) -> dict[str, An
 
 
 def write_summary(lcov: Path, dest: Path, repo_root: Path, workspace: Path) -> None:
-    summary = lcov_to_summary(lcov.read_text(encoding="utf-8"), repo_root, workspace)
+    # Streamed, so a large report is never held whole or as a list of lines.
+    with lcov.open(encoding="utf-8") as report:
+        summary = summarize_lcov_lines(report, repo_root, workspace)
     dest.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
 
 

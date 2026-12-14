@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from types import ModuleType
@@ -82,6 +83,114 @@ end_of_record
     path = "engine/crates/x.rs"
     assert summary[path]["lines"]["total"] == 1
     assert summary[path]["lines"]["covered"] == 1
+
+
+def test_lcov_mixes_explicit_and_counted_totals(rust_coverage: ModuleType) -> None:
+    repo = Path("/repo")
+    lcov = """\
+SF:crates/partial.rs
+DA:1,1
+DA:2,0
+DA:3,4
+LF:10
+FNDA:0,a
+FNDA:2,b
+FNH:5
+BRDA:1,0,0,0
+BRDA:1,0,1,3
+BRF:-1
+end_of_record
+"""
+    summary = rust_coverage.lcov_to_summary(lcov, repo, repo / "engine")
+
+    item = summary["engine/crates/partial.rs"]
+    assert (item["lines"]["covered"], item["lines"]["total"]) == (2, 10)
+    assert (item["functions"]["covered"], item["functions"]["total"]) == (5, 2)
+    assert (item["branches"]["covered"], item["branches"]["total"]) == (1, 2)
+
+
+def test_lcov_keeps_the_last_valid_summary_value(rust_coverage: ModuleType) -> None:
+    repo = Path("/repo")
+    lcov = "SF:crates/x.rs\nLF:3\nLH:1\nLF:7\nLH:nope\nend_of_record\n"
+    summary = rust_coverage.lcov_to_summary(lcov, repo, repo / "engine")
+
+    assert summary["engine/crates/x.rs"]["lines"]["total"] == 7
+    assert summary["engine/crates/x.rs"]["lines"]["covered"] == 1
+
+
+def test_lcov_counts_reset_between_records(rust_coverage: ModuleType) -> None:
+    repo = Path("/repo")
+    lcov = """\
+DA:9,9
+SF:crates/a.rs
+DA:1,1
+LF:5
+end_of_record
+SF:crates/zero.rs
+DA:1,0
+LF:0
+end_of_record
+SF:crates/b.rs
+DA:1,0
+DA:2,2
+SF:crates/c.rs
+DA:1,1"""
+    summary = rust_coverage.lcov_to_summary(lcov, repo, repo / "engine")
+
+    assert summary["engine/crates/a.rs"]["lines"]["total"] == 5
+    assert summary["engine/crates/a.rs"]["lines"]["covered"] == 1
+    assert "engine/crates/zero.rs" not in summary
+    assert summary["engine/crates/b.rs"]["lines"]["total"] == 2
+    assert summary["engine/crates/b.rs"]["lines"]["covered"] == 1
+    assert summary["engine/crates/c.rs"]["lines"]["total"] == 1
+    assert summary["total"]["lines"]["total"] == 8
+    assert summary["total"]["lines"]["covered"] == 3
+
+
+def test_lcov_keeps_paths_outside_the_repo_with_forward_slashes(
+    rust_coverage: ModuleType, tmp_path: Path
+) -> None:
+    lcov = "SF:C:\\elsewhere\\x.rs\nDA:1,1\nend_of_record\n"
+    summary = rust_coverage.lcov_to_summary(lcov, tmp_path / "repo", tmp_path)
+
+    assert any(path.endswith("C:/elsewhere/x.rs") for path in summary)
+
+
+def test_lcov_resolves_the_repo_root_once(
+    rust_coverage: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    repo = tmp_path / "repo"
+    resolved: list[Path] = []
+    original = Path.resolve
+
+    def spy(path: Path, strict: bool = False) -> Path:
+        resolved.append(path)
+        return original(path, strict)
+
+    monkeypatch.setattr(Path, "resolve", spy)
+    lcov = "".join(f"SF:src/f{n}.rs\nDA:1,1\nend_of_record\n" for n in range(5))
+    rust_coverage.lcov_to_summary(lcov, repo, repo / "engine")
+
+    assert resolved.count(repo) == 1
+
+
+def test_write_summary_streams_the_same_summary(
+    rust_coverage: ModuleType, tmp_path: Path
+) -> None:
+    workspace = tmp_path / "engine"
+    text = (
+        "SF:crates/a.rs\r\nDA:1,1\r\nDA:2,0\r\nBRDA:1,0,0,-\r\nend_of_record\r\n"
+        "SF:crates/b.rs\nFNDA:1,f\nDA:1,3\nLF:4\nLH:2"
+    )
+    lcov = tmp_path / "lcov.info"
+    lcov.write_bytes(text.encode("utf-8"))
+    dest = tmp_path / "summary.json"
+
+    rust_coverage.write_summary(lcov, dest, tmp_path, workspace)
+
+    expected = rust_coverage.lcov_to_summary(text, tmp_path, workspace)
+    assert json.loads(dest.read_text(encoding="utf-8")) == expected
+    assert expected["engine/crates/b.rs"]["lines"]["total"] == 4
 
 
 def test_reset_coverage_outputs_unlinks_existing_files(
