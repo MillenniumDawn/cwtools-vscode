@@ -19,7 +19,43 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # A pull request scans only the languages it changes. Main pushes, the
+  # weekly sweep and manual runs scan all four.
+  scope:
+    name: Languages to scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      languages: ${{ steps.scope.outputs.languages }}
+    steps:
+      - name: Pick languages from the changed files
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            echo 'languages=["javascript-typescript","rust","actions","python"]' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[].filename')"
+          has() { grep -qE "$1" <<< "$files"; }
+          langs=()
+          has '\.(ts|mts|cts|js|mjs|cjs)$|(^|/)package(-lock)?\.json$' && langs+=(javascript-typescript)
+          has '^engine/' && langs+=(rust)
+          has '^\.github/' && langs+=(actions)
+          has '\.py$|^pyproject\.toml$|^uv\.lock$' && langs+=(python)
+          json="$(printf '%s\n' "${langs[@]}" | jq -R . | jq -cs 'map(select(. != ""))')"
+          echo "languages=$json"
+          echo "languages=$json" >> "$GITHUB_OUTPUT"
+
   analyze:
+    needs: scope
+    if: needs.scope.outputs.languages != '[]'
     name: Analyze (${{ matrix.language }})
     runs-on: ubuntu-latest
     # Rust extraction over the whole engine workspace is the long pole here;
@@ -33,12 +69,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Both halves, Python tooling, and the workflow definitions.
-        language:
-          - javascript-typescript
-          - rust
-          - actions
-          - python
+        # Both halves, Python tooling, and the workflow definitions, narrowed
+        # by the scope job on pull requests.
+        language: ${{ fromJSON(needs.scope.outputs.languages) }}
 
     steps:
     # fetch-depth: 0 so the alert baseline can be attributed to the commit that
