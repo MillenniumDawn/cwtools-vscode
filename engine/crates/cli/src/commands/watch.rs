@@ -169,15 +169,18 @@ impl Poller {
 /// changes are read on the next reload.
 pub(crate) fn follow(
     mut poller: Poller,
-    mut previous: Vec<Diag>,
+    previous: Vec<Diag>,
     mut rerun: impl FnMut(&mut Poller) -> Option<Vec<Diag>>,
 ) -> ! {
     note("Watching for changes (Ctrl-C to stop)");
+    // Sorted once here and kept sorted, so a reload sorts only its own result.
+    let mut previous = SortedDiags::new(previous);
     loop {
         let snapshot = poller.wait();
         note("Change detected, validating again");
         let (snapshot, next) = retry(&mut poller, snapshot, &mut rerun, thread::sleep);
         poller.settle(snapshot);
+        let next = SortedDiags::new(next);
         print!("{}", delta_report(&previous, &next));
         previous = next;
     }
@@ -321,6 +324,16 @@ fn digest(value: impl Hash) -> u64 {
     hasher.finish()
 }
 
+/// A run's diagnostics in [`key`] order, the order [`diff`] walks them in.
+pub(crate) struct SortedDiags(Vec<Diag>);
+
+impl SortedDiags {
+    pub(crate) fn new(mut diags: Vec<Diag>) -> Self {
+        diags.sort_by(|a, b| key(a).cmp(&key(b)));
+        Self(diags)
+    }
+}
+
 /// What changed between two runs, in the shape `scripts/guard.py` prints: a
 /// count line, the gone (`-`) and new (`+`) diagnostics, then a sorted
 /// `by code (gone/new)` table. Prints `no change` when the runs agree.
@@ -328,7 +341,7 @@ fn digest(value: impl Hash) -> u64 {
 /// Two diagnostics are the same when every field of their CSV report row
 /// matches, the same test the guard applies to its baseline. A diagnostic that
 /// only moved to another line is therefore reported as gone and new.
-pub(crate) fn delta_report(before: &[Diag], after: &[Diag]) -> String {
+pub(crate) fn delta_report(before: &SortedDiags, after: &SortedDiags) -> String {
     let (gone, new) = diff(before, after);
     if gone.is_empty() && new.is_empty() {
         return "no change\n".to_string();
@@ -388,33 +401,28 @@ fn key(d: &Diag) -> Key<'_> {
 /// The diagnostics only `before` has, then the ones only `after` has, each
 /// sorted by [`key`]. Counts duplicates, so a row that went from two copies to
 /// one shows once.
-fn diff<'d>(before: &'d [Diag], after: &'d [Diag]) -> (Vec<&'d Diag>, Vec<&'d Diag>) {
-    let sorted = |diags: &'d [Diag]| {
-        let mut rows: Vec<&Diag> = diags.iter().collect();
-        rows.sort_by(|a, b| key(a).cmp(&key(b)));
-        rows
-    };
-    let (before, after) = (sorted(before), sorted(after));
+fn diff<'d>(before: &'d SortedDiags, after: &'d SortedDiags) -> (Vec<&'d Diag>, Vec<&'d Diag>) {
+    let (before, after) = (&before.0, &after.0);
     let (mut gone, mut new) = (Vec::new(), Vec::new());
     let (mut b, mut a) = (0, 0);
     while b < before.len() && a < after.len() {
-        match key(before[b]).cmp(&key(after[a])) {
+        match key(&before[b]).cmp(&key(&after[a])) {
             Ordering::Equal => {
                 b += 1;
                 a += 1;
             }
             Ordering::Less => {
-                gone.push(before[b]);
+                gone.push(&before[b]);
                 b += 1;
             }
             Ordering::Greater => {
-                new.push(after[a]);
+                new.push(&after[a]);
                 a += 1;
             }
         }
     }
-    gone.extend_from_slice(&before[b..]);
-    new.extend_from_slice(&after[a..]);
+    gone.extend(&before[b..]);
+    new.extend(&after[a..]);
     (gone, new)
 }
 
@@ -476,11 +484,18 @@ mod tests {
         }
     }
 
+    fn report(before: impl Into<Vec<Diag>>, after: impl Into<Vec<Diag>>) -> String {
+        delta_report(
+            &SortedDiags::new(before.into()),
+            &SortedDiags::new(after.into()),
+        )
+    }
+
     #[test]
     fn identical_runs_print_no_change() {
-        let run = vec![diag("a.txt", 3, "CW100", "m")];
-        assert_eq!(delta_report(&run, &run), "no change\n");
-        assert_eq!(delta_report(&[], &[]), "no change\n");
+        let run = || vec![diag("a.txt", 3, "CW100", "m")];
+        assert_eq!(report(run(), run()), "no change\n");
+        assert_eq!(report([], []), "no change\n");
     }
 
     #[test]
@@ -496,9 +511,8 @@ mod tests {
             diag("a.txt", 7, "CW100", "fresh"),
             diag("y.txt", 1, "", "no code"),
         ];
-        let report = delta_report(&before, &after);
         assert_eq!(
-            report,
+            report(before, after),
             "-2 +3 diagnostics\n\n\
              - a.txt:1 [Error] [CW100] old\n\
              - b.txt:2 [Error] [CW282] old\n\
@@ -517,9 +531,9 @@ mod tests {
     /// that shifted down because of an edit above it is a change there too.
     #[test]
     fn a_diagnostic_that_moved_lines_is_gone_and_new() {
-        let report = delta_report(
-            &[diag("a.txt", 3, "CW100", "m")],
-            &[diag("a.txt", 5, "CW100", "m")],
+        let report = report(
+            [diag("a.txt", 3, "CW100", "m")],
+            [diag("a.txt", 5, "CW100", "m")],
         );
         assert!(report.starts_with("-1 +1 diagnostics"), "got: {report}");
         assert!(report.contains("CW100      -1 +1"), "got: {report}");
@@ -532,19 +546,21 @@ mod tests {
         let before = diag("a.txt", 3, "CW100", "m");
         let mut after = diag("a.txt", 3, "CW100", "m");
         after.hash.push('x');
-        assert!(delta_report(&[before], &[after]).starts_with("-1 +1"));
+        assert!(report([before], [after]).starts_with("-1 +1"));
     }
 
     #[test]
     fn duplicate_rows_are_counted_not_collapsed() {
-        let two = [
-            diag("a.txt", 3, "CW100", "m"),
-            diag("a.txt", 3, "CW100", "m"),
-        ];
+        let two = || {
+            [
+                diag("a.txt", 3, "CW100", "m"),
+                diag("a.txt", 3, "CW100", "m"),
+            ]
+        };
         let one = [diag("a.txt", 3, "CW100", "m")];
-        let report = delta_report(&two, &one);
-        assert!(report.starts_with("-1 +0 diagnostics"), "got: {report}");
-        assert_eq!(delta_report(&two, &two), "no change\n");
+        let delta = report(two(), one);
+        assert!(delta.starts_with("-1 +0 diagnostics"), "got: {delta}");
+        assert_eq!(report(two(), two()), "no change\n");
     }
 
     #[test]
@@ -557,7 +573,56 @@ mod tests {
             diag("b.txt", 2, "CW282", "n"),
             diag("a.txt", 1, "CW100", "m"),
         ];
-        assert_eq!(delta_report(&first, &second), "no change\n");
+        assert_eq!(report(first, second), "no change\n");
+    }
+
+    /// The loop keeps each result sorted for the next comparison; a chain of
+    /// reloads must report what comparing each pair from scratch would.
+    #[test]
+    fn retained_sorted_results_report_each_reload_against_the_last() {
+        let first = vec![
+            diag("b.txt", 2, "CW282", "n"),
+            diag("a.txt", 1, "CW100", "m"),
+            diag("a.txt", 1, "CW100", "m"),
+        ];
+        let reloads: Vec<(Vec<Diag>, &str)> = vec![
+            (
+                vec![
+                    diag("a.txt", 1, "CW100", "m"),
+                    diag("a.txt", 1, "CW100", "m"),
+                    diag("b.txt", 2, "CW282", "n"),
+                ],
+                "no change\n",
+            ),
+            (
+                vec![
+                    diag("a.txt", 1, "CW100", "m"),
+                    diag("b.txt", 2, "CW282", "n"),
+                    diag("c.txt", 4, "CW113", "o"),
+                ],
+                "-1 +1 diagnostics",
+            ),
+            (
+                vec![
+                    diag("c.txt", 4, "CW113", "o"),
+                    diag("a.txt", 2, "CW100", "m"),
+                    diag("b.txt", 2, "CW282", "n"),
+                ],
+                "-1 +1 diagnostics",
+            ),
+            (Vec::new(), "-3 +0 diagnostics"),
+            (vec![diag("a.txt", 2, "CW100", "m")], "-0 +1 diagnostics"),
+        ];
+        let mut previous = SortedDiags::new(first);
+        for (next, expected) in reloads {
+            let next = SortedDiags::new(next);
+            let delta = delta_report(&previous, &next);
+            assert!(
+                delta.starts_with(expected),
+                "want {expected:?}, got: {delta}"
+            );
+            previous = next;
+        }
     }
 
     fn strings<const N: usize>(items: [&str; N]) -> Vec<String> {
