@@ -67,8 +67,10 @@ def test_scheduled_lint_sweeps_cargo_deny_over_engine_and_fuzz_lockfiles() -> No
     workflow = CI.read_text(encoding="utf-8")
     lint = job_scope(workflow, "lint-rs")
 
-    # lint-rs carries no event gate, so it runs on the weekly schedule.
-    assert "\n    if:" not in lint
+    # lint-rs carries no event gate, so it runs on the weekly schedule. Its
+    # only gate is the change scope, which is full on every event but a PR.
+    assert "\n    if: needs.scope.outputs.full == 'true'\n" in lint
+    assert "github.event_name" not in lint.split("steps:", 1)[0]
 
     engine = workflow_step(lint, "cargo-deny")
     fuzz = workflow_step(lint, "cargo-deny (fuzz lockfile)")
