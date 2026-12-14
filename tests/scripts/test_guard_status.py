@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import signal
 import subprocess
 from pathlib import Path
 from types import ModuleType
@@ -47,6 +48,12 @@ def _fixed_work_dir(
     return work
 
 
+def _killed_by(number: int) -> str:
+    # Windows defines only a few POSIX signals; the rest are reported by number.
+    name = next((s.name for s in signal.Signals if s == number), f"signal {number}")
+    return f"was killed by {name}"
+
+
 @pytest.mark.parametrize(
     ("status", "problem"),
     [
@@ -54,8 +61,8 @@ def _fixed_work_dir(
         (1, None),
         (2, "exited 2"),
         (137, "exited 137"),
-        (-9, "was killed by SIGKILL"),
-        (-15, "was killed by SIGTERM"),
+        (-9, _killed_by(9)),
+        (-15, _killed_by(15)),
         (-200, "was killed by signal 200"),
     ],
 )
@@ -63,6 +70,12 @@ def test_validate_status_problem(
     guard: ModuleType, status: int, problem: str | None
 ) -> None:
     assert guard.validate_status_problem(status) == problem
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGKILL"), reason="POSIX signal names")
+def test_validate_status_problem_names_posix_signals(guard: ModuleType) -> None:
+    assert guard.validate_status_problem(-9) == "was killed by SIGKILL"
+    assert guard.validate_status_problem(-15) == "was killed by SIGTERM"
 
 
 def _stub_validate_status(
