@@ -251,17 +251,30 @@ fn file_uri(path: &str) -> String {
 /// `toolConfigurationNotifications` entry rather than a result, and the whole
 /// `invocations` array is omitted when there is nothing to say.
 pub(crate) fn sarif_report(diags: &[&Diag], base: &Path, notice: Option<&str>) -> String {
-    let mut rules: Vec<&'static (&'static str, ErrorCode)> = diags
+    // Look each distinct spelling up in the catalog once, however many
+    // diagnostics carry it. Spellings of one code share a rule.
+    let spellings: std::collections::HashSet<&'static str> = diags
         .iter()
-        .filter_map(|d| codes::emitted_entry(d.code))
+        .map(|d| d.code)
+        .filter(|code| !code.is_empty())
         .collect();
+    let resolved: Vec<(&'static str, &'static (&'static str, ErrorCode))> = spellings
+        .into_iter()
+        .filter_map(|code| codes::emitted_entry(code).map(|entry| (code, entry)))
+        .collect();
+    let mut rules: Vec<&'static (&'static str, ErrorCode)> =
+        resolved.iter().map(|&(_, entry)| entry).collect();
     rules.sort_unstable_by_key(|(_, c)| c.id);
     rules.dedup_by_key(|(_, c)| c.id);
 
-    let rule_index: std::collections::HashMap<String, usize> = rules
+    let rule_index: std::collections::HashMap<&'static str, usize> = resolved
         .iter()
-        .enumerate()
-        .map(|(i, (_, c))| (c.id.to_ascii_lowercase(), i))
+        .map(|&(code, (_, c))| {
+            let index = rules
+                .binary_search_by_key(&c.id, |(_, rule)| rule.id)
+                .expect("every resolved code has a rule");
+            (code, index)
+        })
         .collect();
 
     let sarif_rules: Vec<SarifRule> = rules.iter().map(sarif_rule_from).collect();
@@ -472,7 +485,7 @@ fn sarif_rule_from((const_name, code): &&'static (&'static str, ErrorCode)) -> S
 fn sarif_result_from(
     d: &Diag,
     base: &Path,
-    rule_index: &std::collections::HashMap<String, usize>,
+    rule_index: &std::collections::HashMap<&'static str, usize>,
 ) -> SarifResult {
     let (path, relative) = locate(&d.file, base);
     let (uri, uri_base_id) = if relative {
@@ -480,11 +493,7 @@ fn sarif_result_from(
     } else {
         (file_uri(&path), None)
     };
-    let rule_idx = if d.code.is_empty() {
-        None
-    } else {
-        rule_index.get(&d.code.to_ascii_lowercase()).copied()
-    };
+    let rule_idx = rule_index.get(d.code).copied();
     // Whole-file diagnostics report line 0 and get clamped to 1; carrying an
     // end that predates the clamped start would invert the region.
     let start_line = d.line.max(1);
@@ -759,6 +768,52 @@ mod tests {
         let out = sarif_report(&[&d], &repo(), None);
         assert!(out.contains("\"id\": \"CW113\""), "got: {out}");
         assert!(out.contains("\"ruleIndex\": 0"), "got: {out}");
+    }
+
+    /// Two spellings of one code share its rule; pending, unknown and empty
+    /// codes get none. Results keep the diagnostics' order, not the rules'.
+    #[test]
+    fn sarif_resolves_each_spelling_once_into_shared_rules() {
+        let ds = [
+            diag(&abs("repo/a.txt"), 1, 1, "CW282", "first"),
+            diag(&abs("repo/b.txt"), 2, 1, "cw113", "second"),
+            diag(&abs("repo/c.txt"), 3, 1, "CW220", "pending"),
+            diag(&abs("repo/d.txt"), 4, 1, "CW999", "unknown"),
+            diag(&abs("repo/e.txt"), 5, 1, "", "no code"),
+            diag(&abs("repo/f.txt"), 6, 1, "CW113", "third"),
+            diag(&abs("repo/g.txt"), 7, 1, "cW282", "fourth"),
+        ];
+        let out = sarif_report(&ds.iter().collect::<Vec<_>>(), &repo(), None);
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let rules: Vec<&str> = v["runs"][0]["tool"]["driver"]["rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(rules, ["CW113", "CW282"]);
+        let results = v["runs"][0]["results"].as_array().unwrap();
+        let rows: Vec<(&str, Option<u64>)> = results
+            .iter()
+            .map(|r| {
+                (
+                    r["message"]["text"].as_str().unwrap(),
+                    r["ruleIndex"].as_u64(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("first", Some(1)),
+                ("second", Some(0)),
+                ("pending", None),
+                ("unknown", None),
+                ("no code", None),
+                ("third", Some(0)),
+                ("fourth", Some(1)),
+            ]
+        );
     }
 
     #[test]
