@@ -329,7 +329,9 @@ pub(crate) struct SortedDiags(Vec<Diag>);
 
 impl SortedDiags {
     pub(crate) fn new(mut diags: Vec<Diag>) -> Self {
-        diags.sort_by(|a, b| key(a).cmp(&key(b)));
+        // `key` covers every field `delta_report` prints, so rows that tie are
+        // interchangeable and an unstable sort cannot change the report.
+        diags.sort_unstable_by(|a, b| key(a).cmp(&key(b)));
         Self(diags)
     }
 }
