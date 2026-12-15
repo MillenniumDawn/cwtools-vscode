@@ -6,6 +6,7 @@
 * List the languages of a CSV localization file in column order, so two runs over the same files report missing-language diagnostics in the same order. (#1607)
 * The `scan_memory` bench loads English localisation only, as the extension does by default, and `CWTOOLS_SCAN_LANGUAGES=all` runs the all-languages lane. The header says which lane ran. (#1617)
 * Pick the graph entity under the cursor in one pass instead of collecting and sorting every containing instance. (#1555)
+* The Rust coverage summary streams the LCOV report and keeps running totals per file instead of every hit, so a large report no longer sits in memory as a list of lines. The summary is unchanged, except that records before the first source file are no longer counted toward it. (#1584)
 * Match an alias key written as `enum[name]` against the values collected for a complex enum, so `alias[trigger:enum[equipment_category]]` no longer makes every trigger key and value pass. Without the base game, an unknown trigger still passes but a bad value on a known one does not. (#1610)
 * Resolve `PREV` to the right scope inside `OR`, `AND` and `NOT`, which were mistaken for country tags. (#1610)
 * Accept variables where HOI4 reads a state, country or database object out of one: `controls_state = v`, `state = GER.my_state`, `has_tech = var:my_tech`. (#1610)
