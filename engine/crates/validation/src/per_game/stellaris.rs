@@ -530,23 +530,33 @@ pub(super) fn mark_exempt_technologies(ctx: &ValidationCtx) {
 /// One short-circuiting pass over the technology's children, one key lookup
 /// each. A zero `factor` counts only directly inside `weight_modifier`.
 fn technology_is_exempt(children: &[Child], ast: &ParsedFile, table: &StringTable) -> bool {
+    enum Exemption {
+        Yes,
+        No,
+        CheckWeightModifier,
+    }
+
     children.iter().any(|c| {
         let Child::Leaf(idx) = c else { return false };
         let leaf = &ast.arena.leaves[*idx as usize];
-        table
-            .with_string(leaf.key.lower, |key| match key {
-                "prereqfor_desc" | "modifier" | "feature_flags" => true,
-                "weight" => value_is_zero(&leaf.value),
-                "weight_modifier" => as_block(c, ast).is_some_and(|block| {
-                    block.children.iter().any(|wc| {
-                        let Child::Leaf(idx) = wc else { return false };
-                        let leaf = &ast.arena.leaves[*idx as usize];
-                        child_key_eq(wc, ast, table, "factor") && value_is_zero(&leaf.value)
-                    })
-                }),
-                _ => false,
-            })
-            .unwrap_or(false)
+        let exemption = table.with_string(leaf.key.lower, |key| match key {
+            "prereqfor_desc" | "modifier" | "feature_flags" => Exemption::Yes,
+            "weight" if value_is_zero(&leaf.value) => Exemption::Yes,
+            "weight_modifier" => Exemption::CheckWeightModifier,
+            _ => Exemption::No,
+        });
+        // Drop the string-table read guard before any child key lookup.
+        match exemption {
+            Some(Exemption::Yes) => true,
+            Some(Exemption::CheckWeightModifier) => as_block(c, ast).is_some_and(|block| {
+                block.children.iter().any(|wc| {
+                    let Child::Leaf(idx) = wc else { return false };
+                    let leaf = &ast.arena.leaves[*idx as usize];
+                    child_key_eq(wc, ast, table, "factor") && value_is_zero(&leaf.value)
+                })
+            }),
+            Some(Exemption::No) | None => false,
+        }
     })
 }
 
