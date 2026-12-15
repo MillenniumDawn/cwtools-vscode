@@ -1,5 +1,6 @@
 ### Unreleased
 
+* VSIX packaging moves each platform's server directory into place and back instead of copying the staged binaries twice. (#1583)
 * Search for game executables with one workspace search instead of one per game when no folder or content hint identifies the game. The result is unchanged, and recognized workspaces still skip the search. (#1579)
 * The diagnostics guard treats a validate run killed by a signal like any other failed run: it keeps the log and refuses to compare or bless the partial report it may have left. (#1581)
 * `validate --watch` keeps the previous result sorted, so each reload sorts only its own diagnostics before printing what changed. (#1578)
