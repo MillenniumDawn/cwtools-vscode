@@ -153,24 +153,48 @@ fn edit_pos_to_byte(lookup: &mut PositionLookup<'_>, pos: SourcePos) -> usize {
     }
 }
 
-pub fn plan_file_edits<T>(text: &str, mut planned: Vec<(T, SpanEdit)>) -> (Vec<SpanEdit>, Vec<T>) {
+/// An edit kept by [`plan_resolved_edits`], with the byte range it covers in the planned text.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlannedEdit {
+    pub start: usize,
+    pub end: usize,
+    pub edit: SpanEdit,
+}
+
+pub fn plan_file_edits<T>(text: &str, planned: Vec<(T, SpanEdit)>) -> (Vec<SpanEdit>, Vec<T>) {
+    let (kept, skipped) = plan_resolved_edits(text, planned);
+    (kept.into_iter().map(|p| p.edit).collect(), skipped)
+}
+
+/// Plans like [`plan_file_edits`], keeping each edit's resolved byte range so that
+/// [`apply_planned_edits`] and previews need not resolve positions again.
+pub fn plan_resolved_edits<T>(
+    text: &str,
+    planned: Vec<(T, SpanEdit)>,
+) -> (Vec<PlannedEdit>, Vec<T>) {
     let starts = line_start_bytes(text);
     let mut lookup = PositionLookup::new(text, &starts);
-    planned.sort_by_key(|(_, e)| edit_pos_to_byte(&mut lookup, e.range.start));
-    let mut kept: Vec<SpanEdit> = Vec::new();
+    let mut resolved: Vec<(usize, usize, T, SpanEdit)> = planned
+        .into_iter()
+        .map(|(tag, edit)| {
+            let start = edit_pos_to_byte(&mut lookup, edit.range.start);
+            let end = edit_pos_to_byte(&mut lookup, edit.range.end);
+            (start, end, tag, edit)
+        })
+        .collect();
+    resolved.sort_by_key(|&(start, ..)| start);
+    let mut kept: Vec<PlannedEdit> = Vec::new();
     let mut skipped: Vec<T> = Vec::new();
     let mut last_end = 0usize;
     let mut first = true;
-    for (tag, edit) in planned {
-        let s = edit_pos_to_byte(&mut lookup, edit.range.start);
-        let e = edit_pos_to_byte(&mut lookup, edit.range.end);
-        if !first && s < last_end {
+    for (start, end, tag, edit) in resolved {
+        if !first && start < last_end {
             skipped.push(tag);
             continue;
         }
-        last_end = e;
+        last_end = end;
         first = false;
-        kept.push(edit);
+        kept.push(PlannedEdit { start, end, edit });
     }
     (kept, skipped)
 }
@@ -184,7 +208,7 @@ pub fn plan_file_edits<T>(text: &str, mut planned: Vec<(T, SpanEdit)>) -> (Vec<S
 pub fn apply_edits(text: &str, edits: &[SpanEdit]) -> String {
     let starts = line_start_bytes(text);
     let mut lookup = PositionLookup::new(text, &starts);
-    let mut ranges: Vec<(usize, usize, &str)> = edits
+    let ranges = edits
         .iter()
         .map(|e| {
             (
@@ -194,6 +218,22 @@ pub fn apply_edits(text: &str, edits: &[SpanEdit]) -> String {
             )
         })
         .collect();
+    apply_ranges(text, ranges)
+}
+
+/// Applies edits from [`plan_resolved_edits`] to the text they were planned against.
+///
+/// Gives the same result as [`apply_edits`] on those edits, including the checks
+/// that skip ranges before the cursor or off a character boundary.
+pub fn apply_planned_edits(text: &str, planned: &[PlannedEdit]) -> String {
+    let ranges = planned
+        .iter()
+        .map(|p| (p.start, p.end, p.edit.replacement.as_str()))
+        .collect();
+    apply_ranges(text, ranges)
+}
+
+fn apply_ranges(text: &str, mut ranges: Vec<(usize, usize, &str)>) -> String {
     ranges.sort_by(|a, b| {
         a.0.cmp(&b.0)
             .then_with(|| a.1.cmp(&b.1))
