@@ -10,7 +10,7 @@ use cwtools_string_table::string_table::StringTable;
 use futures_util::FutureExt;
 use futures_util::stream::StreamExt;
 use parking_lot::Mutex;
-use tower_lsp::{LanguageServer, LspService};
+use tower_lsp::LanguageServer;
 
 fn stale_publication_uri() -> String {
     if cfg!(windows) {
@@ -61,54 +61,12 @@ fn backend_with_ignore(patterns: Vec<String>, workspace_uri: Option<&str>) -> Ba
 }
 
 /// Like `backend_with_ignore`, but the client has passed the `initialize`
-/// handshake, so `publish_diagnostics` reaches the returned socket:
-/// tower-lsp suppresses every server-to-client message before that. Only
-/// the inbound half is stubbed, as in `lib.rs`; the `Backend` under test
-/// never sees the handshake.
+/// handshake.
 async fn handshaken_backend_with_workspace(
     workspace_uri: &str,
 ) -> (Backend, tower_lsp::ClientSocket) {
-    use tower::Service;
-    use tower_lsp::jsonrpc;
-    use tower_lsp::lsp_types::{InitializeParams, InitializeResult};
-
-    struct Handshake;
-    #[tower_lsp::async_trait]
-    impl LanguageServer for Handshake {
-        async fn initialize(&self, _: InitializeParams) -> jsonrpc::Result<InitializeResult> {
-            Ok(InitializeResult::default())
-        }
-
-        async fn shutdown(&self) -> jsonrpc::Result<()> {
-            Ok(())
-        }
-    }
-
     let state = backend_with_ignore(Vec::new(), Some(workspace_uri)).state;
-    let captured = Arc::new(Mutex::new(None));
-    let slot = captured.clone();
-    let (mut service, socket) = LspService::new(move |client| {
-        *slot.lock() = Some(client);
-        Handshake
-    });
-    std::future::poll_fn(|cx| service.poll_ready(cx))
-        .await
-        .expect("the service must accept the handshake");
-    let handshake = service
-        .call(
-            jsonrpc::Request::build("initialize")
-                .params(serde_json::json!({ "capabilities": {} }))
-                .id(1_i64)
-                .finish(),
-        )
-        .await
-        .expect("initialize must route");
-    assert!(
-        handshake.is_some_and(|res| res.is_ok()),
-        "tower-lsp suppresses server-to-client messages until the handshake succeeds"
-    );
-    let client = captured.lock().take().expect("client");
-    (Backend { client, state }, socket)
+    crate::testing::handshaken_backend_for(state).await
 }
 
 fn backend_with_ignore_and_dirs(
