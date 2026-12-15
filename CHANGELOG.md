@@ -1,5 +1,6 @@
 ### Unreleased
 
+* Override `minimatch` to 11 and `glob` to 14 so the dev toolchain (test-cli, Mocha, c8, vsce) no longer pulls versions with the minimatch and glob audit advisories. `npm audit` is clean for both the full and production trees. (#1284)
 * Fix the `path_key_detects_same_size_edit_with_restored_mtime` cache test failing when the rewrite lands in the same coarse ctime tick as the stored key. The test now waits for ctime to advance first. (#1644)
 * `fix` resolves each edit's byte range once and reuses it to apply and preview, which cuts about 40% from applying and about 10x from previewing a large batch on long multibyte lines. A `--preview` of an edit that runs to the end of the file now shows the replaced tail instead of repeating the start of the file. (#1576)
 * VSIX packaging moves each platform's server directory into place and back instead of copying the staged binaries twice. (#1583)
