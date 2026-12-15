@@ -15,6 +15,7 @@ import sys
 import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from itertools import islice
 from pathlib import Path
 from typing import NoReturn
 
@@ -122,8 +123,8 @@ def report_body(text: str) -> list[str]:
 
 
 def diff_counts(diff_lines: list[str]) -> tuple[int, int]:
-    removed = sum(1 for d in diff_lines if d[:1] == "-" and not d.startswith("---"))
-    added = sum(1 for d in diff_lines if d[:1] == "+" and not d.startswith("+++"))
+    removed = sum(1 for d in islice(diff_lines, 2, None) if d.startswith("-"))
+    added = sum(1 for d in islice(diff_lines, 2, None) if d.startswith("+"))
     return removed, added
 
 
@@ -942,12 +943,12 @@ def run_guard(config: Config) -> int:
 
         gone: dict[str, int] = {}
         new: dict[str, int] = {}
-        for line in diff_lines:
-            if line.startswith("-") and not line.startswith("---"):
+        for line in islice(diff_lines, 2, None):
+            if line.startswith("-"):
                 gone[code_from_diff_line(line)] = (
                     gone.get(code_from_diff_line(line), 0) + 1
                 )
-            elif line.startswith("+") and not line.startswith("+++"):
+            elif line.startswith("+"):
                 new[code_from_diff_line(line)] = (
                     new.get(code_from_diff_line(line), 0) + 1
                 )

@@ -148,3 +148,21 @@ def test_single_line_baseline_compares_unchanged(
     )
     _run_guard(guard, monkeypatch, tmp_path, raw)
     assert "guard: OK, 2 diagnostics match the baseline" in capsys.readouterr().out
+
+
+def test_filename_prefixes_are_kept_in_drift_counts(
+    guard: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _run_guard(
+        guard, monkeypatch, tmp_path, _raw("@/--old.txt,1,Error,CW100,old"), "--bless"
+    )
+    capsys.readouterr()
+
+    _run_guard(guard, monkeypatch, tmp_path, _raw("@/++new.txt,1,Error,CW222,new"))
+    output = capsys.readouterr().out
+    assert "-1 +1 rows" in output
+    assert "CW100      -1 +0" in output
+    assert "CW222      -0 +1" in output
