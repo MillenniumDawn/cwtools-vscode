@@ -65,6 +65,8 @@ pub(crate) fn find_directive<'a>(comments: &'a [String], key: &str) -> Option<&'
     })
 }
 
+/// Every `## key = value` directive by key, parsed once. A repeated key keeps
+/// its last value, the same one [`find_directive`] returns for it.
 fn collect_directives(comments: &[String]) -> std::collections::HashMap<&str, &str> {
     let mut map = std::collections::HashMap::new();
     for c in comments {
@@ -115,7 +117,10 @@ pub(crate) fn options_from_comments(comments: &[String], is_comparison: bool) ->
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string());
 
-    let replace_scopes = parse_replace_scopes_from_comments(comments);
+    let replace_scopes = directives
+        .get("replace_scopes")
+        .or_else(|| directives.get("replace_scope"))
+        .and_then(|rhs| parse_replace_scopes(rhs));
 
     let severity = directives
         .get("severity")
@@ -128,7 +133,9 @@ pub(crate) fn options_from_comments(comments: &[String], is_comparison: bool) ->
             _ => None,
         });
 
-    let required_scopes = parse_required_scopes(comments);
+    let required_scopes = directives
+        .get("scope")
+        .map_or_else(Vec::new, |rhs| parse_scope_list(rhs));
 
     let reference_details = directives
         .get("outgoingReferenceLabel")
@@ -178,9 +185,13 @@ fn set_scope_at(scopes: &mut Vec<String>, index: usize, value: &str) {
 }
 
 pub(crate) fn parse_replace_scopes_from_comments(comments: &[String]) -> Option<ReplaceScopes> {
-    let rhs = find_directive(comments, "replace_scopes")
-        .or_else(|| find_directive(comments, "replace_scope"))?;
+    find_directive(comments, "replace_scopes")
+        .or_else(|| find_directive(comments, "replace_scope"))
+        .and_then(parse_replace_scopes)
+}
 
+/// The value of a `replace_scopes` (or `replace_scope`) directive.
+fn parse_replace_scopes(rhs: &str) -> Option<ReplaceScopes> {
     let pairs_str = if rhs.starts_with('{') {
         let close = rhs.find('}')?;
         &rhs[1..close]
@@ -230,18 +241,18 @@ pub(crate) fn parse_replace_scopes_from_comments(comments: &[String]) -> Option<
     })
 }
 
-pub(crate) fn parse_required_scopes(comments: &[String]) -> Vec<String> {
-    if let Some(rhs) = find_directive(comments, "scope") {
-        if rhs.starts_with('{') && rhs.ends_with('}') {
-            return rhs[1..rhs.len() - 1]
-                .split_whitespace()
-                .map(|s| unquote(s).to_string())
-                .collect();
-        } else if !rhs.is_empty() {
-            return vec![rhs.to_string()];
-        }
+/// The value of a `scope` directive: one scope, or `{ a b }`.
+fn parse_scope_list(rhs: &str) -> Vec<String> {
+    if rhs.starts_with('{') && rhs.ends_with('}') {
+        rhs[1..rhs.len() - 1]
+            .split_whitespace()
+            .map(|s| unquote(s).to_string())
+            .collect()
+    } else if !rhs.is_empty() {
+        vec![rhs.to_string()]
+    } else {
+        Vec::new()
     }
-    Vec::new()
 }
 
 fn cardinality_spec_is_malformed(spec: &str) -> bool {
@@ -301,6 +312,57 @@ pub(crate) fn validate_comment_directives(ast: &ParsedFile, path: &Path) -> Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn required_scopes(comments: &[String]) -> Vec<String> {
+        options_from_comments(comments, false).required_scopes
+    }
+
+    /// The per-directive scans `options_from_comments` used before it read
+    /// these from the collected map, kept as the oracle.
+    fn scopes_by_scanning(comments: &[String]) -> (Option<ReplaceScopes>, Vec<String>) {
+        let required = find_directive(comments, "scope").map_or_else(Vec::new, parse_scope_list);
+        (parse_replace_scopes_from_comments(comments), required)
+    }
+
+    #[test]
+    fn collected_directives_match_scanning_each_one() {
+        let cases: &[&[&str]] = &[
+            &[],
+            &["## scope = country", "## scope = state"],
+            &["## scope = { country state }", "## cardinality = 0..1"],
+            &["## scope = \"{ country state }\"", "### scope = doc line"],
+            &["## scope = country # trailing comment"],
+            &["## scope x = state", "## scope = country"],
+            &["## scopes = country"],
+            &["## scope =", "# scope = country"],
+            &["## replace_scope = { this = country root = state }"],
+            &[
+                "## replace_scope = { this = country }",
+                "## replace_scopes = { root = state from = planet }",
+            ],
+            &[
+                "## replace_scopes = { this = country }",
+                "## replace_scopes = { prev = state prevprev = planet }",
+            ],
+            &["## replace_scopes = { THIS = \"country\" fromfrom = state }"],
+            &[
+                "## replace_scopes = { bogus = x }",
+                "## replace_scope = { this = y }",
+            ],
+            &["## replace_scopes = { this = country", "##scope=country"],
+            &[
+                "##   replace_scopes   =   { root = a }   # note",
+                "## push_scope = x",
+            ],
+        ];
+        for case in cases {
+            let comments = s(case);
+            let options = options_from_comments(&comments, false);
+            let (replace, required) = scopes_by_scanning(&comments);
+            assert_eq!(options.replace_scopes.map(|b| *b), replace, "{case:?}");
+            assert_eq!(options.required_scopes, required, "{case:?}");
+        }
+    }
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
@@ -374,7 +436,7 @@ mod tests {
     #[test]
     fn required_scopes_single() {
         assert_eq!(
-            parse_required_scopes(&s(&["## scope = country"])),
+            required_scopes(&s(&["## scope = country"])),
             vec!["country"]
         );
     }
@@ -382,19 +444,19 @@ mod tests {
     #[test]
     fn required_scopes_block() {
         assert_eq!(
-            parse_required_scopes(&s(&["## scope = { country state }"])),
+            required_scopes(&s(&["## scope = { country state }"])),
             vec!["country", "state"]
         );
     }
 
     #[test]
     fn required_scopes_single_hash_ignored() {
-        assert!(parse_required_scopes(&s(&["# scope = country"])).is_empty());
+        assert!(required_scopes(&s(&["# scope = country"])).is_empty());
     }
 
     #[test]
     fn required_scopes_triple_hash_ignored() {
-        assert!(parse_required_scopes(&s(&["### scope = the owning country"])).is_empty());
+        assert!(required_scopes(&s(&["### scope = the owning country"])).is_empty());
     }
 
     #[test]
@@ -484,7 +546,7 @@ mod tests {
     #[test]
     fn quoted_scope_parses_like_unquoted() {
         assert_eq!(
-            parse_required_scopes(&s(&[r#"## scope = "country""#])),
+            required_scopes(&s(&[r#"## scope = "country""#])),
             vec!["country"]
         );
     }
@@ -492,11 +554,11 @@ mod tests {
     #[test]
     fn quoted_scope_list_is_unquoted_whole_or_per_member() {
         assert_eq!(
-            parse_required_scopes(&s(&[r#"## scope = "{ country state }""#])),
+            required_scopes(&s(&[r#"## scope = "{ country state }""#])),
             vec!["country", "state"]
         );
         assert_eq!(
-            parse_required_scopes(&s(&[r#"## scope = { "country" "state" }"#])),
+            required_scopes(&s(&[r#"## scope = { "country" "state" }"#])),
             vec!["country", "state"]
         );
     }
