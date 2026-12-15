@@ -388,8 +388,6 @@ def build_config(
 
 
 def validate_status_problem(status: int) -> str | None:
-    """Why a validate status leaves no usable report, or None for exits 0 and 1.
-    A negative status is a POSIX signal kill, which can leave a partial report."""
     if status in (0, 1):
         return None
     if status < 0:
