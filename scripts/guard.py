@@ -10,6 +10,7 @@ import io
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -386,6 +387,15 @@ def build_config(
     )
 
 
+def validate_status_problem(status: int) -> str | None:
+    if status in (0, 1):
+        return None
+    if status < 0:
+        name = next((s.name for s in signal.Signals if s == -status), None)
+        return f"was killed by {name or f'signal {-status}'}"
+    return f"exited {status}"
+
+
 def die(message: str) -> NoReturn:
     print(f"guard: {message}", file=sys.stderr)
     raise SystemExit(2)
@@ -686,11 +696,12 @@ def run_guard(config: Config) -> int:
             if tail:
                 print("\n".join(tail), file=sys.stderr)
             die("validate timed out, no report to compare")
-        if status > 1:
+        problem = validate_status_problem(status)
+        if problem is not None:
             keep = True
             text = log_path.read_text(encoding="utf-8", errors="replace")
             print("\n".join(text.splitlines()[:40]), file=sys.stderr)
-            die(f"validate exited {status}, no report to compare")
+            die(f"validate {problem}, no report to compare")
         if not raw_path.is_file() or raw_path.stat().st_size == 0:
             keep = True
             die(f"validate wrote no report to {raw_path}")
@@ -743,14 +754,12 @@ def run_guard(config: Config) -> int:
             except subprocess.TimeoutExpired:
                 keep = True
                 die("comparison validate timed out, no report to compare")
-            if comparison_status > 1:
+            comparison_problem = validate_status_problem(comparison_status)
+            if comparison_problem is not None:
                 keep = True
                 text = comparison_log_path.read_text(encoding="utf-8", errors="replace")
                 print("\n".join(text.splitlines()[:40]), file=sys.stderr)
-                die(
-                    f"comparison validate exited {comparison_status}, "
-                    "no report to compare"
-                )
+                die(f"comparison validate {comparison_problem}, no report to compare")
             if (
                 not comparison_raw_path.is_file()
                 or comparison_raw_path.stat().st_size == 0
