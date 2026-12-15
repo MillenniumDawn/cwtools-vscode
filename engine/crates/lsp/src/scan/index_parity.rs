@@ -3,22 +3,35 @@
 //! discovery order, so a scan that collects in parallel or merges out of order
 //! shows up as a diff.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+use std::future::Future;
+use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
-use tower_lsp::lsp_types::Url;
+use futures_util::{FutureExt, StreamExt};
+use tower_lsp::LanguageServer;
+use tower_lsp::jsonrpc::Request;
+use tower_lsp::lsp_types::{
+    Diagnostic, DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
+    FileRename, NumberOrString, PublishDiagnosticsParams, RenameFilesParams,
+    TextDocumentContentChangeEvent, TextDocumentIdentifier, TextDocumentItem, Url,
+    VersionedTextDocumentIdentifier,
+};
 
 use cwtools_info::{InfoService, variable_defining_effects};
 use cwtools_parser::parser::{parse_string, parse_string_without_comments};
 use cwtools_rules::rules_converter::ast_to_ruleset;
 use cwtools_rules::rules_types::RuleSet;
 use cwtools_string_table::string_table::StringTable;
+use cwtools_validation::CancelFlag;
 
-use crate::Backend;
 use crate::command_progress::{CommandProgress, ScanOutcome};
 use crate::paths::{path_to_uri, workspace_prefix_of};
-use crate::testing::test_backend;
+use crate::state::DocumentState;
+use crate::testing::{handshaken_backend_for, test_backend};
+use crate::{Backend, ValidateTrigger};
 
 const FILES_PER_KIND: usize = 24;
 
@@ -416,10 +429,7 @@ async fn a_scan_indexes_what_a_serial_pass_over_the_files_would() {
     assert_same(&warm, &reference, "warm start, every file a cache hit");
     if cwtools_cache::workspace::PATH_METADATA_CACHE_SUPPORTED {
         assert_eq!(
-            restarted
-                .state
-                .scan_source_reads
-                .load(std::sync::atomic::Ordering::Relaxed),
+            restarted.state.scan_source_reads.load(Ordering::Relaxed),
             0,
             "the warm start parsed nothing, so it indexed from the cache"
         );
@@ -429,9 +439,18 @@ async fn a_scan_indexes_what_a_serial_pass_over_the_files_would() {
 /// `assert_eq!` on two snapshots prints both in full. Name the sections that
 /// differ and the first line where each does.
 fn assert_same(actual: &Snapshot, expected: &Snapshot, what: &str) {
+    let diffs = snapshot_diffs(actual, expected);
+    assert!(
+        diffs.is_empty(),
+        "{what} differs from serial:\n{}",
+        diffs.join("\n")
+    );
+}
+
+/// The first few sections that differ, each with its first differing line.
+fn snapshot_diffs(actual: &Snapshot, expected: &Snapshot) -> Vec<String> {
     let keys: std::collections::BTreeSet<_> = actual.keys().chain(expected.keys()).collect();
-    let diffs: Vec<String> = keys
-        .into_iter()
+    keys.into_iter()
         .filter(|&key| actual.get(key) != expected.get(key))
         .take(5)
         .map(|key| {
@@ -440,22 +459,17 @@ fn assert_same(actual: &Snapshot, expected: &Snapshot, what: &str) {
             let line = first
                 .enumerate()
                 .find(|(_, (a, b))| a != b)
-                .map(|(i, (a, b))| format!("line {i}: scan {a:?}, serial {b:?}"))
+                .map(|(i, (a, b))| format!("line {i}: got {a:?}, want {b:?}"))
                 .unwrap_or_else(|| {
                     format!(
-                        "lengths scan {:?}, serial {:?}",
+                        "lengths got {:?}, want {:?}",
                         got.map(Vec::len),
                         want.map(Vec::len)
                     )
                 });
             format!("{key}: {line}")
         })
-        .collect();
-    assert!(
-        diffs.is_empty(),
-        "{what} differs from serial:\n{}",
-        diffs.join("\n")
-    );
+        .collect()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -538,4 +552,548 @@ async fn watched_effect_lifecycle_matches_cold_index_after_each_batch() {
             &format!("watched lifecycle through {operation}"),
         );
     }
+}
+
+// Incremental transitions against a fresh load of the same final inputs.
+//
+// Each test replays an explicit operation sequence through the handlers the
+// editor calls, then loads a second server from the final files and open
+// buffers and compares the index and the open files' diagnostics with it.
+//
+// Closed files' diagnostics are not compared: a closed file's diagnostics only
+// refresh on the next scan (docs/engine/ARCHITECTURE.md, "Same staleness
+// contract as CW100", and docs/engine/ERROR_CODES.md, CW239). The index is
+// expected to match for every file.
+
+const SE_A: &str = "se_a = {\n    log = one\n}\n";
+const SE_B: &str = "se_b = {\n    se_a = yes\n    set_country_flag = flag_b\n}\n";
+const DEC_A: &str = "dec_a = {\n    requires = se_a\n    complete_effect = { se_b = yes }\n}\n";
+const SE_A_UNKNOWN_KEY: &str = "se_a = {\n    log = one\n    bogus_key = yes\n}\n";
+const SE_X: &str = "se_x = {\n    set_variable = { var = v_x value = 1 }\n}\n";
+
+const SE_A_PATH: &str = "common/scripted_effects/se_a.txt";
+const SE_B_PATH: &str = "common/scripted_effects/se_b.txt";
+const SE_C_PATH: &str = "common/scripted_effects/se_c.txt";
+const DEC_A_PATH: &str = "common/decisions/dec_a.txt";
+
+const SMALL_WORKSPACE: [(&str, &str); 5] = [
+    (SE_A_PATH, SE_A),
+    (SE_B_PATH, SE_B),
+    (DEC_A_PATH, DEC_A),
+    (
+        "common/scripted_guis/sg_a.txt",
+        "scripted_gui = {\n    sg_a = {\n        effects = { click_a = { } }\n    }\n}\n",
+    ),
+    (
+        "common/scripted_localisation/sl_a.txt",
+        "defined_text = {\n    name = sl_a\n    text = { }\n}\n",
+    ),
+];
+
+#[derive(Clone, Copy, Debug)]
+enum RulesVersion {
+    Full,
+    /// Drops the `log` effect and moves decisions to another folder.
+    Reduced,
+}
+
+impl RulesVersion {
+    fn text(self) -> String {
+        match self {
+            Self::Full => RULES.to_string(),
+            Self::Reduced => RULES
+                .replace("alias[effect:log] = scalar\n", "")
+                .replace("game/common/decisions", "game/common/other"),
+        }
+    }
+}
+
+/// One editor or watcher event. `Create`, `Modify`, `Delete` and `Rename`
+/// change the disk first, then deliver what the client's file watcher sends.
+#[derive(Clone, Copy, Debug)]
+enum Op {
+    Open(&'static str),
+    Edit(&'static str, &'static str),
+    Close(&'static str),
+    Create(&'static str, &'static str),
+    Modify(&'static str, &'static str),
+    Delete(&'static str),
+    Rename(&'static str, &'static str),
+    Rules(RulesVersion),
+}
+
+struct Buffer {
+    version: i32,
+    text: String,
+}
+
+/// A backend past the handshake, with the latest diagnostics it published per file.
+struct Server {
+    backend: Backend,
+    socket: tower_lsp::ClientSocket,
+    published: BTreeMap<String, Vec<String>>,
+}
+
+impl Server {
+    async fn start(root: &Path, cache_dir: &Path, rules_dir: &Path) -> Self {
+        let (backend, socket) = handshaken_backend_for(Arc::new(DocumentState::new())).await;
+        let ws_uri = Url::from_file_path(root).unwrap();
+        {
+            let mut cfg = backend.state.config.write();
+            cfg.workspace_uri = Some(ws_uri.as_str().into());
+            cfg.workspace_prefix = Some(workspace_prefix_of(ws_uri.as_str()));
+            cfg.cache_dir = Some(cache_dir.to_path_buf());
+            cfg.workspace_roots = vec![root.to_path_buf()];
+            cfg.rules_dir = Some(rules_dir.to_path_buf());
+            cfg.refresh_roots();
+        }
+        let mut server = Self {
+            backend,
+            socket,
+            published: BTreeMap::new(),
+        };
+        server.reload_rules(rules_dir).await;
+        server
+    }
+
+    /// Runs `work` while recording what the server publishes, which would
+    /// otherwise block it on the socket, then picks up what is still queued.
+    async fn drive<T>(&mut self, work: impl Future<Output = T>) -> T {
+        let Self {
+            backend: _,
+            socket,
+            published,
+        } = self;
+        tokio::pin!(work);
+        let output = tokio::time::timeout(Duration::from_secs(60), async {
+            loop {
+                tokio::select! {
+                    output = &mut work => break output,
+                    Some(message) = socket.next() => record(published, &message),
+                }
+            }
+        })
+        .await
+        .expect("the server stopped making progress");
+        while let Some(Some(message)) = socket.next().now_or_never() {
+            record(published, &message);
+        }
+        output
+    }
+
+    /// Waits out the validations the last event started.
+    async fn settle(&mut self) {
+        let state = self.backend.state.clone();
+        self.drive(async move {
+            while !state.debounce_handles.lock().is_empty() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+    }
+
+    async fn open(&mut self, uri: &str, buffer: &Buffer) {
+        let backend = self.backend.clone();
+        let params = DidOpenTextDocumentParams {
+            text_document: TextDocumentItem {
+                uri: Url::parse(uri).unwrap(),
+                language_id: "paradox".into(),
+                version: buffer.version,
+                text: buffer.text.clone(),
+            },
+        };
+        self.drive(async move { backend.did_open_impl(params).await })
+            .await;
+        self.settle().await;
+    }
+
+    async fn edit(&mut self, uri: &str, buffer: &Buffer) {
+        let backend = self.backend.clone();
+        let params = DidChangeTextDocumentParams {
+            text_document: VersionedTextDocumentIdentifier {
+                uri: Url::parse(uri).unwrap(),
+                version: buffer.version,
+            },
+            content_changes: vec![TextDocumentContentChangeEvent {
+                range: None,
+                range_length: None,
+                text: buffer.text.clone(),
+            }],
+        };
+        let uri = uri.to_string();
+        let version = buffer.version;
+        self.drive(async move {
+            backend.did_change_impl(params).await;
+            // The keystroke debounce is a timer, not a state transition: take
+            // its validation off the timer and run it now.
+            let pending = backend.state.debounce_handles.lock().remove(&uri);
+            if let Some(pending) = pending {
+                pending.cancel();
+                let _ = pending.finished.await;
+            }
+            let generation = backend.state.edit_generation.load(Ordering::Relaxed);
+            backend
+                .debounced_validate(
+                    uri,
+                    version,
+                    generation,
+                    ValidateTrigger::DidChange,
+                    &CancelFlag::default(),
+                )
+                .await;
+        })
+        .await;
+        self.settle().await;
+    }
+
+    async fn close(&mut self, uri: &str) {
+        let backend = self.backend.clone();
+        let params = DidCloseTextDocumentParams {
+            text_document: TextDocumentIdentifier {
+                uri: Url::parse(uri).unwrap(),
+            },
+        };
+        self.drive(async move { backend.did_close_impl(params).await })
+            .await;
+        self.settle().await;
+    }
+
+    /// Delivers one watcher batch the way the debounce window drains it.
+    async fn watch(&mut self, changed: &[String], created: &[String], deleted: Vec<String>) {
+        let backend = self.backend.clone();
+        backend
+            .state
+            .watched_created
+            .lock()
+            .extend(created.iter().cloned());
+        let changes: HashSet<String> = changed.iter().chain(created).cloned().collect();
+        self.drive(async move { backend.process_watched_batch(changes, deleted).await })
+            .await;
+        self.settle().await;
+    }
+
+    async fn rename(&mut self, old_uri: &str, new_uri: &str) {
+        let backend = self.backend.clone();
+        let params = RenameFilesParams {
+            files: vec![FileRename {
+                old_uri: old_uri.to_string(),
+                new_uri: new_uri.to_string(),
+            }],
+        };
+        self.drive(async move {
+            backend.did_rename_files(params).await;
+            backend.wait_for_notifications().await;
+        })
+        .await;
+    }
+
+    /// Loads the rules and scans, which is what the reload command does.
+    async fn reload_rules(&mut self, rules_dir: &Path) {
+        let backend = self.backend.clone();
+        let rules_dir = rules_dir.to_path_buf();
+        self.drive(async move {
+            assert!(backend.load_rules_config(&rules_dir).await);
+            let deadline = crate::scan::retry_deadline(Duration::from_secs(60));
+            assert_eq!(
+                backend.wait_for_scan(deadline, None).await,
+                ScanOutcome::Ran
+            );
+        })
+        .await;
+        self.settle().await;
+    }
+
+    /// The index plus the latest diagnostics of each open file.
+    fn observe(&self, open: &BTreeMap<String, Buffer>) -> Snapshot {
+        let mut seen = snapshot(&self.backend.state.info_service.read());
+        for uri in open.keys() {
+            let lines = self
+                .published
+                .get(uri)
+                .cloned()
+                .unwrap_or_else(|| vec!["never published".to_string()]);
+            seen.insert(format!("diagnostics:{uri}"), lines);
+        }
+        // Vacant per-type buckets carry no symbol or reference information. Only
+        // a scan promises discovery order; an incremental update appends.
+        seen.retain(|_, lines| !lines.is_empty());
+        seen.values_mut().for_each(|lines| lines.sort());
+        seen
+    }
+}
+
+fn record(published: &mut BTreeMap<String, Vec<String>>, message: &Request) {
+    if message.method() != "textDocument/publishDiagnostics" {
+        return;
+    }
+    let params: PublishDiagnosticsParams =
+        serde_json::from_value(message.params().cloned().unwrap()).unwrap();
+    let mut lines: Vec<String> = params.diagnostics.iter().map(describe).collect();
+    lines.sort();
+    published.insert(params.uri.to_string(), lines);
+}
+
+fn describe(diagnostic: &Diagnostic) -> String {
+    let code = match &diagnostic.code {
+        Some(NumberOrString::Number(number)) => number.to_string(),
+        Some(NumberOrString::String(code)) => code.clone(),
+        None => "-".to_string(),
+    };
+    let range = diagnostic.range;
+    format!(
+        "{code} {}:{}-{}:{} {:?} {}",
+        range.start.line,
+        range.start.character,
+        range.end.line,
+        range.end.character,
+        diagnostic.severity,
+        diagnostic.message
+    )
+}
+
+struct Lab {
+    root: tempfile::TempDir,
+    rules: tempfile::TempDir,
+    caches: tempfile::TempDir,
+    live: Server,
+    open: BTreeMap<String, Buffer>,
+    fresh_loads: usize,
+}
+
+impl Lab {
+    async fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let rules = tempfile::tempdir().unwrap();
+        let caches = tempfile::tempdir().unwrap();
+        for (rel, text) in SMALL_WORKSPACE {
+            write_file(root.path(), rel, text);
+        }
+        std::fs::write(rules.path().join("rules.cwt"), RulesVersion::Full.text()).unwrap();
+        let live = Server::start(root.path(), &caches.path().join("live"), rules.path()).await;
+        Self {
+            root,
+            rules,
+            caches,
+            live,
+            open: BTreeMap::new(),
+            fresh_loads: 0,
+        }
+    }
+
+    fn uri(&self, rel: &str) -> String {
+        path_to_uri(&self.root.path().join(rel))
+    }
+
+    async fn apply(&mut self, op: Op) {
+        match op {
+            Op::Open(rel) => {
+                let uri = self.uri(rel);
+                let text = std::fs::read_to_string(self.root.path().join(rel)).unwrap();
+                let buffer = Buffer { version: 1, text };
+                self.live.open(&uri, &buffer).await;
+                self.open.insert(uri, buffer);
+            }
+            Op::Edit(rel, text) => {
+                let uri = self.uri(rel);
+                let buffer = self.open.get_mut(&uri).expect("an edit needs an open file");
+                buffer.version += 1;
+                buffer.text = text.to_string();
+                self.live.edit(&uri, buffer).await;
+            }
+            Op::Close(rel) => {
+                let uri = self.uri(rel);
+                self.open.remove(&uri).expect("a close needs an open file");
+                self.live.close(&uri).await;
+            }
+            Op::Create(rel, text) => {
+                write_file(self.root.path(), rel, text);
+                self.live.watch(&[], &[self.uri(rel)], Vec::new()).await;
+            }
+            Op::Modify(rel, text) => {
+                write_file(self.root.path(), rel, text);
+                self.live.watch(&[self.uri(rel)], &[], Vec::new()).await;
+            }
+            Op::Delete(rel) => {
+                std::fs::remove_file(self.root.path().join(rel)).unwrap();
+                self.live.watch(&[], &[], vec![self.uri(rel)]).await;
+            }
+            Op::Rename(from, to) => {
+                std::fs::rename(self.root.path().join(from), self.root.path().join(to)).unwrap();
+                let (old, new) = (self.uri(from), self.uri(to));
+                self.live.rename(&old, &new).await;
+                self.live.watch(&[], &[new], vec![old]).await;
+            }
+            Op::Rules(version) => {
+                std::fs::write(self.rules.path().join("rules.cwt"), version.text()).unwrap();
+                self.live.reload_rules(self.rules.path()).await;
+            }
+        }
+    }
+
+    /// What a server started on the current files, rules and open buffers shows.
+    async fn fresh_view(&mut self) -> Snapshot {
+        self.fresh_loads += 1;
+        let cache = self
+            .caches
+            .path()
+            .join(format!("fresh{}", self.fresh_loads));
+        let mut fresh = Server::start(self.root.path(), &cache, self.rules.path()).await;
+        for (uri, buffer) in &self.open {
+            fresh.open(uri, buffer).await;
+        }
+        fresh.observe(&self.open)
+    }
+}
+
+fn write_file(root: &Path, rel: &str, text: &str) {
+    let path = root.join(rel);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+/// Applies `ops` in order and, after each, compares the live server with a
+/// fresh load of the same inputs. Returns the fresh load's view after each
+/// step, so a test can pin that the oracle saw what it was meant to compare.
+async fn replay(ops: &[Op]) -> Vec<Snapshot> {
+    let mut lab = Lab::new().await;
+    let mut views = Vec::with_capacity(ops.len());
+    for (step, op) in ops.iter().enumerate() {
+        lab.apply(*op).await;
+        let wanted = lab.fresh_view().await;
+        assert!(
+            wanted.contains_key("instances:effect_def"),
+            "the fresh load must index the fixture: {:?}",
+            wanted.keys()
+        );
+        let actual = lab.live.observe(&lab.open);
+        let diffs = snapshot_diffs(&actual, &wanted);
+        let sequence: Vec<String> = ops[..=step].iter().map(|op| format!("  {op:?}")).collect();
+        assert!(
+            diffs.is_empty(),
+            "the incremental state differs from a fresh load after step {step}\noperations:\n{}\ndifferences:\n{}",
+            sequence.join("\n"),
+            diffs.join("\n")
+        );
+        views.push(wanted);
+    }
+    views
+}
+
+/// The diagnostics a view holds for the open file whose path ends with `file`.
+fn diagnostics_of<'a>(view: &'a Snapshot, file: &str) -> &'a [String] {
+    view.iter()
+        .find(|(key, _)| key.starts_with("diagnostics:") && key.ends_with(file))
+        .map_or(&[], |(_, lines)| lines.as_slice())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn edits_match_a_fresh_load() {
+    let views = replay(&[
+        Op::Open(DEC_A_PATH),
+        Op::Open(SE_A_PATH),
+        Op::Edit(SE_A_PATH, SE_A_UNKNOWN_KEY),
+        Op::Edit(SE_A_PATH, SE_X),
+        Op::Edit(SE_A_PATH, SE_A),
+    ])
+    .await;
+    assert!(diagnostics_of(&views[2], "se_a.txt")[0].contains("bogus_key"));
+    assert!(diagnostics_of(&views[4], "se_a.txt").is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn closing_a_file_with_discarded_edits_matches_a_fresh_load() {
+    replay(&[
+        Op::Open(SE_A_PATH),
+        Op::Open(DEC_A_PATH),
+        Op::Edit(SE_A_PATH, SE_X),
+        Op::Close(SE_A_PATH),
+        Op::Edit(DEC_A_PATH, "dec_a = {\n    requires = se_missing\n}\n"),
+        Op::Close(DEC_A_PATH),
+    ])
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn watched_creates_and_deletes_match_a_fresh_load() {
+    replay(&[
+        Op::Open(DEC_A_PATH),
+        Op::Create(SE_C_PATH, "se_c = {\n    log = c\n}\n"),
+        Op::Delete(SE_C_PATH),
+        Op::Create(SE_C_PATH, SE_X),
+    ])
+    .await;
+}
+
+// A watched delete of a definition leaves the alias-key references to it in
+// the index (se_b's `se_a = yes`); a fresh load has none.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a watched delete keeps alias-key references to the deleted definition, see report"]
+async fn deleting_a_referenced_definition_matches_a_fresh_load() {
+    replay(&[Op::Delete(SE_A_PATH)]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn watched_modifications_match_a_fresh_load() {
+    replay(&[
+        Op::Open(DEC_A_PATH),
+        Op::Modify(SE_A_PATH, SE_A_UNKNOWN_KEY),
+        Op::Modify(
+            SE_B_PATH,
+            "se_b = {\n    set_country_flag = flag_other\n}\n",
+        ),
+        Op::Modify(SE_A_PATH, SE_X),
+        Op::Modify(SE_A_PATH, SE_A),
+    ])
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn renames_match_a_fresh_load() {
+    replay(&[
+        Op::Open(DEC_A_PATH),
+        Op::Rename(SE_B_PATH, "common/scripted_effects/se_b2.txt"),
+        // Out of the effect folder, so its definition leaves the index.
+        Op::Rename(SE_A_PATH, "common/scripted_guis/se_a_moved.txt"),
+        Op::Rename("common/scripted_guis/se_a_moved.txt", SE_A_PATH),
+    ])
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rules_reloads_match_a_fresh_load() {
+    let views = replay(&[
+        Op::Open(SE_A_PATH),
+        Op::Rules(RulesVersion::Reduced),
+        Op::Rules(RulesVersion::Full),
+    ])
+    .await;
+    assert!(diagnostics_of(&views[0], "se_a.txt").is_empty());
+    assert!(diagnostics_of(&views[1], "se_a.txt")[0].contains("log"));
+    assert!(diagnostics_of(&views[2], "se_a.txt").is_empty());
+}
+
+// The scan after a reload does not re-index an open file, so dec_a keeps its
+// `decision` instance although the reduced rules moved that type's folder.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a rules reload leaves open files indexed under the old rules, see report"]
+async fn rules_reload_reindexes_open_files() {
+    replay(&[Op::Open(DEC_A_PATH), Op::Rules(RulesVersion::Reduced)]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mixed_editor_and_watcher_events_match_a_fresh_load() {
+    replay(&[
+        Op::Open(DEC_A_PATH),
+        Op::Edit(DEC_A_PATH, "dec_a = {\n    requires = se_b\n}\n"),
+        Op::Delete(SE_B_PATH),
+        Op::Create(SE_B_PATH, SE_B),
+        Op::Close(DEC_A_PATH),
+        Op::Rename(SE_A_PATH, "common/scripted_effects/se_a2.txt"),
+        Op::Rules(RulesVersion::Reduced),
+        Op::Open("common/scripted_effects/se_a2.txt"),
+        Op::Edit("common/scripted_effects/se_a2.txt", SE_A_UNKNOWN_KEY),
+        Op::Rules(RulesVersion::Full),
+        Op::Close("common/scripted_effects/se_a2.txt"),
+    ])
+    .await;
 }
