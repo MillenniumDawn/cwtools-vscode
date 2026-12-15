@@ -15,17 +15,19 @@ struct PlannedFileFixes {
     skipped: usize,
 }
 
-fn plan_workspace_fixes(
-    snapshot: &HashMap<String, Vec<(String, SpanEdit)>>,
-    texts: &HashMap<String, String>,
+/// Consumes the edit lists, so each file's edits are planned without a copy.
+/// `text_of` borrows a file's current text; a URI without one is dropped.
+fn plan_workspace_fixes<'a>(
+    snapshot: HashMap<String, Vec<(String, SpanEdit)>>,
+    text_of: impl Fn(&str) -> Option<&'a str>,
 ) -> Vec<PlannedFileFixes> {
     snapshot
-        .iter()
+        .into_iter()
         .filter_map(|(uri, entries)| {
-            let text = texts.get(uri)?;
-            let (kept, skipped) = plan_file_edits(text, entries.clone());
+            let text = text_of(&uri)?;
+            let (kept, skipped) = plan_file_edits(text, entries);
             Some(PlannedFileFixes {
-                uri: uri.clone(),
+                uri,
                 kept,
                 skipped: skipped.len(),
             })
@@ -36,9 +38,9 @@ fn plan_workspace_fixes(
 /// The `workspace/applyEdit` `changes` map for every file with at least one surviving
 /// edit, converted to LSP `TextEdit`s with the negotiated encoding against each file's
 /// own text. A URI that fails to parse is dropped rather than panicking.
-fn workspace_edit_changes(
-    planned: &[PlannedFileFixes],
-    texts: &HashMap<String, String>,
+fn workspace_edit_changes<'a>(
+    planned: Vec<PlannedFileFixes>,
+    text_of: impl Fn(&str) -> Option<&'a str>,
     encoding: &PositionEncodingKind,
 ) -> HashMap<Url, Vec<TextEdit>> {
     let mut changes = HashMap::new();
@@ -49,14 +51,14 @@ fn workspace_edit_changes(
         let Ok(uri) = Url::parse(&pf.uri) else {
             continue;
         };
-        let text = texts.get(&pf.uri).map(String::as_str).unwrap_or("");
+        let text = text_of(&pf.uri).unwrap_or("");
         let lines = crate::lines::DocLines::new(text, encoding.clone());
         let edits: Vec<TextEdit> = pf
             .kept
-            .iter()
+            .into_iter()
             .map(|e| TextEdit {
                 range: source_range_to_lsp(e.range, &lines),
-                new_text: e.replacement.clone(),
+                new_text: e.replacement,
             })
             .collect();
         changes.insert(uri, edits);
@@ -172,15 +174,13 @@ impl Backend {
             .into_iter()
             .map(|(uri, entry)| (uri, entry.entries))
             .collect();
-        let texts: HashMap<String, String> = current
-            .iter()
-            .filter(|(uri, _)| edits_snapshot.contains_key(*uri))
-            .map(|(uri, snapshot)| (uri.clone(), snapshot.text.to_string()))
-            .collect();
-        let planned = plan_workspace_fixes(&edits_snapshot, &texts);
+        // Borrow the captured texts; the snapshots stay whole for the version
+        // checks in the workspace edit.
+        let text_of = |uri: &str| current.get(uri).map(|snapshot| &*snapshot.text);
+        let planned = plan_workspace_fixes(edits_snapshot, text_of);
         let encoding = self.state.config.read().position_encoding.clone();
         let skipped_overlapping: usize = planned.iter().map(|pf| pf.skipped).sum();
-        let changes = workspace_edit_changes(&planned, &texts, &encoding);
+        let changes = workspace_edit_changes(planned, text_of, &encoding);
         if changes.is_empty() {
             if skipped_stale > 0 || skipped_overlapping > 0 {
                 return fix_all_workspace_summary(
@@ -259,7 +259,7 @@ mod tests {
         );
         let mut texts = HashMap::new();
         texts.insert("file:///a.txt".to_string(), "aaaa bbbb\n".to_string());
-        let planned = plan_workspace_fixes(&snapshot, &texts);
+        let planned = plan_workspace_fixes(snapshot, |uri| texts.get(uri).map(String::as_str));
         assert_eq!(planned.len(), 1, "the unreadable URI is dropped");
         assert_eq!(planned[0].uri, "file:///a.txt");
         assert_eq!(planned[0].kept.len(), 1);
@@ -278,7 +278,7 @@ mod tests {
         );
         let mut texts = HashMap::new();
         texts.insert("file:///a.txt".to_string(), "aaaa bbbb\n".to_string());
-        let planned = plan_workspace_fixes(&snapshot, &texts);
+        let planned = plan_workspace_fixes(snapshot, |uri| texts.get(uri).map(String::as_str));
         assert_eq!(planned.len(), 1);
         assert_eq!(planned[0].kept.len(), 1);
         assert_eq!(planned[0].skipped, 1);
@@ -304,10 +304,56 @@ mod tests {
         let mut texts = HashMap::new();
         texts.insert("file:///a.txt".to_string(), "aaaa bbbb\n".to_string());
         texts.insert("file:///b.txt".to_string(), "cccc\n".to_string());
-        let changes = workspace_edit_changes(&planned, &texts, &PositionEncodingKind::UTF16);
+        let changes = workspace_edit_changes(
+            planned,
+            |uri| texts.get(uri).map(String::as_str),
+            &PositionEncodingKind::UTF16,
+        );
         assert_eq!(changes.len(), 1, "only the file with a surviving edit");
         let uri: Url = "file:///a.txt".parse().unwrap();
         assert_eq!(changes[&uri][0].new_text, "X");
+    }
+
+    /// Planning against the borrowed snapshot text gives the same edits as
+    /// planning against an owned copy, with multibyte text and CRLF.
+    #[test]
+    fn planning_from_borrowed_snapshots_matches_owned_text() {
+        let text = "\u{e9}t\u{e9} = \u{1F600}bbb\r\nx = y\r\n";
+        let edits = || {
+            let mut snapshot = HashMap::new();
+            snapshot.insert(
+                "file:///a.txt".to_string(),
+                vec![
+                    ("A".to_string(), span(1, 6, 1, 10, "X")),
+                    ("B".to_string(), span(1, 7, 1, 9, "overlap")),
+                    ("C".to_string(), span(2, 4, 2, 5, "z\u{e9}")),
+                ],
+            );
+            snapshot
+        };
+        let snapshots: HashMap<String, crate::FileTextSnapshot> = [(
+            "file:///a.txt".to_string(),
+            crate::FileTextSnapshot {
+                text: std::sync::Arc::from(text),
+                version: Some(3),
+                content_hash: 0,
+            },
+        )]
+        .into();
+        let owned: HashMap<String, String> =
+            [("file:///a.txt".to_string(), text.to_string())].into();
+        let borrowed = |uri: &str| snapshots.get(uri).map(|s| &*s.text);
+        let copied = |uri: &str| owned.get(uri).map(String::as_str);
+        for encoding in [PositionEncodingKind::UTF8, PositionEncodingKind::UTF16] {
+            let from_snapshot = plan_workspace_fixes(edits(), borrowed);
+            let from_copy = plan_workspace_fixes(edits(), copied);
+            assert_eq!(from_snapshot[0].skipped, from_copy[0].skipped);
+            assert_eq!(from_snapshot[0].skipped, 1);
+            assert_eq!(
+                workspace_edit_changes(from_snapshot, borrowed, &encoding),
+                workspace_edit_changes(from_copy, copied, &encoding)
+            );
+        }
     }
 
     #[test]

@@ -12,6 +12,7 @@
 * Look up each distinct code's SARIF rule metadata once per report instead of once per diagnostic. The SARIF output is unchanged. (#1575)
 * Accept variables where HOI4 reads a state, country or database object out of one: `controls_state = v`, `state = GER.my_state`, `has_tech = var:my_tech`. (#1610)
 * Index variables set inside unkeyed blocks, through another scope (`my_card:total`), or by `find_highest_in_array` and `find_lowest_in_array`, so they are not reported as unset. A variable set as `area_@GER` is also known as `area_GER`. (#1610)
+* The "Fix all auto-fixable problems in workspace" command plans against the open and saved text it already captured instead of copying every file's text, and moves the planned edits into the workspace edit instead of copying them. (#1543)
 * Expand `enum[...]` in modifier names, so `sp_tag_radar_speed_factor` and the other project tag modifiers are known. (#1610)
 * Stop reporting a localisation formatter call such as `tech_effect|radio_detection` as a missing key. (#1610)
 * Accept a known modifier with a plain value inside a block that also allows `<type> = { ... }` entries, instead of reporting it as a malformed block. (#1610)
