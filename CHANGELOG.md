@@ -12,6 +12,7 @@
 * Resolve `PREV` to the right scope inside `OR`, `AND` and `NOT`, which were mistaken for country tags. (#1610)
 * Look up each distinct code's SARIF rule metadata once per report instead of once per diagnostic. The SARIF output is unchanged. (#1575)
 * Accept variables where HOI4 reads a state, country or database object out of one: `controls_state = v`, `state = GER.my_state`, `has_tech = var:my_tech`. (#1610)
+* While building the graph, copy a use site's owner only when it becomes a new node, not for every use site that points at an existing node or one past the node budget. (#1554)
 * Index variables set inside unkeyed blocks, through another scope (`my_card:total`), or by `find_highest_in_array` and `find_lowest_in_array`, so they are not reported as unset. A variable set as `area_@GER` is also known as `area_GER`. (#1610)
 * The "Fix all auto-fixable problems in workspace" command plans against the open and saved text it already captured instead of copying every file's text, and moves the planned edits into the workspace edit instead of copying them. (#1543)
 * Expand `enum[...]` in modifier names, so `sp_tag_radar_speed_factor` and the other project tag modifiers are known. (#1610)
