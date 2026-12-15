@@ -1,4 +1,9 @@
 use criterion::{Criterion, criterion_group, criterion_main};
+use cwtools_parser::ast::{SourcePos, SourceRange};
+use cwtools_parser::fix::{
+    SpanEdit, apply_edits, apply_planned_edits, line_start_bytes, plan_file_edits,
+    plan_resolved_edits, pos_to_byte,
+};
 use cwtools_parser::format::{FormatOptions, format_edits};
 use cwtools_parser::parser::parse_string;
 use cwtools_string_table::string_table::StringTable;
@@ -128,5 +133,64 @@ fn bench_format_edits(c: &mut Criterion) {
     });
 }
 
-criterion_group!(benches, bench_parse, bench_format_edits);
+/// Long multibyte lines with many edits per line, as a bulk fix over minified data would produce.
+fn fix_batch_fixture() -> (String, Vec<(u32, SpanEdit)>) {
+    let text = format!("{}\n", "界x".repeat(1_000)).repeat(100);
+    let planned = (1..=100u32)
+        .flat_map(|line| {
+            (0..50u16).map(move |i| {
+                let col = i * 40;
+                let range = SourceRange {
+                    start: SourcePos { line, col },
+                    end: SourcePos { line, col: col + 2 },
+                };
+                (
+                    line,
+                    SpanEdit {
+                        range,
+                        replacement: "ab".to_string(),
+                    },
+                )
+            })
+        })
+        .collect();
+    (text, planned)
+}
+
+fn bench_fix_batch(c: &mut Criterion) {
+    let (text, planned) = fix_batch_fixture();
+    let mut group = c.benchmark_group("fix_batch");
+    group.bench_function("apply/resolve_twice", |b| {
+        b.iter(|| {
+            let (kept, _) = plan_file_edits(black_box(&text), black_box(planned.clone()));
+            apply_edits(&text, &kept)
+        })
+    });
+    group.bench_function("apply/resolve_once", |b| {
+        b.iter(|| {
+            let (kept, _) = plan_resolved_edits(black_box(&text), black_box(planned.clone()));
+            apply_planned_edits(&text, &kept)
+        })
+    });
+    group.bench_function("preview/resolve_again", |b| {
+        b.iter(|| {
+            let (kept, _) = plan_file_edits(black_box(&text), black_box(planned.clone()));
+            let starts = line_start_bytes(&text);
+            kept.iter()
+                .map(|e| {
+                    (
+                        pos_to_byte(&text, &starts, e.range.start),
+                        pos_to_byte(&text, &starts, e.range.end),
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+    });
+    group.bench_function("preview/resolve_once", |b| {
+        b.iter(|| plan_resolved_edits(black_box(&text), black_box(planned.clone())))
+    });
+    group.finish();
+}
+
+criterion_group!(benches, bench_parse, bench_format_edits, bench_fix_batch);
 criterion_main!(benches);

@@ -3,6 +3,7 @@
 use cwtools_driver::{RulesInput, Session, SessionConfig, VanillaCacheAuto};
 use cwtools_game::Game;
 use cwtools_info::vanilla_cache;
+use cwtools_parser::fix::{PlannedEdit, line_start_bytes};
 use cwtools_rules::ruleset_loader::RuleParseError;
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write as _;
@@ -17,7 +18,7 @@ use crate::{codes, config};
 
 /// A fix to apply to one file: the diagnostic code (for the skip warning) paired
 /// with the underlying edit. Grouped per file by the `fix` subcommand and handed
-/// to `cwtools_parser::fix::plan_file_edits`, which owns the overlap resolution
+/// to `cwtools_parser::fix::plan_resolved_edits`, which owns the overlap resolution
 /// the LSP `source.fixAll` action shares.
 type PlannedFix = (String, cwtools_parser::fix::SpanEdit);
 
@@ -269,7 +270,7 @@ pub(super) fn run(args: FixArgs) {
                 continue;
             }
         };
-        let (kept, skipped) = cwtools_parser::fix::plan_file_edits(&text, planned);
+        let (kept, skipped) = cwtools_parser::fix::plan_resolved_edits(&text, planned);
         for code in &skipped {
             eprintln!("warn: {file_display}: skipped a {code} fix (overlaps another edit)");
         }
@@ -277,7 +278,7 @@ pub(super) fn run(args: FixArgs) {
             continue;
         }
         if apply {
-            let fixed = cwtools_parser::fix::apply_edits(&text, &kept);
+            let fixed = cwtools_parser::fix::apply_planned_edits(&text, &kept);
             if let Err(e) =
                 crate::run::write_atomically(&file, |file| file.write_all(fixed.as_bytes()))
             {
@@ -315,27 +316,20 @@ pub(super) fn run(args: FixArgs) {
 /// A unified-diff-style preview of applying `edits` to `old` under `path`. One
 /// hunk per edit (edits are already non-overlapping), showing the touched old
 /// lines (`-`) and the resulting new lines (`+`).
-fn fix_preview(path: &str, old: &str, edits: &[cwtools_parser::fix::SpanEdit]) -> String {
-    use cwtools_parser::fix::{line_start_bytes, pos_to_byte};
+fn fix_preview(path: &str, old: &str, edits: &[PlannedEdit]) -> String {
     let starts = line_start_bytes(old);
     let line_of = |byte: usize| match starts.binary_search(&byte) {
         Ok(i) => i,
         Err(i) => i.saturating_sub(1),
     };
-    let mut resolved: Vec<(usize, usize, &str)> = edits
-        .iter()
-        .map(|edit| {
-            (
-                pos_to_byte(old, &starts, edit.range.start),
-                pos_to_byte(old, &starts, edit.range.end),
-                edit.replacement.as_str(),
-            )
-        })
-        .collect();
-    resolved.sort_by_key(|r| r.0);
-
     let mut out = format!("--- {path}\n+++ {path}\n");
-    for (s, e, repl) in resolved {
+    for PlannedEdit {
+        start: s,
+        end: e,
+        edit,
+    } in edits
+    {
+        let (s, e, repl) = (*s, *e, edit.replacement.as_str());
         let start_line = line_of(s);
         let end_line = if e > s { line_of(e - 1) } else { start_line };
         let hunk_start = starts[start_line];
@@ -560,5 +554,138 @@ mod tests {
         assert_eq!(kept.len(), 1, "one edit kept");
         assert_eq!(skipped, vec!["CWB".to_string()], "overlapping edit skipped");
         assert_eq!(cwtools_parser::fix::apply_edits(text, &kept), "Xbbb\n");
+    }
+
+    /// Runs the three paths a `fix` run takes over one file: plan, apply and preview.
+    fn plan_apply_preview(
+        text: &str,
+        planned: Vec<(&'static str, SpanEdit)>,
+    ) -> (Vec<&'static str>, String, String) {
+        let (kept, skipped) = cwtools_parser::fix::plan_resolved_edits(text, planned);
+        let applied = cwtools_parser::fix::apply_planned_edits(text, &kept);
+        (skipped, applied, fix_preview("f", text, &kept))
+    }
+
+    #[test]
+    fn equal_starts_keep_the_first_input_edit() {
+        let text = "abcdef\n";
+        let wide = edit(1, 0, 1, 3, "X");
+        let narrow = edit(1, 0, 1, 2, "Y");
+        let (skipped, applied, preview) =
+            plan_apply_preview(text, vec![("W", wide.clone()), ("N", narrow.clone())]);
+        assert_eq!(skipped, ["N"]);
+        assert_eq!(applied, "Xdef\n");
+        assert_eq!(preview, "--- f\n+++ f\n@@ -1 +1 @@\n-abcdef\n+Xdef\n");
+
+        let (skipped, applied, preview) =
+            plan_apply_preview(text, vec![("N", narrow), ("W", wide)]);
+        assert_eq!(skipped, ["W"]);
+        assert_eq!(applied, "Ycdef\n");
+        assert_eq!(preview, "--- f\n+++ f\n@@ -1 +1 @@\n-abcdef\n+Ycdef\n");
+    }
+
+    #[test]
+    fn touching_edits_are_both_kept() {
+        let planned = vec![("A", edit(1, 0, 1, 4, "X")), ("B", edit(1, 4, 1, 8, "Y"))];
+        let (skipped, applied, preview) = plan_apply_preview("aaaabbbb\n", planned);
+        assert!(skipped.is_empty());
+        assert_eq!(applied, "XY\n");
+        assert_eq!(
+            preview,
+            "--- f\n+++ f\n@@ -1 +1 @@\n-aaaabbbb\n+Xbbbb\n@@ -1 +1 @@\n-aaaabbbb\n+aaaaY\n"
+        );
+    }
+
+    #[test]
+    fn overlapping_edit_is_skipped_in_every_path() {
+        let planned = vec![("A", edit(1, 0, 1, 6, "X")), ("B", edit(1, 5, 1, 9, "Y"))];
+        let (skipped, applied, preview) = plan_apply_preview("aaaa bbbb\n", planned);
+        assert_eq!(skipped, ["B"]);
+        assert_eq!(applied, "Xbbb\n");
+        assert_eq!(preview, "--- f\n+++ f\n@@ -1 +1 @@\n-aaaa bbbb\n+Xbbb\n");
+    }
+
+    #[test]
+    fn same_point_inserts_apply_by_text_but_preview_in_input_order() {
+        let planned = vec![("B", edit(1, 1, 1, 1, "B")), ("A", edit(1, 1, 1, 1, "A"))];
+        let (skipped, applied, preview) = plan_apply_preview("abc\n", planned);
+        assert!(skipped.is_empty());
+        assert_eq!(applied, "aABbc\n");
+        assert_eq!(
+            preview,
+            "--- f\n+++ f\n@@ -1 +1 @@\n-abc\n+aBbc\n@@ -1 +1 @@\n-abc\n+aAbc\n"
+        );
+    }
+
+    #[test]
+    fn insert_then_replace_at_one_start_keeps_both_but_replace_then_insert_skips() {
+        let insert = edit(1, 1, 1, 1, "I");
+        let replace = edit(1, 1, 1, 3, "R");
+        let (skipped, applied, preview) =
+            plan_apply_preview("abc\n", vec![("I", insert.clone()), ("R", replace.clone())]);
+        assert!(skipped.is_empty());
+        assert_eq!(applied, "aIR\n");
+        assert_eq!(
+            preview,
+            "--- f\n+++ f\n@@ -1 +1 @@\n-abc\n+aIbc\n@@ -1 +1 @@\n-abc\n+aR\n"
+        );
+
+        let (skipped, applied, _) =
+            plan_apply_preview("abc\n", vec![("R", replace), ("I", insert)]);
+        assert_eq!(skipped, ["I"]);
+        assert_eq!(applied, "aR\n");
+    }
+
+    #[test]
+    fn eof_edit_replaces_the_tail() {
+        let text = "é中x\n尾🙂";
+        let eof = SourcePos { line: 0, col: 0 };
+        let planned = vec![
+            ("A", edit(1, 0, 1, 1, "E")),
+            (
+                "Z",
+                SpanEdit {
+                    range: SourceRange {
+                        start: SourcePos { line: 2, col: 1 },
+                        end: eof,
+                    },
+                    replacement: "!".to_string(),
+                },
+            ),
+        ];
+        let (skipped, applied, preview) = plan_apply_preview(text, planned);
+        assert!(skipped.is_empty());
+        assert_eq!(applied, "E中x\n尾!");
+        assert_eq!(
+            preview,
+            "--- f\n+++ f\n@@ -1 +1 @@\n-é中x\n+E中x\n@@ -2 +2 @@\n-尾🙂\n+尾!\n"
+        );
+    }
+
+    #[test]
+    fn long_multibyte_line_resolves_columns_by_character() {
+        let line = "界".repeat(3000);
+        let text = format!("{line}\n");
+        let planned = vec![
+            ("B", edit(1, 2000, 1, 2002, "bb")),
+            ("A", edit(1, 10, 1, 11, "a")),
+        ];
+        let (skipped, applied, preview) = plan_apply_preview(&text, planned);
+        assert!(skipped.is_empty());
+        let expected = format!(
+            "{}a{}bb{}\n",
+            "界".repeat(10),
+            "界".repeat(1989),
+            "界".repeat(998)
+        );
+        assert_eq!(applied, expected);
+        let first = format!("{}a{}", "界".repeat(10), "界".repeat(2989));
+        let second = format!("{}bb{}", "界".repeat(2000), "界".repeat(998));
+        assert_eq!(
+            preview,
+            format!(
+                "--- f\n+++ f\n@@ -1 +1 @@\n-{line}\n+{first}\n@@ -1 +1 @@\n-{line}\n+{second}\n"
+            )
+        );
     }
 }
