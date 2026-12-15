@@ -1,6 +1,7 @@
 ### Unreleased
 
 * Renaming a localisation key or an entity finds each coupled definition through one position lookup per file, instead of scanning the file's entries once for its localisation fields and again for its name. (#1545)
+* The diagnostics guard treats a validate run killed by a signal like any other failed run: it keeps the log and refuses to compare or bless the partial report it may have left. (#1581)
 * Share type names and lowercased keys in the alias-key index instead of copying them for every pattern and file, which cuts about 0.8 s and 250 MiB from a Millennium Dawn workspace scan. (#1613)
 * List the languages of a CSV localization file in column order, so two runs over the same files report missing-language diagnostics in the same order. (#1607)
 * Pick the graph entity under the cursor in one pass instead of collecting and sorting every containing instance. (#1555)
