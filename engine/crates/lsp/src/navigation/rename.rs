@@ -32,9 +32,55 @@ enum RenameNameKind {
 
 #[derive(Default)]
 struct LocRenameScan {
+    uri: String,
     edits: Vec<(String, Vec<TextEdit>)>,
     entities: HashMap<(String, String), String>,
     keys: HashMap<String, String>,
+    probe: Probe,
+}
+
+/// What one scanned file keeps for the rest of a rename request.
+struct LocRenameFile {
+    edits: Vec<(String, Vec<TextEdit>)>,
+    /// `None` for a file scanned before any key was added.
+    probe: Option<Vec<u32>>,
+}
+
+/// Hashes of every lowercased token and derived key in a file, whatever the
+/// targets were. A key that is not among them cannot change the file's scan,
+/// so a later round skips the file. Round one scans without it, since most
+/// renames never add a key and would pay for the hashing and the memory.
+#[derive(Default)]
+struct Probe {
+    enabled: bool,
+    hashes: Vec<u32>,
+}
+
+impl Probe {
+    fn add(&mut self, token: &str) {
+        if self.enabled {
+            self.hashes.push(probe_hash(token));
+        }
+    }
+
+    fn finish(self) -> Option<Vec<u32>> {
+        let Self {
+            enabled,
+            mut hashes,
+        } = self;
+        hashes.sort_unstable();
+        hashes.dedup();
+        hashes.shrink_to_fit();
+        enabled.then_some(hashes)
+    }
+}
+
+/// FNV-1a. A collision only costs a needless rescan, and this runs on every
+/// token of every scanned file.
+fn probe_hash(token: &str) -> u32 {
+    token.bytes().fold(0x811c_9dc5, |hash, byte| {
+        (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+    })
 }
 
 fn rename_error(message: impl Into<String>) -> tower_lsp::jsonrpc::Error {
@@ -369,25 +415,44 @@ impl Backend {
             return Ok(None);
         }
         let mut entities = HashMap::new();
-        let mut script_edits = loop {
+        // Each round rescans only the files the previous round's new keys can
+        // reach; every other file keeps the result it already has.
+        let mut files: HashMap<String, LocRenameFile> = HashMap::new();
+        let mut added: Option<Vec<u32>> = None;
+        loop {
             let scans = self
-                .collect_loc_rename_usages(Arc::new(target_to_new.clone()))
+                .collect_loc_rename_usages(
+                    Arc::new(target_to_new.clone()),
+                    &files,
+                    added.as_deref(),
+                )
                 .await?;
-            let mut expanded = false;
-            let mut edits = Vec::new();
+            let mut new_keys = Vec::new();
             for scan in scans {
-                edits.extend(scan.edits);
                 for (entity, replacement) in scan.entities {
                     add_rename(&mut entities, entity, replacement)?;
                 }
                 for (key, replacement) in scan.keys {
-                    expanded |= add_rename(&mut target_to_new, key, replacement)?;
+                    let hash = probe_hash(&key);
+                    if add_rename(&mut target_to_new, key, replacement)? {
+                        new_keys.push(hash);
+                    }
                 }
+                files.insert(
+                    scan.uri,
+                    LocRenameFile {
+                        edits: scan.edits,
+                        probe: scan.probe.finish(),
+                    },
+                );
             }
-            if !expanded {
-                break edits;
+            if new_keys.is_empty() {
+                break;
             }
-        };
+            added = Some(new_keys);
+        }
+        let mut script_edits: Vec<(String, Vec<TextEdit>)> =
+            files.into_values().flat_map(|file| file.edits).collect();
         let mut destinations = HashSet::new();
         for (key, replacement) in &target_to_new {
             let lower = replacement.to_ascii_lowercase();
@@ -557,6 +622,7 @@ impl Backend {
                 uri,
                 &text,
                 &HashMap::from([(key.clone(), key.clone())]),
+                false,
             )?;
             Ok(scan
                 .edits
@@ -567,9 +633,14 @@ impl Backend {
         })
     }
 
+    /// Scans the script files for `target_to_new`. After the first round,
+    /// `added` holds the hashes of the keys that round added, and a file in
+    /// `known` whose probe lacks all of them is left as it is.
     async fn collect_loc_rename_usages(
         &self,
         target_to_new: Arc<HashMap<String, String>>,
+        known: &HashMap<String, LocRenameFile>,
+        added: Option<&[u32]>,
     ) -> Result<Vec<LocRenameScan>> {
         let mut uris: HashSet<String> = self.script_uris().into_iter().collect();
         let ruleset = self.state.rules.read().ruleset.clone();
@@ -594,9 +665,22 @@ impl Backend {
                 }
             }
         }
+        let uris = uris
+            .into_iter()
+            .filter(|uri| match (known.get(uri), added) {
+                (
+                    Some(LocRenameFile {
+                        probe: Some(probe), ..
+                    }),
+                    Some(added),
+                ) => added.iter().any(|hash| probe.binary_search(hash).is_ok()),
+                _ => true,
+            })
+            .collect();
+        let probing = added.is_some();
         let backend = self.clone();
-        self.scan_workspace_texts(uris.into_iter().collect(), move |uri, text| {
-            vec![backend.scan_loc_rename_file(uri, text, &target_to_new)]
+        self.scan_workspace_texts(uris, move |uri, text| {
+            vec![backend.scan_loc_rename_file(uri, text, &target_to_new, probing)]
         })
         .await?
         .into_iter()
@@ -608,8 +692,16 @@ impl Backend {
         uri: &str,
         text: &str,
         targets: &HashMap<String, String>,
+        probing: bool,
     ) -> Result<LocRenameScan> {
-        let mut scan = LocRenameScan::default();
+        let mut scan = LocRenameScan {
+            uri: uri.to_string(),
+            probe: Probe {
+                enabled: probing,
+                hashes: Vec::new(),
+            },
+            ..LocRenameScan::default()
+        };
         let (ruleset, modifier_keys, registry) = {
             let rules = self.state.rules.read();
             let Some(ruleset) = rules.ruleset.clone() else {
@@ -681,8 +773,9 @@ impl Backend {
                 (value.as_str(), leaf.value_pos, true),
                 (key.as_str(), leaf.pos, false),
             ] {
-                let Some(replacement) = targets.get(&raw.trim_matches('"').to_ascii_lowercase())
-                else {
+                let lower = raw.trim_matches('"').to_ascii_lowercase();
+                scan.probe.add(&lower);
+                let Some(replacement) = targets.get(&lower) else {
                     continue;
                 };
                 if is_localisation(span, in_value) {
@@ -697,7 +790,9 @@ impl Backend {
         }
         for leaf in &ast.arena.leaf_values {
             let value = cwtools_info::leaf_value_string(&leaf.value, &table);
-            if let Some(replacement) = targets.get(&value.trim_matches('"').to_ascii_lowercase())
+            let lower = value.trim_matches('"').to_ascii_lowercase();
+            scan.probe.add(&lower);
+            if let Some(replacement) = targets.get(&lower)
                 && is_localisation(leaf.pos, true)
             {
                 edits.push(TextEdit {
@@ -740,6 +835,14 @@ impl Backend {
                             .flat_map(|subtype| &subtype.localisation),
                     )
                     .collect::<Vec<_>>();
+                scan.probe.add(&instance.name.to_ascii_lowercase());
+                for loc in localisations
+                    .iter()
+                    .filter(|loc| loc.explicit_field.is_none())
+                {
+                    scan.probe
+                        .add(&loc.derived_key(&instance.name).to_ascii_lowercase());
+                }
                 let node = leaf_starts
                     .get_or_insert_with(|| LeafStarts::new(&ast))
                     .at(&instance.location);
