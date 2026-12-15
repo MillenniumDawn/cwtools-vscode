@@ -19,6 +19,12 @@ FileReader export errors are in `graphExport.test.ts` on that harness. Import
 failures and successful image export run against the real webview in the `host`
 label (`extension/test/host/extension.test.ts`).
 
+Hover dims every element outside the hovered neighborhood through opacity
+mappers that read one module variable, so only the neighborhood carries a
+class. `graphHoverPerf.bench.ts` times enter, move and leave on a 5,000 node
+graph against a copy of the old class-based handlers, alternating the two:
+`npm run bench:node -- extension/test/unit/graphHoverPerf.bench.ts --silent=false`.
+
 These tests measure graph correctness and application operations before layout.
 They do not measure Electron rendering, ELK computation, or browser frame time.
 Use the same deterministic inputs and procedure on both revisions for any

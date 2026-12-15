@@ -58,6 +58,17 @@ const SHADOW_BLUR = 25;
 const GRAPH_LAYOUT_TIMEOUT_MS = 60_000;
 const HOVER_CLEAR_DELAY_MS = 100;
 
+// The hovered closed neighborhood. Hover dims everything outside it, so the
+// neighborhood is the only marked set: no class goes on the other elements and
+// no complement collection is built. The opacity mappers and drawExtra read it
+// through isDimmed. It is a module variable because a core scratch write
+// restyles every element.
+let _hoverHood: CollectionReturnValue | undefined;
+
+function isDimmed(ele: cytoscape.SingularElementArgument): boolean {
+	return _hoverHood !== undefined && !_hoverHood.contains(ele);
+}
+
 function drawExtra(
 	nodes: cytoscape.NodeCollection,
 	ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
@@ -82,7 +93,7 @@ function drawExtra(
 		const pos = node.position();
 
 		ctx.fillStyle = node.data("isPrimary") ? "#EEE" : "#444";
-		ctx.globalAlpha = node.hasClass("semitransp") ? 0.5 : 1;
+		ctx.globalAlpha = isDimmed(node) ? 0.5 : 1;
 		ctx.beginPath();
 		ctx.arc(pos.x, pos.y, 15, 0, 2 * Math.PI, false);
 		ctx.fill();
@@ -116,6 +127,7 @@ const style: StylesheetJsonBlock[] = [
 			"text-background-opacity": 0.8,
 			"text-wrap": "wrap",
 			"text-max-width": "200px",
+			opacity: (ele: cytoscape.NodeSingular) => (isDimmed(ele) ? 0.5 : 1),
 		},
 	},
 
@@ -127,6 +139,7 @@ const style: StylesheetJsonBlock[] = [
 			"mid-target-arrow-color": "#ccc",
 			"mid-target-arrow-shape": "triangle",
 			"curve-style": "haystack",
+			opacity: (ele: cytoscape.EdgeSingular) => (isDimmed(ele) ? 0.2 : 1),
 			"line-style": function (ele) {
 				if (ele.data("isPrimary")) {
 					return "solid";
@@ -153,16 +166,8 @@ const style: StylesheetJsonBlock[] = [
 		},
 	},
 	{
-		selector: "node.semitransp",
-		style: { opacity: 0.5 },
-	},
-	{
 		selector: "edge.highlight",
 		style: { "mid-target-arrow-color": "#FFF" },
-	},
-	{
-		selector: "edge.semitransp",
-		style: { opacity: 0.2 },
 	},
 ];
 let _cy: cytoscape.Core | undefined;
@@ -233,12 +238,12 @@ function disposeCytoscape() {
 	cancelPendingGraphLayout();
 	_hoverTimers.forEach((timer) => clearTimeout(timer));
 	_hoverTimers.clear();
+	_hoverHood = undefined;
 	_themeObserver?.disconnect();
 	_themeObserver = undefined;
 	_tips.forEach((t) => t.destroy());
 	_tips = [];
 	if (_cy) {
-		_cy.removeScratch("_hoverHood");
 		_cy.nodes().forEach((node) => {
 			node.removeScratch("_tooltip");
 		});
@@ -587,19 +592,18 @@ function setupInteraction(
 	};
 	cy.on("mouseover", "node", function (event) {
 		const selected = event.target as cytoscape.NodeSingular;
-		const previous = cy.scratch("_hoverHood") as CollectionReturnValue | undefined;
+		const previous = _hoverHood;
 		const hood = selected.closedNeighborhood();
 		cancelClear();
+		// Set before the class changes below: they restyle through isDimmed.
+		_hoverHood = hood;
 		cy.batch(() => {
-			if (previous) {
-				previous.removeClass("highlight").addClass("semitransp");
-			} else {
-				cy.elements().difference(hood).addClass("semitransp");
-			}
-			hood.removeClass("semitransp").addClass("highlight");
+			previous?.removeClass("highlight");
+			hood.addClass("highlight");
 		});
+		// A swap restyles only the two hoods above. Entering restyles everything.
+		if (!previous) cy.style().update();
 		hovered = selected;
-		cy.scratch("_hoverHood", hood);
 	});
 	cy.on("mouseout", "node", function (event) {
 		if (event.target !== hovered) {
@@ -609,12 +613,10 @@ function setupInteraction(
 		const timer = setTimeout(() => {
 			_hoverTimers.delete(timer);
 			clearTimer = undefined;
-			const hood = cy.scratch("_hoverHood") as CollectionReturnValue | undefined;
-			cy.batch(() => {
-				cy.elements().removeClass("semitransp");
-				hood?.removeClass("highlight");
-			});
-			cy.removeScratch("_hoverHood");
+			const hood = _hoverHood;
+			_hoverHood = undefined;
+			hood?.removeClass("highlight");
+			cy.style().update();
 			hovered = undefined;
 		}, HOVER_CLEAR_DELAY_MS);
 		clearTimer = timer;
