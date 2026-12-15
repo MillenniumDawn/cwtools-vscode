@@ -120,6 +120,24 @@ fn bench_name_lookups(c: &mut Criterion) {
             &format!("type_index/instance_locations/instances_{count}"),
             |b| b.iter(|| idx.instance_locations(black_box("TARGET_INSTANCE"))),
         );
+        // The bucket scan the navigation requests used before `instances_named`.
+        c.bench_function(
+            &format!("type_index/instances_scan/instances_{count}"),
+            |b| {
+                b.iter(|| {
+                    idx.instances(black_box("event"))
+                        .iter()
+                        .filter(|(_, inst)| {
+                            inst.name.eq_ignore_ascii_case(black_box("TARGET_INSTANCE"))
+                        })
+                        .collect::<Vec<_>>()
+                })
+            },
+        );
+        c.bench_function(
+            &format!("type_index/instances_named/instances_{count}"),
+            |b| b.iter(|| idx.instances_named(black_box("event"), black_box("TARGET_INSTANCE"))),
+        );
     }
 }
 

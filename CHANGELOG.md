@@ -1,5 +1,6 @@
 ### Unreleased
 
+* Go-to-definition, references and call hierarchy find a type's instances by name from the existing name index instead of scanning the whole type. On a 100,000-instance type that is about 2 ms down to 0.2 µs per lookup, and results keep their order and case rules. (#1548)
 * Override `minimatch` to 11 and `glob` to 14 so the dev toolchain (test-cli, Mocha, c8, vsce) no longer pulls versions with the minimatch and glob audit advisories. `npm audit` is clean for both the full and production trees. (#1284)
 * Fix the `path_key_detects_same_size_edit_with_restored_mtime` cache test failing when the rewrite lands in the same coarse ctime tick as the stored key. The test now waits for ctime to advance first. (#1644)
 * `fix` resolves each edit's byte range once and reuses it to apply and preview, which cuts about 40% from applying and about 10x from previewing a large batch on long multibyte lines. A `--preview` of an edit that runs to the end of the file now shows the replaced tail instead of repeating the start of the file. (#1576)
