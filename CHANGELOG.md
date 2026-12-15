@@ -27,6 +27,7 @@
 * Use the Millennium Dawn HOI4 rules in the extension, engine tests and CI. The new rules recognize `include_constructions`, `not_tooltip`, subdoctrine reward `mastery` and map mode `target_array`, and accept decimals in ideology acceptance and resource costs.
 * The parse cache fuzz target rebuilds the syntax tree from every archive that passes the format checks, and its seeds now include a clean archive and one for each kind of damaged index, so the CI replay reaches the rebuild's checks. The zstd checksum stops a mutated seed at the reader, so fuzzing does not derive new damaged archives from them. A test keeps the seeds in step with the cache format. (#1608)
 * CI: the release PR runs only the build and cheap checks, docs-only PRs skip the build and engine jobs unless they touch `ERROR_CODES.md`, which the CLI embeds, macOS jobs run on main pushes only, and CodeQL scans only the languages a PR changes.
+* Renaming a localisation key finds each coupled definition through one position lookup per file, built when the file's first instance needs it, instead of scanning the file's entries twice per instance. (#1545)
 
 ### 4.0.16
 
