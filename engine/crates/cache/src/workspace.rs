@@ -1342,6 +1342,7 @@ mod tests {
         validate_or_clear(tmp.path(), fp).unwrap();
         let parsed = parse_string("a = 1\n", &table);
         let source_key = source_cache_key(&source).unwrap();
+        let stored_ctime = ctime_of(&source);
         store_path(
             tmp.path(),
             fp,
@@ -1352,13 +1353,19 @@ mod tests {
             &table,
         );
 
-        fs::write(&source, "a = 2\n").unwrap();
-        fs::File::options()
-            .write(true)
-            .open(&source)
-            .unwrap()
-            .set_modified(modified)
-            .unwrap();
+        // The kernel stamps ctime from a coarse clock, so a rewrite in the
+        // same tick as the stored key is invisible. Repeat until it advances.
+        let mut advanced = false;
+        for _ in 0..30 {
+            fs::write(&source, "a = 2\n").unwrap();
+            filetime_set(&source, modified);
+            if ctime_of(&source) != stored_ctime {
+                advanced = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(advanced, "ctime did not advance within 300 ms");
         assert!(load_path(tmp.path(), fp, &source, &table).is_none());
     }
 
@@ -1729,6 +1736,13 @@ mod tests {
             .flatten()
             .filter(|e| e.path().extension().is_some_and(|x| x == "cwb"))
             .count()
+    }
+
+    #[cfg(unix)]
+    fn ctime_of(path: &Path) -> (i64, i64) {
+        use std::os::unix::fs::MetadataExt;
+        let metadata = path.metadata().unwrap();
+        (metadata.ctime(), metadata.ctime_nsec())
     }
 
     fn filetime_set(path: &Path, t: std::time::SystemTime) {
