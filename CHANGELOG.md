@@ -1,7 +1,7 @@
 ### Unreleased
 
-* The diagnostics guard keeps a diagnostic whose message spans several lines as one record, so it counts once in the totals and moves as one row in the diff. Line breaks inside a message are stored as plain newlines. (#1582)
 * Share type names and lowercased keys in the alias-key index instead of copying them for every pattern and file, which cuts about 0.8 s and 250 MiB from a Millennium Dawn workspace scan. (#1613)
+* The diagnostics guard keeps a diagnostic whose message spans several lines as one record, so it counts once in the totals and moves as one row in the diff. Line breaks inside a message are stored as plain newlines. (#1582)
 * List the languages of a CSV localization file in column order, so two runs over the same files report missing-language diagnostics in the same order. (#1607)
 * Pick the graph entity under the cursor in one pass instead of collecting and sorting every containing instance. (#1555)
 * Match an alias key written as `enum[name]` against the values collected for a complex enum, so `alias[trigger:enum[equipment_category]]` no longer makes every trigger key and value pass. Without the base game, an unknown trigger still passes but a bad value on a known one does not. (#1610)
