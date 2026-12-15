@@ -1,5 +1,6 @@
 ### Unreleased
 
+* Go-to-definition, references and call hierarchy find a type's instances by name from the existing name index instead of scanning the whole type. On a 100,000-instance type that is about 2 ms down to 0.2 µs per lookup, and results keep their order and case rules. (#1548)
 * `fix` resolves each edit's byte range once and reuses it to apply and preview, which cuts about 40% from applying and about 10x from previewing a large batch on long multibyte lines. A `--preview` of an edit that runs to the end of the file now shows the replaced tail instead of repeating the start of the file. (#1576)
 * VSIX packaging moves each platform's server directory into place and back instead of copying the staged binaries twice. (#1583)
 * Search for game executables with one workspace search instead of one per game when no folder or content hint identifies the game. The result is unchanged, and recognized workspaces still skip the search. (#1579)
