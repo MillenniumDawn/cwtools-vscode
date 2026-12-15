@@ -292,6 +292,56 @@ pub(crate) fn open_document(backend: &Backend, uri: &str, text: &str) {
         .expect("the store accepts one small doc");
 }
 
+/// A `Backend` over `state` whose client has passed the `initialize` handshake,
+/// so `publish_diagnostics` reaches the returned socket: tower-lsp suppresses
+/// every server-to-client message before that. Only the inbound half is
+/// stubbed, as in `lib.rs`; the `Backend` under test never sees the handshake.
+pub(crate) async fn handshaken_backend_for(
+    state: Arc<DocumentState>,
+) -> (Backend, tower_lsp::ClientSocket) {
+    use tower::Service;
+    use tower_lsp::jsonrpc;
+    use tower_lsp::lsp_types::{InitializeParams, InitializeResult};
+    use tower_lsp::{LanguageServer, LspService};
+
+    struct Handshake;
+    #[tower_lsp::async_trait]
+    impl LanguageServer for Handshake {
+        async fn initialize(&self, _: InitializeParams) -> jsonrpc::Result<InitializeResult> {
+            Ok(InitializeResult::default())
+        }
+
+        async fn shutdown(&self) -> jsonrpc::Result<()> {
+            Ok(())
+        }
+    }
+
+    let captured = Arc::new(parking_lot::Mutex::new(None));
+    let slot = captured.clone();
+    let (mut service, socket) = LspService::new(move |client| {
+        *slot.lock() = Some(client);
+        Handshake
+    });
+    std::future::poll_fn(|cx| service.poll_ready(cx))
+        .await
+        .expect("the service must accept the handshake");
+    let handshake = service
+        .call(
+            jsonrpc::Request::build("initialize")
+                .params(serde_json::json!({ "capabilities": {} }))
+                .id(1_i64)
+                .finish(),
+        )
+        .await
+        .expect("initialize must route");
+    assert!(
+        handshake.is_some_and(|res| res.is_ok()),
+        "tower-lsp suppresses server-to-client messages until the handshake succeeds"
+    );
+    let client = captured.lock().take().expect("client");
+    (Backend { client, state }, socket)
+}
+
 /// [`test_backend`] with the socket kept, for tests that read what the server
 /// sends to the client.
 pub(crate) fn test_backend_with_socket() -> (Backend, tower_lsp::ClientSocket) {

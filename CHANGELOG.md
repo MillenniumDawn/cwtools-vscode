@@ -1,5 +1,6 @@
 ### Unreleased
 
+* Add LSP tests that replay edits, closes, watched creates, deletes, modifications and renames, and rules reloads, then compare the index and open files' diagnostics with a fresh load of the same files. Two sequences that expose real differences are ignored until fixed. (#1231)
 * `fix` resolves each edit's byte range once and reuses it to apply and preview, which cuts about 40% from applying and about 10x from previewing a large batch on long multibyte lines. A `--preview` of an edit that runs to the end of the file now shows the replaced tail instead of repeating the start of the file. (#1576)
 * VSIX packaging moves each platform's server directory into place and back instead of copying the staged binaries twice. (#1583)
 * Search for game executables with one workspace search instead of one per game when no folder or content hint identifies the game. The result is unchanged, and recognized workspaces still skip the search. (#1579)
