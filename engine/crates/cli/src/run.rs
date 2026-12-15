@@ -173,6 +173,33 @@ pub(crate) fn status(line: String, to_stderr: bool) {
     }
 }
 
+/// Write the distinct diagnostic hashes, sorted and newline-separated with no
+/// trailing newline, as a baseline for `--ignore-hashes`. Reports the count
+/// with [`status`] (to stderr when `to_stderr`), or the error on stderr.
+/// Returns whether the write failed, which the caller folds into its exit code.
+pub(crate) fn write_hashes<'a>(
+    path: &Path,
+    hashes: impl IntoIterator<Item = &'a str>,
+    to_stderr: bool,
+) -> bool {
+    let mut hashes: Vec<&str> = hashes.into_iter().collect();
+    hashes.sort_unstable();
+    hashes.dedup();
+    if let Err(e) = std::fs::write(path, hashes.join("\n")) {
+        eprintln!("Error writing hashes {}: {}", path.display(), e);
+        return true;
+    }
+    status(
+        format!(
+            "Wrote {} diagnostic hashes to {}",
+            hashes.len(),
+            path.display()
+        ),
+        to_stderr,
+    );
+    false
+}
+
 /// Report which config file the run used and what it contributed, on stderr so
 /// a redirected report stays clean. `reads` is the running subcommand's key set:
 /// anything the file sets outside it is named, since a key that quietly does
@@ -515,6 +542,30 @@ pub(crate) fn exit_if_empty(count: usize, allow_empty: bool, what: &str, path: &
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn write_hashes_sorts_and_deduplicates_without_a_trailing_newline() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("hashes.txt");
+        let failed = write_hashes(&path, ["c", "a", "b", "a", "c"], true);
+        assert!(!failed);
+        assert_eq!(std::fs::read(&path).unwrap(), b"a\nb\nc");
+    }
+
+    #[test]
+    fn write_hashes_writes_an_empty_file_for_no_hashes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("hashes.txt");
+        std::fs::write(&path, "stale").unwrap();
+        assert!(!write_hashes(&path, std::iter::empty(), false));
+        assert_eq!(std::fs::read(&path).unwrap(), b"");
+    }
+
+    #[test]
+    fn write_hashes_reports_a_failed_write() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(write_hashes(dir.path(), ["a"], false));
+    }
 
     #[test]
     fn exit_code_separates_operational_from_validation() {

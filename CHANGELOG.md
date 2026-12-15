@@ -18,6 +18,7 @@
 * Expand `enum[...]` in modifier names, so `sp_tag_radar_speed_factor` and the other project tag modifiers are known. (#1610)
 * Decide whether a Stellaris technology is exempt from the unused-technology check in one pass over its entries, with one key lookup each, instead of up to five passes. (#1564)
 * Stop reporting a localisation formatter call such as `tech_effect|radio_detection` as a missing key. (#1610)
+* `validate` and `loc` write `--output-hashes` through one shared function. The file, the status line and the exit code are unchanged. (#1577)
 * Accept a known modifier with a plain value inside a block that also allows `<type> = { ... }` entries, instead of reporting it as a malformed block. (#1610)
 * Compute localization outline ranges in one place for the flat and hierarchical outlines. The outline is unchanged. (#1556)
 * Keep the language server's span-capture tests from losing spans when many tests run in parallel, which made the transport profiling tests fail at random under load. (#1603)

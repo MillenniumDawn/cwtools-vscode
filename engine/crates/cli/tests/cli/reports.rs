@@ -425,3 +425,26 @@ fn test_raw_equipment_icons_reach_cli_sarif_and_suppression() {
         .success()
         .stdout(predicate::str::contains("CW284").not());
 }
+
+#[test]
+fn test_validate_output_hashes_status_leaves_a_sarif_stdout_clean() {
+    let tmp = tempfile::tempdir().unwrap();
+    let hashes = tmp.path().join("hashes.txt");
+    let mod_dir = fixtures_dir().join("discover").join("mod_a");
+
+    let out = validate_dir(
+        &mod_dir,
+        &[
+            "--report-type",
+            "sarif",
+            "--output-hashes",
+            hashes.to_str().unwrap(),
+        ],
+    )
+    .stderr(predicate::str::contains("diagnostic hashes to"))
+    .get_output()
+    .stdout
+    .clone();
+    serde_json::from_slice::<serde_json::Value>(&out).expect("stdout is only the SARIF");
+    assert!(hashes.is_file());
+}
