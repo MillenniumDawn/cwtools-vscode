@@ -64,9 +64,10 @@ fn add_rename<K: Eq + std::hash::Hash>(
     }
 }
 
-/// The keyed leaves of one parsed file by start position, built once so each
-/// instance in the file finds its defining leaf without a scan. The first
-/// leaf at a position wins, as a linear search would pick it.
+/// The keyed leaves of one parsed file by start position, so each instance in
+/// the file finds its defining leaf without a scan. Build it on the first
+/// lookup, not before. The first leaf at a position wins, as a linear search
+/// would pick it.
 struct LeafStarts<'a> {
     ast: &'a ParsedFile,
     by_start: HashMap<(u32, u16), usize>,
@@ -712,7 +713,7 @@ impl Backend {
             &table,
             cwtools_validation::subtype_membership_for_instance,
         );
-        let leaf_starts = LeafStarts::new(&ast);
+        let mut leaf_starts = None;
         for td in &ruleset.types {
             let Some(instances) = collected.instances.get(&td.name) else {
                 continue;
@@ -739,7 +740,9 @@ impl Backend {
                             .flat_map(|subtype| &subtype.localisation),
                     )
                     .collect::<Vec<_>>();
-                let node = leaf_starts.at(&instance.location);
+                let node = leaf_starts
+                    .get_or_insert_with(|| LeafStarts::new(&ast))
+                    .at(&instance.location);
                 if let Some(node) = node
                     && let Value::Clause(children) = &node.value
                 {
@@ -1090,7 +1093,6 @@ impl Backend {
             let logical_path = logical_path_from_uri(&uri, &prefix);
             let instances =
                 cwtools_info::collect_type_instances(ruleset, &ast, &logical_path, &table);
-            let leaf_starts = LeafStarts::new(&ast);
             let mut found = false;
             for instance in instances
                 .get(type_name)
@@ -1098,7 +1100,11 @@ impl Backend {
                 .flatten()
                 .filter(|instance| instance.name.eq_ignore_ascii_case(instance_name))
             {
-                let node = leaf_starts.at(&instance.location);
+                // One instance a file is the usual case, so a scan beats building a map.
+                let node = ast.arena.leaves.iter().find(|leaf| {
+                    leaf.pos.start.line == instance.location.line
+                        && leaf.pos.start.col == instance.location.col
+                });
                 let span = definition_span(&ast, node, &table, td, instance).ok_or_else(|| {
                     rename_error("an entity definition could not be located in text")
                 })?;
@@ -1283,6 +1289,26 @@ mod tests {
             end: (9_999, 1),
         };
         assert!(starts.at(&nowhere).is_none());
+    }
+
+    /// Two leaves starting at one position resolve to the earlier one, as a
+    /// linear search from the start would.
+    #[test]
+    fn leaf_starts_keep_the_first_leaf_at_a_position() {
+        let table = StringTable::new();
+        let mut ast = cwtools_parser::parser::parse_string("a = 1\nb = 2\nc = 3\n", &table);
+        let shared = ast.arena.leaves[0].pos;
+        ast.arena.leaves[2].pos = shared;
+        let location = cwtools_info::SourceLocation {
+            line: shared.start.line,
+            col: shared.start.col,
+            end: (shared.end.line, shared.end.col),
+        };
+        let starts = LeafStarts::new(&ast);
+        assert!(std::ptr::eq(
+            starts.at(&location).unwrap(),
+            &ast.arena.leaves[0]
+        ));
     }
 
     fn backend() -> (Backend, Arc<DocumentState>) {
