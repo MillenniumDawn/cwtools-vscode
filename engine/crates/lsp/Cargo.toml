@@ -56,6 +56,10 @@ harness = false
 name = "loc_display_heap"
 harness = false
 
+[[bench]]
+name = "create_loc_key"
+harness = false
+
 [dependencies]
 cwtools_parser = { workspace = true }
 cwtools_string_table = { workspace = true }
