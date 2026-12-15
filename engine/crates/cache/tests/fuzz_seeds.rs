@@ -17,6 +17,9 @@ use cwtools_cache::{convert, io};
 use cwtools_parser::parser::{MAX_CLAUSE_DEPTH, parse_string};
 use cwtools_string_table::string_table::StringTable;
 
+/// `CWB\0` and the format version byte, which come before the zstd frame.
+const HEADER_LEN: usize = 5;
+
 fn seed_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/seeds/with_archived_file")
 }
@@ -57,7 +60,8 @@ fn clean() -> CachedFile {
     convert::arena_to_cached(&parsed.arena, &parsed.root_children, &table)
 }
 
-/// Every seed, with the rebuild error it must end in (`None` for the clean one).
+/// Every seed, with the exact rebuild error it must end in (`None` for the
+/// clean one).
 fn seeds() -> Vec<(&'static str, CachedFile, Option<&'static str>)> {
     let mut chain = vec![leaf(0, CachedValue::Int(1))];
     let depth = MAX_CLAUSE_DEPTH + 2;
@@ -82,21 +86,25 @@ fn seeds() -> Vec<(&'static str, CachedFile, Option<&'static str>)> {
                 vec![CachedChild::Leaf(0)],
                 vec![leaf(0, CachedValue::Clause(vec![CachedChild::Leaf(7)]))],
             ),
-            Some("child"),
+            Some("cache child index out of bounds"),
         ),
         (
             "archive-clause-too-deep.cwb",
             file(vec![CachedChild::Leaf(depth)], chain),
-            Some("too deep"),
+            Some("cache clause nesting too deep"),
         ),
-        ("archive-comment-past-pool.cwb", comment, Some("comment")),
+        (
+            "archive-comment-past-pool.cwb",
+            comment,
+            Some("cache comment text range is out of order or past the comment text pool"),
+        ),
         (
             "archive-string-out-of-bounds.cwb",
             file(
                 vec![CachedChild::Leaf(0)],
                 vec![leaf(9, CachedValue::Int(1))],
             ),
-            Some("string"),
+            Some("cache string index out of bounds"),
         ),
     ]
 }
@@ -105,6 +113,20 @@ fn serialized(cached: &CachedFile) -> Vec<u8> {
     let tmp = tempfile::NamedTempFile::with_suffix(".cwb").unwrap();
     io::serialize_to_file(cached, tmp.path()).unwrap();
     std::fs::read(tmp.path()).unwrap()
+}
+
+/// The header (magic and format version) and the decoded rkyv body of `file`.
+/// The compressed bytes move with the zstd version, so comparing them would blame
+/// a stale format for a dependency bump. `None` when the file is not a valid
+/// frame.
+fn content(file: &[u8]) -> Option<(&[u8], Vec<u8>)> {
+    let (header, body) = file.split_at_checked(HEADER_LEN)?;
+    Some((header, zstd::decode_all(body).ok()?))
+}
+
+/// Whether `error` is the rebuild's refusal carrying `msg`.
+fn is_rejection(error: &io::CacheError, msg: &str) -> bool {
+    matches!(error, io::CacheError::Deserialize { msg: got, source: None } if *got == msg)
 }
 
 #[test]
@@ -119,7 +141,7 @@ fn archive_seeds_are_current_and_reach_the_arena_rebuild() {
         }
         let committed = std::fs::read(&path).unwrap_or_default();
         assert!(
-            committed == bytes,
+            content(&committed) == content(&bytes),
             "fuzz seed {name} is missing or stale; rewrite the seeds with \
              CWTOOLS_UPDATE_FUZZ_SEEDS=1 cargo test -p cwtools_cache --test fuzz_seeds"
         );
@@ -131,8 +153,8 @@ fn archive_seeds_are_current_and_reach_the_arena_rebuild() {
         .unwrap_or_else(|e| panic!("{name} must pass the archive checks: {e:?}"));
         match (expected, rebuilt) {
             (None, Ok(())) => {}
-            (Some(needle), Err(e)) => assert!(
-                format!("{e:?}").contains(needle),
+            (Some(msg), Err(e)) => assert!(
+                is_rejection(&e, msg),
                 "{name} failed the rebuild for the wrong reason: {e:?}"
             ),
             (expected, got) => panic!("{name}: expected {expected:?}, got {got:?}"),
