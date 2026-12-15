@@ -1,6 +1,5 @@
 ### Unreleased
 
-* Renaming a localisation key finds each coupled definition through one position lookup per file, built when the file's first instance needs it, instead of scanning the file's entries twice per instance. (#1545)
 * Share type names and lowercased keys in the alias-key index instead of copying them for every pattern and file, which cuts about 0.8 s and 250 MiB from a Millennium Dawn workspace scan. (#1613)
 * List the languages of a CSV localization file in column order, so two runs over the same files report missing-language diagnostics in the same order. (#1607)
 * Pick the graph entity under the cursor in one pass instead of collecting and sorting every containing instance. (#1555)
@@ -14,6 +13,7 @@
 * Keep the language server's span-capture tests from losing spans when many tests run in parallel, which made the transport profiling tests fail at random under load. (#1603)
 * Use the Millennium Dawn HOI4 rules in the extension, engine tests and CI. The new rules recognize `include_constructions`, `not_tooltip`, subdoctrine reward `mastery` and map mode `target_array`, and accept decimals in ideology acceptance and resource costs.
 * CI: the release PR runs only the build and cheap checks, docs-only PRs skip the build and engine jobs unless they touch `ERROR_CODES.md`, which the CLI embeds, macOS jobs run on main pushes only, and CodeQL scans only the languages a PR changes.
+* Renaming a localisation key finds each coupled definition through one position lookup per file, built when the file's first instance needs it, instead of scanning the file's entries twice per instance. (#1545)
 
 ### 4.0.16
 
