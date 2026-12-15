@@ -128,9 +128,8 @@ impl Backend {
         let callables: Vec<Callable> = if let Some((type_name, name)) = called {
             let info = self.state.info_service.read();
             info.type_index
-                .instances(&type_name)
-                .iter()
-                .filter(|(_, instance)| instance.name.eq_ignore_ascii_case(&name))
+                .instances_named(&type_name, &name)
+                .into_iter()
                 .map(|(file, instance)| Callable::new(file, &type_name, instance))
                 .collect()
         } else {
@@ -241,11 +240,12 @@ impl Backend {
                 {
                     continue;
                 }
-                for (uri, callee) in info.type_index.instances(&use_site.type_name) {
-                    if callee.name.eq_ignore_ascii_case(&use_site.name) {
-                        let callee = Callable::new(uri, &use_site.type_name, callee);
-                        edges.push((callee, use_site.site.value));
-                    }
+                for (uri, callee) in info
+                    .type_index
+                    .instances_named(&use_site.type_name, &use_site.name)
+                {
+                    let callee = Callable::new(uri, &use_site.type_name, callee);
+                    edges.push((callee, use_site.site.value));
                 }
             }
             edges

@@ -200,8 +200,8 @@ impl Backend {
                 let defs = {
                     let svc = self.state.info_service.read();
                     svc.type_index
-                        .instances(type_name)
-                        .iter()
+                        .instances_named(type_name, value)
+                        .into_iter()
                         .filter(|(_, inst)| inst.name == value)
                         .map(|(file_uri, inst)| (file_uri.to_string(), inst.location))
                         .collect::<Vec<_>>()
@@ -348,6 +348,54 @@ mod tests {
 
     fn fallback() -> Url {
         Url::parse("file:///unknown").expect("static URI")
+    }
+
+    #[test]
+    fn type_ref_goto_matches_exact_case_across_files_and_follows_edits() {
+        use std::sync::Arc;
+
+        use cwtools_info::TypeInstance;
+        let (backend, _workspace) = workspace_backend();
+        let inst = |name: &str, line: u32| TypeInstance {
+            name: name.to_string(),
+            location: at(line, 0),
+            primary_loc_key: None,
+            required_loc_keys: Vec::new(),
+        };
+        let merge = |uri: &str, name: &str, line: u32| {
+            let mut svc = backend.state.info_service.write();
+            Arc::make_mut(&mut svc.type_index).merge(
+                uri,
+                std::collections::HashMap::from([("event".to_string(), vec![inst(name, line)])]),
+            );
+        };
+        merge("file:///a.txt", "My_Event", 1);
+        merge("file:///b.txt", "my_event", 2);
+        merge("file:///c.txt", "My_Event", 3);
+        let hint = ReferenceHint::TypeRef {
+            type_name: "event".to_string(),
+            value: "My_Event".to_string(),
+        };
+        let lines = |backend: &Backend| -> Vec<u32> {
+            backend
+                .indexed_hint_locations(&hint, &fallback())
+                .expect("type refs resolve from the index")
+                .iter()
+                .map(|location| location.range.start.line)
+                .collect()
+        };
+        assert_eq!(
+            lines(&backend).len(),
+            2,
+            "the lowercase spelling is excluded"
+        );
+
+        let mut svc = backend.state.info_service.write();
+        Arc::make_mut(&mut svc.type_index).remove_file("file:///a.txt");
+        drop(svc);
+        assert_eq!(lines(&backend).len(), 1);
+        merge("file:///b.txt", "My_Event", 2);
+        assert_eq!(lines(&backend).len(), 2);
     }
 
     #[test]

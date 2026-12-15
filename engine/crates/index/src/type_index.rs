@@ -724,6 +724,26 @@ impl TypeIndex {
         self.map.get(type_name).map(|v| v.as_slice()).unwrap_or(&[])
     }
 
+    /// The instances of `type_name` named `name` (ASCII case-insensitive), in
+    /// definition order. Reads the per-type name index instead of scanning the type.
+    pub fn instances_named(&self, type_name: &str, name: &str) -> Vec<&(Arc<str>, TypeInstance)> {
+        let name = ascii_lowercase_if_needed(name);
+        let (Some(entries), Some(refs)) = (
+            self.map.get(type_name),
+            self.instance_sets
+                .get(type_name)
+                .and_then(|names| names.get(name.as_ref())),
+        ) else {
+            return Vec::new();
+        };
+        let mut positions = refs.positions.clone();
+        positions.sort_unstable();
+        positions
+            .into_iter()
+            .map(|position| &entries[position])
+            .collect()
+    }
+
     /// Drain the names whose membership changed or was marked dirty since the
     /// last drain, sorted and deduplicated.
     pub fn take_instance_name_changes(&self) -> Vec<(String, Arc<str>)> {
@@ -1473,6 +1493,78 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![3, 2]
         );
+    }
+
+    /// The keyed lookup must match a scan of the type's bucket, in bucket order,
+    /// through merges, subtype keys, removals and file replacement.
+    #[test]
+    fn instances_named_matches_a_bucket_scan_through_edits() {
+        let scan = |idx: &TypeIndex, ty: &str, name: &str| -> Vec<(String, u32)> {
+            idx.instances(ty)
+                .iter()
+                .filter(|(_, i)| i.name.eq_ignore_ascii_case(name))
+                .map(|(uri, i)| (uri.to_string(), i.location.line))
+                .collect()
+        };
+        let keyed = |idx: &TypeIndex, ty: &str, name: &str| -> Vec<(String, u32)> {
+            idx.instances_named(ty, name)
+                .into_iter()
+                .map(|(uri, i)| (uri.to_string(), i.location.line))
+                .collect()
+        };
+        let mut idx = TypeIndex::new();
+        for (uri, name, line) in [
+            ("file://a.txt", "Shared", 1),
+            ("file://b.txt", "SHARED", 2),
+            ("file://a.txt", "other", 3),
+            ("file://c.txt", "shared", 4),
+        ] {
+            idx.merge(
+                uri,
+                HashMap::from([
+                    ("event".to_string(), vec![inst(name, line)]),
+                    ("event.subt".to_string(), vec![inst(name, line)]),
+                ]),
+            );
+        }
+        let check = |idx: &TypeIndex| {
+            for ty in ["event", "event.subt", "missing"] {
+                for name in ["shared", "SHARED", "Other", "gone"] {
+                    assert_eq!(keyed(idx, ty, name), scan(idx, ty, name), "{ty}/{name}");
+                }
+            }
+        };
+        check(&idx);
+        assert_eq!(keyed(&idx, "event", "sHaReD").len(), 3);
+        assert_eq!(keyed(&idx, "event.subt", "shared").len(), 3);
+
+        // Removing the first file relocates the last entry into its slot.
+        idx.remove_file("file://a.txt");
+        check(&idx);
+        assert_eq!(
+            keyed(&idx, "event", "shared"),
+            vec![
+                ("file://c.txt".to_string(), 4),
+                ("file://b.txt".to_string(), 2)
+            ]
+        );
+        assert!(keyed(&idx, "event", "other").is_empty());
+
+        // A rename is a replacement of the file's instances.
+        idx.begin_file_replacement("file://b.txt");
+        idx.remove_file("file://b.txt");
+        idx.merge(
+            "file://b.txt",
+            HashMap::from([("event".to_string(), vec![inst("renamed", 2)])]),
+        );
+        idx.finish_file_replacement("file://b.txt");
+        check(&idx);
+        assert_eq!(keyed(&idx, "event", "shared").len(), 1);
+        assert_eq!(keyed(&idx, "event", "RENAMED").len(), 1);
+
+        idx.remove_files(&HashSet::from([Arc::<str>::from("file://c.txt")]));
+        check(&idx);
+        assert!(keyed(&idx, "event", "shared").is_empty());
     }
 
     #[test]

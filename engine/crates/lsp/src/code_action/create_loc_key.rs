@@ -1,3 +1,4 @@
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -101,33 +102,71 @@ fn stub_line(key: &str) -> String {
     format!(" {key}:0 \"TODO\"")
 }
 
-fn eol_of(text: &str) -> &'static str {
-    if text.contains("\r\n") { "\r\n" } else { "\n" }
+/// What one target snapshot answers for every insertion in a request: its line facts and, for
+/// anchored insertions, where each key first appears.
+struct TargetText<'t> {
+    text: &'t str,
+    eol: &'static str,
+    ends_with_nl: bool,
+    line_count: u32,
+    last_line: &'t str,
+    /// Lowercased key to the 0-based line of its first entry; `None` when the file does not parse.
+    anchors: OnceCell<Option<HashMap<String, u32>>>,
 }
 
-/// Position and text to insert `stub` as a new line after 0-based line `after_line0`. A file
-/// with no trailing newline anchors at the end of its last line and prepends the EOL; an
-/// empty file has nothing to anchor on.
-fn insert_stub_after_line(
-    text: &str,
-    after_line0: u32,
-    stub: &str,
-    encoding: &PositionEncodingKind,
-) -> (Position, String) {
-    let eol = eol_of(text);
-    if text.is_empty() {
-        return (Position::new(0, 0), format!("{stub}{eol}"));
+impl<'t> TargetText<'t> {
+    fn new(text: &'t str) -> Self {
+        Self {
+            text,
+            eol: if text.contains("\r\n") { "\r\n" } else { "\n" },
+            ends_with_nl: text.ends_with('\n'),
+            line_count: text.lines().count() as u32,
+            last_line: text.lines().last().unwrap_or(""),
+            anchors: OnceCell::new(),
+        }
     }
-    let ends_with_nl = text.ends_with('\n');
-    let line_count = text.lines().count() as u32;
-    let next_line_exists =
-        after_line0 + 1 < line_count || (after_line0 + 1 == line_count && ends_with_nl);
-    if next_line_exists {
-        (Position::new(after_line0 + 1, 0), format!("{stub}{eol}"))
-    } else {
-        let line_text = text.lines().nth(after_line0 as usize).unwrap_or("");
-        let col = source_column_to_lsp(line_text, line_text.chars().count() as u32, encoding);
-        (Position::new(after_line0, col), format!("{eol}{stub}"))
+
+    /// The 0-based line of the first entry named `key`, ignoring ASCII case.
+    fn anchor_line(&self, uri: &Url, key: &str) -> Option<u32> {
+        let anchors = self.anchors.get_or_init(|| {
+            let parsed = cwtools_localization::parse_loc_text(self.text, uri.as_str()).ok()?;
+            let mut lines = HashMap::with_capacity(parsed.entries.len());
+            for entry in &parsed.entries {
+                lines
+                    .entry(entry.key.to_ascii_lowercase())
+                    .or_insert(entry.position.line.saturating_sub(1) as u32);
+            }
+            Some(lines)
+        });
+        anchors.as_ref()?.get(&key.to_ascii_lowercase()).copied()
+    }
+
+    /// Position and text to insert `stub` as a new line after 0-based line `after_line0`. A file
+    /// with no trailing newline anchors at the end of its last line and prepends the EOL; an
+    /// empty file has nothing to anchor on.
+    fn insert_stub_after_line(
+        &self,
+        after_line0: u32,
+        stub: &str,
+        encoding: &PositionEncodingKind,
+    ) -> (Position, String) {
+        let eol = self.eol;
+        if self.text.is_empty() {
+            return (Position::new(0, 0), format!("{stub}{eol}"));
+        }
+        let next_line_exists = after_line0 + 1 < self.line_count
+            || (after_line0 + 1 == self.line_count && self.ends_with_nl);
+        if next_line_exists {
+            (Position::new(after_line0 + 1, 0), format!("{stub}{eol}"))
+        } else {
+            let line_text = if after_line0 + 1 == self.line_count {
+                self.last_line
+            } else {
+                ""
+            };
+            let col = source_column_to_lsp(line_text, line_text.chars().count() as u32, encoding);
+            (Position::new(after_line0, col), format!("{eol}{stub}"))
+        }
     }
 }
 
@@ -530,16 +569,10 @@ impl Backend {
             })
             .collect();
 
-        build_create_loc_key_batch(
-            &resolved,
-            &empty_targets,
-            |target, lang, write_header, stub| {
-                self.loc_insert_operations(target, lang, write_header, stub, encoding, &texts)
-            },
-        )
-        .into_iter()
-        .map(CodeActionOrCommand::CodeAction)
-        .collect()
+        existing_file_batch(&resolved, &empty_targets, encoding, &texts)
+            .into_iter()
+            .map(CodeActionOrCommand::CodeAction)
+            .collect()
     }
 
     fn sibling_loc_keys_for_diagnostic(
@@ -569,76 +602,133 @@ impl Backend {
             })
             .unwrap_or_default()
     }
+}
 
-    /// The `Edit` operations for the two existing-file `LocInsertTarget` variants.
-    /// `NewFile` is `None` here: `build_create_loc_key_batch` builds and dedupes it
-    /// directly instead, since it needs no file read (#142).
-    fn loc_insert_operations(
-        &self,
-        target: &LocInsertTarget,
-        lang: Lang,
-        write_header: bool,
-        stub: &str,
-        encoding: &PositionEncodingKind,
-        texts: &HashMap<String, crate::FileTextSnapshot>,
-    ) -> Option<Vec<DocumentChangeOperation>> {
-        match target {
-            LocInsertTarget::ExistingFileAfterKey { uri, key } => {
-                let snapshot = texts.get(uri.as_str())?;
-                let parsed =
-                    cwtools_localization::parse_loc_text(&snapshot.text, uri.as_str()).ok()?;
-                let anchor = parsed
-                    .entries
-                    .iter()
-                    .find(|entry| entry.key.eq_ignore_ascii_case(key))?;
-                let (pos, insert_text) = insert_stub_after_line(
-                    &snapshot.text,
-                    anchor.position.line.saturating_sub(1) as u32,
-                    stub,
-                    encoding,
-                );
-                Some(vec![insert_edit_op(
-                    uri.clone(),
-                    snapshot.version,
-                    pos,
-                    insert_text,
-                )])
-            }
-            LocInsertTarget::ExistingFileAppend { uri } => {
-                let snapshot = texts.get(uri.as_str())?;
-                if is_effectively_empty(&snapshot.text) {
-                    // One header edit replaces the whole body, so a stray BOM is consumed and a folded stub lands past it (#1255).
-                    let end = crate::lines::DocLines::new(&snapshot.text, encoding.clone())
-                        .document_end_position();
-                    let op = if write_header {
-                        range_edit_op(
-                            uri.clone(),
-                            snapshot.version,
-                            Range::new(Position::new(0, 0), end),
-                            format!("\u{FEFF}l_{lang}:\n{stub}\n"),
-                        )
-                    } else {
-                        range_edit_op(
-                            uri.clone(),
-                            snapshot.version,
-                            Range::new(end, end),
-                            format!("{stub}\n"),
-                        )
-                    };
-                    return Some(vec![op]);
-                }
-                let last_line0 = snapshot.text.lines().count().saturating_sub(1) as u32;
-                let (pos, insert_text) =
-                    insert_stub_after_line(&snapshot.text, last_line0, stub, encoding);
-                Some(vec![insert_edit_op(
-                    uri.clone(),
-                    snapshot.version,
-                    pos,
-                    insert_text,
-                )])
-            }
-            LocInsertTarget::NewFile { .. } => None,
+fn existing_file_batch(
+    candidates: &[LocKeyCandidate<'_>],
+    empty_targets: &HashSet<(Lang, String)>,
+    encoding: &PositionEncodingKind,
+    texts: &HashMap<String, crate::FileTextSnapshot>,
+) -> Vec<CodeAction> {
+    let mut targets = TargetTexts::new(texts);
+    build_create_loc_key_batch(
+        candidates,
+        empty_targets,
+        |target, lang, write_header, stub| {
+            loc_insert_operations(target, lang, write_header, stub, encoding, &mut targets)
+        },
+    )
+}
+
+/// The snapshots one request edits, each prepared on first use and reused for every key aimed at it.
+struct TargetTexts<'t> {
+    snapshots: &'t HashMap<String, crate::FileTextSnapshot>,
+    prepared: HashMap<&'t str, TargetText<'t>>,
+}
+
+impl<'t> TargetTexts<'t> {
+    fn new(snapshots: &'t HashMap<String, crate::FileTextSnapshot>) -> Self {
+        Self {
+            snapshots,
+            prepared: HashMap::new(),
         }
+    }
+
+    fn get(&mut self, uri: &Url) -> Option<(Option<i32>, &TargetText<'t>)> {
+        let (key, snapshot) = self.snapshots.get_key_value(uri.as_str())?;
+        let prepared = self
+            .prepared
+            .entry(key.as_str())
+            .or_insert_with(|| TargetText::new(&snapshot.text));
+        Some((snapshot.version, prepared))
+    }
+}
+
+/// One English action per entry of `targets` against a single file, as a request with that many
+/// diagnostics builds them: `Some(key)` inserts after that key, `None` appends. For the bench.
+pub fn single_file_actions(
+    uri: &Url,
+    text: &str,
+    targets: &[Option<&str>],
+    encoding: &PositionEncodingKind,
+) -> Vec<CodeAction> {
+    let diag = Diagnostic::default();
+    let candidates: Vec<LocKeyCandidate<'_>> = targets
+        .iter()
+        .enumerate()
+        .map(|(idx, anchor)| {
+            let target = match anchor {
+                Some(key) => LocInsertTarget::ExistingFileAfterKey {
+                    uri: uri.clone(),
+                    key: (*key).to_string(),
+                },
+                None => LocInsertTarget::ExistingFileAppend { uri: uri.clone() },
+            };
+            LocKeyCandidate {
+                diag: &diag,
+                title: format!("Create localisation key new_{idx}"),
+                key: format!("new_{idx}"),
+                targets: vec![(Lang::English, target)],
+            }
+        })
+        .collect();
+    let texts = HashMap::from([(
+        uri.to_string(),
+        crate::FileTextSnapshot {
+            text: text.into(),
+            version: Some(1),
+            content_hash: 0,
+        },
+    )]);
+    existing_file_batch(&candidates, &HashSet::new(), encoding, &texts)
+}
+
+/// The `Edit` operations for the two existing-file `LocInsertTarget` variants.
+/// `NewFile` is `None` here: `build_create_loc_key_batch` builds and dedupes it
+/// directly instead, since it needs no file read (#142).
+fn loc_insert_operations(
+    target: &LocInsertTarget,
+    lang: Lang,
+    write_header: bool,
+    stub: &str,
+    encoding: &PositionEncodingKind,
+    texts: &mut TargetTexts<'_>,
+) -> Option<Vec<DocumentChangeOperation>> {
+    match target {
+        LocInsertTarget::ExistingFileAfterKey { uri, key } => {
+            let (version, text) = texts.get(uri)?;
+            let anchor_line = text.anchor_line(uri, key)?;
+            let (pos, insert_text) = text.insert_stub_after_line(anchor_line, stub, encoding);
+            Some(vec![insert_edit_op(uri.clone(), version, pos, insert_text)])
+        }
+        LocInsertTarget::ExistingFileAppend { uri } => {
+            let (version, text) = texts.get(uri)?;
+            if is_effectively_empty(text.text) {
+                // One header edit replaces the whole body, so a stray BOM is consumed and a folded stub lands past it (#1255).
+                let end = crate::lines::DocLines::new(text.text, encoding.clone())
+                    .document_end_position();
+                let op = if write_header {
+                    range_edit_op(
+                        uri.clone(),
+                        version,
+                        Range::new(Position::new(0, 0), end),
+                        format!("\u{FEFF}l_{lang}:\n{stub}\n"),
+                    )
+                } else {
+                    range_edit_op(
+                        uri.clone(),
+                        version,
+                        Range::new(end, end),
+                        format!("{stub}\n"),
+                    )
+                };
+                return Some(vec![op]);
+            }
+            let last_line0 = text.line_count.saturating_sub(1);
+            let (pos, insert_text) = text.insert_stub_after_line(last_line0, stub, encoding);
+            Some(vec![insert_edit_op(uri.clone(), version, pos, insert_text)])
+        }
+        LocInsertTarget::NewFile { .. } => None,
     }
 }
 
@@ -834,8 +924,7 @@ mod tests {
     #[test]
     fn insert_stub_after_line_mid_file_inserts_on_the_next_line() {
         let text = "l_english:\n my_thing:0 \"Thing\"\n my_thing_title:0 \"Title\"\n";
-        let (pos, insert) = insert_stub_after_line(
-            text,
+        let (pos, insert) = TargetText::new(text).insert_stub_after_line(
             1,
             " my_thing_desc:0 \"TODO\"",
             &PositionEncodingKind::UTF16,
@@ -847,8 +936,7 @@ mod tests {
     #[test]
     fn insert_stub_after_line_at_eof_with_trailing_newline() {
         let text = "l_english:\n my_thing:0 \"Thing\"\n";
-        let (pos, insert) = insert_stub_after_line(
-            text,
+        let (pos, insert) = TargetText::new(text).insert_stub_after_line(
             1,
             " my_thing_desc:0 \"TODO\"",
             &PositionEncodingKind::UTF16,
@@ -860,8 +948,7 @@ mod tests {
     #[test]
     fn insert_stub_after_line_at_eof_without_trailing_newline() {
         let text = "l_english:\n my_thing:0 \"Thing\"";
-        let (pos, insert) = insert_stub_after_line(
-            text,
+        let (pos, insert) = TargetText::new(text).insert_stub_after_line(
             1,
             " my_thing_desc:0 \"TODO\"",
             &PositionEncodingKind::UTF16,
@@ -875,8 +962,11 @@ mod tests {
 
     #[test]
     fn insert_stub_after_line_on_an_empty_file() {
-        let (pos, insert) =
-            insert_stub_after_line("", 0, " my_thing:0 \"TODO\"", &PositionEncodingKind::UTF16);
+        let (pos, insert) = TargetText::new("").insert_stub_after_line(
+            0,
+            " my_thing:0 \"TODO\"",
+            &PositionEncodingKind::UTF16,
+        );
         assert_eq!(pos, Position::new(0, 0));
         assert_eq!(insert, " my_thing:0 \"TODO\"\n");
     }
@@ -906,8 +996,7 @@ mod tests {
     #[test]
     fn insert_stub_after_line_uses_the_files_dominant_crlf_eol() {
         let text = "l_english:\r\n my_thing:0 \"Thing\"\r\n";
-        let (pos, insert) = insert_stub_after_line(
-            text,
+        let (pos, insert) = TargetText::new(text).insert_stub_after_line(
             1,
             " my_thing_desc:0 \"TODO\"",
             &PositionEncodingKind::UTF16,
@@ -921,8 +1010,11 @@ mod tests {
         // A non-BMP char before the anchor column makes the UTF-16 column (3)
         // encoding, since loc lines can carry non-ASCII translations.
         let text = "l_english:\n 😀desc:0 \"x\"";
-        let (pos, _) =
-            insert_stub_after_line(text, 1, " k:0 \"TODO\"", &PositionEncodingKind::UTF16);
+        let (pos, _) = TargetText::new(text).insert_stub_after_line(
+            1,
+            " k:0 \"TODO\"",
+            &PositionEncodingKind::UTF16,
+        );
         assert_eq!(
             pos,
             Position::new(1, " 😀desc:0 \"x\"".encode_utf16().count() as u32)
@@ -932,8 +1024,7 @@ mod tests {
     #[test]
     fn insert_stub_after_line_degrades_when_the_anchor_line_no_longer_exists() {
         let text = "l_english:\n my_thing:0 \"Thing\"\n";
-        let (pos, insert) = insert_stub_after_line(
-            text,
+        let (pos, insert) = TargetText::new(text).insert_stub_after_line(
             10,
             " my_thing_desc:0 \"TODO\"",
             &PositionEncodingKind::UTF16,
@@ -1450,5 +1541,283 @@ mod tests {
             1,
             "new-file header still exactly once: {fr_texts:?}"
         );
+    }
+
+    fn snapshot(text: &str, version: Option<i32>) -> HashMap<String, crate::FileTextSnapshot> {
+        HashMap::from([(
+            loc_uri().to_string(),
+            crate::FileTextSnapshot {
+                text: text.into(),
+                version,
+                content_hash: 0,
+            },
+        )])
+    }
+
+    fn loc_uri() -> Url {
+        "file:///ws/localisation/things_l_english.yml"
+            .parse()
+            .unwrap()
+    }
+
+    fn candidates<'d>(
+        diag: &'d Diagnostic,
+        targets: &[(&str, LocInsertTarget)],
+    ) -> Vec<LocKeyCandidate<'d>> {
+        targets
+            .iter()
+            .map(|(key, target)| LocKeyCandidate {
+                diag,
+                title: format!("Create localisation key {key}"),
+                key: (*key).to_string(),
+                targets: vec![(Lang::English, target.clone())],
+            })
+            .collect()
+    }
+
+    fn after(key: &str) -> LocInsertTarget {
+        LocInsertTarget::ExistingFileAfterKey {
+            uri: loc_uri(),
+            key: key.to_string(),
+        }
+    }
+
+    fn append() -> LocInsertTarget {
+        LocInsertTarget::ExistingFileAppend { uri: loc_uri() }
+    }
+
+    /// Every action as its (document version, range, text) edits, in order.
+    type Edits = Vec<(Option<i32>, Range, String)>;
+
+    fn action_edits(actions: &[CodeAction]) -> Vec<Edits> {
+        actions
+            .iter()
+            .map(|action| {
+                let Some(WorkspaceEdit {
+                    document_changes: Some(DocumentChanges::Operations(ops)),
+                    ..
+                }) = &action.edit
+                else {
+                    panic!("expected document_changes operations");
+                };
+                ops.iter()
+                    .filter_map(|op| match op {
+                        DocumentChangeOperation::Edit(e) => Some(e),
+                        DocumentChangeOperation::Op(_) => None,
+                    })
+                    .flat_map(|e| {
+                        e.edits.iter().map(|c| match c {
+                            OneOf::Left(t) => {
+                                (e.text_document.version, t.range, t.new_text.clone())
+                            }
+                            OneOf::Right(_) => panic!("annotated edit"),
+                        })
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn run(
+        text: &str,
+        targets: &[(&str, LocInsertTarget)],
+        empty: bool,
+        encoding: &PositionEncodingKind,
+    ) -> Vec<Edits> {
+        let diag = Diagnostic::default();
+        let empty_targets: HashSet<(Lang, String)> = if empty {
+            [(Lang::English, loc_uri().to_string())]
+                .into_iter()
+                .collect()
+        } else {
+            HashSet::new()
+        };
+        let actions = existing_file_batch(
+            &candidates(&diag, targets),
+            &empty_targets,
+            encoding,
+            &snapshot(text, Some(5)),
+        );
+        action_edits(&actions)
+    }
+
+    fn at(line: u32, col: u32, text: &str) -> Edits {
+        let pos = Position::new(line, col);
+        vec![(Some(5), Range::new(pos, pos), text.to_string())]
+    }
+
+    #[test]
+    fn many_keys_against_one_file_get_one_action_each_with_the_snapshot_version() {
+        let text = "l_english:\n a:0 \"A\"\n b:0 \"B\"\n c:0 \"C\"\n";
+        let got = run(
+            text,
+            &[
+                ("k1", after("a")),
+                ("k2", after("B")),
+                ("k3", after("c")),
+                ("k4", append()),
+            ],
+            false,
+            &PositionEncodingKind::UTF16,
+        );
+        assert_eq!(
+            got,
+            vec![
+                at(2, 0, " k1:0 \"TODO\"\n"),
+                at(3, 0, " k2:0 \"TODO\"\n"),
+                at(4, 0, " k3:0 \"TODO\"\n"),
+                at(4, 0, " k4:0 \"TODO\"\n"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_duplicate_anchor_uses_the_first_definition() {
+        let text = "l_english:\n a:0 \"1\"\n b:0 \"2\"\n a:0 \"3\"\n";
+        let got = run(
+            text,
+            &[("k1", after("a"))],
+            false,
+            &PositionEncodingKind::UTF16,
+        );
+        assert_eq!(got, vec![at(2, 0, " k1:0 \"TODO\"\n")]);
+    }
+
+    #[test]
+    fn a_missing_anchor_drops_only_its_own_action() {
+        let text = "l_english:\n a:0 \"A\"\n";
+        let got = run(
+            text,
+            &[("k1", after("zzz")), ("k2", after("a")), ("k3", append())],
+            false,
+            &PositionEncodingKind::UTF16,
+        );
+        assert_eq!(
+            got,
+            vec![at(2, 0, " k2:0 \"TODO\"\n"), at(2, 0, " k3:0 \"TODO\"\n")]
+        );
+    }
+
+    #[test]
+    fn crlf_file_without_a_trailing_newline_anchors_at_the_last_line_end() {
+        let text = "l_english:\r\n a:0 \"A\"\r\n b:0 \"B\"";
+        let end = " b:0 \"B\"".chars().count() as u32;
+        let got = run(
+            text,
+            &[("k1", after("a")), ("k2", after("b")), ("k3", append())],
+            false,
+            &PositionEncodingKind::UTF16,
+        );
+        assert_eq!(
+            got,
+            vec![
+                at(2, 0, " k1:0 \"TODO\"\r\n"),
+                at(2, end, "\r\n k2:0 \"TODO\""),
+                at(2, end, "\r\n k3:0 \"TODO\""),
+            ]
+        );
+    }
+
+    #[test]
+    fn unicode_last_line_column_follows_the_encoding() {
+        let text = "l_english:\n a:0 \"A\"\n b:0 \"😀\"";
+        let targets = [("k1", after("b")), ("k2", append())];
+        let utf16 = run(text, &targets, false, &PositionEncodingKind::UTF16);
+        let utf32 = run(text, &targets, false, &PositionEncodingKind::UTF32);
+        let expect = |col| {
+            vec![
+                at(2, col, "\n k1:0 \"TODO\""),
+                at(2, col, "\n k2:0 \"TODO\""),
+            ]
+        };
+        assert_eq!(utf16, expect(9));
+        assert_eq!(utf32, expect(8));
+    }
+
+    #[test]
+    fn bom_only_file_gets_one_header_per_action_and_one_across_a_folded_action() {
+        let text = "\u{FEFF}";
+        let got = run(
+            text,
+            &[("k1", append()), ("k2", append())],
+            true,
+            &PositionEncodingKind::UTF16,
+        );
+        let header = |key: &str| {
+            vec![(
+                Some(5),
+                Range::new(Position::new(0, 0), Position::new(0, 1)),
+                format!("\u{FEFF}l_english:\n {key}:0 \"TODO\"\n"),
+            )]
+        };
+        assert_eq!(got, vec![header("k1"), header("k2")]);
+
+        // Two candidates sharing a new French file fold into one action: one English header.
+        let fr: Url = "file:///ws/localisation/cwtools_generated_l_french.yml"
+            .parse()
+            .unwrap();
+        let diag = Diagnostic::default();
+        let folded: Vec<LocKeyCandidate<'_>> = ["k1", "k2"]
+            .into_iter()
+            .map(|key| LocKeyCandidate {
+                diag: &diag,
+                title: format!("Create localisation key {key}"),
+                key: key.to_string(),
+                targets: vec![
+                    (Lang::English, append()),
+                    (Lang::French, LocInsertTarget::NewFile { uri: fr.clone() }),
+                ],
+            })
+            .collect();
+        let empty_targets: HashSet<(Lang, String)> = [(Lang::English, loc_uri().to_string())]
+            .into_iter()
+            .collect();
+        let actions = existing_file_batch(
+            &folded,
+            &empty_targets,
+            &PositionEncodingKind::UTF16,
+            &snapshot(text, Some(5)),
+        );
+        assert_eq!(actions.len(), 1);
+        let en: Vec<_> = action_edits(&actions)
+            .remove(0)
+            .into_iter()
+            .filter(|(_, _, text)| !text.contains("l_french"))
+            .filter(|(version, _, _)| version.is_some())
+            .collect();
+        let end = Position::new(0, 1);
+        assert_eq!(
+            en,
+            vec![
+                (
+                    Some(5),
+                    Range::new(Position::new(0, 0), end),
+                    "\u{FEFF}l_english:\n k1:0 \"TODO\"\n".to_string()
+                ),
+                (
+                    Some(5),
+                    Range::new(end, end),
+                    " k2:0 \"TODO\"\n".to_string()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn one_snapshot_is_prepared_once_for_every_key_aimed_at_it() {
+        let texts = snapshot("l_english:\n a:0 \"A\"\n", Some(5));
+        let mut targets = TargetTexts::new(&texts);
+        for key in ["k1", "k2", "k3"] {
+            let ops = loc_insert_operations(
+                &after("a"),
+                Lang::English,
+                false,
+                key,
+                &PositionEncodingKind::UTF16,
+                &mut targets,
+            );
+            assert!(ops.is_some());
+        }
+        assert_eq!(targets.prepared.len(), 1);
     }
 }

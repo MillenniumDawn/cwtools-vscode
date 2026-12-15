@@ -7,6 +7,7 @@ mod fix_all;
 mod ignore_code;
 mod payload;
 
+pub use create_loc_key::single_file_actions;
 pub(crate) use payload::{fix_to_data, fixable_span_edits};
 
 use tower_lsp::jsonrpc::Result;

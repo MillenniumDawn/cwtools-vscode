@@ -570,8 +570,8 @@ impl Backend {
             let definitions = if include_declaration {
                 let info = self.state.info_service.read();
                 info.type_index
-                    .instances(&type_name)
-                    .iter()
+                    .instances_named(&type_name, &instance_name)
+                    .into_iter()
                     .filter(|(_, inst)| inst.name == instance_name)
                     .map(|(file_uri, inst)| (file_uri.to_string(), inst.location))
                     .collect::<Vec<_>>()
@@ -723,9 +723,8 @@ impl Backend {
             }
             let definitions = info
                 .type_index
-                .instances(type_name)
-                .iter()
-                .filter(|(_, inst)| inst.name.eq_ignore_ascii_case(instance_name))
+                .instances_named(type_name, instance_name)
+                .into_iter()
                 .map(|(file, inst)| (file.to_string(), inst.location))
                 .collect::<Vec<_>>();
             (closed, definitions)
@@ -770,9 +769,8 @@ impl Backend {
         let definitions = {
             let info = self.state.info_service.read();
             info.type_index
-                .instances(type_name)
-                .iter()
-                .filter(|(_, inst)| inst.name.eq_ignore_ascii_case(instance_name))
+                .instances_named(type_name, instance_name)
+                .into_iter()
                 .map(|(file, inst)| (file.to_string(), inst.location))
                 .collect::<Vec<_>>()
         };
