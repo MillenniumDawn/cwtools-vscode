@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 from typing import cast
@@ -244,6 +246,70 @@ def test_leaves_the_full_set_when_the_universal_pass_throws(
     assert dirs_present(server_bin_dir) == PLATFORMS
     assert all(has_binary(server_bin_dir, platform) for platform in PLATFORMS)
     assert not holding.exists()
+
+
+@pytest.mark.parametrize("failing", [*PLATFORMS, None])
+def test_restores_every_platform_when_any_stage_throws(
+    staged: tuple[Path, Path], failing: str | None
+) -> None:
+    server_bin_dir, holding = staged
+
+    def package_one(platform: str | None) -> list[str]:
+        if platform == failing:
+            raise RuntimeError("stage boom")
+        return [platform or "universal"]
+
+    with pytest.raises(RuntimeError, match="stage boom"):
+        run_platform_packaging(server_bin_dir, holding, PLATFORMS, package_one)
+
+    assert dirs_present(server_bin_dir) == PLATFORMS
+    assert [
+        (server_bin_dir / platform / "cwtools-server").read_text(encoding="utf-8")
+        for platform in PLATFORMS
+    ] == [f"binary-{platform}" for platform in PLATFORMS]
+    assert not holding.exists()
+
+
+def test_universal_pass_sees_every_platform(staged: tuple[Path, Path]) -> None:
+    server_bin_dir, holding = staged
+    seen: list[str] = []
+
+    def package_one(platform: str | None) -> list[str]:
+        if platform is None:
+            seen.extend(dirs_present(server_bin_dir))
+        return []
+
+    run_platform_packaging(server_bin_dir, holding, PLATFORMS, package_one)
+
+    assert seen == PLATFORMS
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+def test_keeps_executable_bits_and_copies_no_bytes(
+    staged: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server_bin_dir, holding = staged
+    for platform in PLATFORMS:
+        (server_bin_dir / platform / "cwtools-server").chmod(0o755)
+    modes: list[int] = []
+
+    def package_one(platform: str | None) -> list[str]:
+        if platform is not None:
+            binary = server_bin_dir / platform / "cwtools-server"
+            modes.append(binary.stat().st_mode & 0o777)
+        return []
+
+    def no_copy(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("packaging must move directories, not copy files")
+
+    monkeypatch.setattr(shutil, "copy2", no_copy)
+
+    run_platform_packaging(server_bin_dir, holding, PLATFORMS, package_one)
+
+    assert modes == [0o755] * len(PLATFORMS)
+    for platform in PLATFORMS:
+        mode = (server_bin_dir / platform / "cwtools-server").stat().st_mode
+        assert mode & 0o777 == 0o755
 
 
 def test_deletes_the_holding_dir_on_full_success(staged: tuple[Path, Path]) -> None:
