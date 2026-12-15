@@ -1,6 +1,5 @@
 ### Unreleased
 
-* Read a rule's `scope` and `replace_scopes` directives from the directives already collected for its options instead of scanning its comments three more times. (#1565)
 * Share type names and lowercased keys in the alias-key index instead of copying them for every pattern and file, which cuts about 0.8 s and 250 MiB from a Millennium Dawn workspace scan. (#1613)
 * List the languages of a CSV localization file in column order, so two runs over the same files report missing-language diagnostics in the same order. (#1607)
 * Pick the graph entity under the cursor in one pass instead of collecting and sorting every containing instance. (#1555)
@@ -12,6 +11,7 @@
 * Stop reporting a localisation formatter call such as `tech_effect|radio_detection` as a missing key. (#1610)
 * Accept a known modifier with a plain value inside a block that also allows `<type> = { ... }` entries, instead of reporting it as a malformed block. (#1610)
 * Keep the language server's span-capture tests from losing spans when many tests run in parallel, which made the transport profiling tests fail at random under load. (#1603)
+* Read a rule's `scope` and `replace_scopes` directives from the directives already collected for its options instead of scanning its comments three more times. (#1565)
 * Use the Millennium Dawn HOI4 rules in the extension, engine tests and CI. The new rules recognize `include_constructions`, `not_tooltip`, subdoctrine reward `mastery` and map mode `target_array`, and accept decimals in ideology acceptance and resource costs.
 * CI: the release PR runs only the build and cheap checks, docs-only PRs skip the build and engine jobs unless they touch `ERROR_CODES.md`, which the CLI embeds, macOS jobs run on main pushes only, and CodeQL scans only the languages a PR changes.
 
