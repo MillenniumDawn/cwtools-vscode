@@ -8,6 +8,7 @@
 * Pick the graph entity under the cursor in one pass instead of collecting and sorting every containing instance. (#1555)
 * The Rust coverage summary streams the LCOV report and keeps running totals per file instead of every hit, so a large report no longer sits in memory as a list of lines. The summary is unchanged, except that records before the first source file are no longer counted toward it. (#1584)
 * Match an alias key written as `enum[name]` against the values collected for a complex enum, so `alias[trigger:enum[equipment_category]]` no longer makes every trigger key and value pass. Without the base game, an unknown trigger still passes but a bad value on a known one does not. (#1610)
+* Check the Node and extension-host coverage summaries for missing modules with one shared function, with the same error messages as before. (#1585)
 * Resolve `PREV` to the right scope inside `OR`, `AND` and `NOT`, which were mistaken for country tags. (#1610)
 * Look up each distinct code's SARIF rule metadata once per report instead of once per diagnostic. The SARIF output is unchanged. (#1575)
 * Accept variables where HOI4 reads a state, country or database object out of one: `controls_state = v`, `state = GER.my_state`, `has_tech = var:my_tech`. (#1610)
