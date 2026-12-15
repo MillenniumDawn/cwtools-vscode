@@ -1,11 +1,11 @@
 ### Unreleased
 
-* Look up each distinct code's SARIF rule metadata once per report instead of once per diagnostic. The SARIF output is unchanged. (#1575)
 * Share type names and lowercased keys in the alias-key index instead of copying them for every pattern and file, which cuts about 0.8 s and 250 MiB from a Millennium Dawn workspace scan. (#1613)
 * List the languages of a CSV localization file in column order, so two runs over the same files report missing-language diagnostics in the same order. (#1607)
 * Pick the graph entity under the cursor in one pass instead of collecting and sorting every containing instance. (#1555)
 * Match an alias key written as `enum[name]` against the values collected for a complex enum, so `alias[trigger:enum[equipment_category]]` no longer makes every trigger key and value pass. Without the base game, an unknown trigger still passes but a bad value on a known one does not. (#1610)
 * Resolve `PREV` to the right scope inside `OR`, `AND` and `NOT`, which were mistaken for country tags. (#1610)
+* Look up each distinct code's SARIF rule metadata once per report instead of once per diagnostic. The SARIF output is unchanged. (#1575)
 * Accept variables where HOI4 reads a state, country or database object out of one: `controls_state = v`, `state = GER.my_state`, `has_tech = var:my_tech`. (#1610)
 * Index variables set inside unkeyed blocks, through another scope (`my_card:total`), or by `find_highest_in_array` and `find_lowest_in_array`, so they are not reported as unset. A variable set as `area_@GER` is also known as `area_GER`. (#1610)
 * Expand `enum[...]` in modifier names, so `sp_tag_radar_speed_factor` and the other project tag modifiers are known. (#1610)
