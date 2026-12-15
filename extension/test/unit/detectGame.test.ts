@@ -29,7 +29,6 @@ vi.mock("../../src/host/executable", () => ({
 }));
 
 import { detectGameAndVanilla } from "../../src/host/detectGame";
-import { GAMES } from "../../src/host/games";
 
 suite("detectGameAndVanilla", () => {
 	const root = {
@@ -41,13 +40,7 @@ suite("detectGameAndVanilla", () => {
 	beforeEach(() => {
 		mocks.findFiles.mockReset();
 		mocks.existAndIsExe.mockReset();
-		mocks.findFiles.mockImplementation((pattern: { pattern: string }) =>
-			Promise.resolve(
-				pattern.pattern.includes("hoi4")
-					? [{ fsPath: "/opaque-cwtools-workspace/hoi4" }]
-					: [],
-			),
-		);
+		mocks.findFiles.mockResolvedValue([{ fsPath: "/opaque-cwtools-workspace/hoi4" }]);
 		mocks.existAndIsExe.mockResolvedValue(true);
 	});
 
@@ -56,7 +49,52 @@ suite("detectGameAndVanilla", () => {
 			languageId: "hoi4",
 			source: "executable",
 		});
-		assert.strictEqual(mocks.findFiles.mock.calls.length, GAMES.length);
+		assert.strictEqual(mocks.findFiles.mock.calls.length, 1);
+	});
+
+	test("one search covers every game's spellings, binaries prefix and platform extension", async () => {
+		mocks.findFiles.mockResolvedValue([]);
+		await detectGameAndVanilla(root);
+		const [[{ pattern }]] = mocks.findFiles.mock.calls as unknown as Array<[{ pattern: string }]>;
+		const isWin = os.platform() === "win32";
+		const ext = isWin ? "*.exe" : "*";
+		const expected = [
+			"stellaris", "STELLARIS", "hoi4", "HOI4", "binaries/eu5", "binaries/EU5", "eu4", "EU4",
+			"binaries/ck3", "binaries/CK3", "CK2", "ck2", "binaries/victoria3", "binaries/VICTORIA3",
+			"v2game", "V2GAME", "binaries/imperator", "binaries/IMPERATOR",
+		].map((head) => head + ext);
+		assert.strictEqual(pattern, `{${expected.join(",")}}`);
+	});
+
+	test("the last game in table order with a valid executable wins", async () => {
+		mocks.findFiles.mockResolvedValue([
+			{ fsPath: path.join("/opaque-cwtools-workspace", "binaries", "imperator") },
+			{ fsPath: path.join("/opaque-cwtools-workspace", "hoi4") },
+			{ fsPath: path.join("/opaque-cwtools-workspace", "stellaris") },
+		]);
+		mocks.existAndIsExe.mockImplementation((p: string) => Promise.resolve(!p.endsWith("imperator")));
+		assert.deepStrictEqual(await detectGameAndVanilla(root), {
+			languageId: "hoi4",
+			source: "executable",
+		});
+	});
+
+	test("a hit in a spelling the patterns lack still counts for its game", async () => {
+		mocks.findFiles.mockResolvedValue([
+			{ fsPath: path.join("/opaque-cwtools-workspace", "Hoi4") },
+		]);
+		assert.deepStrictEqual(await detectGameAndVanilla(root), {
+			languageId: "hoi4",
+			source: "executable",
+		});
+	});
+
+	test("hits that are not executables leave the generic language", async () => {
+		mocks.existAndIsExe.mockResolvedValue(false);
+		assert.deepStrictEqual(await detectGameAndVanilla(root), {
+			languageId: "paradox",
+			source: "default",
+		});
 	});
 
 	test("descriptor-bearing HOI4 content survives relocation beneath game-named ancestors", async () => {
@@ -111,7 +149,7 @@ suite("detectGameAndVanilla", () => {
 
 		await detectGameAndVanilla(selectedRoot);
 
-		assert.strictEqual(mocks.findFiles.mock.calls.length, GAMES.length);
+		assert.strictEqual(mocks.findFiles.mock.calls.length, 1);
 		const calls = mocks.findFiles.mock.calls as unknown as Array<
 			[{ root: unknown }]
 		>;

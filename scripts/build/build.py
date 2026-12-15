@@ -263,25 +263,27 @@ def run_platform_packaging(
         )
     server_bin_dir.replace(holding)
 
+    # Directory moves, not copies: holding and server_bin_dir share a filesystem,
+    # so each platform directory costs one rename in and one out.
     vsixes: list[str] = []
-    restored = False
     try:
         for platform in platforms:
-            remove_tree(server_bin_dir)
-            copy_dir(holding / platform, server_bin_dir / platform)
-            target = VSIX_TARGETS.get(platform, platform)
-            print(f"packaging {target} ({platform})")
-            vsixes.extend(package_one(platform))
-        remove_tree(server_bin_dir)
-        copy_dir(holding, server_bin_dir)
-        restored = True
+            server_bin_dir.mkdir()
+            try:
+                (holding / platform).replace(server_bin_dir / platform)
+                target = VSIX_TARGETS.get(platform, platform)
+                print(f"packaging {target} ({platform})")
+                vsixes.extend(package_one(platform))
+            finally:
+                if (server_bin_dir / platform).exists():
+                    (server_bin_dir / platform).replace(holding / platform)
+                server_bin_dir.rmdir()
+        holding.replace(server_bin_dir)
         print("packaging the universal fallback vsix")
         vsixes.extend(package_one(None))
     finally:
-        if not restored:
-            remove_tree(server_bin_dir)
-            copy_dir(holding, server_bin_dir)
-        remove_tree(holding)
+        if holding.exists():
+            holding.replace(server_bin_dir)
     return vsixes
 
 

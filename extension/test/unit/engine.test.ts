@@ -130,6 +130,19 @@ suite("engine — detectFromFolder", () => {
 			p === path.join(root, "common", "dynasties")), "ck3");
 	});
 
+	test.each([
+		["common/species_classes", 1],
+		["common/dynasties", 4],
+		[null, 4],
+	])("marker probes stop at the first hit: %s costs %i exists calls", async (marker, calls) => {
+		const probed: string[] = [];
+		await detectFromFolder("/opaque", (p) => {
+			probed.push(p);
+			return marker !== null && p === path.join("/opaque", ...marker.split("/"));
+		});
+		assert.strictEqual(probed.length, calls);
+	});
+
 	test("mixed content markers follow game-table order before names", async () => {
 		assert.strictEqual(await detectFromFolder("/mods/HOI4", () => true), "stellaris");
 	});
