@@ -415,6 +415,165 @@ per_file = { enabled = bool }
     }
 }
 
+const CHAIN_RULES: &str = r#"
+types = {
+    type[alpha] = {
+        path = "game/common/alpha"
+        localisation = { name = "a_$" title = "a_$_title" }
+    }
+    type[beta] = {
+        path = "game/common/beta"
+        localisation = { name = "$" sub = "b_$" }
+    }
+    type[gamma] = {
+        path = "game/common/gamma"
+        localisation = { name = "$" }
+    }
+    type[decision] = { path = "game/common/decisions" }
+}
+alpha = { enabled = bool }
+beta = { enabled = bool }
+gamma = { enabled = bool }
+decision = { has_a = <alpha> has_b = <beta> has_c = <gamma> label = localisation }
+"#;
+
+const CHAIN_LOC_EN: &str = "l_english:\n a_foo:0 \"A\"\n a_foo_title:0 \"T\"\n b_a_foo_title:0 \"B\"\n other:0 \"$a_foo_title$\"\n";
+
+fn chain_files(loc_en: &str) -> [(&str, &str); 7] {
+    [
+        ("localisation/test_l_english.yml", loc_en),
+        (
+            "localisation/test_l_french.yml",
+            "l_french:\n a_foo_title:0 \"Titre\"\n",
+        ),
+        ("common/alpha/test.txt", "foo = { enabled = yes }\n"),
+        ("common/beta/test.txt", "a_foo_title = { enabled = yes }\n"),
+        (
+            "common/gamma/test.txt",
+            "b_a_foo_title = { enabled = yes }\n",
+        ),
+        (
+            "common/decisions/test.txt",
+            "d = { has_a = foo has_b = a_foo_title has_c = b_a_foo_title label = a_foo }\n",
+        ),
+        ("common/decisions/other.txt", "e = { has_a = unrelated }\n"),
+    ]
+}
+
+/// The coupled set grows over three scan rounds: alpha derives a title key,
+/// beta is named by that key, and gamma by the key beta derives.
+#[test]
+fn test_loc_rename_follows_a_chain_of_coupled_keys() {
+    let files = chain_files(CHAIN_LOC_EN);
+    let result = feature_request_once(
+        CHAIN_RULES,
+        &files,
+        &[files[0].0],
+        json!({}),
+        files[0].0,
+        "textDocument/rename",
+        json!({ "position": { "line": 1, "character": 2 }, "newName": "a_bar" }),
+    );
+    let rewritten = crate::navigation::apply_rename_changes(&result, &files);
+    let expected = [
+        (
+            files[0].0,
+            "l_english:\n a_bar:0 \"A\"\n a_bar_title:0 \"T\"\n b_a_bar_title:0 \"B\"\n other:0 \"$a_bar_title$\"\n",
+        ),
+        (files[1].0, "l_french:\n a_bar_title:0 \"Titre\"\n"),
+        (files[2].0, "bar = { enabled = yes }\n"),
+        (files[3].0, "a_bar_title = { enabled = yes }\n"),
+        (files[4].0, "b_a_bar_title = { enabled = yes }\n"),
+        (
+            files[5].0,
+            "d = { has_a = bar has_b = a_bar_title has_c = b_a_bar_title label = a_bar }\n",
+        ),
+    ];
+    assert_eq!(rewritten.len(), expected.len(), "{result}");
+    for (rel, text) in expected {
+        assert_eq!(rewritten[rel], text, "{result}");
+    }
+}
+
+#[test]
+fn test_loc_rename_refuses_a_collision_found_after_the_first_round() {
+    let loc_en = format!("{CHAIN_LOC_EN} b_a_bar_title:0 \"Existing\"\n");
+    let files = chain_files(&loc_en);
+    let mut server = feature_start(
+        feature_builder(CHAIN_RULES, &files, json!({})),
+        &files,
+        &[files[0].0],
+    );
+    let uri = server.uri(files[0].0);
+    let response = server.call(
+        "textDocument/rename",
+        json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": 1, "character": 2 },
+            "newName": "a_bar",
+        }),
+    );
+    server.stop();
+    assert_eq!(response["error"]["code"], -32803, "{response}");
+    assert_eq!(
+        response["error"]["message"],
+        "Rename cancelled: localisation key 'b_a_bar_title' already exists",
+        "{response}"
+    );
+    assert!(response.get("result").is_none(), "{response}");
+}
+
+/// Two instances whose keys derive from each other, so the expansion loops
+/// back onto keys it already holds.
+#[test]
+fn test_loc_rename_settles_a_cycle_of_coupled_keys() {
+    let rules = r#"
+types = {
+    type[alpha] = {
+        path = "game/common/alpha"
+        localisation = { name = "a_$" self = "$" }
+    }
+}
+alpha = { enabled = bool }
+"#;
+    let files = [
+        (
+            "localisation/test_l_english.yml",
+            "l_english:\n a_foo:0 \"A\"\n foo:0 \"F\"\n a_a_foo:0 \"AA\"\n",
+        ),
+        (
+            "common/alpha/test.txt",
+            "foo = { enabled = yes }\na_foo = { enabled = yes }\n",
+        ),
+    ];
+    let mut server = feature_start(
+        feature_builder(rules, &files, json!({})),
+        &files,
+        &[files[0].0],
+    );
+    let uri = server.uri(files[0].0);
+    let response = server.call(
+        "textDocument/rename",
+        json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": 1, "character": 2 },
+            "newName": "a_bar",
+        }),
+    );
+    server.stop();
+    let result = &response["result"];
+    let rewritten = crate::navigation::apply_rename_changes(result, &files);
+    assert_eq!(rewritten.len(), 2, "{response}");
+    assert_eq!(
+        rewritten[files[0].0], "l_english:\n a_bar:0 \"A\"\n bar:0 \"F\"\n a_a_bar:0 \"AA\"\n",
+        "{response}"
+    );
+    assert_eq!(
+        rewritten[files[1].0], "bar = { enabled = yes }\na_bar = { enabled = yes }\n",
+        "{response}"
+    );
+}
+
 #[test]
 fn test_loc_rename_uses_unsaved_coupled_documents_and_negotiated_positions() {
     let rules = r#"
