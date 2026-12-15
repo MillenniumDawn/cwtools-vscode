@@ -1,4 +1,3 @@
-import type cytoscape from "cytoscape";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { installGraph, node, render, resetGraphState, state } from "./support/graphHeadless";
 import { listenerCounts, scratchCollections, traverseHovers } from "./support/graphMeasurements";
@@ -17,28 +16,26 @@ test("tooltip listeners stay delegated and constant across graph sizes", () => {
 	}
 });
 
-test("hovering every node leaves scratch collections bounded to the active hood", () => {
+test("hovering every node leaves no marked elements and keeps only the active hood highlighted", () => {
 	const { cy } = listenerCounts(100);
+	const dimmed = () => cy.elements().filter((ele) => ele.numericStyle("opacity") < 1).length;
 	traverseHovers(cy);
 	expect(scratchCollections(cy).map((entry) => entry.path)).toEqual([]);
-	expect(cy.scratch("_hoverHood")).toBeUndefined();
+	expect(cy.$(".highlight").length).toBe(0);
+	expect(dimmed()).toBe(0);
 	cy.$id("n0").emit("mouseover");
-	const first: cytoscape.CollectionReturnValue = cy.scratch("_hoverHood") as cytoscape.CollectionReturnValue;
-	expect(first.length).toBe(5);
-	expect(scratchCollections(cy).map((entry) => entry.path)).toEqual(["core._hoverHood"]);
-	expect(scratchCollections(cy)[0].collection).toBe(first);
+	expect(cy.$(".highlight").length).toBe(5);
+	expect(dimmed()).toBe(cy.elements().length - 5);
 	cy.$id("n1").emit("mouseover");
-	const second: cytoscape.CollectionReturnValue = cy.scratch("_hoverHood") as cytoscape.CollectionReturnValue;
-	expect(second.length).toBe(5);
-	expect(second).not.toBe(first);
-	expect(scratchCollections(cy).map((entry) => entry.path)).toEqual(["core._hoverHood"]);
-	expect(scratchCollections(cy)[0].collection).toBe(second);
+	expect(cy.$(".highlight").length).toBe(5);
+	expect(cy.$id("n1").hasClass("highlight")).toBe(true);
+	expect(dimmed()).toBe(cy.elements().length - 5);
 	cy.$id("n0").emit("mouseout");
 	expect(cy.$id("n1").hasClass("highlight")).toBe(true);
 	cy.$id("n1").emit("mouseout");
 	vi.runOnlyPendingTimers();
-	expect(cy.scratch("_hoverHood")).toBeUndefined();
-	expect(cy.$(".highlight, .semitransp").length).toBe(0);
+	expect(cy.$(".highlight").length).toBe(0);
+	expect(dimmed()).toBe(0);
 	expect(scratchCollections(cy).map((entry) => entry.path)).toEqual([]);
 });
 
@@ -49,7 +46,6 @@ test("replacing a graph cancels a pending tooltip expansion and destroys the too
 	expect(tip.props.onHidden).toBeUndefined();
 	render([node("replacement")]);
 	expect(tip.destroy).toHaveBeenCalledTimes(1);
-	expect(cy.scratch("_hoverHood")).toBeUndefined();
 	expect(cy.$id("a").scratch("_tooltip")).toBeUndefined();
 	vi.advanceTimersByTime(1000);
 	expect(tip.props.onHidden).toBeUndefined();
@@ -59,12 +55,14 @@ test("replacing a graph cancels a pending hover clear", () => {
 	const cy = render([node("a"), node("b")]);
 	cy.$id("a").emit("mouseover");
 	cy.$id("a").emit("mouseout");
-	const dimmed = cy.$id("b");
-	expect(dimmed.hasClass("semitransp")).toBe(true);
-	render([node("replacement")]);
+	expect(cy.$id("b").numericStyle("opacity")).toBe(0.5);
+	const replacement = render([node("replacement"), node("other")]);
+	const update = vi.spyOn(Object.getPrototypeOf(replacement.style()) as { update(): void }, "update");
 	vi.advanceTimersByTime(1000);
 	expect(cy.destroyed()).toBe(true);
-	expect(dimmed.hasClass("semitransp")).toBe(true);
+	expect(update).not.toHaveBeenCalled();
+	expect(replacement.$id("other").numericStyle("opacity")).toBe(1);
+	update.mockRestore();
 });
 
 test("mouseout before first hover creates no tooltip state", () => {

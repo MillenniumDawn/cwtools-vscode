@@ -137,11 +137,13 @@ test("real delegated hover highlights the closed neighborhood and restores class
 	expect(cy.$id("a").hasClass("highlight")).toBe(true);
 	expect(cy.$id("b").hasClass("highlight")).toBe(true);
 	expect(cy.edges()[0].hasClass("highlight")).toBe(true);
-	expect(cy.$id("other").hasClass("semitransp")).toBe(true);
-	expect(selected.hasClass("semitransp")).toBe(false);
+	expect(cy.$id("other").numericStyle("opacity")).toBe(0.5);
+	expect(selected.numericStyle("opacity")).toBe(1);
+	expect(cy.edges()[0].numericStyle("opacity")).toBe(1);
 	selected.emit("mouseout");
 	vi.runOnlyPendingTimers();
-	expect(cy.$(".highlight, .semitransp").length).toBe(0);
+	expect(cy.$(".highlight").length).toBe(0);
+	expect(cy.$id("other").numericStyle("opacity")).toBe(1);
 });
 
 test("drawExtra and the real canvas extension draw and transform a headless graph", () => {
@@ -281,7 +283,7 @@ test("mouseout before expansion hides the simple tooltip and cancels detail cont
 	expect(setProps).not.toHaveBeenCalled();
 });
 
-test("hover class updates touch at most the graph size for a fixed-degree node", () => {
+test("hover class updates touch only the neighborhood of a fixed-degree node", () => {
 	const cy = render(Array.from({ length: 100 }, (_, i) => node(`n${i}`, [`n${(i + 1) % 100}`])));
 	const prototype = Object.getPrototypeOf(cy.nodes()[0]) as { addClass: cytoscape.CollectionReturnValue["addClass"] };
 	const original = prototype.addClass;
@@ -293,10 +295,10 @@ test("hover class updates touch at most the graph size for a fixed-degree node",
 	try {
 		cy.$id("n0").emit("mouseover");
 		expect(cy.$(".highlight").length).toBe(5);
-		expect(touched).toBeLessThanOrEqual(cy.elements().length);
+		expect(touched).toBe(5);
 		cy.$id("n0").emit("mouseout");
 		vi.runOnlyPendingTimers();
-		expect(cy.$(".highlight, .semitransp").length).toBe(0);
+		expect(cy.$(".highlight").length).toBe(0);
 	} finally {
 		spy.mockRestore();
 	}
@@ -316,23 +318,23 @@ test("a quick move to another node swaps neighborhoods without restyling the res
 		cy.$id("n0").emit("mouseout");
 		vi.advanceTimersByTime(10);
 		expect(cy.$id("n0").hasClass("highlight")).toBe(true);
-		expect(cy.$id("n25").hasClass("semitransp")).toBe(true);
+		expect(cy.$id("n25").numericStyle("opacity")).toBe(0.5);
 
 		touched = 0;
 		cy.$id("n50").emit("mouseover");
 		expect(touched).toBeLessThanOrEqual(20);
 		expect(cy.$(".highlight").map((e) => e.id()).sort()).toEqual(cy.$id("n50").closedNeighborhood().map((e) => e.id()).sort());
-		expect(cy.$id("n0").hasClass("semitransp")).toBe(true);
+		expect(cy.$id("n0").numericStyle("opacity")).toBe(0.5);
 		expect(cy.$id("n0").hasClass("highlight")).toBe(false);
-		expect(cy.$id("n50").hasClass("semitransp")).toBe(false);
-		expect(cy.$(".semitransp").length).toBe(cy.elements().length - 5);
+		expect(cy.$id("n50").numericStyle("opacity")).toBe(1);
+		expect(cy.elements().filter((e) => e.numericStyle("opacity") < 1).length).toBe(cy.elements().length - 5);
 
 		cy.$id("n50").emit("mouseout");
 		vi.advanceTimersByTime(10);
 		expect(cy.$(".highlight").length).toBe(5);
 		vi.runOnlyPendingTimers();
-		expect(cy.$(".highlight, .semitransp").length).toBe(0);
-		expect(cy.scratch("_hoverHood")).toBeUndefined();
+		expect(cy.$(".highlight").length).toBe(0);
+		expect(cy.elements().filter((e) => e.numericStyle("opacity") < 1).length).toBe(0);
 	} finally {
 		spy.mockRestore();
 	}
@@ -401,7 +403,7 @@ test("render culling leaves skipped nodes in the graph and undimmed", () => {
 	// render pass must cull by drawing alone: nothing removed, nothing dimmed.
 	expect(cy.nodes()).toHaveLength(2);
 	expect(cy.$id("far").removed()).toBe(false);
-	expect(cy.$id("far").hasClass("semitransp")).toBe(false);
+	expect(cy.$id("far").numericStyle("opacity")).toBe(1);
 });
 
 const ref = (key: string, isOutgoing: boolean, label: string) => ({ key, isOutgoing, label });
