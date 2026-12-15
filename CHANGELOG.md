@@ -1,6 +1,7 @@
 ### Unreleased
 
 * A localization rename that pulls in coupled keys rescans only the script files those keys can reach, instead of every script file once per round. Edits and refusals are unchanged. On a synthetic 3,000-file workspace a three-round chain reads a third less text and takes about 28% less time, and a single-key rename is unaffected. (#1546)
+* Add LSP tests that replay edits, closes, watched creates, deletes, modifications and renames, and rules reloads, then compare the index and open files' diagnostics with a fresh load of the same files. Two sequences that expose real differences are ignored until fixed. (#1231)
 * Prepare each localisation file once per code action request instead of once per missing key, so a request with many keys aimed at one file no longer parses it and counts its lines again for every key. About 70x faster for 100 keys inserted after existing keys, and about 35x for 100 appends. (#1552)
 * Go-to-definition, references and call hierarchy find a type's instances by name from the existing name index instead of scanning the whole type. On a 100,000-instance type that is about 2 ms down to 0.2 µs per lookup, and results keep their order and case rules. (#1548)
 * Override `minimatch` to 11 and `glob` to 14 so the dev toolchain (test-cli, Mocha, c8, vsce) no longer pulls versions with the minimatch and glob audit advisories. `npm audit` is clean for both the full and production trees. (#1284)
