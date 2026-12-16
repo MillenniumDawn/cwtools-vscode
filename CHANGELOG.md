@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Create-localisation-key actions now collect the file's type instances once and resolve each language's fallback file once per request, instead of once per diagnostic. (#1553)
+
 ### 4.0.17
 
 * On first launch, give managed rules up to five seconds to arrive before scanning without them. The editor starts immediately. Cached and manual rules still scan right away. (#1654)
