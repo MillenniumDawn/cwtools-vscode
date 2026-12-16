@@ -367,10 +367,14 @@ jobs:
       # Checks every packaged vsix. The per-platform ones carry exactly their
       # own binary, while the universal fallback carries all of them. The
       # platform list is passed explicitly so a silently shrunken build matrix
-      # fails here, before anything is published.
+      # fails here, before anything is published. Every server binary also gets a
+      # header check against its platform. --execute adds an LSP initialize,
+      # shutdown, exit exchange for the binaries this x64 Linux runner can run
+      # (linux-x64); the other platforms are cross-built or foreign and get the
+      # header check only.
       - name: Smoke test VSIX files
         run: |
-          python3 scripts/smoke_test_vsix.py artifacts/vsix \
+          python3 scripts/smoke_test_vsix.py artifacts/vsix --execute \
             --expected-version "$CWTOOLS_BUILD_VERSION" \
             linux-x64 linux-arm64 win-x64 osx-arm64 osx-x64
       # Keep per-file digests beside the VSIX files. upload-artifact/download-

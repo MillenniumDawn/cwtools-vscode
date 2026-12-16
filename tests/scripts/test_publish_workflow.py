@@ -179,7 +179,7 @@ def test_registry_publishers_skip_dependency_scripts_but_keep_optional_clis() ->
     package_job = job_scope(workflow, "package")
     assert "ignore-scripts" not in package_job
     assert "npm run build -- package-prebuilt" in package_job
-    assert "python3 scripts/smoke_test_vsix.py artifacts/vsix" in package_job
+    assert "python3 scripts/smoke_test_vsix.py artifacts/vsix --execute" in package_job
 
 
 def test_every_publisher_verifies_its_download_before_publishing() -> None:

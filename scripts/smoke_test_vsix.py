@@ -4,13 +4,19 @@ from __future__ import annotations
 
 import argparse
 import json
+import platform as host_platform
+import queue
 import re
+import struct
+import subprocess
 import sys
 import tempfile
+import threading
+import time
 import zipfile
 from fnmatch import fnmatch
-from itertools import chain
 from pathlib import Path
+from typing import BinaryIO
 
 TARGET_TO_PLATFORM = {
     "win32-x64": "win-x64",
@@ -20,6 +26,22 @@ TARGET_TO_PLATFORM = {
     "darwin-arm64": "osx-arm64",
 }
 TARGET_RE = re.compile(r"^.*-((win32|linux|darwin|alpine)-[a-z0-9]+)-[0-9].*\.vsix$")
+# Executable header (kind, machine type) each platform directory must carry.
+EXPECTED_HEADERS = {
+    "linux-x64": ("ELF", 0x3E),
+    "linux-arm64": ("ELF", 0xB7),
+    "osx-x64": ("Mach-O", 0x01000007),
+    "osx-arm64": ("Mach-O", 0x0100000C),
+    "win-x64": ("PE", 0x8664),
+}
+# (sys.platform, machine) pairs a runner can execute natively, lowercased.
+NATIVE_PLATFORMS = {
+    ("linux", "x86_64"): "linux-x64",
+    ("linux", "aarch64"): "linux-arm64",
+    ("darwin", "arm64"): "osx-arm64",
+    ("win32", "amd64"): "win-x64",
+}
+HANDSHAKE_TIMEOUT = 60.0
 FORBIDDEN_GLOBS = (
     "extension/bin/client/test/**",
     "extension/out/**",
@@ -53,6 +75,130 @@ def server_binaries(root: Path) -> tuple[dict[str, list[Path]], list[str]]:
             case _ if path.is_file():
                 unexpected.append(path.relative_to(root).as_posix())
     return present, unexpected
+
+
+def read_header(stream: BinaryIO) -> tuple[str, int] | None:
+    """Return (kind, machine type) of an ELF, Mach-O or PE file, else None."""
+    head = stream.read(64)
+    if head.startswith(b"\x7fELF") and len(head) >= 20 and head[4:6] == b"\x02\x01":
+        return "ELF", struct.unpack_from("<H", head, 18)[0]
+    if head.startswith(b"\xcf\xfa\xed\xfe"):
+        return "Mach-O", struct.unpack_from("<I", head, 4)[0]
+    if head.startswith(b"MZ") and len(head) == 64:
+        stream.seek(struct.unpack_from("<I", head, 0x3C)[0])
+        pe = stream.read(6)
+        if pe.startswith(b"PE\0\0") and len(pe) == 6:
+            return "PE", struct.unpack_from("<H", pe, 4)[0]
+    return None
+
+
+def header_error(binary: Path, platform: str) -> str | None:
+    with binary.open("rb") as stream:
+        found = read_header(stream)
+    expected = EXPECTED_HEADERS[platform]
+    if found == expected:
+        return None
+    seen = (
+        "no known executable header" if found is None else f"{found[0]} {found[1]:#x}"
+    )
+    return f"{platform} needs {expected[0]} {expected[1]:#x}, found {seen}"
+
+
+class LspError(RuntimeError):
+    pass
+
+
+def read_messages(stream: BinaryIO, messages: queue.Queue[object]) -> None:
+    """Feed framed JSON-RPC messages to the queue; None marks the end."""
+    try:
+        while True:
+            length = 0
+            while (line := stream.readline()).strip():
+                name, _, value = line.partition(b":")
+                if name.lower() == b"content-length":
+                    length = int(value)
+            if not line or not length:
+                break
+            messages.put(json.loads(stream.read(length)))
+    except ValueError:
+        pass
+    messages.put(None)
+
+
+def lsp_handshake(binary: Path, timeout: float = HANDSHAKE_TIMEOUT) -> str | None:
+    """Run initialize, shutdown and exit over stdio; return an error or None."""
+    deadline = time.monotonic() + timeout
+    messages: queue.Queue[object] = queue.Queue()
+
+    def send(proc: subprocess.Popen[bytes], **message: object) -> None:
+        body = json.dumps({"jsonrpc": "2.0", **message}).encode()
+        assert proc.stdin is not None
+        proc.stdin.write(b"Content-Length: %d\r\n\r\n%s" % (len(body), body))
+        proc.stdin.flush()
+
+    def response(method: str, request_id: int) -> dict[str, object]:
+        while True:
+            try:
+                message = messages.get(timeout=max(deadline - time.monotonic(), 0))
+            except queue.Empty:
+                raise LspError(f"no {method} response within {timeout:g}s") from None
+            if message is None:
+                raise LspError(f"server closed stdout before the {method} response")
+            if (
+                isinstance(message, dict)
+                and message.get("id") == request_id
+                and "method" not in message
+            ):
+                if "result" not in message:
+                    raise LspError(f"{method} failed: {message.get('error')}")
+                return message
+
+    with tempfile.TemporaryFile() as stderr:
+        try:
+            with subprocess.Popen(
+                [binary],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=stderr,
+                cwd=binary.parent,
+            ) as proc:
+                try:
+                    assert proc.stdout is not None
+                    threading.Thread(
+                        target=read_messages, args=(proc.stdout, messages), daemon=True
+                    ).start()
+                    send(
+                        proc,
+                        id=1,
+                        method="initialize",
+                        params={"processId": None, "rootUri": None, "capabilities": {}},
+                    )
+                    result = response("initialize", 1)["result"]
+                    if not isinstance(result, dict) or "capabilities" not in result:
+                        raise LspError("initialize result has no capabilities")
+                    send(proc, method="initialized", params={})
+                    send(proc, id=2, method="shutdown")
+                    response("shutdown", 2)
+                    send(proc, method="exit")
+                    # tokio's stdin reader holds the runtime open until EOF.
+                    assert proc.stdin is not None
+                    proc.stdin.close()
+                    code = proc.wait(timeout=max(deadline - time.monotonic(), 0))
+                    if code != 0:
+                        raise LspError(f"exited with code {code} after exit")
+                finally:
+                    proc.kill()
+        except (LspError, OSError, subprocess.TimeoutExpired) as error:
+            stderr.seek(0)
+            tail = stderr.read()[-500:].decode(errors="replace").strip()
+            return f"LSP handshake failed: {error}" + (
+                f" (stderr: {tail})" if tail else ""
+            )
+    return None
+
+
+def native_platform() -> str | None:
+    return NATIVE_PLATFORMS.get((sys.platform, host_platform.machine().lower()))
 
 
 def require_file(root: Path, relative: object, vsix: Path) -> None:
@@ -126,7 +272,42 @@ def check_package(root: Path, vsix: Path, expected_version: str | None) -> None:
                 require_file(root, entry.get("path"), vsix)
 
 
-def check_vsix(vsix: Path, expected_version: str | None) -> tuple[str | None, set[str]]:
+def check_binaries(
+    present: dict[str, list[Path]], root: Path, *, execute: bool
+) -> list[str]:
+    """Check header and, when asked and runnable here, an LSP handshake."""
+    errors = []
+    native = native_platform() if execute else None
+    for key, binaries in present.items():
+        for binary in binaries:
+            relative = binary.relative_to(root).as_posix()
+            if not binary.is_file():
+                errors.append(f"missing server executable {relative}")
+                continue
+            if binary.stat().st_size == 0:
+                errors.append(f"server executable {relative} is empty")
+                continue
+            # The flat layout has no platform directory; the file name implies one.
+            platform = key
+            if key == "flat":
+                platform = "win-x64" if binary.suffix == ".exe" else "linux-x64"
+            if problem := header_error(binary, platform):
+                errors.append(f"server executable {relative}: {problem}")
+            elif platform == native:
+                # Extracted from this archive, so these are the packaged bytes.
+                binary.chmod(0o755)
+                if problem := lsp_handshake(binary):
+                    errors.append(f"server executable {relative}: {problem}")
+                else:
+                    print(f"  {relative}: LSP handshake OK")
+            else:
+                print(f"  {relative}: format only ({platform} header OK)")
+    return errors
+
+
+def check_vsix(
+    vsix: Path, expected_version: str | None, *, execute: bool = False
+) -> tuple[str | None, set[str]]:
     print(f"Checking {vsix.name} ...")
     with tempfile.TemporaryDirectory() as tmp:
         workdir = Path(tmp)
@@ -142,12 +323,7 @@ def check_vsix(vsix: Path, expected_version: str | None) -> tuple[str | None, se
             errors.append("no server binaries at all")
         if unexpected:
             errors.append(f"unexpected server files [{' '.join(unexpected)}]")
-        for binary in chain.from_iterable(present.values()):
-            relative = binary.relative_to(root).as_posix()
-            if not binary.is_file():
-                errors.append(f"missing server executable {relative}")
-            elif binary.stat().st_size == 0:
-                errors.append(f"server executable {relative} is empty")
+        errors.extend(check_binaries(present, root, execute=execute))
         for error in errors:
             gh_error(f"{vsix.name}: {error}")
         if errors:
@@ -184,6 +360,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("vsix_dir", type=Path)
     parser.add_argument("expected_platforms", nargs="*")
     parser.add_argument("--expected-version")
+    parser.add_argument(
+        "--execute",
+        action="store_true",
+        help="run an LSP handshake on binaries this runner can execute",
+    )
     # Python 3.12.3's parse_args rejects platforms that follow an option.
     args = parser.parse_intermixed_args(argv)
 
@@ -197,7 +378,7 @@ def main(argv: list[str] | None = None) -> int:
     universal: set[str] | None = None
     targeted: set[str] = set()
     for vsix in vsixes:
-        platform, names = check_vsix(vsix, args.expected_version)
+        platform, names = check_vsix(vsix, args.expected_version, execute=args.execute)
         if platform is None:
             universal = names
         else:

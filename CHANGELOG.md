@@ -1,5 +1,7 @@
 ### Unreleased
 
+* The release VSIX check now reads each packaged server binary's ELF, Mach-O or PE header and requires the kind and machine type its platform directory names. On the publish runner it also runs the `linux-x64` binary taken from the VSIX through an LSP initialize, shutdown and exit exchange, and a failure blocks publication. The other platforms, including the cross-built Intel macOS binary, get the header check only. (#1217)
+
 ### 4.0.17
 
 * On first launch, give managed rules up to five seconds to arrive before scanning without them. The editor starts immediately. Cached and manual rules still scan right away. (#1654)
