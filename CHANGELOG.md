@@ -1,5 +1,7 @@
 ### Unreleased
 
+* A watched delete, rename away or newly ignored file now drops alias-key references to its definitions, matching a fresh load. (#1651)
+
 ### 4.0.17
 
 * On first launch, give managed rules up to five seconds to arrive before scanning without them. The editor starts immediately. Cached and manual rules still scan right away. (#1654)
