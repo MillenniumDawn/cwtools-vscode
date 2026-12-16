@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Find-references on a localization key skips closed script files that cannot hold the key. Each scan keeps a small word filter per file, checked against the file's size and modification time, so a repeat lookup of a rare key reads one file instead of all of them. Open buffers are never filtered, and files edited in the last two seconds are always read. (#1432)
+
 ### 4.0.17
 
 * On first launch, give managed rules up to five seconds to arrive before scanning without them. The editor starts immediately. Cached and manual rules still scan right away. (#1654)

@@ -15,7 +15,7 @@ use crate::paths::{loc_ref_at_cursor_with_encoding, logical_path_from_uri, parse
 use crate::{Backend, FileTextSnapshot};
 use cwtools_info::ReferenceHint;
 
-use super::{BoundedUseSiteScan, scan_use_sites, scan_use_sites_bounded};
+use super::{BoundedUseSiteScan, FileStamp, WordFilter, scan_use_sites, scan_use_sites_bounded};
 use super::{
     dedup_locations, locations_at_with_lines, source_range_without_text, value_col_in_line,
     value_start_after_eq,
@@ -481,7 +481,45 @@ impl Backend {
         Ok(scanned)
     }
 
-    /// Script-side uses of `keys`, from a budgeted scan of every script file.
+    /// The script files a lookup of `keys` must read, with the stamp each closed file
+    /// had before its read. A closed file whose word filter is still current and
+    /// lacks every key is left out; open buffers and unstampable files always stay (#1432).
+    fn loc_script_candidates(
+        &self,
+        keys: &[String],
+    ) -> (Vec<String>, Arc<HashMap<String, FileStamp>>) {
+        let uris = self.script_uris();
+        if uris.is_empty() {
+            return (uris, Arc::default());
+        }
+        let (open, closed): (Vec<String>, Vec<String>) = {
+            let docs = self.state.documents.lock();
+            uris.into_iter().partition(|uri| docs.get(uri).is_some())
+        };
+        let roots = self.state.config.read().authorized_roots.clone();
+        let mut kept = open;
+        let mut stamps = HashMap::new();
+        tokio::task::block_in_place(|| {
+            let mut filters = self.state.script_word_filters.lock();
+            filters.retain_listed(&closed.iter().map(String::as_str).collect());
+            for uri in closed {
+                let stamp = crate::access::authorized_path(&uri, &roots)
+                    .and_then(|path| FileStamp::of(&path));
+                if let Some(stamp) = stamp {
+                    if filters.rules_out(&uri, &stamp, keys) {
+                        continue;
+                    }
+                    if stamp.settled() {
+                        stamps.insert(uri.clone(), stamp);
+                    }
+                }
+                kept.push(uri);
+            }
+        });
+        (kept, Arc::new(stamps))
+    }
+
+    /// Script-side uses of `keys`, from a budgeted scan of the script files that can hold them.
     pub(crate) async fn collect_loc_script_usages(
         &self,
         keys: &HashSet<String>,
@@ -490,15 +528,23 @@ impl Backend {
         if keys.is_empty() {
             return Ok(Vec::new());
         }
-        let script_uris = self.script_uris();
+        let keys: Vec<String> = keys.iter().cloned().collect();
+        let (script_uris, stamps) = self.loc_script_candidates(&keys);
         if script_uris.is_empty() {
             return Ok(Vec::new());
         }
-        let keys: Vec<String> = keys.iter().cloned().collect();
+        let state = Arc::clone(&self.state);
         let encoding = self.position_encoding();
         let fallback = fallback.clone();
         let mut out = self
             .scan_workspace_texts(script_uris, move |uri, text| {
+                if let Some(stamp) = stamps.get(uri) {
+                    let filter = WordFilter::from_text(text);
+                    state
+                        .script_word_filters
+                        .lock()
+                        .insert(uri.to_string(), *stamp, filter);
+                }
                 // Most files hold no key at all; skip their line index and
                 // lowercase copy.
                 if !keys
@@ -1073,6 +1119,167 @@ mod tests {
         let backend = crate::testing::test_backend();
         let state = backend.state.clone();
         (backend, state)
+    }
+
+    /// A workspace of closed script files for the loc key lookup tests: `rare_key` is in
+    /// one of them, `common_key` in ten, and the rest hold neither.
+    struct LocScriptFixture {
+        backend: Backend,
+        state: Arc<DocumentState>,
+        workspace: tempfile::TempDir,
+        fallback: Url,
+    }
+
+    const LOC_SCRIPT_FILES: usize = 20;
+    const RARE_FILE: usize = 3;
+
+    fn settle(path: &std::path::Path, secs_ago: u64) {
+        let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(secs_ago))
+            .unwrap();
+    }
+
+    impl LocScriptFixture {
+        fn new() -> Self {
+            let (backend, state) = backend();
+            let workspace = tempfile::TempDir::new().expect("tmpdir");
+            let common = workspace.path().join("common");
+            std::fs::create_dir(&common).unwrap();
+            for idx in 0..LOC_SCRIPT_FILES {
+                let mut text = format!("filler_{idx} = yes\n");
+                if idx == RARE_FILE {
+                    text.push_str("title = rare_key\n");
+                }
+                if idx % 2 == 0 {
+                    text.push_str("name = \"Common_Key\"\n# common_key_in_comment_only\n");
+                }
+                let path = common.join(format!("f{idx}.txt"));
+                std::fs::write(&path, text).unwrap();
+                settle(&path, 3600);
+            }
+            let root = std::fs::canonicalize(workspace.path()).expect("canonical root");
+            state.config.write().authorized_roots = Arc::from([root]);
+            let fixture = Self {
+                backend,
+                state,
+                workspace,
+                fallback: Url::parse("file:///fallback.txt").unwrap(),
+            };
+            for idx in 0..LOC_SCRIPT_FILES {
+                fixture
+                    .state
+                    .info_service
+                    .write()
+                    .files
+                    .insert(fixture.uri(idx), Default::default());
+            }
+            fixture
+        }
+
+        fn path(&self, idx: usize) -> std::path::PathBuf {
+            self.workspace.path().join(format!("common/f{idx}.txt"))
+        }
+
+        fn uri(&self, idx: usize) -> String {
+            Url::from_file_path(self.path(idx)).unwrap().to_string()
+        }
+
+        /// Hits for `key` and the number of closed files read from disk to find them.
+        async fn lookup(&self, key: &str) -> (Vec<Location>, usize) {
+            let keys = HashSet::from([key.to_string()]);
+            let before = crate::access::recorded_reads_under(self.workspace.path());
+            let hits = self
+                .backend
+                .collect_loc_script_usages(&keys, &self.fallback)
+                .await
+                .unwrap();
+            let reads = crate::access::recorded_reads_under(self.workspace.path()) - before;
+            (hits, reads)
+        }
+
+        fn open(&self, idx: usize, text: &str) {
+            self.state
+                .documents
+                .lock()
+                .open(
+                    self.uri(idx),
+                    ParsedDoc {
+                        version: 1,
+                        text: Arc::from(text),
+                        ast: None,
+                        ast_version: None,
+                        ast_source_bytes: 0,
+                        loc_cache: None,
+                    },
+                )
+                .expect("the store accepts one small doc");
+        }
+    }
+
+    /// Counts closed files read per lookup (#1432). Before the word filters every
+    /// lookup, cold or warm, read all `LOC_SCRIPT_FILES`.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn loc_script_lookup_reads_only_files_that_can_hold_the_key() {
+        let fixture = LocScriptFixture::new();
+
+        let (hits, reads) = fixture.lookup("rare_key").await;
+        assert_eq!((hits.len(), reads), (1, LOC_SCRIPT_FILES), "cold rare");
+        let (hits, reads) = fixture.lookup("rare_key").await;
+        assert_eq!((hits.len(), reads), (1, 1), "warm rare");
+        let (hits, reads) = fixture.lookup("common_key").await;
+        assert_eq!(
+            (hits.len(), reads),
+            (10, 10),
+            "warm common: comments and case"
+        );
+        let (hits, reads) = fixture.lookup("absent_key").await;
+        assert_eq!((hits.len(), reads), (0, 0), "warm absent");
+        let bytes = fixture.state.script_word_filters.lock().retained_bytes();
+        assert!(bytes < LOC_SCRIPT_FILES * 400, "{bytes}");
+
+        // A live buffer is read from memory, wins over its disk copy, and is
+        // not filtered by the disk copy's words.
+        fixture.open(7, "title = Rare_Key\n");
+        let (hits, reads) = fixture.lookup("rare_key").await;
+        assert_eq!((hits.len(), reads), (2, 1), "warm rare with a live buffer");
+        fixture.open(RARE_FILE, "title = other\n");
+        let (hits, reads) = fixture.lookup("rare_key").await;
+        assert_eq!(
+            (hits.len(), reads),
+            (1, 0),
+            "live buffer hides the disk text"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn loc_script_lookup_rereads_a_file_edited_on_disk() {
+        let fixture = LocScriptFixture::new();
+        fixture.lookup("rare_key").await;
+
+        // Same size as before, so only the modification time can tell.
+        let edited = fixture.path(5);
+        let old = std::fs::read_to_string(&edited).unwrap();
+        let new = old.replacen("filler_5 = yes", "rare_key = yes", 1);
+        assert_eq!(old.len(), new.len());
+        std::fs::write(&edited, new).unwrap();
+        settle(&edited, 1800);
+        let (hits, reads) = fixture.lookup("rare_key").await;
+        assert_eq!((hits.len(), reads), (2, 2));
+
+        // A file edited moments ago is never trusted, so the next lookup reads it.
+        std::fs::write(&edited, "title = fresh\n").unwrap();
+        let (hits, reads) = fixture.lookup("rare_key").await;
+        assert_eq!((hits.len(), reads), (1, 2));
+        let (_, reads) = fixture.lookup("rare_key").await;
+        assert_eq!(reads, 2, "an unsettled file stays a candidate");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn loc_script_lookup_scans_keys_the_filter_cannot_judge() {
+        let fixture = LocScriptFixture::new();
+        fixture.lookup("rare_key").await;
+        let (_, reads) = fixture.lookup("rare key").await;
+        assert_eq!(reads, LOC_SCRIPT_FILES);
     }
 
     #[test]
