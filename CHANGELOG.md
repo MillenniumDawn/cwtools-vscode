@@ -1,5 +1,7 @@
 ### Unreleased
 
+* `cwtools validate` with `--file` or `--since` no longer lints localization files the report would drop. Keys still come from every file, so the diagnostics are unchanged. (#1571)
+
 ### 4.0.17
 
 * On first launch, give managed rules up to five seconds to arrive before scanning without them. The editor starts immediately. Cached and manual rules still scan right away. (#1654)

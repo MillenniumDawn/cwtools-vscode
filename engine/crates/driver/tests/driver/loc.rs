@@ -167,3 +167,113 @@ fn scoped_loc_load_still_validates_unrecognised_headers() {
         "a scoped-out language reports nothing, same as before"
     );
 }
+
+// ── filtered loc linting ─────────────────────────────────────────────────────
+
+/// Files that reference keys defined in other files, a CSV (several projections of one
+/// path), an unrecognised header, a parent-only key and a mod-only key.
+fn loc_filter_workspace() -> tempfile::TempDir {
+    write_tree(&[
+        ("rules/things.cwt", THING_RULES),
+        ("mod/common/things/x.txt", "my_thing = { }\n"),
+        (
+            "mod/localisation/a_l_english.yml",
+            "l_english:\n a_key:0 \"see $b_key$ and $vanilla_only$ and $missing_key$\"\n",
+        ),
+        (
+            "mod/localisation/b_l_english.yml",
+            "l_english:\n b_key:0 \"see $a_key$ and $missing_two$\"\n",
+        ),
+        (
+            "mod/localisation/b_l_french.yml",
+            "l_french:\n b_key:0 \"voir $a_key$\"\n",
+        ),
+        (
+            "mod/localisation/names.csv",
+            "key;english;french\ncsv_key;see $a_key$ $nope$;x\n",
+        ),
+        (
+            "mod/localisation/c_l_klingon.yml",
+            "l_klingon:\n k_key:0 \"k\"\n",
+        ),
+        (
+            "vanilla/localisation/v_l_english.yml",
+            "l_english:\n vanilla_only:0 \"v\"\n",
+        ),
+    ])
+}
+
+fn linted_with(
+    session: &Session,
+    keep: impl Fn(&str) -> bool,
+) -> (Vec<cwtools_localization::LocDiagnostic>, usize) {
+    let mut linted = 0;
+    let diagnostics = session.loc_project_diagnostics_where(|file| {
+        let kept = keep(file);
+        linted += usize::from(kept);
+        kept
+    });
+    (diagnostics, linted)
+}
+
+#[test]
+fn filtered_loc_diagnostics_are_the_full_report_filtered_by_path() {
+    let ws = loc_filter_workspace();
+    let vanilla = ws.path().join("vanilla");
+    for langs in [None, Some(vec![Lang::English])] {
+        let mut config = workspace_config(ws.path());
+        config.vanilla = Some(vanilla.clone());
+        config.loc_languages = langs;
+        let session = Session::load(config);
+        let full = session.loc_project_diagnostics();
+        assert!(!full.is_empty());
+
+        let (all, all_linted) = linted_with(&session, |_| true);
+        assert_eq!(all, full, "an accept-all filter is the unfiltered report");
+
+        for suffix in [
+            "a_l_english.yml",
+            "b_l_french.yml",
+            "names.csv",
+            "c_l_klingon.yml",
+        ] {
+            let (got, linted) = linted_with(&session, |f| f.ends_with(suffix));
+            let want: Vec<_> = full
+                .iter()
+                .filter(|d| d.file.ends_with(suffix))
+                .cloned()
+                .collect();
+            assert_eq!(got, want, "suffix {suffix}");
+            assert!(
+                linted < all_linted,
+                "suffix {suffix}: {linted} of {all_linted}"
+            );
+        }
+
+        let (none, linted) = linted_with(&session, |_| false);
+        assert!(none.is_empty());
+        assert_eq!(linted, 0, "an empty selection lints nothing");
+    }
+}
+
+#[test]
+fn filtered_loc_diagnostics_still_resolve_keys_from_excluded_files() {
+    let ws = loc_filter_workspace();
+    let vanilla = ws.path().join("vanilla");
+    let mut config = workspace_config(ws.path());
+    config.vanilla = Some(vanilla);
+    let session = Session::load(config);
+
+    let (diagnostics, _) = linted_with(&session, |f| f.ends_with("a_l_english.yml"));
+    let messages: Vec<_> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+    assert!(
+        messages.iter().any(|m| m.contains("missing_key")),
+        "an undefined reference is still reported: {messages:?}"
+    );
+    assert!(
+        !messages
+            .iter()
+            .any(|m| m.contains("b_key") || m.contains("vanilla_only")),
+        "keys from excluded and parent files still resolve: {messages:?}"
+    );
+}
