@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Check Stellaris ship designs for unknown section and component templates (CW227, CW229) during the root block pass, instead of scanning the file's root blocks a second time. The diagnostics are unchanged. (#1563)
+
 ### 4.0.17
 
 * On first launch, give managed rules up to five seconds to arrive before scanning without them. The editor starts immediately. Cached and manual rules still scan right away. (#1654)
