@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Run the graph layout in a web worker, so a large graph no longer freezes the panel and the 60 second layout timeout can stop it. (#1324)
+
 ### 4.0.17
 
 * On first launch, give managed rules up to five seconds to arrive before scanning without them. The editor starts immediately. Cached and manual rules still scan right away. (#1654)

@@ -6,6 +6,7 @@ import type {
 } from "cytoscape";
 import { registerCytoscapeCanvas } from "./canvas";
 import cytoscapeelk from "cytoscape-elk";
+import { terminateElkWorkers } from "./elkWorker";
 import popper from "cytoscape-popper";
 import type { Props } from "tippy.js";
 import tippy, { type Instance } from "tippy.js";
@@ -214,6 +215,7 @@ function cancelPendingGraphLayout() {
 		pending.layout.removeListener("layoutstop", pending.onStop);
 	}
 	pending.layout?.stop();
+	terminateElkWorkers();
 }
 
 function disposeCytoscape() {
@@ -517,6 +519,7 @@ function runLayout(cy: cytoscape.Core, receivedAt?: number) {
 			pending.layout.removeListener("layoutstop", pending.onStop);
 		}
 		if (_pendingGraphLayout === pending) _pendingGraphLayout = undefined;
+		terminateElkWorkers();
 	};
 	pending.onStop = () => {
 		if (!isActive()) return;
@@ -529,6 +532,8 @@ function runLayout(cy: cytoscape.Core, receivedAt?: number) {
 		if (!isActive()) return;
 		pending.timeout = undefined;
 		pending.timedOut = true;
+		// The layout runs in a worker, so this stops it for real.
+		terminateElkWorkers();
 		reportTiming?.("timeout");
 		reportLayoutError(new Error("ELK layout did not finish within 60 seconds"));
 		layoutSingles();

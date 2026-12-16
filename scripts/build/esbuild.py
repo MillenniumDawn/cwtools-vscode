@@ -62,6 +62,9 @@ def webview_args(*, watch: bool, dev: bool) -> list[str]:
         "--platform=browser",
         "--format=iife",
         "--global-name=cwtoolsgraph",
+        # Run ELK in a worker: see elkWorker.ts.
+        f"--alias:elkjs/lib/elk.bundled.js={EXTENSION_WEBVIEW_ROOT / 'elkWorker.ts'}",
+        "--loader:.min.js=text",
         f'--define:process.env.NODE_ENV="{node_env}"',
         f'--banner:js=window.process = {{ env: {{ NODE_ENV: "{node_env}" }} }};',
         "--log-level=info",

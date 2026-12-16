@@ -15,6 +15,7 @@ const state = vi.hoisted(() => ({
 	listener: undefined as ((event: { data: unknown }) => void) | undefined,
 	postMessage: vi.fn(),
 	setState: vi.fn(),
+	terminateElkWorkers: vi.fn(),
 	ctx: {
 		save: vi.fn(), restore: vi.fn(), setTransform: vi.fn(),
 		clearRect: vi.fn(), translate: vi.fn(), scale: vi.fn(),
@@ -134,6 +135,7 @@ vi.mock("cytoscape-elk", () => ({
 		}
 	},
 }));
+vi.mock("../../../src/webview/elkWorker", () => ({ terminateElkWorkers: state.terminateElkWorkers }));
 vi.mock("cytoscape-popper", () => ({ default: () => {} }));
 vi.mock("merge-images", () => ({ default: state.mergeImages }));
 vi.mock("tippy.js", () => ({
