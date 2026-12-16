@@ -1,5 +1,7 @@
 ### Unreleased
 
+* The server scans one workspace folder. When a client opens several, it now warns that only the first is scanned and names the rest, instead of silently leaving them unindexed. The bundled extension runs one server per folder and is unaffected. (#1240)
+
 ### 4.0.17
 
 * On first launch, give managed rules up to five seconds to arrive before scanning without them. The editor starts immediately. Cached and manual rules still scan right away. (#1654)

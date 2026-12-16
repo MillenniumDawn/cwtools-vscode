@@ -1135,6 +1135,7 @@ impl LanguageServer for Backend {
         self.client
             .log_message(MessageType::INFO, "CWTools server initialized!")
             .await;
+        self.warn_inactive_roots().await;
 
         if self
             .state
