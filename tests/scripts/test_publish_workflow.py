@@ -10,6 +10,7 @@ import subprocess
 import sys
 import textwrap
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -180,6 +181,34 @@ def test_registry_publishers_skip_dependency_scripts_but_keep_optional_clis() ->
     assert "ignore-scripts" not in package_job
     assert "npm run build -- package-prebuilt" in package_job
     assert "python3 scripts/smoke_test_vsix.py artifacts/vsix --execute" in package_job
+    assert "--tested artifacts/tested" in package_job
+
+
+def test_build_jobs_execute_their_binaries_and_record_the_hash(
+    smoke_test_vsix: ModuleType,
+) -> None:
+    # The package job requires a record from every platform not in CROSS_BUILT,
+    # so the matrix flag has to agree with the script.
+    workflow = PUBLISH.read_text(encoding="utf-8")
+    build_job = job_scope(workflow, "build-server")
+    entries = build_job.split("          - os: ")[1:]
+    assert len(entries) == len(smoke_test_vsix.EXPECTED_HEADERS)
+    for entry in entries:
+        platform = entry.split("platform: ", maxsplit=1)[1].split()[0]
+        flag = (
+            "execute: false"
+            if platform in smoke_test_vsix.CROSS_BUILT
+            else "execute: true"
+        )
+        assert flag in entry, platform
+    assert "--binary" in build_job
+    assert "--execute --record tested/sha256" in build_job
+    upload = workflow_step(build_job, "Upload tested hash")
+    assert "if: matrix.execute" in upload
+    assert "name: tested-${{ matrix.platform }}" in upload
+    # The record must not travel inside the server artifact, which is staged
+    # into the VSIX wholesale.
+    assert "tested/sha256" not in workflow_step(build_job, "Upload binary")
 
 
 def test_every_publisher_verifies_its_download_before_publishing() -> None:

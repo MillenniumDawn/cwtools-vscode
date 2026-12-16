@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import stat
 import struct
@@ -635,6 +636,18 @@ def test_lsp_handshake(
         assert message in error
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the fake server is a script")
+def test_lsp_handshake_accepts_a_relative_path(
+    smoke_test_vsix: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server = tmp_path / "server"
+    server.write_text(FAKE_SERVER.format(python=sys.executable, mode="ok"))
+    server.chmod(0o755)
+    monkeypatch.chdir(tmp_path)
+
+    assert smoke_test_vsix.lsp_handshake(Path("server"), timeout=1) is None
+
+
 def test_lsp_handshake_reports_a_binary_that_cannot_start(
     smoke_test_vsix: ModuleType, tmp_path: Path
 ) -> None:
@@ -642,3 +655,160 @@ def test_lsp_handshake_reports_a_binary_that_cannot_start(
 
     assert error is not None
     assert error.startswith("LSP handshake failed:")
+
+
+def write_tested(
+    directory: Path, platforms: list[str], *, digest: str | None = None
+) -> None:
+    for platform in platforms:
+        record = directory / f"tested-{platform}" / "sha256"
+        record.parent.mkdir(parents=True)
+        record.write_text(
+            (digest or hashlib.sha256(FAKE_BINARIES[platform]).hexdigest()) + "\n"
+        )
+
+
+def test_accepts_binaries_that_match_their_tested_hashes(
+    smoke_test_vsix: ModuleType, tmp_path: Path
+) -> None:
+    vsixes, tested = tmp_path / "vsix", tmp_path / "tested"
+    vsixes.mkdir()
+    write_vsix(vsixes / "ext-1.0.0.vsix", list(FAKE_BINARIES))
+    # osx-x64 is cross-built, so it has no record and needs none.
+    write_tested(tested, [p for p in FAKE_BINARIES if p != "osx-x64"])
+
+    assert smoke_test_vsix.main([str(vsixes), "--tested", str(tested)]) == 0
+
+
+def test_rejects_a_binary_that_is_not_the_tested_one(
+    smoke_test_vsix: ModuleType,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    vsixes, tested = tmp_path / "vsix", tmp_path / "tested"
+    vsixes.mkdir()
+    write_vsix(vsixes / "ext-1.0.0.vsix", ["linux-x64"])
+    write_tested(tested, ["linux-x64"], digest="0" * 64)
+
+    with pytest.raises(SystemExit) as caught:
+        smoke_test_vsix.main([str(vsixes), "--tested", str(tested)])
+    assert caught.value.code == 1
+    actual = hashlib.sha256(LINUX_X64).hexdigest()
+    assert (
+        "::error::ext-1.0.0.vsix: server executable "
+        "bin/server/cwtools-server/linux-x64/cwtools-server: "
+        f"sha256 {actual} is not the tested {'0' * 64}\n"
+    ) in capsys.readouterr().out
+
+
+def test_rejects_a_native_platform_without_a_tested_record(
+    smoke_test_vsix: ModuleType,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    vsixes, tested = tmp_path / "vsix", tmp_path / "tested"
+    vsixes.mkdir()
+    tested.mkdir()
+    write_vsix(vsixes / "ext-1.0.0.vsix", ["win-x64"])
+
+    with pytest.raises(SystemExit) as caught:
+        smoke_test_vsix.main([str(vsixes), "--tested", str(tested)])
+    assert caught.value.code == 1
+    assert (
+        "win-x64/cwtools-server.exe: no tested sha256 was recorded for its build job\n"
+    ) in capsys.readouterr().out
+
+
+def test_tested_records_are_optional(
+    smoke_test_vsix: ModuleType, tmp_path: Path
+) -> None:
+    write_vsix(tmp_path / "ext-1.0.0.vsix", ["win-x64"])
+
+    assert smoke_test_vsix.main([str(tmp_path)]) == 0
+
+
+def test_binary_mode_records_the_hash_of_an_executed_binary(
+    smoke_test_vsix: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    binary = tmp_path / "cwtools-server"
+    binary.write_bytes(LINUX_X64)
+    record = tmp_path / "sha256"
+    monkeypatch.setattr(smoke_test_vsix, "native_platform", lambda: "linux-x64")
+    monkeypatch.setattr(smoke_test_vsix, "lsp_handshake", lambda _binary: None)
+
+    args = ["--binary", str(binary), "--platform", "linux-x64"]
+    assert smoke_test_vsix.main([*args, "--execute", "--record", str(record)]) == 0
+    assert record.read_text() == hashlib.sha256(LINUX_X64).hexdigest() + "\n"
+
+
+@pytest.mark.parametrize(
+    ("content", "native", "handshake", "message"),
+    [
+        pytest.param(
+            FAKE_BINARIES["linux-arm64"],
+            "linux-x64",
+            None,
+            "linux-x64 needs ELF 0x3e, found ELF 0xb7",
+            id="wrong-architecture",
+        ),
+        pytest.param(
+            LINUX_X64,
+            "linux-arm64",
+            None,
+            "cannot execute linux-x64 on this runner",
+            id="not-executable-here",
+        ),
+        pytest.param(LINUX_X64, "linux-x64", "boom", "boom", id="failed-handshake"),
+    ],
+)
+def test_binary_mode_fails_without_recording(
+    smoke_test_vsix: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    *,
+    content: bytes,
+    native: str,
+    handshake: str | None,
+    message: str,
+) -> None:
+    binary = tmp_path / "cwtools-server"
+    binary.write_bytes(content)
+    record = tmp_path / "sha256"
+    monkeypatch.setattr(smoke_test_vsix, "native_platform", lambda: native)
+    monkeypatch.setattr(smoke_test_vsix, "lsp_handshake", lambda _binary: handshake)
+
+    argv = ["--binary", str(binary), "--platform", "linux-x64", "--execute"]
+    assert smoke_test_vsix.main([*argv, "--record", str(record)]) == 1
+    assert f"::error::{binary}: {message}\n" in capsys.readouterr().out
+    assert not record.exists()
+
+
+def test_binary_mode_without_execute_checks_only_the_header(
+    smoke_test_vsix: ModuleType, tmp_path: Path
+) -> None:
+    binary = tmp_path / "cwtools-server"
+    binary.write_bytes(FAKE_BINARIES["osx-x64"])
+
+    assert smoke_test_vsix.main(["--binary", str(binary), "--platform", "osx-x64"]) == 0
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        pytest.param(["--binary", "x"], id="binary-without-platform"),
+        pytest.param(
+            ["--binary", "x", "--platform", "linux-x64", "--record", "r"],
+            id="record-without-execute",
+        ),
+        pytest.param([], id="nothing-to-check"),
+    ],
+)
+def test_rejects_unusable_arguments(
+    smoke_test_vsix: ModuleType, argv: list[str]
+) -> None:
+    with pytest.raises(SystemExit) as caught:
+        smoke_test_vsix.main(argv)
+    assert caught.value.code == 2

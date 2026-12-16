@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import platform as host_platform
 import queue
@@ -41,6 +42,8 @@ NATIVE_PLATFORMS = {
     ("darwin", "arm64"): "osx-arm64",
     ("win32", "amd64"): "win-x64",
 }
+# Built on the macOS arm64 runner for Intel, so no build job can execute them.
+CROSS_BUILT = frozenset({"osx-x64"})
 HANDSHAKE_TIMEOUT = 60.0
 FORBIDDEN_GLOBS = (
     "extension/bin/client/test/**",
@@ -156,7 +159,7 @@ def lsp_handshake(binary: Path, timeout: float = HANDSHAKE_TIMEOUT) -> str | Non
     with tempfile.TemporaryFile() as stderr:
         try:
             with subprocess.Popen(
-                [binary],
+                [binary.resolve()],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=stderr,
@@ -272,10 +275,53 @@ def check_package(root: Path, vsix: Path, expected_version: str | None) -> None:
                 require_file(root, entry.get("path"), vsix)
 
 
-def check_binaries(
-    present: dict[str, list[Path]], root: Path, *, execute: bool
+def sha256(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def check_built_binary(
+    binary: Path, platform: str, *, execute: bool, record: Path | None
 ) -> list[str]:
-    """Check header and, when asked and runnable here, an LSP handshake."""
+    """Check one built binary; on success write its sha256 to record."""
+    if problem := header_error(binary, platform):
+        return [problem]
+    if execute:
+        if platform != native_platform():
+            return [f"cannot execute {platform} on this runner"]
+        if problem := lsp_handshake(binary):
+            return [problem]
+    if record is not None:
+        record.write_text(sha256(binary) + "\n", encoding="utf-8")
+    return []
+
+
+def load_tested(directory: Path) -> dict[str, str]:
+    """Read the tested-<platform>/sha256 records the build jobs uploaded."""
+    return {
+        path.parent.name.removeprefix("tested-"): path.read_text(
+            encoding="utf-8"
+        ).strip()
+        for path in directory.glob("tested-*/sha256")
+    }
+
+
+def hash_error(binary: Path, recorded: str | None) -> str | None:
+    if recorded is None:
+        return "no tested sha256 was recorded for its build job"
+    if (actual := sha256(binary)) != recorded:
+        return f"sha256 {actual} is not the tested {recorded}"
+    return None
+
+
+def check_binaries(
+    present: dict[str, list[Path]],
+    root: Path,
+    *,
+    execute: bool,
+    tested: dict[str, str] | None = None,
+) -> list[str]:
+    """Check headers, tested hashes and, if asked, a native LSP handshake."""
     errors = []
     native = native_platform() if execute else None
     for key, binaries in present.items():
@@ -291,7 +337,10 @@ def check_binaries(
             platform = key
             if key == "flat":
                 platform = "win-x64" if binary.suffix == ".exe" else "linux-x64"
-            if problem := header_error(binary, platform):
+            problem = header_error(binary, platform)
+            if problem is None and tested is not None and platform not in CROSS_BUILT:
+                problem = hash_error(binary, tested.get(platform))
+            if problem:
                 errors.append(f"server executable {relative}: {problem}")
             elif platform == native:
                 # Extracted from this archive, so these are the packaged bytes.
@@ -306,7 +355,11 @@ def check_binaries(
 
 
 def check_vsix(
-    vsix: Path, expected_version: str | None, *, execute: bool = False
+    vsix: Path,
+    expected_version: str | None,
+    *,
+    execute: bool = False,
+    tested: dict[str, str] | None = None,
 ) -> tuple[str | None, set[str]]:
     print(f"Checking {vsix.name} ...")
     with tempfile.TemporaryDirectory() as tmp:
@@ -323,7 +376,7 @@ def check_vsix(
             errors.append("no server binaries at all")
         if unexpected:
             errors.append(f"unexpected server files [{' '.join(unexpected)}]")
-        errors.extend(check_binaries(present, root, execute=execute))
+        errors.extend(check_binaries(present, root, execute=execute, tested=tested))
         for error in errors:
             gh_error(f"{vsix.name}: {error}")
         if errors:
@@ -357,7 +410,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Smoke-test VSIX archives and their packaged extension files"
     )
-    parser.add_argument("vsix_dir", type=Path)
+    parser.add_argument("vsix_dir", type=Path, nargs="?")
     parser.add_argument("expected_platforms", nargs="*")
     parser.add_argument("--expected-version")
     parser.add_argument(
@@ -365,10 +418,35 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="run an LSP handshake on binaries this runner can execute",
     )
+    parser.add_argument(
+        "--tested",
+        type=Path,
+        metavar="DIR",
+        help="require each natively built binary to match its build job's record",
+    )
+    parser.add_argument(
+        "--binary", type=Path, help="test one built binary instead of VSIX files"
+    )
+    parser.add_argument("--platform", choices=sorted(EXPECTED_HEADERS))
+    parser.add_argument("--record", type=Path, help="write the tested sha256 here")
     # Python 3.12.3's parse_args rejects platforms that follow an option.
     args = parser.parse_intermixed_args(argv)
 
+    if args.binary is not None:
+        if args.platform is None:
+            parser.error("--binary needs --platform")
+        if args.record is not None and not args.execute:
+            parser.error("--record needs --execute")
+        errors = check_built_binary(
+            args.binary, args.platform, execute=args.execute, record=args.record
+        )
+        for error in errors:
+            gh_error(f"{args.binary}: {error}")
+        return 1 if errors else 0
+    if args.vsix_dir is None:
+        parser.error("vsix_dir is required without --binary")
     vsix_dir = args.vsix_dir
+    tested = None if args.tested is None else load_tested(args.tested)
     expected = args.expected_platforms
     vsixes = sorted(vsix_dir.glob("*.vsix"))
     if not vsixes:
@@ -378,7 +456,9 @@ def main(argv: list[str] | None = None) -> int:
     universal: set[str] | None = None
     targeted: set[str] = set()
     for vsix in vsixes:
-        platform, names = check_vsix(vsix, args.expected_version, execute=args.execute)
+        platform, names = check_vsix(
+            vsix, args.expected_version, execute=args.execute, tested=tested
+        )
         if platform is None:
             universal = names
         else:

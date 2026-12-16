@@ -1,6 +1,6 @@
 ### Unreleased
 
-* The release VSIX check now reads each packaged server binary's ELF, Mach-O or PE header and requires the kind and machine type its platform directory names. On the publish runner it also runs the `linux-x64` binary taken from the VSIX through an LSP initialize, shutdown and exit exchange, and a failure blocks publication. The other platforms, including the cross-built Intel macOS binary, get the header check only. (#1217)
+* The release build now checks the server binaries before publication. Each packaged binary's ELF, Mach-O or PE header must match its platform directory. The four natively built platforms (`linux-x64`, `linux-arm64`, `win-x64`, `osx-arm64`) run an LSP initialize, shutdown and exit exchange in their own build job, which records the binary's sha256, and the package job fails unless each VSIX member matches that hash. The cross-built `osx-x64` binary gets the header check only. A failure blocks publication. (#1217)
 
 ### 4.0.17
 
