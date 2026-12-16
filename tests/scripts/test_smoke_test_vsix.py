@@ -543,7 +543,8 @@ def test_executes_only_the_native_platform_when_asked(
 
     def handshake(binary: Path) -> None:
         executed.append(binary.parent.name)
-        assert binary.stat().st_mode & stat.S_IXUSR
+        # Windows has no execute bit for chmod to set.
+        assert sys.platform == "win32" or binary.stat().st_mode & stat.S_IXUSR
 
     monkeypatch.setattr(smoke_test_vsix, "native_platform", lambda: "linux-x64")
     monkeypatch.setattr(smoke_test_vsix, "lsp_handshake", handshake)
