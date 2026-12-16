@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Validation reuses the cardinality table cached with each wide rule list's candidate index instead of rebuilding a key map for every block. In a test that validates 50 blocks against a 20-field rule list, dispatch builds went from 50 to 0. Diagnostics and their order are unchanged, and short rule lists keep the linear scan. (#1433)
+
 ### 4.0.17
 
 * On first launch, give managed rules up to five seconds to arrive before scanning without them. The editor starts immediately. Cached and manual rules still scan right away. (#1654)
