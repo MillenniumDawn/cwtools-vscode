@@ -68,15 +68,15 @@ pub fn read_response(reader: &mut Reader) -> std::io::Result<String> {
     }
 }
 
-pub fn wait_for_scan_done(reader: &mut Reader, timeout: Duration) {
+pub fn wait_for_scan_done(reader: &mut Reader, timeout: Duration, mut observe: impl FnMut(&Value)) {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
         let raw = read_frame(reader).expect("server closed stdout before the scan finished");
-        if let Ok(v) = serde_json::from_str::<Value>(&raw)
-            && v["method"] == "loadingBar"
-            && v["params"]["enable"] == Value::Bool(false)
-        {
-            return;
+        if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+            observe(&v);
+            if v["method"] == "loadingBar" && v["params"]["enable"] == Value::Bool(false) {
+                return;
+            }
         }
     }
     panic!("workspace scan did not finish within {timeout:?}");

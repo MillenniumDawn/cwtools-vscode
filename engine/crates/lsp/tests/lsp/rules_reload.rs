@@ -1,6 +1,8 @@
+use std::time::Duration;
+
 use serde_json::{Value, json};
 
-use crate::common::{TestServer, diagnostics_of};
+use crate::common::{TestServer, diagnostics_of, is_scan_started};
 
 const RULES_FILE: &str = "test_rules.cwt";
 const RELOAD: &str = "reloadrulesconfig";
@@ -32,6 +34,61 @@ thing = {{
 
 const THING_REL: &str = "common/things/t.txt";
 const THING: &str = "my_thing = {\n    \n}\n";
+
+#[test]
+fn first_rules_checkout_supplies_the_initial_scan() {
+    let mut server = TestServer::builder()
+        .empty_rules()
+        .file(THING_REL, THING)
+        .init_opts(json!({ "deferInitialScan": true }))
+        .spawn();
+    server.initialized();
+    let startup = server.drain_until_quiet(Duration::from_millis(250), Duration::from_secs(2));
+    assert!(
+        !startup.iter().any(is_scan_started),
+        "scanned before checkout"
+    );
+
+    std::fs::write(server.rules_dir().join(RULES_FILE), stats_rules("alpha")).unwrap();
+    server.send_request(2, "workspace/executeCommand", json!({ "command": RELOAD }));
+    let mut scans = 0;
+    let mut published = false;
+    let response = server.read_until("the initial rules reload", |frame| {
+        if frame["method"] == "loadingBar" && frame["params"]["enable"] == false {
+            scans += 1;
+        }
+        published |= frame["method"] == "textDocument/publishDiagnostics"
+            && frame["params"]["uri"]
+                .as_str()
+                .is_some_and(|u| u.ends_with(THING_REL));
+        frame["id"] == 2 && frame.get("method").is_none()
+    });
+    server.stop();
+    assert!(response.get("error").is_none(), "{response}");
+    assert_eq!(scans, 1);
+    assert!(published);
+}
+
+#[test]
+fn deferred_scan_falls_back_and_accepts_a_late_checkout() {
+    let mut server = TestServer::builder()
+        .empty_rules()
+        .file(THING_REL, "unclosed = {")
+        .file("common/alpha/a.txt", "VALUE_ALPHA = 1\n")
+        .init_opts(json!({ "deferInitialScan": true }))
+        .spawn();
+    server.initialized();
+    let publish = server.wait_for_diagnostics(THING_REL);
+    assert!(!diagnostics_of(&publish).is_empty());
+    server.wait_for_scan_done();
+
+    server.open_and_wait(THING_REL, THING);
+    std::fs::write(server.rules_dir().join(RULES_FILE), stats_rules("alpha")).unwrap();
+    reload(&mut server);
+    let labels = completion_labels(&mut server, THING_REL, 1, 4);
+    server.stop();
+    assert!(labels.iter().any(|l| l == "VALUE_ALPHA"), "{labels:?}");
+}
 
 fn reload(server: &mut TestServer) {
     let response = server.call(

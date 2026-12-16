@@ -45,6 +45,10 @@ name = "scan_memory"
 harness = false
 
 [[bench]]
+name = "startup"
+harness = false
+
+[[bench]]
 name = "validate"
 harness = false
 

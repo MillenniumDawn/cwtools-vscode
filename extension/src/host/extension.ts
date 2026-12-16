@@ -12,7 +12,7 @@ import type { LanguageClient } from "vscode-languageclient/node";
 import { serverExe as resolveServerExe } from "./engine";
 import { detectGameAndVanilla } from "./detectGame";
 import type { GameDetection } from "./detectGame";
-import { resolveRulesCache, fetchRulesInBackground } from "./rulesSetup";
+import { resolveRulesCache } from "./rulesSetup";
 import { prepareClientStart } from "./startupPreparation";
 import {
 	createLanguageClient,
@@ -30,9 +30,7 @@ import { showServerBlockedDialog } from "./serverBlockedDialog";
 import type * as GraphPanelModule from "./graphPanel";
 
 let defaultClient: LanguageClient;
-// The dir resolveRulesCache/fetchRulesInBackground clone into, keyed by
-// language below it. Exposed via CwtoolsApi so the rules-sync host suite
-// can find what activation chose without guessing globalStorage's path.
+// The rules-sync host suite needs the managed cache root without guessing globalStorage's path.
 let rulesCacheRoot: string | undefined;
 // The status item's text getter, once registerServerNotifications has run.
 let statusText: (() => string | undefined) | undefined;
@@ -176,10 +174,8 @@ export async function activate(context: ExtensionContext): Promise<CwtoolsApi> {
 
 		const resolveRules = () =>
 			resolveRulesCache(language, cacheDir, workspaceFolder.uri.fsPath);
-		const { rulesCache, fetchUpstream } = await prepareClientStart(
-			serverExe,
-			resolveRules,
-		);
+		const { rulesCache, fetchUpstream, deferInitialScan } =
+			await prepareClientStart(serverExe, resolveRules);
 
 		// Where a location the server reports is allowed to point. Anything else
 		// needs the user to confirm before it opens (see trustedPaths.ts).
@@ -193,20 +189,11 @@ export async function activate(context: ExtensionContext): Promise<CwtoolsApi> {
 		// No notifications yet, so nothing may authorize a rules reload.
 		let initialScanDone: () => Promise<InitialScanOutcome> = () =>
 			Promise.resolve({ kind: "stopped", isCurrent: () => false });
-		const fetchRules = (client: LanguageClient) => {
-			void fetchRulesInBackground(
-				language,
-				cacheDir,
-				client,
-				initialScanDone,
-				context.globalState,
-			);
-		};
 
 		// registerServerNotifications (below) owns markStopped, but the
 		// errorHandler that calls it has to be in clientOptions before the
 		// client exists, so this holder lets the client be created first.
-		const client = createLanguageClient(
+		const { client, syncRules } = createLanguageClient(
 			context,
 			{
 				language,
@@ -215,7 +202,8 @@ export async function activate(context: ExtensionContext): Promise<CwtoolsApi> {
 				rulesCache,
 				resolveRulesCache: resolveRules,
 				onRulesCacheChanged: trustedRulesRoots,
-				fetchRules,
+				deferInitialScan,
+				initialScanDone: () => initialScanDone(),
 				workspaceFolder,
 			},
 			() => notifyStopped?.(),
@@ -257,7 +245,7 @@ export async function activate(context: ExtensionContext): Promise<CwtoolsApi> {
 			void tracker.classifyActiveEditor();
 			// Clone/pull the rules repo without blocking activation; the server
 			// reloads its rules once the fetch lands (see rulesSetup.ts).
-			if (fetchUpstream) fetchRules(client);
+			if (fetchUpstream) syncRules();
 		} catch (err) {
 			const msg = errorMessage(err);
 			logError("client.start() error", err);
