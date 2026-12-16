@@ -154,7 +154,7 @@ fn run() {
     eprintln!("{NAME}: waiting for workspace scan to finish...");
     let started = Instant::now();
     send(&mut child, &notification("initialized", json!({})));
-    wait_for_scan_done(&mut reader, SCAN_TIMEOUT);
+    wait_for_scan_done(&mut reader, SCAN_TIMEOUT, |_| {});
     let scan_time = started.elapsed();
 
     let log = export_profiling_log(&mut child, &mut reader);

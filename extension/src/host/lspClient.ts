@@ -46,7 +46,8 @@ import {
 } from "./reindexSettings";
 import { DiagnosticsSignatureCache } from "./diagnosticsSignature";
 import { guardCodeActionEdit } from "./codeActionEdit";
-import type { RulesSetup } from "./rulesSetup";
+import { fetchRulesInBackground, type RulesSetup } from "./rulesSetup";
+import type { InitialScanOutcome } from "./serverNotifications";
 import {
 	CWT_WATCH_GLOB,
 	WatchedFileChanges,
@@ -71,9 +72,10 @@ export interface ClientConfig {
 	serverExe: string;
 	cacheDir: string;
 	rulesCache: string;
+	deferInitialScan: boolean;
 	resolveRulesCache: () => Promise<RulesSetup>;
 	onRulesCacheChanged?: (rulesCache: string) => void;
-	fetchRules?: (client: LanguageClient) => void;
+	initialScanDone: () => Promise<InitialScanOutcome>;
 	/** The descriptor-bearing root the server must initialize and scan. */
 	workspaceFolder: WorkspaceFolder;
 }
@@ -361,7 +363,7 @@ export function createLanguageClient(
 	context: ExtensionContext,
 	cfg: ClientConfig,
 	onStopped: () => void,
-): LanguageClient {
+) {
 	// If the extension is launched in debug mode then the debug server options are used
 	// Otherwise the run options are used.
 	// When cwtools.profiling is on, launch the server with CWTOOLS_PROFILE=1 so
@@ -682,6 +684,8 @@ export function createLanguageClient(
 		},
 	};
 
+	// Only activation starts the first download. A restart uses what's on disk.
+	let deferInitialScan = cfg.deferInitialScan;
 	const clientOptions: LanguageClientOptions = {
 		documentSelector: [
 			{ scheme: "file", language: "paradox" },
@@ -710,6 +714,7 @@ export function createLanguageClient(
 			return {
 				language: cfg.language,
 				rulesCache: currentRulesCache,
+				deferInitialScan,
 				...readLiveServerSettings(cfg.workspaceFolder),
 				// Inlay hints. The server reads both at initialize only — neither key is
 				// in its didChangeConfiguration handler — so a change needs a window
@@ -771,6 +776,20 @@ export function createLanguageClient(
 	);
 	installRulesWatcher();
 	context.subscriptions.push(rulesWatcherLifetime);
+
+	const syncRules = () => {
+		const selected = currentRulesCache;
+		void fetchRulesInBackground(cfg.language, cfg.cacheDir, client, context.globalState, {
+			deferInitialScan,
+			initialScanDone: cfg.initialScanDone,
+			isSelected: () => !rulesWatcherDisposed && currentRulesCache === selected,
+			pauseWatcher: () => {
+				disposeRulesWatcher();
+				return installRulesWatcher;
+			},
+		});
+		deferInitialScan = false;
+	};
 
 	// Client clears the DiagnosticCollection on stop; drop the cache too or the
 	// re-publish after restart looks unchanged and squiggles don't return.
@@ -850,7 +869,7 @@ export function createLanguageClient(
 					version === rulesFolderChangeVersion
 				) {
 					changeRulesCache(rulesSetup.rulesCache);
-					if (rulesSetup.fetchUpstream) cfg.fetchRules?.(client);
+					if (rulesSetup.fetchUpstream) syncRules();
 				}
 			};
 			configurationUpdateQueue = configurationUpdateQueue
@@ -861,5 +880,5 @@ export function createLanguageClient(
 		}),
 	);
 
-	return client;
+	return { client, syncRules };
 }

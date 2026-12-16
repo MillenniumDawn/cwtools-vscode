@@ -55,6 +55,24 @@ summary is only kept in the LSP under `CWTOOLS_PROFILE`; the CLI writes straight
 to stderr. Each close costs one lock and a map update, and the fields text is
 copied only for a close among the ten slowest.
 
+## Startup with managed rules
+
+From `engine/`, run `cargo bench -p cwtools_lsp --bench startup` with the same
+checkouts as `scan_memory`. It starts the real server with English localization
+and no configured base game. Each cold run starts with empty rules and parse
+caches. The bench moves a staged copy of the rules into place after initialization,
+then requests a reload after the old first scan or immediately with deferral.
+Each warm run restarts on the preceding run's caches. The bench prints phase
+times, scan counts and time from `initialize` to the last workspace diagnostics
+notification, and compares the final diagnostics by URI. It excludes the network,
+the extension host and VS Code rendering. Cold refers to CWTools caches, not the OS.
+
+The extension requests deferral only for an empty managed checkout. A failed or
+slow download gets a limited scan after five seconds. A later successful checkout
+needs a second scan because rules can change both file discovery and validation.
+A cached pin starts immediately and rescans only if the pin changes. A manual
+rules folder has no background fetch. Live rule edits still trigger a reload.
+
 ## Scan memory by phase
 
 From `engine/`, with the corpus and rules checkouts found the way the other

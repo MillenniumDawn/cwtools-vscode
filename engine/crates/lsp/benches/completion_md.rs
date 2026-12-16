@@ -152,7 +152,7 @@ fn run() {
     send(&mut child, &notification("initialized", json!({})));
 
     eprintln!("{NAME}: waiting for workspace scan to finish...");
-    wait_for_scan_done(&mut reader, SCAN_TIMEOUT);
+    wait_for_scan_done(&mut reader, SCAN_TIMEOUT, |_| {});
     eprintln!("{NAME}: workspace scan done, firing completions");
 
     let mut next_id = 10i64;

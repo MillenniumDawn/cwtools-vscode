@@ -636,6 +636,12 @@ struct Server {
 
 impl Server {
     async fn start(root: &Path, cache_dir: &Path, rules_dir: &Path) -> Self {
+        let mut server = Self::unscanned(root, cache_dir, rules_dir).await;
+        server.reload_rules(rules_dir).await;
+        server
+    }
+
+    async fn unscanned(root: &Path, cache_dir: &Path, rules_dir: &Path) -> Self {
         let (backend, socket) = handshaken_backend_for(Arc::new(DocumentState::new())).await;
         let ws_uri = Url::from_file_path(root).unwrap();
         {
@@ -647,13 +653,11 @@ impl Server {
             cfg.rules_dir = Some(rules_dir.to_path_buf());
             cfg.refresh_roots();
         }
-        let mut server = Self {
+        Self {
             backend,
             socket,
             published: BTreeMap::new(),
-        };
-        server.reload_rules(rules_dir).await;
-        server
+        }
     }
 
     /// Runs `work` while recording what the server publishes, which would
@@ -861,15 +865,14 @@ struct Lab {
 }
 
 impl Lab {
-    async fn new() -> Self {
+    async fn unscanned() -> Self {
         let root = tempfile::tempdir().unwrap();
         let rules = tempfile::tempdir().unwrap();
         let caches = tempfile::tempdir().unwrap();
         for (rel, text) in SMALL_WORKSPACE {
             write_file(root.path(), rel, text);
         }
-        std::fs::write(rules.path().join("rules.cwt"), RulesVersion::Full.text()).unwrap();
-        let live = Server::start(root.path(), &caches.path().join("live"), rules.path()).await;
+        let live = Server::unscanned(root.path(), &caches.path().join("live"), rules.path()).await;
         Self {
             root,
             rules,
@@ -955,7 +958,8 @@ fn write_file(root: &Path, rel: &str, text: &str) {
 /// fresh load of the same inputs. Returns the fresh load's view after each
 /// step, so a test can pin that the oracle saw what it was meant to compare.
 async fn replay(ops: &[Op]) -> Vec<Snapshot> {
-    let mut lab = Lab::new().await;
+    let mut lab = Lab::unscanned().await;
+    lab.apply(Op::Rules(RulesVersion::Full)).await;
     let mut views = Vec::with_capacity(ops.len());
     for (step, op) in ops.iter().enumerate() {
         lab.apply(*op).await;
@@ -1072,12 +1076,27 @@ async fn rules_reloads_match_a_fresh_load() {
     assert!(diagnostics_of(&views[2], "se_a.txt").is_empty());
 }
 
-// The scan after a reload does not re-index an open file, so dec_a keeps its
-// `decision` instance although the reduced rules moved that type's folder.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "a rules reload leaves open files indexed under the old rules, see report"]
+async fn edits_before_first_checkout_match_a_fresh_load() {
+    let mut lab = Lab::unscanned().await;
+    lab.live.backend.set_ruleset(RuleSet::new());
+    lab.apply(Op::Open(SE_A_PATH)).await;
+    lab.apply(Op::Edit(SE_A_PATH, SE_A_UNKNOWN_KEY)).await;
+    lab.apply(Op::Rules(RulesVersion::Full)).await;
+    let fresh = lab.fresh_view().await;
+    assert!(diagnostics_of(&fresh, "se_a.txt")[0].contains("bogus_key"));
+    assert_same(&lab.live.observe(&lab.open), &fresh, "first checkout");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn rules_reload_reindexes_open_files() {
-    replay(&[Op::Open(DEC_A_PATH), Op::Rules(RulesVersion::Reduced)]).await;
+    replay(&[
+        Op::Open(DEC_A_PATH),
+        Op::Rules(RulesVersion::Reduced),
+        Op::Edit(DEC_A_PATH, "unsaved = { requires = se_a }\n"),
+        Op::Rules(RulesVersion::Full),
+    ])
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

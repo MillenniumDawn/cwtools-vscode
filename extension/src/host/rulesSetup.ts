@@ -33,6 +33,7 @@ import { logInfo, logWarn, logError, errorMessage } from "./logger";
 export interface RulesSetup {
 	rulesCache: string;
 	fetchUpstream: boolean;
+	deferInitialScan: boolean;
 }
 
 // `setting` is the rules_folder value as written, undefined when unset or blank.
@@ -95,23 +96,31 @@ export async function resolveRulesCache(
 			),
 		);
 	}
-	return {
-		rulesCache: effectiveRulesCache,
-		fetchUpstream: !manualRules.existed && !!rules,
-	};
+	const fetchUpstream = !manualRules.existed && rules !== undefined;
+	// A failed first fetch can leave just the repository metadata behind.
+	const deferInitialScan =
+		fetchUpstream &&
+		(await fsPromises.readdir(effectiveRulesCache)).every(
+			(entry) => entry === ".git",
+		);
+	return { rulesCache: effectiveRulesCache, fetchUpstream, deferInitialScan };
 }
 
-// Fetch the pinned rules commit in the background. The server starts without
-// the rules (it tolerates a missing/empty rules dir) and we signal it to reload
-// once the fetch lands, so activation is never stalled on the network.
+interface RulesSync {
+	deferInitialScan: boolean;
+	initialScanDone: () => Promise<InitialScanOutcome>;
+	isSelected: () => boolean;
+	pauseWatcher: () => () => void;
+}
+
 const inFlightRulesFetches = new WeakMap<LanguageClient, Promise<void>>();
 
 export function fetchRulesInBackground(
 	language: string,
 	cacheDir: string,
 	client: LanguageClient,
-	initialScanDone: () => Promise<InitialScanOutcome>,
 	globalState: Memento,
+	sync: RulesSync,
 ): Promise<void> {
 	if (!LANGUAGE_REPOS[language]) {
 		return Promise.resolve();
@@ -120,13 +129,7 @@ export function fetchRulesInBackground(
 	if (inFlight) return inFlight;
 
 	let fetchPromise = Promise.resolve();
-	fetchPromise = syncReviewedRules(
-		language,
-		cacheDir,
-		client,
-		initialScanDone(),
-		globalState,
-	)
+	fetchPromise = syncReviewedRules(language, cacheDir, client, globalState, sync)
 		.catch((err: unknown) => logError(`Rule fetch failed for ${language}`, err))
 		.finally(() => {
 			if (inFlightRulesFetches.get(client) === fetchPromise) {
@@ -141,14 +144,37 @@ async function syncReviewedRules(
 	language: string,
 	cacheDir: string,
 	client: LanguageClient,
-	initialScanDone: Promise<InitialScanOutcome>,
 	globalState: Memento,
+	sync: RulesSync,
 ): Promise<void> {
+	// A first checkout starts the scan itself. A pin change waits for the cached scan.
+	const start = client.initializeResult;
+	const scan = sync.deferInitialScan ? undefined : sync.initialScanDone();
+	const isCurrent = () =>
+		client.isRunning() && client.initializeResult === start && sync.isSelected();
 	const rules = await reviewedRulesRepo(language, globalState);
-	if (!rules) {
+	if (!rules) return;
+	const changed = await syncPinnedRules(rules, language, cacheDir, () =>
+		isCurrent() ? sync.pauseWatcher() : undefined,
+	);
+	if (!changed) return;
+
+	const outcome = await scan;
+	if (
+		!isCurrent() ||
+		(outcome && (outcome.kind !== "ready" || !outcome.isCurrent()))
+	) {
+		logInfo(
+			`${language} rules updated, but their server or rules folder changed; skipping reload`,
+		);
 		return;
 	}
-	await syncPinnedRules(rules, language, cacheDir, client, initialScanDone);
+	await client
+		.sendRequest(ExecuteCommandRequest.type, {
+			command: serverCommand("reloadrulesconfig"),
+			arguments: [],
+		})
+		.catch((err) => logError("Failed to reload rules after background fetch", err));
 }
 
 function cachedRulesManifest(globalState: Memento): RulesManifest | undefined {
@@ -301,18 +327,17 @@ async function syncPinnedRules(
 	rules: RulesRepo,
 	language: string,
 	cacheDir: string,
-	client: LanguageClient,
-	initialScanDone: Promise<InitialScanOutcome>,
-): Promise<void> {
+	pauseWatcher: () => (() => void) | undefined,
+): Promise<boolean> {
 	const languageRulesCache = path.join(cacheDir, language);
 	const head = await currentRulesHead(languageRulesCache);
 	const commands = rulesFetchCommands(languageRulesCache, rules, head);
 	if (commands.length === 0) {
 		logInfo(`${language} rules already at ${rules.ref}.`);
-		return;
+		return false;
 	}
 	const isInitialClone = head === null;
-	await window.withProgress(
+	return window.withProgress(
 		{
 			location: ProgressLocation.Window,
 			title: l10n.t("CWTools: updating {0} rules", language),
@@ -325,7 +350,13 @@ async function syncPinnedRules(
 						: `Replacing ${language} rules ${head} with ${rules.ref} from ${rules.repo} into ${languageRulesCache}`,
 				);
 				for (const args of commands) {
-					await runGit(args);
+					// Only checkout writes .cwt files. Keep watching during the network fetch.
+					const resume = args.includes("checkout") ? pauseWatcher() : undefined;
+					try {
+						await runGit(args);
+					} finally {
+						resume?.();
+					}
 				}
 				const fetchedHead = await currentRulesHead(languageRulesCache);
 				if (fetchedHead !== rules.ref) {
@@ -345,24 +376,7 @@ async function syncPinnedRules(
 						),
 					);
 				}
-				// The wait is lifecycle-bound: only a still-current ready scan may reload.
-				const outcome = await initialScanDone;
-				if (outcome.kind !== "ready" || !outcome.isCurrent()) {
-					logInfo(
-						`${language} rules updated, but their server start is gone; skipping the rules reload`,
-					);
-					return;
-				}
-				// Rules are now on disk; tell the (already running) server to
-				// pick them up without a window reload.
-				await client
-					.sendRequest(ExecuteCommandRequest.type, {
-						command: serverCommand("reloadrulesconfig"),
-						arguments: [],
-					})
-					.catch((err) =>
-						logError("Failed to reload rules after background fetch", err),
-					);
+				return true;
 			} catch (err) {
 				const msg = errorMessage(err);
 				logError(`Rule fetch failed for ${language}`, msg);
@@ -385,6 +399,7 @@ async function syncPinnedRules(
 								);
 					void window.showWarningMessage(warning);
 				}
+				return false;
 			}
 		},
 	);

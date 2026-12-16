@@ -3,7 +3,7 @@ import * as path from "path";
 import * as fsPromises from "fs/promises";
 import { execFile } from "child_process";
 import { promisify } from "util";
-import { activate, waitUntil } from "../support/utils";
+import { activate, waitForServerReady, waitUntil } from "../support/utils";
 
 // Host suites must not import extension modules (the host runs the esbuild
 // bundle, so that would be a second copy), so the git assertions below use
@@ -49,6 +49,7 @@ suite("Rules sync — hoi4 fixture", function () {
 			`rules cache should be populated with the pinned fixture content at ${markerPath}`,
 		);
 		assert.strictEqual(head, NEW_PIN, "cache should land on the pinned commit");
+		assert.ok(await waitForServerReady(api, 10_000), "checkout must leave the server ready");
 
 		await assert.rejects(
 			git(["-C", hoi4Cache, "cat-file", "-e", OLD_PIN]),

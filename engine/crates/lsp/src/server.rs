@@ -1186,6 +1186,14 @@ impl LanguageServer for Backend {
         let watch_state = self.state.clone();
         let handle = tokio::spawn(async move {
             let backend = Backend { client, state };
+            // The first managed checkout triggers its own scan. Still offer limited
+            // diagnostics if the fetch stalls, fails or the client never reloads.
+            if backend.state.config.read().defer_initial_scan {
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                if backend.state.index_ready.load(Ordering::Relaxed) {
+                    return;
+                }
+            }
             backend.validate_entire_workspace(false).await;
         });
         tokio::spawn(async move {

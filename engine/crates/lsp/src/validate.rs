@@ -802,6 +802,35 @@ impl Backend {
         }
     }
 
+    /// A workspace scan skips open files. Rebuild their exports under the new
+    /// rules before validating any closed files that may refer to them.
+    pub(crate) fn reindex_open_scripts(&self) {
+        let scripts: Vec<_> = {
+            let docs = self.state.documents.lock();
+            docs.iter()
+                .filter(|(uri, _)| crate::paths::is_script_file(uri))
+                .filter_map(|(uri, doc)| Some((uri.clone(), doc.version, docs.content_hash(uri)?)))
+                .collect()
+        };
+        let prefix = self.state.config.read().workspace_prefix.clone();
+        for (uri, version, hash) in scripts {
+            if !self.is_ignored_uri(&uri)
+                && let Some(ast) = self.ast_for(&uri)
+            {
+                // set_ruleset refreshes all reference sites once after the batch.
+                let path = logical_path_from_uri(&uri, &prefix);
+                self.index_parsed_file_as_checked(
+                    &uri,
+                    &ast,
+                    Some(version),
+                    Some(hash),
+                    &path,
+                    false,
+                );
+            }
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn index_parsed_file(
         &self,

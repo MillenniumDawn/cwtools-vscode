@@ -235,7 +235,12 @@ function session(
 			return Promise.resolve();
 		},
 	} as unknown as Memento;
+	let start = {};
+	const resume = vi.fn();
+	const pauseWatcher = vi.fn(() => resume);
 	const languageClient = {
+		get initializeResult() { return start; },
+		isRunning: () => true,
 		sendRequest: (_type: unknown, params: unknown): Promise<void> => {
 			requests.push(params);
 			return Promise.resolve();
@@ -244,17 +249,21 @@ function session(
 	return {
 		updates,
 		requests,
+		pauseWatcher,
+		resume,
+		restart: () => { start = {}; },
 		sync: (
 			initialScanDone: () => Promise<InitialScanOutcome> = () =>
 				Promise.resolve({ kind: "ready", isCurrent: () => true }),
+			deferInitialScan = false,
+			isSelected = () => true,
 		) =>
-			fetchRulesInBackground(
-				"hoi4",
-				"/cache",
-				languageClient,
+			fetchRulesInBackground("hoi4", "/cache", languageClient, globalState, {
 				initialScanDone,
-				globalState,
-			),
+				deferInitialScan,
+				isSelected,
+				pauseWatcher,
+			}),
 	};
 }
 
@@ -300,6 +309,7 @@ suite("rulesSetup", () => {
 			assert.strictEqual(setup.rulesCache, path.join(cacheDir, "hoi4"));
 			assert.strictEqual(setup.fetchUpstream, true);
 			assert.deepStrictEqual(await fsPromises.readdir(setup.rulesCache), []);
+			assert.strictEqual(setup.deferInitialScan, true);
 			assert.deepStrictEqual(warnings(), [
 				`CWTools: the rules_folder "${invalidRules}" could not be found (tried "${invalidRules}"). Falling back to the bundled/upstream rules.`,
 			]);
@@ -342,11 +352,52 @@ suite("rulesSetup", () => {
 			const setup = await resolveRulesCache("hoi4", cacheDir, temporaryRoot);
 			assert.strictEqual(setup.rulesCache, rulesDirectory);
 			assert.strictEqual(setup.fetchUpstream, false);
+			assert.strictEqual(setup.deferInitialScan, false);
 			assert.deepStrictEqual(warnings(), []);
 		} finally {
 			vi.unstubAllEnvs();
 			await fsPromises.rm(temporaryRoot, { recursive: true, force: true });
 		}
+	});
+
+	test("only an empty managed checkout defers the scan, even after git init", async () => {
+		const cache = await fsPromises.mkdtemp(path.join(os.tmpdir(), "cwtools-cache-"));
+		try {
+			const dir = path.join(cache, "hoi4");
+			await fsPromises.mkdir(path.join(dir, ".git"), { recursive: true });
+			assert.strictEqual((await resolveRulesCache("hoi4", cache, cache)).deferInitialScan, true);
+			await fsPromises.mkdir(path.join(dir, "Config"));
+			assert.strictEqual((await resolveRulesCache("hoi4", cache, cache)).deferInitialScan, false);
+		} finally {
+			await fsPromises.rm(cache, { recursive: true, force: true });
+		}
+	});
+
+	test("a deferred checkout reloads once without waiting for its own scan", async () => {
+		stubManifestFetch(manifest(sha("f")));
+		const { sync, requests, pauseWatcher, resume } = session();
+		const wait = vi.fn<() => Promise<InitialScanOutcome>>();
+		await settle(sync(wait, true));
+		assert.strictEqual(wait.mock.calls.length, 0);
+		assert.deepStrictEqual(requests, RELOAD);
+		assert.strictEqual(pauseWatcher.mock.calls.length, 1);
+		assert.strictEqual(resume.mock.calls.length, 1);
+	});
+
+	test("a deferred checkout does not reload a restarted server or another rules folder", async () => {
+		stubManifestFetch(manifest(sha("f")));
+		const first = session();
+		const pending = first.sync(undefined, true);
+		first.restart();
+		await settle(pending);
+		assert.strictEqual(first.pauseWatcher.mock.calls.length, 0);
+		assert.deepStrictEqual(first.requests, []);
+
+		stubManifestFetch(manifest(sha("e")));
+		const changed = session();
+		await settle(changed.sync(undefined, true, () => false));
+		assert.strictEqual(changed.pauseWatcher.mock.calls.length, 0);
+		assert.deepStrictEqual(changed.requests, []);
 	});
 
 	test("persists a newer manifest, fetches its pin once, and reloads after the initial scan", async () => {
@@ -721,9 +772,10 @@ suite("rulesSetup", () => {
 	test("warns about missing git, not the network, on an initial clone", async () => {
 		state.gitMissing = true;
 		stubManifestFetch(manifest(sha("f")));
-		const { sync, requests } = session();
+		const { sync, requests, resume } = session();
 
-		await settle(sync());
+		await settle(sync(undefined, true));
+		assert.strictEqual(resume.mock.calls.length, 1);
 
 		assert.deepStrictEqual(requests, []);
 		assert.strictEqual(warnings().length, 1);

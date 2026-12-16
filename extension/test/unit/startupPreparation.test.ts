@@ -78,7 +78,11 @@ vi.mock("../../src/host/logger", async () =>
 import { prepareClientStart } from "../../src/host/startupPreparation";
 
 const EXE = "/staged/cwtools-server";
-const SETUP = (): RulesSetup => ({ rulesCache: "/rules", fetchUpstream: false });
+const SETUP = (): RulesSetup => ({
+	rulesCache: "/rules",
+	fetchUpstream: false,
+	deferInitialScan: false,
+});
 
 // Let every pending microtask and immediate settle before asserting.
 const flush = async (): Promise<void> => {

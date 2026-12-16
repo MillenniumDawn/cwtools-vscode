@@ -261,6 +261,7 @@ impl Backend {
             .settings_generation
             .fetch_add(1, Ordering::SeqCst);
         drop(vanilla);
+        self.reindex_open_scripts();
         self.refresh_open_reference_sites();
         self.bump_info_revision();
     }
@@ -421,6 +422,7 @@ impl Backend {
                 {
                     let mut cfg = self.state.config.write();
                     cfg.rules_dir = Some(cache_path.clone());
+                    cfg.defer_initial_scan = opts["deferInitialScan"] == true;
                     cfg.refresh_roots();
                 }
                 self.load_rules_config(&cache_path).await;
