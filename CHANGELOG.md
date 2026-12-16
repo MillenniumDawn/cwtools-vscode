@@ -1,5 +1,7 @@
 ### Unreleased
 
+### 4.0.17
+
 * On first launch, give managed rules up to five seconds to arrive before scanning without them. The editor starts immediately. Cached and manual rules still scan right away. (#1654)
 * A rules reload reindexes open scripts from their unsaved text, so definitions no longer stick around under the old rules. (#1652)
 * Graph hover restyles only the hovered neighborhood when you move between nodes, and one pass over the graph when the pointer enters or leaves it. Before, entering built the complement of the neighborhood and classed every other element, and every move wrote core scratch, which restyles the whole graph. On 5,000 nodes and 7,498 edges in the headless harness, over two runs the median enter went from 27 to 35 ms down to 8 to 10 ms, a move between nodes from 4.5 to 6.8 ms down to 0.1 to 0.2 ms, and a leave from 13 to 17 ms down to 8 to 10 ms. The ELK layout still runs on the webview's main thread. (#1324)
