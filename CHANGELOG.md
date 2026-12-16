@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Cap the semantic token cache at 16 MiB of token data across open files and drop the least recently used stream when it is full, so many open scripts no longer hold every full stream. An evicted result id gets a full response, as an unknown one already did. Over the Millennium Dawn scripts a stream is about 3 KB at the median, 115 KB at p95 and 2.8 MB at most, and all 6,605 files together would retain about 200 MB. (#1429)
+
 ### 4.0.17
 
 * On first launch, give managed rules up to five seconds to arrive before scanning without them. The editor starts immediately. Cached and manual rules still scan right away. (#1654)

@@ -517,7 +517,7 @@ pub(crate) struct DocumentState {
     /// Per-URI cached semantic tokens for `full/delta` support. `None` when never requested
     /// or after invalidation (file change, rename, encoding switch, rules reload). Bounded by
     /// distinct URIs that requested tokens.
-    pub(crate) semantic_tokens_cache: Mutex<HashMap<String, SemanticCacheEntry>>,
+    pub(crate) semantic_tokens_cache: Mutex<SemanticCache>,
     pub(crate) semantic_tokens_seq: AtomicU64,
     pub(crate) fixable_edits: Mutex<HashMap<String, FixableEdits>>,
     pub(crate) last_scan_summary: Mutex<Option<ScanSummary>>,
@@ -1591,6 +1591,136 @@ pub(crate) struct SemanticCacheEntry {
     pub(crate) hash: u64,
 }
 
+/// Token bytes the semantic cache may retain across all open files. The Millennium Dawn
+/// corpus streams are 3 KB at the median, 115 KB at p95 and 2.8 MB at the largest
+/// (`semantic_tokens` bench), so 16 MiB keeps hundreds of typical files and the largest one.
+const SEMANTIC_CACHE_BUDGET_BYTES: usize = 16 * 1024 * 1024;
+
+/// Per-file token streams behind `full` and `full/delta`, bounded by a total byte budget.
+/// An evicted entry behaves like an unknown result id: the next request answers in full.
+#[derive(Debug)]
+pub(crate) struct SemanticCache {
+    entries: HashMap<String, SemanticSlot>,
+    budget: usize,
+    bytes: usize,
+    tick: u64,
+}
+
+#[derive(Debug)]
+struct SemanticSlot {
+    entry: SemanticCacheEntry,
+    used: u64,
+}
+
+impl Default for SemanticCache {
+    fn default() -> Self {
+        Self::with_budget(SEMANTIC_CACHE_BUDGET_BYTES)
+    }
+}
+
+impl SemanticCache {
+    pub(crate) fn with_budget(budget: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            budget,
+            bytes: 0,
+            tick: 0,
+        }
+    }
+
+    /// Bytes of token data currently retained.
+    #[cfg(test)]
+    pub(crate) fn retained_bytes(&self) -> usize {
+        self.bytes
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn contains_key(&self, uri: &str) -> bool {
+        self.entries.contains_key(uri)
+    }
+
+    pub(crate) fn get(&self, uri: &str) -> Option<&SemanticCacheEntry> {
+        self.entries.get(uri).map(|slot| &slot.entry)
+    }
+
+    /// Stores `entry` as the most recently used and evicts the least recently used others
+    /// until the budget holds. An entry over the budget on its own is dropped, evicting nothing.
+    pub(crate) fn insert(&mut self, uri: String, entry: SemanticCacheEntry) {
+        self.remove(&uri);
+        let size = entry_bytes(&entry);
+        if size > self.budget {
+            return;
+        }
+        self.bytes += size;
+        self.tick += 1;
+        let used = self.tick;
+        self.entries.insert(uri, SemanticSlot { entry, used });
+        while self.bytes > self.budget {
+            let Some(oldest) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, slot)| slot.used)
+                .map(|(key, _)| key.clone())
+            else {
+                return;
+            };
+            self.remove(&oldest);
+        }
+    }
+
+    pub(crate) fn remove(&mut self, uri: &str) -> Option<SemanticCacheEntry> {
+        let slot = self.entries.remove(uri)?;
+        self.bytes -= entry_bytes(&slot.entry);
+        Some(slot.entry)
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+        self.bytes = 0;
+    }
+
+    /// Marks the entry used and gives it `next_id` when its hash is `hash` and, if given, its
+    /// result id is `previous_id`. Returns the entry on a hit; token data is never changed here.
+    pub(crate) fn refresh(
+        &mut self,
+        uri: &str,
+        hash: u64,
+        previous_id: Option<&str>,
+        next_id: impl FnOnce() -> String,
+    ) -> Option<&SemanticCacheEntry> {
+        let slot = self.entries.get_mut(uri)?;
+        if slot.entry.hash != hash || previous_id.is_some_and(|id| slot.entry.result_id != id) {
+            return None;
+        }
+        self.tick += 1;
+        slot.used = self.tick;
+        slot.entry.result_id = next_id();
+        Some(&slot.entry)
+    }
+}
+
+impl std::ops::Index<&String> for SemanticCache {
+    type Output = SemanticCacheEntry;
+
+    fn index(&self, uri: &String) -> &SemanticCacheEntry {
+        &self.entries[uri].entry
+    }
+}
+
+fn entry_bytes(entry: &SemanticCacheEntry) -> usize {
+    entry.data.capacity() * std::mem::size_of::<SemanticToken>()
+}
+
 pub(crate) struct LocDocumentCache {
     pub(crate) version: i32,
     pub(crate) retained_bytes: usize,
@@ -2158,7 +2288,7 @@ impl DocumentState {
             watched_deleted: Mutex::new(HashSet::new()),
             watched_debounce: Mutex::new(None),
             watched_signatures: Mutex::new(HashMap::new()),
-            semantic_tokens_cache: Mutex::new(HashMap::new()),
+            semantic_tokens_cache: Mutex::new(SemanticCache::default()),
             semantic_tokens_seq: AtomicU64::new(0),
             fixable_edits: Mutex::new(HashMap::new()),
             last_scan_summary: Mutex::new(None),
@@ -2209,4 +2339,98 @@ impl DocumentState {
 pub(crate) struct Backend {
     pub(crate) client: Client,
     pub(crate) state: Arc<DocumentState>,
+}
+
+#[cfg(test)]
+mod semantic_cache_tests {
+    use super::*;
+
+    const TOKEN_BYTES: usize = std::mem::size_of::<SemanticToken>();
+
+    fn entry(result_id: &str, tokens: usize) -> SemanticCacheEntry {
+        SemanticCacheEntry {
+            result_id: result_id.to_string(),
+            data: vec![SemanticToken::default(); tokens],
+            hash: 7,
+        }
+    }
+
+    #[test]
+    fn retained_bytes_track_inserts_replacements_and_removals() {
+        let mut cache = SemanticCache::with_budget(usize::MAX);
+        cache.insert("a".to_string(), entry("1", 4));
+        cache.insert("b".to_string(), entry("2", 6));
+        assert_eq!(cache.retained_bytes(), 10 * TOKEN_BYTES);
+        cache.insert("a".to_string(), entry("3", 1));
+        assert_eq!(cache.retained_bytes(), 7 * TOKEN_BYTES);
+        assert!(cache.remove("b").is_some());
+        assert_eq!(cache.retained_bytes(), TOKEN_BYTES);
+        cache.clear();
+        assert_eq!(cache.retained_bytes(), 0);
+        assert!(cache.is_empty());
+    }
+
+    #[test]
+    fn budget_evicts_the_least_recently_used_entry() {
+        let mut cache = SemanticCache::with_budget(10 * TOKEN_BYTES);
+        cache.insert("a".to_string(), entry("1", 4));
+        cache.insert("b".to_string(), entry("2", 4));
+        // A hit on `a` makes `b` the oldest.
+        assert!(cache.refresh("a", 7, None, || "9".to_string()).is_some());
+        cache.insert("c".to_string(), entry("3", 4));
+        assert!(cache.get("b").is_none(), "the oldest entry is evicted");
+        assert_eq!(cache.get("a").map(|e| e.result_id.as_str()), Some("9"));
+        assert!(cache.get("c").is_some());
+        assert!(cache.retained_bytes() <= 10 * TOKEN_BYTES);
+    }
+
+    #[test]
+    fn many_files_never_exceed_the_budget() {
+        let budget = 100 * TOKEN_BYTES;
+        let mut cache = SemanticCache::with_budget(budget);
+        for i in 0..500 {
+            cache.insert(format!("file{i}"), entry(&i.to_string(), 7));
+            assert!(cache.retained_bytes() <= budget);
+        }
+        assert_eq!(cache.len(), 14, "the newest files that fit are kept");
+        assert!(cache.get("file499").is_some());
+        assert!(cache.get("file0").is_none());
+    }
+
+    #[test]
+    fn an_entry_over_the_budget_is_not_retained() {
+        let mut cache = SemanticCache::with_budget(5 * TOKEN_BYTES);
+        cache.insert("small".to_string(), entry("1", 2));
+        cache.insert("huge".to_string(), entry("2", 6));
+        assert!(cache.get("huge").is_none());
+        assert!(
+            cache.get("small").is_some(),
+            "the oversize entry evicts nothing else"
+        );
+        assert_eq!(cache.retained_bytes(), 2 * TOKEN_BYTES);
+    }
+
+    #[test]
+    fn refresh_requires_matching_hash_and_result_id() {
+        let mut cache = SemanticCache::with_budget(usize::MAX);
+        cache.insert("a".to_string(), entry("1", 1));
+        assert!(cache.refresh("a", 8, None, || "x".to_string()).is_none());
+        assert!(
+            cache
+                .refresh("a", 7, Some("0"), || "x".to_string())
+                .is_none()
+        );
+        assert!(
+            cache
+                .refresh("missing", 7, None, || "x".to_string())
+                .is_none()
+        );
+        assert_eq!(cache.get("a").map(|e| e.result_id.as_str()), Some("1"));
+        assert!(
+            cache
+                .refresh("a", 7, Some("1"), || "2".to_string())
+                .is_some()
+        );
+        assert_eq!(cache.get("a").map(|e| e.result_id.as_str()), Some("2"));
+    }
 }

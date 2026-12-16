@@ -20,7 +20,7 @@
 //! The corpus is also found under `CWTOOLS_PROJECTS`, or as a sibling of this repo.
 
 use std::hint::black_box;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use cwtools_lsp::bench_support::{LineIndex, semantic_tokens_indexed, semantic_tokens_with_rules};
@@ -29,7 +29,7 @@ use cwtools_rules::rules_converter::ast_to_ruleset;
 use cwtools_string_table::string_table::StringTable;
 use cwtools_test_support::checkout;
 use cwtools_validation::Prepared;
-use tower_lsp::lsp_types::PositionEncodingKind;
+use tower_lsp::lsp_types::{PositionEncodingKind, SemanticToken};
 
 const SMALL_BLOCKS: usize = 2_000;
 const LARGE_BLOCKS: usize = 20_000;
@@ -53,6 +53,62 @@ fn corpus_file() -> Option<PathBuf> {
     }
     let path = checkout("CWTOOLS_CORPUS", "Millennium-Dawn")?.join(CORPUS_FILE);
     path.is_file().then_some(path)
+}
+
+fn script_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            script_files(&path, out);
+        } else if path.extension().is_some_and(|ext| ext == "txt") {
+            out.push(path);
+        }
+    }
+}
+
+/// Retained bytes if every corpus script were open at once: the token streams
+/// the server's semantic cache would hold (#1429). Deterministic, no timing.
+fn report_retained_bytes() {
+    let Some(root) = checkout("CWTOOLS_CORPUS", "Millennium-Dawn") else {
+        eprintln!("semantic_retained skipped (set CWTOOLS_CORPUS)");
+        return;
+    };
+    let mut files = Vec::new();
+    for sub in ["common", "events", "history"] {
+        script_files(&root.join(sub), &mut files);
+    }
+    let table = StringTable::new();
+    let mut sizes: Vec<usize> = files
+        .iter()
+        .filter_map(|path| std::fs::read_to_string(path).ok())
+        .map(|text| {
+            let ast = parse_string(&text, &table);
+            let index = LineIndex::new(&text);
+            let tokens = semantic_tokens_indexed(
+                &ast,
+                &table,
+                &text,
+                &PositionEncodingKind::UTF16,
+                None,
+                &index,
+            );
+            tokens.len() * std::mem::size_of::<SemanticToken>()
+        })
+        .collect();
+    sizes.sort_unstable();
+    let total: usize = sizes.iter().sum();
+    let pct = |p: usize| sizes.get(sizes.len().saturating_sub(1) * p / 100).copied();
+    eprintln!(
+        "semantic_retained: {} files, total {total} bytes, p50 {:?}, p95 {:?}, max {:?}, top 50 sum {}",
+        sizes.len(),
+        pct(50),
+        pct(95),
+        sizes.last(),
+        sizes.iter().rev().take(50).sum::<usize>()
+    );
 }
 
 fn bench_source(c: &mut Criterion, name: &str, text: &str) {
@@ -211,6 +267,7 @@ fn bench_source_with_rules(c: &mut Criterion, name: &str, text: &str) {
 }
 
 fn bench_semantic_tokens(c: &mut Criterion) {
+    report_retained_bytes();
     let small = synthetic(SMALL_BLOCKS);
     let large = synthetic(LARGE_BLOCKS);
     bench_source(c, "synthetic_2000_blocks", &small);
