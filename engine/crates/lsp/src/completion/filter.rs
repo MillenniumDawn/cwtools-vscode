@@ -88,23 +88,42 @@ fn hay(it: &CompletionItem) -> &str {
     it.filter_text.as_deref().unwrap_or(it.label.as_str())
 }
 
-pub(crate) fn token_matches(it: &CompletionItem, token: &str) -> bool {
+fn token_matches(it: &CompletionItem, token: &str) -> bool {
     token.is_empty() || subsequence_match(hay(it), token)
 }
 
-pub(crate) fn sort_by_token(items: &mut [CompletionItem], token: &str) {
-    items.sort_by(|a, b| {
-        if !token.is_empty() {
-            let ra = token_match_rank(hay(a), token);
-            let rb = token_match_rank(hay(b), token);
-            if ra != rb {
-                return ra.cmp(&rb);
-            }
+fn token_order(a: &CompletionItem, b: &CompletionItem, token: &str) -> std::cmp::Ordering {
+    if !token.is_empty() {
+        let ra = token_match_rank(hay(a), token);
+        let rb = token_match_rank(hay(b), token);
+        if ra != rb {
+            return ra.cmp(&rb);
         }
-        let ka = a.sort_text.as_deref().unwrap_or(a.label.as_str());
-        let kb = b.sort_text.as_deref().unwrap_or(b.label.as_str());
-        ka.cmp(kb)
-    });
+    }
+    let ka = a.sort_text.as_deref().unwrap_or(a.label.as_str());
+    let kb = b.sort_text.as_deref().unwrap_or(b.label.as_str());
+    ka.cmp(kb)
+}
+
+fn sort_by_token(items: &mut [CompletionItem], token: &str) {
+    items.sort_by(|a, b| token_order(a, b, token));
+}
+
+/// The first `cap` items that match `token`, in `sort_by_token` order. Only those are cloned,
+/// so a large list costs a selection rather than a full clone and sort.
+pub(crate) fn best_matches(
+    items: &[CompletionItem],
+    token: &str,
+    cap: usize,
+) -> Vec<CompletionItem> {
+    let mut matches: Vec<&CompletionItem> =
+        items.iter().filter(|it| token_matches(it, token)).collect();
+    if matches.len() > cap {
+        matches.select_nth_unstable_by(cap, |a, b| token_order(a, b, token));
+        matches.truncate(cap);
+    }
+    matches.sort_by(|a, b| token_order(a, b, token));
+    matches.into_iter().cloned().collect()
 }
 
 pub(crate) fn filter_and_cap(
@@ -143,6 +162,27 @@ mod tests {
         CompletionItem {
             label: label.to_string(),
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn best_matches_is_the_head_of_the_filtered_sorted_list() {
+        let items: Vec<CompletionItem> = (0..500)
+            .map(|i| item(&format!("{}_{i:03}", ["alpha", "beta", "gamma"][i % 3])))
+            .collect();
+        for token in ["", "a", "ga", "beta_1", "zzz"] {
+            for cap in [0, 1, 7, 100, 1000] {
+                let mut expected = filter_by_token(items.clone(), token);
+                expected.truncate(cap);
+                let labels = |list: &[CompletionItem]| {
+                    list.iter().map(|it| it.label.clone()).collect::<Vec<_>>()
+                };
+                assert_eq!(
+                    labels(&best_matches(&items, token, cap)),
+                    labels(&expected),
+                    "token {token:?}, cap {cap}"
+                );
+            }
         }
     }
 
