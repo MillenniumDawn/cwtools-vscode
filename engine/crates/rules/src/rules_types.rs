@@ -146,6 +146,22 @@ pub struct AliasCategoryIndex {
 pub struct RuleBodyCandidateIndex {
     specific_by_hash: rustc_hash::FxHashMap<u64, Vec<usize>>,
     non_specific: Vec<usize>,
+    cardinalities: Vec<KeyCardinality>,
+    cardinality_by_hash: rustc_hash::FxHashMap<u64, Vec<u32>>,
+    has_leaf_value: bool,
+    has_value_clause: bool,
+}
+
+/// Bounds for one distinct specific key of a rule body, merged over every rule
+/// that spells the key (ASCII case-insensitively). `rule_index` is the first
+/// such rule, which names the key.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KeyCardinality {
+    pub rule_index: usize,
+    pub min: i32,
+    pub max: i32,
+    pub strict_min: bool,
+    pub severity: Option<Severity>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -162,29 +178,73 @@ impl PartialEq for RuleBodyCandidateIndexCache {
 impl RuleBodyCandidateIndex {
     pub fn from_rules(body: &[NewRule]) -> Self {
         let mut index = Self::default();
-        for (rule_index, (rule_type, _)) in body.iter().enumerate() {
-            let specific_key = match rule_type {
-                RuleType::LeafRule {
-                    left: NewField::SpecificField(key),
-                    ..
-                }
-                | RuleType::NodeRule {
-                    left: NewField::SpecificField(key),
-                    ..
-                } => Some(key.as_str()),
-                _ => None,
-            };
-            if let Some(key) = specific_key {
-                index
-                    .specific_by_hash
-                    .entry(rule_body_key_hash(key))
-                    .or_default()
-                    .push(rule_index);
-            } else {
+        for (rule_index, (rule_type, opts)) in body.iter().enumerate() {
+            match rule_type {
+                RuleType::LeafValueRule { .. } => index.has_leaf_value = true,
+                RuleType::ValueClauseRule { .. } => index.has_value_clause = true,
+                _ => {}
+            }
+            let Some(key) = specific_rule_key(rule_type) else {
                 index.non_specific.push(rule_index);
+                continue;
+            };
+            let hash = rule_body_key_hash(key);
+            index
+                .specific_by_hash
+                .entry(hash)
+                .or_default()
+                .push(rule_index);
+            if let Some(i) = index.find_cardinality(body, hash, key) {
+                let card = &mut index.cardinalities[i];
+                card.min = card.min.min(opts.min);
+                card.max = card.max.max(opts.max);
+                card.strict_min = card.strict_min && opts.strict_min;
+            } else {
+                index
+                    .cardinality_by_hash
+                    .entry(hash)
+                    .or_default()
+                    .push(index.cardinalities.len() as u32);
+                index.cardinalities.push(KeyCardinality {
+                    rule_index,
+                    min: opts.min,
+                    max: opts.max,
+                    strict_min: opts.strict_min,
+                    severity: opts.severity.clone(),
+                });
             }
         }
         index
+    }
+
+    fn find_cardinality(&self, body: &[NewRule], hash: u64, key: &str) -> Option<usize> {
+        self.cardinality_by_hash
+            .get(&hash)?
+            .iter()
+            .map(|&i| i as usize)
+            .find(|&i| {
+                body.get(self.cardinalities[i].rule_index)
+                    .and_then(|(rule_type, _)| specific_rule_key(rule_type))
+                    .is_some_and(|name| name.eq_ignore_ascii_case(key))
+            })
+    }
+
+    /// Distinct specific keys of `body`, in first-appearance order.
+    pub fn cardinalities(&self) -> &[KeyCardinality] {
+        &self.cardinalities
+    }
+
+    /// The position in `cardinalities` of `key`, which must be the body this index was built from.
+    pub fn cardinality_index(&self, body: &[NewRule], key: &str) -> Option<usize> {
+        self.find_cardinality(body, rule_body_key_hash(key), key)
+    }
+
+    pub fn has_leaf_value(&self) -> bool {
+        self.has_leaf_value
+    }
+
+    pub fn has_value_clause(&self) -> bool {
+        self.has_value_clause
     }
 
     pub fn specific_indices_for_key(&self, key: &str) -> &[usize] {
@@ -196,6 +256,20 @@ impl RuleBodyCandidateIndex {
 
     pub fn non_specific_indices(&self) -> &[usize] {
         &self.non_specific
+    }
+}
+
+fn specific_rule_key(rule_type: &RuleType) -> Option<&str> {
+    match rule_type {
+        RuleType::LeafRule {
+            left: NewField::SpecificField(key),
+            ..
+        }
+        | RuleType::NodeRule {
+            left: NewField::SpecificField(key),
+            ..
+        } => Some(key.as_str()),
+        _ => None,
     }
 }
 
@@ -1712,6 +1786,48 @@ mod alias_pattern_index_tests {
             .rule_body_candidate_index(cloned_body)
             .expect("cloned Arc body keeps its cached identity");
         assert!(Arc::ptr_eq(original, cloned_index));
+    }
+
+    #[test]
+    fn candidate_index_merges_cardinality_per_key_ignoring_case() {
+        let rule = |key: &str, min: i32, max: i32, strict_min: bool| {
+            (
+                RuleType::LeafRule {
+                    left: NewField::SpecificField(key.to_string()),
+                    right: NewField::ScalarField,
+                },
+                Options {
+                    min,
+                    max,
+                    strict_min,
+                    ..Options::default()
+                },
+            )
+        };
+        let body = vec![
+            rule("Icon", 1, 1, true),
+            (
+                RuleType::LeafValueRule {
+                    right: NewField::ScalarField,
+                },
+                Options::default(),
+            ),
+            rule("other", 0, 1, false),
+            rule("ICON", 0, 3, false),
+        ];
+        let index = super::RuleBodyCandidateIndex::from_rules(&body);
+        let cards = index.cardinalities();
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards[0].rule_index, 0);
+        assert_eq!(
+            (cards[0].min, cards[0].max, cards[0].strict_min),
+            (0, 3, false)
+        );
+        assert_eq!(index.cardinality_index(&body, "iCoN"), Some(0));
+        assert_eq!(index.cardinality_index(&body, "OTHER"), Some(1));
+        assert_eq!(index.cardinality_index(&body, "missing"), None);
+        assert!(index.has_leaf_value());
+        assert!(!index.has_value_clause());
     }
 
     #[test]
