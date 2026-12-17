@@ -9,7 +9,9 @@ class FakeWorker {
 	constructor(readonly url: string) {
 		FakeWorker.all.push(this);
 	}
-	postMessage() {}
+	postMessage(message: unknown) {
+		structuredClone(message);
+	}
 	terminate() {
 		this.terminated = true;
 	}
@@ -39,6 +41,32 @@ test("each ELK runs in its own worker and none outlives terminateElkWorkers", as
 
 	terminateElkWorkers();
 	expect(FakeWorker.all.every((worker) => worker.terminated)).toBe(true);
+});
+
+test("only plain graph data crosses the worker boundary and positions return by ID", async () => {
+	const { default: WorkerElk, terminateElkWorkers } = await import("../../src/webview/elkWorker");
+	const elk = new WorkerElk();
+	const _cyEle = { id: () => "not cloneable" };
+	const a = { id: "a", x: 0, y: 0, width: 12, _cyEle };
+	const b = { id: "b", x: 0, y: 0, _cyEle };
+	const edge = { id: "ab", source: "a", target: "b", _cyEle };
+	const graph = { id: "root", children: [a, b], edges: [edge] };
+	const worker = FakeWorker.all[0];
+	const send = vi.spyOn(worker, "postMessage");
+	// cytoscape-elk uses ELK's older, singular source/target edge format.
+	const done = elk.layout(graph as unknown as Parameters<typeof elk.layout>[0]);
+	const message = send.mock.calls[0][0] as { id: number; graph: unknown };
+	worker.onmessage!({ data: { id: message.id, data: {
+		id: "root", children: [{ id: "b", x: 1, y: 40 }, { id: "a", x: 1, y: 2 }],
+	} } });
+	await done;
+	expect(message.graph).toEqual({
+		id: "root", children: [{ id: "a", x: 0, y: 0, width: 12 }, { id: "b", x: 0, y: 0 }],
+		edges: [{ id: "ab", source: "a", target: "b" }],
+	});
+	expect(a).toMatchObject({ x: 1, y: 2, _cyEle });
+	expect(b).toMatchObject({ x: 1, y: 40, _cyEle });
+	terminateElkWorkers();
 });
 
 test("a layout whose worker never answers is cut off when the worker is terminated", async () => {

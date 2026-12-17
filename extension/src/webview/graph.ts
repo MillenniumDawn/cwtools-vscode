@@ -1126,6 +1126,7 @@ window.addEventListener("message", (event) => {
 		case "checkCytoscapeRendered": // Check if cytoscape is initialized and has rendered elements
 			{
 				const rendered =
+					(!_pendingGraphLayout || _pendingGraphLayout.timedOut === true) &&
 					_cy !== undefined &&
 					_cy.elements().length > 0 &&
 					document.getElementById("cy") !== null;

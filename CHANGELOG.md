@@ -1,6 +1,6 @@
 ### Unreleased
 
-* Run the graph layout in a web worker, so a large graph no longer freezes the panel and the 60 second layout timeout can stop it. (#1324)
+* Run ELK in a web worker so the panel can stop a layout after 60 seconds. Only graph data goes to the worker. The panel applies the returned positions by node ID. (#1324)
 * Completion logs its per-request summary through one timings value instead of repeating the start time and three phase durations at each of its twelve exits. The logged fields are unchanged. (#1688)
 * The flat fallback completion (no rule context) filters every known variable and event target by what you typed before capping the list at 2,000, so a matching name is always offered and the same input gives the same list in every session. Before, it kept whichever 2,000 the hash map listed first and filtered only those. (#1672)
 * The server scans one workspace folder. When a client opens several, it now warns that only the first is scanned and names the rest, instead of silently leaving them unindexed. The bundled extension runs one server per folder and is unaffected. (#1240)
