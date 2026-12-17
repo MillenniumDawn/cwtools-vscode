@@ -238,6 +238,20 @@ pub fn validate_loc_project_with_union(
     union: &LocKeySet,
     extra_valid_refs: &HashSet<String>,
 ) -> Vec<LocDiagnostic> {
+    validate_loc_project_where(service, langs, union, extra_valid_refs, |_| true)
+}
+
+/// Like [`validate_loc_project_with_union`], but lints only the files whose path the
+/// `keep` predicate accepts, for callers that discard the rest of the report anyway.
+/// The `union` is still built from every file, so cross-file checks are unchanged.
+/// `keep` runs once per language-selected projection, in `files()` order.
+pub fn validate_loc_project_where(
+    service: &LocService,
+    langs: Option<&[Lang]>,
+    union: &LocKeySet,
+    extra_valid_refs: &HashSet<String>,
+    mut keep: impl FnMut(&str) -> bool,
+) -> Vec<LocDiagnostic> {
     use rayon::prelude::*;
 
     let hardcoded = hardcoded_loc_set();
@@ -249,24 +263,22 @@ pub fn validate_loc_project_with_union(
     // before the parallel pass. Deciding it inside `par_iter` with a shared flag would
     // be racy, and `files()` is a deterministic `Vec`, so nothing depends on HashMap or
     // parallel collection order. Entry diagnostics stay per projection below.
-    let cw254_emitters: Vec<bool> = {
-        let mut claimed = HashSet::new();
-        service
-            .files()
-            .iter()
-            .map(|file| {
-                lang_selected(file, langs)
-                    && should_emit_cw254(file)
-                    && claimed.insert(file.path.clone())
-            })
-            .collect()
-    };
+    // `keep` is decided here too, so it needs neither `Sync` nor a stable call order.
+    let mut claimed = HashSet::new();
+    let plan: Vec<Option<bool>> = service
+        .files()
+        .iter()
+        .map(|file| {
+            (lang_selected(file, langs) && keep(&file.path))
+                .then(|| should_emit_cw254(file) && claimed.insert(file.path.clone()))
+        })
+        .collect();
     service
         .files()
         .par_iter()
-        .enumerate()
-        .filter(|(_, file)| lang_selected(file, langs))
-        .flat_map_iter(|(i, file)| {
+        .zip(plan)
+        .filter_map(|(file, emit_cw254)| Some((file, emit_cw254?)))
+        .flat_map_iter(|(file, emit_cw254)| {
             build_diagnostics(
                 file,
                 &file.path,
@@ -274,7 +286,7 @@ pub fn validate_loc_project_with_union(
                 &additional_loc_keys,
                 extra_valid_refs,
                 hardcoded,
-                cw254_emitters[i],
+                emit_cw254,
             )
             .into_iter()
         })

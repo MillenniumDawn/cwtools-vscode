@@ -146,7 +146,7 @@ def test_run_guard_compare_prints_drift_table_and_cleans_worktree(
     config = guard.build_config(_compare_args(tmp_path, "old-revision"), {})
     work = tmp_path / "work"
     _fixed_work_dir(monkeypatch, guard, work)
-    monkeypatch.setattr(guard, "describe", lambda _directory: REVISION)
+    monkeypatch.setattr(guard, "revision", lambda _directory, **_kwargs: REVISION)
 
     def run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
         if command[0] == "git":
@@ -194,7 +194,7 @@ def test_validate_runs_use_separate_empty_caches(
     )
     work = tmp_path / "work"
     _fixed_work_dir(monkeypatch, guard, work)
-    monkeypatch.setattr(guard, "describe", lambda _directory: REVISION)
+    monkeypatch.setattr(guard, "revision", lambda _directory, **_kwargs: REVISION)
     inherited = tmp_path / "user-cache"
     inherited.mkdir()
     sentinel = inherited / "keep"
@@ -294,8 +294,8 @@ def test_run_guard_drift_returns_one_and_preserves_useful_diff(
     _stub_subprocess(monkeypatch, guard, raw)
     monkeypatch.setattr(
         guard,
-        "describe",
-        lambda directory: (
+        "revision",
+        lambda directory, **_kwargs: (
             "current-corpus" if directory.name == "mod" else "current-rules"
         ),
     )
@@ -379,8 +379,8 @@ def test_run_guard_pass_with_mismatched_pins_prints_one_line_notice(
     _stub_subprocess(monkeypatch, guard, raw)
     monkeypatch.setattr(
         guard,
-        "describe",
-        lambda directory: (
+        "revision",
+        lambda directory, **_kwargs: (
             "current-corpus" if directory.name == "mod" else "current-rules"
         ),
     )
@@ -515,8 +515,8 @@ def test_run_guard_bless_reports_pin_only_changes(
     _stub_subprocess(monkeypatch, guard, raw)
     monkeypatch.setattr(
         guard,
-        "describe",
-        lambda directory: (
+        "revision",
+        lambda directory, **_kwargs: (
             "current-corpus" if directory.name == "mod" else "current-rules"
         ),
     )
@@ -629,7 +629,7 @@ def test_run_guard_timeout_keeps_log_and_prints_tail(
     config = guard.build_config(_config_args(tmp_path), {})
     work = tmp_path / "work"
     _fixed_work_dir(monkeypatch, guard, work)
-    monkeypatch.setattr(guard, "describe", lambda _directory: REVISION)
+    monkeypatch.setattr(guard, "revision", lambda _directory, **_kwargs: REVISION)
 
     def timeout(
         command: list[str], **kwargs: object
@@ -770,26 +770,6 @@ def test_compare_pins_treats_matching_dirty_revision_as_mismatch(
     ) == [("rules", "abc1234 (dirty)", "abc1234 (dirty)")]
 
 
-def test_full_revision_marks_a_dirty_checkout(
-    guard: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    revision = "a" * 40
-    commands: list[list[str]] = []
-
-    def run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
-        commands.append(command)
-        stdout = f"{revision}\n" if "rev-parse" in command else " M mod.txt\n"
-        return subprocess.CompletedProcess(command, 0, stdout=stdout)
-
-    monkeypatch.setattr(guard.subprocess, "run", run)
-
-    assert guard.full_revision(tmp_path) == f"{revision} (dirty)"
-    assert commands == [
-        ["git", "-C", str(tmp_path), "rev-parse", "HEAD"],
-        ["git", "-C", str(tmp_path), "status", "--porcelain"],
-    ]
-
-
 def test_default_projects_falls_back_to_the_repo_root_parent(
     guard: ModuleType,
 ) -> None:
@@ -861,7 +841,7 @@ def test_stellaris_honors_explicit_input_overrides(guard: ModuleType) -> None:
 def test_stellaris_baseline_records_sources_and_full_revisions(
     guard: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(guard, "full_revision", lambda _directory: "a" * 40)
+    monkeypatch.setattr(guard, "revision", lambda _directory: "a" * 40)
     config = guard.build_config(["stellaris"], {})
     baseline = guard.compose_current(
         ["mod.txt,1,Error,CW100,message"], config, "c0ffee0", "rules123", None
@@ -900,7 +880,7 @@ def test_exact_input_fingerprint_allows_unrelated_revision_change(
     (tmp_path / "mod" / "content.txt").write_text("unchanged", encoding="utf-8")
     _stub_subprocess(monkeypatch, guard, guard.COLUMN_HEADER + "\n")
     assert guard.main([*args, "--bless", "--exact-inputs"], {}) == 0
-    monkeypatch.setattr(guard, "describe", lambda _path: "newrev")
+    monkeypatch.setattr(guard, "revision", lambda _path, **_kwargs: "newrev")
     assert guard.main([*args, "--exact-inputs"], {}) == 0
     assert "input comparability: exact" in capsys.readouterr().out
 
