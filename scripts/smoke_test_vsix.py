@@ -3,14 +3,21 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import platform as host_platform
+import queue
 import re
+import struct
+import subprocess
 import sys
 import tempfile
+import threading
+import time
 import zipfile
 from fnmatch import fnmatch
-from itertools import chain
 from pathlib import Path
+from typing import BinaryIO
 
 TARGET_TO_PLATFORM = {
     "win32-x64": "win-x64",
@@ -20,6 +27,24 @@ TARGET_TO_PLATFORM = {
     "darwin-arm64": "osx-arm64",
 }
 TARGET_RE = re.compile(r"^.*-((win32|linux|darwin|alpine)-[a-z0-9]+)-[0-9].*\.vsix$")
+# Executable header (kind, machine type) each platform directory must carry.
+EXPECTED_HEADERS = {
+    "linux-x64": ("ELF", 0x3E),
+    "linux-arm64": ("ELF", 0xB7),
+    "osx-x64": ("Mach-O", 0x01000007),
+    "osx-arm64": ("Mach-O", 0x0100000C),
+    "win-x64": ("PE", 0x8664),
+}
+# (sys.platform, machine) pairs a runner can execute natively, lowercased.
+NATIVE_PLATFORMS = {
+    ("linux", "x86_64"): "linux-x64",
+    ("linux", "aarch64"): "linux-arm64",
+    ("darwin", "arm64"): "osx-arm64",
+    ("win32", "amd64"): "win-x64",
+}
+# Built on the macOS arm64 runner for Intel, so no build job can execute them.
+CROSS_BUILT = frozenset({"osx-x64"})
+HANDSHAKE_TIMEOUT = 60.0
 FORBIDDEN_GLOBS = (
     "extension/bin/client/test/**",
     "extension/out/**",
@@ -53,6 +78,147 @@ def server_binaries(root: Path) -> tuple[dict[str, list[Path]], list[str]]:
             case _ if path.is_file():
                 unexpected.append(path.relative_to(root).as_posix())
     return present, unexpected
+
+
+def read_header(stream: BinaryIO) -> tuple[str, int] | None:
+    """Return (kind, machine type) of an ELF, Mach-O or PE file, else None."""
+    head = stream.read(64)
+    if head.startswith(b"\x7fELF\x02\x01") and len(head) == 64:
+        kind, machine = struct.unpack_from("<HH", head, 16)
+        if kind in (2, 3):  # ET_EXEC or ET_DYN (PIE)
+            return "ELF", machine
+    if head.startswith(b"\xcf\xfa\xed\xfe") and len(head) >= 32:
+        cpu, _, kind = struct.unpack_from("<III", head, 4)
+        if kind == 2:  # MH_EXECUTE
+            return "Mach-O", cpu
+    if head.startswith(b"MZ") and len(head) == 64:
+        stream.seek(struct.unpack_from("<I", head, 0x3C)[0])
+        pe = stream.read(24)
+        if pe.startswith(b"PE\0\0") and len(pe) == 24:
+            flags = struct.unpack_from("<H", pe, 22)[0]
+            if flags & 0x0002 and not flags & 0x2000:  # executable, not a DLL
+                return "PE", struct.unpack_from("<H", pe, 4)[0]
+    return None
+
+
+def checked_platform(binary: Path, platform: str) -> str:
+    with binary.open("rb") as stream:
+        found = read_header(stream)
+    if platform == "flat":
+        for name, header in EXPECTED_HEADERS.items():
+            if header == found and binary.name == server_exe(name):
+                return name
+        raise ValueError(f"no supported executable header for {binary.name}")
+    expected = EXPECTED_HEADERS.get(platform)
+    if expected is None:
+        raise ValueError(f"unknown server platform {platform}")
+    if found != expected:
+        seen = (
+            "no known executable header"
+            if found is None
+            else f"{found[0]} {found[1]:#x}"
+        )
+        raise ValueError(
+            f"{platform} needs {expected[0]} {expected[1]:#x}, found {seen}"
+        )
+    return platform
+
+
+class LspError(RuntimeError):
+    pass
+
+
+def read_messages(stream: BinaryIO, messages: queue.Queue[object]) -> None:
+    """Feed framed JSON-RPC messages to the queue; None marks the end."""
+    try:
+        while True:
+            length = 0
+            while (line := stream.readline()).strip():
+                name, _, value = line.partition(b":")
+                if name.lower() == b"content-length":
+                    length = int(value)
+            if not line or not length:
+                break
+            messages.put(json.loads(stream.read(length)))
+    except ValueError:
+        pass
+    messages.put(None)
+
+
+def lsp_handshake(binary: Path, timeout: float = HANDSHAKE_TIMEOUT) -> str | None:
+    """Run initialize, shutdown and exit over stdio; return an error or None."""
+    deadline = time.monotonic() + timeout
+    messages: queue.Queue[object] = queue.Queue()
+
+    def send(proc: subprocess.Popen[bytes], **message: object) -> None:
+        body = json.dumps({"jsonrpc": "2.0", **message}).encode()
+        assert proc.stdin is not None
+        proc.stdin.write(b"Content-Length: %d\r\n\r\n%s" % (len(body), body))
+        proc.stdin.flush()
+
+    def response(method: str, request_id: int) -> dict[str, object]:
+        while True:
+            try:
+                message = messages.get(timeout=max(deadline - time.monotonic(), 0))
+            except queue.Empty:
+                raise LspError(f"no {method} response within {timeout:g}s") from None
+            if message is None:
+                raise LspError(f"server closed stdout before the {method} response")
+            if (
+                isinstance(message, dict)
+                and message.get("id") == request_id
+                and "method" not in message
+            ):
+                if "result" not in message:
+                    raise LspError(f"{method} failed: {message.get('error')}")
+                return message
+
+    with tempfile.TemporaryFile() as stderr:
+        try:
+            with subprocess.Popen(
+                [binary.resolve()],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=stderr,
+                cwd=binary.parent,
+            ) as proc:
+                try:
+                    assert proc.stdout is not None
+                    threading.Thread(
+                        target=read_messages, args=(proc.stdout, messages), daemon=True
+                    ).start()
+                    send(
+                        proc,
+                        id=1,
+                        method="initialize",
+                        params={"processId": None, "rootUri": None, "capabilities": {}},
+                    )
+                    result = response("initialize", 1)["result"]
+                    if not isinstance(result, dict) or "capabilities" not in result:
+                        raise LspError("initialize result has no capabilities")
+                    send(proc, method="initialized", params={})
+                    send(proc, id=2, method="shutdown")
+                    response("shutdown", 2)
+                    send(proc, method="exit")
+                    # tokio's stdin reader holds the runtime open until EOF.
+                    assert proc.stdin is not None
+                    proc.stdin.close()
+                    code = proc.wait(timeout=max(deadline - time.monotonic(), 0))
+                    if code != 0:
+                        raise LspError(f"exited with code {code} after exit")
+                finally:
+                    proc.kill()
+        except (LspError, OSError, subprocess.TimeoutExpired) as error:
+            stderr.seek(0)
+            tail = stderr.read()[-500:].decode(errors="replace").strip()
+            return f"LSP handshake failed: {error}" + (
+                f" (stderr: {tail})" if tail else ""
+            )
+    return None
+
+
+def native_platform() -> str | None:
+    return NATIVE_PLATFORMS.get((sys.platform, host_platform.machine().lower()))
 
 
 def require_file(root: Path, relative: object, vsix: Path) -> None:
@@ -126,7 +292,97 @@ def check_package(root: Path, vsix: Path, expected_version: str | None) -> None:
                 require_file(root, entry.get("path"), vsix)
 
 
-def check_vsix(vsix: Path, expected_version: str | None) -> tuple[str | None, set[str]]:
+def sha256(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def check_built_binary(
+    binary: Path, platform: str, *, execute: bool, record: Path | None
+) -> list[str]:
+    """Check one built binary; on success write its sha256 to record."""
+    try:
+        checked_platform(binary, platform)
+    except ValueError as error:
+        return [str(error)]
+    if execute:
+        if platform != native_platform():
+            return [f"cannot execute {platform} on this runner"]
+        if problem := lsp_handshake(binary):
+            return [problem]
+    if record is not None:
+        record.write_text(sha256(binary) + "\n", encoding="utf-8")
+    return []
+
+
+def load_tested(directory: Path) -> dict[str, str]:
+    """Read the tested-<platform>/sha256 records the build jobs uploaded."""
+    return {
+        path.parent.name.removeprefix("tested-"): path.read_text(
+            encoding="utf-8"
+        ).strip()
+        for path in directory.glob("tested-*/sha256")
+    }
+
+
+def hash_error(binary: Path, recorded: str | None) -> str | None:
+    if recorded is None:
+        return "no tested sha256 was recorded for its build job"
+    if (actual := sha256(binary)) != recorded:
+        return f"sha256 {actual} is not the tested {recorded}"
+    return None
+
+
+def check_binaries(
+    present: dict[str, list[Path]],
+    root: Path,
+    *,
+    execute: bool,
+    tested: dict[str, str] | None = None,
+) -> list[str]:
+    """Check headers, tested hashes and, if asked, a native LSP handshake."""
+    errors = []
+    native = native_platform() if execute else None
+    for key, binaries in present.items():
+        for binary in binaries:
+            relative = binary.relative_to(root).as_posix()
+            if not binary.is_file():
+                errors.append(f"missing server executable {relative}")
+                continue
+            if binary.stat().st_size == 0:
+                errors.append(f"server executable {relative} is empty")
+                continue
+            try:
+                platform = checked_platform(binary, key)
+            except ValueError as error:
+                errors.append(f"server executable {relative}: {error}")
+                continue
+            if (
+                tested is not None
+                and platform not in CROSS_BUILT
+                and (problem := hash_error(binary, tested.get(platform)))
+            ):
+                errors.append(f"server executable {relative}: {problem}")
+                continue
+            if platform == native:
+                # Extracted from this archive, so these are the packaged bytes.
+                binary.chmod(0o755)
+                if problem := lsp_handshake(binary):
+                    errors.append(f"server executable {relative}: {problem}")
+                else:
+                    print(f"  {relative}: LSP handshake OK")
+            else:
+                print(f"  {relative}: format only ({platform} header OK)")
+    return errors
+
+
+def check_vsix(
+    vsix: Path,
+    expected_version: str | None,
+    *,
+    execute: bool = False,
+    tested: dict[str, str] | None = None,
+) -> tuple[str | None, set[str]]:
     print(f"Checking {vsix.name} ...")
     with tempfile.TemporaryDirectory() as tmp:
         workdir = Path(tmp)
@@ -142,12 +398,7 @@ def check_vsix(vsix: Path, expected_version: str | None) -> tuple[str | None, se
             errors.append("no server binaries at all")
         if unexpected:
             errors.append(f"unexpected server files [{' '.join(unexpected)}]")
-        for binary in chain.from_iterable(present.values()):
-            relative = binary.relative_to(root).as_posix()
-            if not binary.is_file():
-                errors.append(f"missing server executable {relative}")
-            elif binary.stat().st_size == 0:
-                errors.append(f"server executable {relative} is empty")
+        errors.extend(check_binaries(present, root, execute=execute, tested=tested))
         for error in errors:
             gh_error(f"{vsix.name}: {error}")
         if errors:
@@ -181,13 +432,43 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Smoke-test VSIX archives and their packaged extension files"
     )
-    parser.add_argument("vsix_dir", type=Path)
+    parser.add_argument("vsix_dir", type=Path, nargs="?")
     parser.add_argument("expected_platforms", nargs="*")
     parser.add_argument("--expected-version")
+    parser.add_argument(
+        "--execute",
+        action="store_true",
+        help="run an LSP handshake on binaries this runner can execute",
+    )
+    parser.add_argument(
+        "--tested",
+        type=Path,
+        metavar="DIR",
+        help="require each natively built binary to match its build job's record",
+    )
+    parser.add_argument(
+        "--binary", type=Path, help="test one built binary instead of VSIX files"
+    )
+    parser.add_argument("--platform", choices=sorted(EXPECTED_HEADERS))
+    parser.add_argument("--record", type=Path, help="write the tested sha256 here")
     # Python 3.12.3's parse_args rejects platforms that follow an option.
     args = parser.parse_intermixed_args(argv)
 
+    if args.binary is not None:
+        if args.platform is None:
+            parser.error("--binary needs --platform")
+        if args.record is not None and not args.execute:
+            parser.error("--record needs --execute")
+        errors = check_built_binary(
+            args.binary, args.platform, execute=args.execute, record=args.record
+        )
+        for error in errors:
+            gh_error(f"{args.binary}: {error}")
+        return 1 if errors else 0
+    if args.vsix_dir is None:
+        parser.error("vsix_dir is required without --binary")
     vsix_dir = args.vsix_dir
+    tested = None if args.tested is None else load_tested(args.tested)
     expected = args.expected_platforms
     vsixes = sorted(vsix_dir.glob("*.vsix"))
     if not vsixes:
@@ -197,7 +478,9 @@ def main(argv: list[str] | None = None) -> int:
     universal: set[str] | None = None
     targeted: set[str] = set()
     for vsix in vsixes:
-        platform, names = check_vsix(vsix, args.expected_version)
+        platform, names = check_vsix(
+            vsix, args.expected_version, execute=args.execute, tested=tested
+        )
         if platform is None:
             universal = names
         else:

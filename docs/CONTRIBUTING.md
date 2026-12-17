@@ -271,12 +271,23 @@ alongside these client checks. After the first green run, require the GitHub Act
 The structural package gate, `python3 scripts/smoke_test_vsix.py artifacts/vsix`,
 requires the exact nonempty executable the host resolves in each platform
 directory: `cwtools-server.exe` for `win-x64`, and `cwtools-server` for Linux
-and macOS. A lone flat-layout package may contain either name; if both are
-present, both must be nonempty. Any other file under `bin/server` fails the
+and macOS. A lone flat-layout package may contain either name. The check reads
+the platform from each header, since Linux and macOS share a filename. Any other file under `bin/server` fails the
 gate. Targeted packages must contain only their
 platform directory, and the universal fallback must cover every targeted
 platform. Optional platform arguments require those platforms to be packaged.
-These checks establish file presence and size, not executable architecture or
-successful native execution.
+Archive contents are one guarantee; the binaries are another. Every server binary's
+ELF, Mach-O or PE header must match its platform directory (kind and machine type),
+so a mislinked or mis-staged cross-build fails. In `publish.yml`, each `build-server` job runs
+`smoke_test_vsix.py --binary <file> --platform <platform> --execute --record` on the
+binary it just built. That is an LSP `initialize`, `shutdown`, `exit` exchange over
+stdio (60 second bound), and on success the binary's sha256 is uploaded as
+`tested-<platform>`. `linux-x64`, `linux-arm64`, `win-x64` and `osx-arm64` build
+natively and run this. The package job then passes `--tested`, which requires every
+VSIX member for those platforms to match its recorded hash and fails when a record is
+missing. `--execute` there also repeats the handshake on the extracted `linux-x64`
+bytes. The cross-built `osx-x64` binary cannot run on any build runner, so it gets the
+header check only and has no record (`CROSS_BUILT` in the script, `execute: false` in
+the matrix). A header check is a format check, not a runtime smoke test.
 
 `test:coverage` uses c8 (V8 coverage) to write an HTML report to `coverage/`. Open `coverage/index.html` for line-by-line browsing, or point the [Coverage Gutters](https://marketplace.visualstudio.com/items?itemName=ryanluker.vscode-coverage-gutters) extension at `coverage/lcov.info` to see it inline. The command removes the previous host report first, runs the `host`, `live`, `restart`, and `multi-root` labels together to preserve their separate workspaces (and needs a built `cwtools-server` binary and network access), and fails if the run produces no host/common source coverage or a zero statement, branch, function, or line total. Its rendered summary names the measured labels and counts only `extension/src/host` and `extension/src/common`; bundled dependencies and modules measured only by Vitest are filtered out. After mocha finishes, the instrumented host exits so V8 can flush; a leftover process tree is killed if Electron hangs. CI runs `scripts/build/host_coverage.py --skip-compile` after its development build to reuse the compiled client, then renders rust, host, and node coverage as one compact overview in the job summary and sticky PR comment, with per-file tables in collapsed sections. The raw reports are the `rust-coverage`, `coverage-html`, and `coverage-node` artifacts. It's all local/OSS, no external service. The host coverage floors in `scripts/build/coverage_metrics.py` remain enforced; CI runs validation without continue-on-error, so a failure fails the build.
