@@ -360,7 +360,7 @@ def test_missing_npm_fails_before_compilation_and_clears_coverage(
     coverage_dir = tmp_path / "coverage"
     coverage_dir.mkdir()
     (coverage_dir / "coverage-summary.json").write_text("{}", encoding="utf-8")
-    display = hosttest.Display("native", [], None)
+    display = hosttest.Display("native", [])
     monkeypatch.setattr(host_coverage, "COVERAGE_DIR", coverage_dir)
     monkeypatch.setattr(host_coverage, "resolve_display", lambda: display)
     monkeypatch.setattr(shutil, "which", lambda _name: None)
@@ -388,7 +388,7 @@ def test_runs_host_live_restart_and_multi_root_labels_in_one_coverage_command(
     coverage_seen: list[bool] = []
     invoked_command: list[str] = []
     compile_commands: list[list[str]] = []
-    display = hosttest.Display("native", [], None)
+    display = hosttest.Display("native", [])
 
     def make_test_cli_command(
         labels: list[str], *, coverage: bool = False
