@@ -72,6 +72,85 @@ pub mod bench_support {
     pub use crate::scan::{resolve_source_uris, source_uri, stat_signature_for};
     pub use crate::state::LineIndex;
 
+    /// Keep source buffers open in the server's document store while replaying
+    /// full-token inserts and hits. Time the critical sections, not parsing.
+    pub struct SemanticReplay(crate::DocumentState);
+
+    impl Default for SemanticReplay {
+        fn default() -> Self {
+            Self(crate::DocumentState::new())
+        }
+    }
+
+    impl SemanticReplay {
+        pub const OPEN_LIMIT: usize = crate::state::MAX_OPEN_DOCUMENTS;
+        pub const BUDGET: usize = crate::state::SEMANTIC_CACHE_BUDGET_BYTES;
+
+        pub fn open(
+            &self,
+            uri: &str,
+            text: &str,
+            tokens: &[tower_lsp::lsp_types::SemanticToken],
+        ) -> (std::time::Duration, std::time::Duration) {
+            let hash = cwtools_cache::workspace::content_hash(text);
+            self.0
+                .documents
+                .lock()
+                .open_with_hash(
+                    uri.to_owned(),
+                    crate::state::ParsedDoc {
+                        version: 1,
+                        text: text.into(),
+                        ast: None,
+                        ast_version: None,
+                        ast_source_bytes: 0,
+                        loc_cache: None,
+                    },
+                    hash,
+                )
+                .expect("open replay document within server limits");
+            let next_id = || {
+                self.0
+                    .semantic_tokens_seq
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                    .to_string()
+            };
+            let result_id = next_id();
+            let mut cache = self.0.semantic_tokens_cache.lock();
+            let start = std::time::Instant::now();
+            cache.insert(
+                uri.to_owned(),
+                crate::SemanticCacheEntry {
+                    result_id: result_id.clone(),
+                    data: tokens.to_vec(),
+                    hash,
+                },
+            );
+            let insert = start.elapsed();
+            drop(cache);
+
+            let mut cache = self.0.semantic_tokens_cache.lock();
+            let start = std::time::Instant::now();
+            let hit = cache
+                .refresh(uri, hash, None, next_id)
+                .map(|entry| (entry.result_id.clone(), entry.data.clone()));
+            let refresh = start.elapsed();
+            drop(cache);
+            assert_eq!(hit.expect("the new stream fits").1, tokens);
+            (insert, refresh)
+        }
+
+        pub fn retained(&self) -> (usize, usize) {
+            let cache = self.0.semantic_tokens_cache.lock();
+            (cache.len(), cache.retained_bytes())
+        }
+
+        pub fn close(&self, uri: &str) {
+            self.0.documents.lock().remove(uri).expect("open buffer");
+            self.0.semantic_tokens_cache.lock().remove(uri);
+        }
+    }
+
     /// What a completion request works out about the cursor before it reads any rules.
     #[derive(Debug, PartialEq)]
     pub struct CursorContext {

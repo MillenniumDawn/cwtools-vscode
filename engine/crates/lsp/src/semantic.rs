@@ -658,6 +658,13 @@ fn compute_semantic_delta(
 }
 
 impl Backend {
+    fn next_semantic_result_id(&self) -> String {
+        self.state
+            .semantic_tokens_seq
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            .to_string()
+    }
+
     #[tracing::instrument(skip_all)]
     pub(crate) async fn semantic_tokens_full_impl(
         &self,
@@ -672,18 +679,9 @@ impl Backend {
         let (hash, hit) = tokio::task::block_in_place(|| {
             let hash = cwtools_cache::workspace::content_hash(&text);
             let mut cache = self.state.semantic_tokens_cache.lock();
-            let hit = match cache.get_mut(&uri) {
-                Some(entry) if entry.hash == hash => {
-                    let result_id = self
-                        .state
-                        .semantic_tokens_seq
-                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-                        .to_string();
-                    entry.result_id.clone_from(&result_id);
-                    Some((result_id, entry.data.clone()))
-                }
-                _ => None,
-            };
+            let hit = cache
+                .refresh(&uri, hash, None, || self.next_semantic_result_id())
+                .map(|entry| (entry.result_id.clone(), entry.data.clone()));
             (hash, hit)
         });
         if let Some((result_id, data)) = hit {
@@ -730,18 +728,11 @@ impl Backend {
         let (hash, unchanged_id) = tokio::task::block_in_place(|| {
             let hash = cwtools_cache::workspace::content_hash(&text);
             let mut cache = self.state.semantic_tokens_cache.lock();
-            let unchanged_id = match cache.get_mut(&uri) {
-                Some(entry) if entry.hash == hash && entry.result_id == previous_result_id => {
-                    let result_id = self
-                        .state
-                        .semantic_tokens_seq
-                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-                        .to_string();
-                    entry.result_id.clone_from(&result_id);
-                    Some(result_id)
-                }
-                _ => None,
-            };
+            let unchanged_id = cache
+                .refresh(&uri, hash, Some(&previous_result_id), || {
+                    self.next_semantic_result_id()
+                })
+                .map(|entry| entry.result_id.clone());
             (hash, unchanged_id)
         });
         if let Some(result_id) = unchanged_id {
@@ -762,15 +753,18 @@ impl Backend {
             .to_string();
         let response = tokio::task::block_in_place(|| {
             let mut cache = self.state.semantic_tokens_cache.lock();
-            if let Some(entry) = cache.get_mut(&uri)
+            if let Some(entry) = cache.get(&uri)
                 && entry.result_id == previous_result_id
             {
                 let edits = compute_semantic_delta(&entry.data, &new_data);
-                *entry = crate::SemanticCacheEntry {
-                    result_id: result_id.clone(),
-                    data: new_data,
-                    hash,
-                };
+                cache.insert(
+                    uri,
+                    crate::SemanticCacheEntry {
+                        result_id: result_id.clone(),
+                        data: new_data,
+                        hash,
+                    },
+                );
                 return SemanticTokensFullDeltaResult::TokensDelta(SemanticTokensDelta {
                     result_id: Some(result_id),
                     edits,
@@ -1555,6 +1549,134 @@ mod tests {
                 assert_eq!(cached(), (stale_id, expected));
             });
         });
+    }
+
+    async fn delta_for(
+        backend: &Backend,
+        previous_result_id: &str,
+    ) -> SemanticTokensFullDeltaResult {
+        backend
+            .semantic_tokens_full_delta_impl(SemanticTokensDeltaParams {
+                text_document: TextDocumentIdentifier {
+                    uri: Url::parse(DOC_URI).unwrap(),
+                },
+                previous_result_id: previous_result_id.to_string(),
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .unwrap()
+            .expect("a delta response")
+    }
+
+    async fn full_id(backend: &Backend) -> String {
+        match backend
+            .semantic_tokens_full_impl(full_params())
+            .await
+            .unwrap()
+        {
+            Some(SemanticTokensResult::Tokens(tokens)) => tokens.result_id.unwrap(),
+            other => panic!("expected full tokens, got {other:?}"),
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn known_result_id_gets_a_delta_and_an_oversized_one_gets_full_tokens() {
+        let backend = backend_with_open_doc();
+        let id = full_id(&backend).await;
+        assert!(matches!(
+            delta_for(&backend, &id).await,
+            SemanticTokensFullDeltaResult::TokensDelta(_)
+        ));
+
+        // A budget too small for the stream behaves like an eviction: the id is unknown.
+        *backend.state.semantic_tokens_cache.lock() = crate::state::SemanticCache::with_budget(0);
+        let evicted = full_id(&backend).await;
+        assert!(backend.state.semantic_tokens_cache.lock().is_empty());
+        assert!(matches!(
+            delta_for(&backend, &evicted).await,
+            SemanticTokensFullDeltaResult::Tokens(_)
+        ));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn changing_the_rules_directory_makes_a_previous_result_id_unknown() {
+        let backend = backend_with_open_doc();
+        let id = full_id(&backend).await;
+        let rules = tempfile::tempdir().unwrap();
+        std::fs::write(rules.path().join("types.cwt"), "types = { }\n").unwrap();
+        backend
+            .did_change_configuration_impl(DidChangeConfigurationParams {
+                settings: serde_json::json!({ "rulesCache": rules.path() }),
+            })
+            .await;
+        assert_eq!(
+            backend.state.config.read().rules_dir.as_deref(),
+            Some(rules.path())
+        );
+        assert!(backend.state.semantic_tokens_cache.lock().is_empty());
+        assert!(matches!(
+            delta_for(&backend, &id).await,
+            SemanticTokensFullDeltaResult::Tokens(_)
+        ));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cached_tokens_keep_the_negotiated_encoding_across_eviction() {
+        let mut streams = Vec::new();
+        for encoding in [PositionEncodingKind::UTF16, PositionEncodingKind::UTF32] {
+            let backend = crate::testing::test_backend();
+            backend.state.config.write().position_encoding = encoding;
+            crate::testing::open_document(&backend, DOC_URI, "name = \"🌍\" cost = 1");
+            let id = full_id(&backend).await;
+            let first = backend
+                .state
+                .semantic_tokens_cache
+                .lock()
+                .get(DOC_URI)
+                .unwrap()
+                .data
+                .clone();
+            assert!(matches!(
+                delta_for(&backend, &id).await,
+                SemanticTokensFullDeltaResult::TokensDelta(delta) if delta.edits.is_empty()
+            ));
+            let budget = std::mem::size_of_val(first.as_slice());
+            *backend.state.semantic_tokens_cache.lock() =
+                crate::state::SemanticCache::with_budget(budget);
+            let last = full_id(&backend).await;
+            assert!(
+                backend
+                    .state
+                    .semantic_tokens_cache
+                    .lock()
+                    .contains_key(DOC_URI)
+            );
+            let mut other = full_params();
+            other.text_document.uri = other.text_document.uri.join("other.txt").unwrap();
+            let other_uri = other.text_document.uri.to_string();
+            crate::testing::open_document(&backend, &other_uri, "name = \"🌍\" cost = 1");
+            backend
+                .semantic_tokens_full_impl(other)
+                .await
+                .unwrap()
+                .unwrap();
+            {
+                let cache = backend.state.semantic_tokens_cache.lock();
+                assert!(cache.contains_key(&other_uri));
+                assert!(!cache.contains_key(DOC_URI));
+            }
+            let SemanticTokensFullDeltaResult::Tokens(full) = delta_for(&backend, &last).await
+            else {
+                panic!("missing stream requires a full response");
+            };
+            assert_eq!(full.data, first);
+            streams.push(first);
+        }
+        assert_ne!(
+            streams[0], streams[1],
+            "the astral character takes two UTF-16 units"
+        );
     }
 
     /// A cache-hit request must not keep the runtime's only async worker busy (#1181).
