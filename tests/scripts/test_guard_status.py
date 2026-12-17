@@ -44,7 +44,7 @@ def _fixed_work_dir(
     work = tmp_path / "work"
     work.mkdir()
     monkeypatch.setattr(guard.tempfile, "mkdtemp", lambda **_kwargs: str(work))
-    monkeypatch.setattr(guard, "describe", lambda _directory: REVISION)
+    monkeypatch.setattr(guard, "revision", lambda _directory, **_kwargs: REVISION)
     return work
 
 

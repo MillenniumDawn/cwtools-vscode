@@ -176,35 +176,17 @@ def format_pin_mismatches(mismatches: list[tuple[str, str, str]]) -> str:
     )
 
 
-def describe(directory: Path) -> str:
+def revision(directory: Path, *, short: bool = False) -> str:
+    rev_parse = ["git", "-C", str(directory), "rev-parse"]
+    if short:
+        rev_parse.append("--short")
     sha = subprocess.run(
-        ["git", "-C", str(directory), "rev-parse", "--short", "HEAD"],
+        [*rev_parse, "HEAD"],
         capture_output=True,
         text=True,
         check=False,
     )
-    if sha.returncode != 0:
-        return "not a git checkout"
-    sha_s = sha.stdout.strip()
-    dirty = subprocess.run(
-        ["git", "-C", str(directory), "status", "--porcelain"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if dirty.returncode == 0 and dirty.stdout.strip():
-        return f"{sha_s} (dirty)"
-    return sha_s
-
-
-def full_revision(directory: Path) -> str:
-    revision = subprocess.run(
-        ["git", "-C", str(directory), "rev-parse", "HEAD"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if revision.returncode != 0 or not revision.stdout.strip():
+    if sha.returncode != 0 or not sha.stdout.strip():
         return "not a git checkout"
     status = subprocess.run(
         ["git", "-C", str(directory), "status", "--porcelain"],
@@ -212,10 +194,10 @@ def full_revision(directory: Path) -> str:
         text=True,
         check=False,
     )
-    sha = revision.stdout.strip()
+    sha_s = sha.stdout.strip()
     if status.returncode == 0 and status.stdout.strip():
-        return f"{sha} (dirty)"
-    return sha
+        return f"{sha_s} (dirty)"
+    return sha_s
 
 
 def resolve_bin(bin_path: Path) -> Path:
@@ -439,10 +421,10 @@ def compose_current(
             [
                 "# corpus-source: https://github.com/hmlendea/stellaris-ui-prescripted-countries",
                 "# corpus-license: GPL-3.0; scoped to ui-prescripted-countries/",
-                f"# corpus-commit: {full_revision(config.corpus)}",
+                f"# corpus-commit: {revision(config.corpus)}",
                 "# corpus-excludes: README and repository/mod thumbnail images",
                 "# rules-source: https://github.com/cwtools/cwtools-stellaris-config",
-                f"# rules-commit: {full_revision(config.rules)}",
+                f"# rules-commit: {revision(config.rules)}",
             ]
         )
     if config.vanilla is not None and vanilla_rev is not None:
@@ -600,9 +582,9 @@ def run_guard(config: Config) -> int:
     vanilla = config.vanilla.resolve() if config.vanilla is not None else None
     config = replace(config, corpus=corpus, rules=rules, vanilla=vanilla)
 
-    corpus_rev = describe(corpus)
-    rules_rev = describe(rules)
-    vanilla_rev = describe(vanilla) if vanilla is not None else None
+    corpus_rev = revision(corpus, short=True)
+    rules_rev = revision(rules, short=True)
+    vanilla_rev = revision(vanilla, short=True) if vanilla is not None else None
 
     tmp_parent = os.environ.get("TMPDIR")
     work = Path(
