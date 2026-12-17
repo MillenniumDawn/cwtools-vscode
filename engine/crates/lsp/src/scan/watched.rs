@@ -238,6 +238,7 @@ impl Backend {
             // open-doc edit path's job (#90).
             let mut changed_loc_keys: HashSet<String> = HashSet::new();
             let mut refresh_features = !deletes.is_empty();
+            let mut removed_files = !deletes.is_empty();
             if !deletes.is_empty() {
                 let outcome = self.process_watched_deletes(&deletes).await;
                 changed_loc_keys.extend(outcome.changed_loc_keys);
@@ -267,6 +268,7 @@ impl Backend {
                 self.hold_from_async(crate::state::HoldPoint::WatchedFile);
                 if self.is_ignored_uri(&uri) {
                     refresh_features = true;
+                    removed_files = true;
                     self.clear_ignored_file_state(&uri);
                     if let Ok(uri_obj) = Url::parse(&uri) {
                         self.publish_if_closed(uri_obj, Vec::new(), None).await;
@@ -338,6 +340,11 @@ impl Backend {
                         tracing::warn!("read task panicked for watched file {}: {}", path, e);
                     }
                 }
+            }
+            if removed_files {
+                // Removed definitions queue name changes the alias-key index still holds; one
+                // refresh per batch drops the references to them (#1651).
+                self.refresh_alias_key_index();
             }
             let sweep_pending = !changed_loc_keys.is_empty()
                 || !self.state.pending_changed_names.lock().is_empty()

@@ -1067,6 +1067,23 @@ impl Session {
         )
     }
 
+    /// Localisation diagnostics for the files `keep` accepts, for a caller that drops the
+    /// rest of the report. Keys still come from every file, so the cross-file checks match
+    /// [`Self::loc_project_diagnostics`] and the result is that report filtered by path.
+    pub fn loc_project_diagnostics_where(
+        &self,
+        keep: impl FnMut(&str) -> bool,
+    ) -> Vec<LocDiagnostic> {
+        let extra = self.loc_extra_valid_refs();
+        cwtools_localization::validate_loc_project_where(
+            &self.loc_service,
+            self.loc_languages.as_deref(),
+            self.loc_index.union(),
+            &extra,
+            keep,
+        )
+    }
+
     pub fn loc_extra_valid_refs(&self) -> HashSet<String> {
         let mut extra = self.modifier_keys.clone();
         extra.extend(self.type_index.loc_bindable_names());

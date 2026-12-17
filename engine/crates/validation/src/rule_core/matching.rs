@@ -2,6 +2,12 @@ use cwtools_rules::rules_types::*;
 use smallvec::SmallVec;
 use std::sync::Arc;
 
+#[cfg(test)]
+thread_local! {
+    /// Indexes built because the ruleset had none cached for the rule list.
+    pub(crate) static FRESH_INDEX_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Immutable SpecificField candidates for one rule body. Validation retains this
 /// beside its mutable cardinality state; cursor traversal builds it for each
 /// transient merged body it visits.
@@ -14,8 +20,16 @@ impl MatchingCandidatesIndex {
         let index = ruleset
             .rule_body_candidate_index(rules)
             .cloned()
-            .unwrap_or_else(|| Arc::new(RuleBodyCandidateIndex::from_rules(rules)));
+            .unwrap_or_else(|| {
+                #[cfg(test)]
+                FRESH_INDEX_BUILDS.with(|n| n.set(n.get() + 1));
+                Arc::new(RuleBodyCandidateIndex::from_rules(rules))
+            });
         Self { index }
+    }
+
+    pub(crate) fn index(&self) -> &RuleBodyCandidateIndex {
+        &self.index
     }
 
     pub(crate) fn matching_candidates<'a>(
