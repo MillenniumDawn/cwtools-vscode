@@ -1,5 +1,6 @@
 ### Unreleased
 
+* Run ELK in a web worker so the panel can stop a layout after 60 seconds. Only graph data goes to the worker. The panel applies the returned positions by node ID. (#1324)
 * The release build now checks the server binaries before publication. Each packaged binary's ELF, Mach-O or PE header must match its platform directory. For local builds without a platform directory, the smoke test reads the platform from the header. The four natively built platforms (`linux-x64`, `linux-arm64`, `win-x64`, `osx-arm64`) run an LSP initialize, shutdown and exit exchange in their own build job, which records the binary's sha256, and the package job fails unless each VSIX member matches that hash. The cross-built `osx-x64` binary gets the header check only. A failure blocks publication. (#1217)
 * Completion logs its per-request summary through one timings value instead of repeating the start time and three phase durations at each of its twelve exits. The logged fields are unchanged. (#1688)
 * The flat fallback completion (no rule context) filters every known variable and event target by what you typed before capping the list at 2,000, so a matching name is always offered and the same input gives the same list in every session. Before, it kept whichever 2,000 the hash map listed first and filtered only those. (#1672)

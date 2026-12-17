@@ -210,7 +210,10 @@ test("reports an ELK layout that does not complete and accepts a late completion
 	const fit = vi.spyOn(cy, "fit");
 	const timeout = timerSpy.mock.calls.find(([, delay]) => delay === 60_000)?.[0];
 	expect(timeout).toBeDefined();
+	expect(state.terminateElkWorkers).not.toHaveBeenCalled();
 	(timeout as () => void)();
+	// The layout runs in a worker, and only terminating it stops the work.
+	expect(state.terminateElkWorkers).toHaveBeenCalledTimes(1);
 	timerSpy.mockRestore();
 	vi.clearAllTimers();
 
@@ -223,6 +226,15 @@ test("reports an ELK layout that does not complete and accepts a late completion
 
 	completeLayout("elk");
 	expect(fit).toHaveBeenCalledTimes(2);
+});
+
+test("a finished or superseded ELK layout releases its worker", () => {
+	render([node("a", ["b"]), node("b")]);
+	expect(state.terminateElkWorkers).toHaveBeenCalledTimes(1);
+
+	render([node("c", ["d"]), node("d")], { completeLayouts: false });
+	render([node("e", ["f"]), node("f")], { completeLayouts: false });
+	expect(state.terminateElkWorkers).toHaveBeenCalledTimes(2);
 });
 
 test("discarded layout callbacks cannot finalize a replacement graph", () => {

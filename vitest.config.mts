@@ -42,6 +42,7 @@ export default defineConfig({
 				"extension/src/host/trustedPaths.ts",
 				"extension/src/host/watchedFiles.ts",
 				"extension/src/webview/canvas.ts",
+				"extension/src/webview/elkWorker.ts",
 				"extension/src/webview/graph.ts",
 				"extension/src/webview/graphLabel.ts",
 			],

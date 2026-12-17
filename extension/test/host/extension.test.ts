@@ -302,6 +302,10 @@ suite("GraphPanel", function () {
 			graph.elements.nodes.map((node) => node.data.id).sort(),
 			["test1", "test2"],
 		);
+		const position = (id: string) => graph.elements.nodes.find((node) => node.data.id === id)?.position;
+		const source = position("test1");
+		const target = position("test2");
+		assert.ok(source && target && source.y < target.y, "the worker should lay out the edge downwards");
 		assert.deepStrictEqual(
 			graph.elements.edges.map((edge) => [edge.data.source, edge.data.target]),
 			[["test1", "test2"]],

@@ -25,7 +25,11 @@ class. `graphHoverPerf.bench.ts` times enter, move and leave on a 5,000 node
 graph against a copy of the old class-based handlers, alternating the two:
 `npm run bench:node -- extension/test/unit/graphHoverPerf.bench.ts --silent=false`.
 
-These tests measure graph correctness and application operations before layout.
-They do not measure Electron rendering, ELK computation, or browser frame time.
+With Millennium Dawn next to this checkout or at `CWTOOLS_CORPUS`, the same
+command also measures hover on the USA focus tree's prerequisite links. It runs
+ELK separately on that graph with fixed node sizes, alternating bundled ELK and
+a fresh worker thread. `layoutMs` includes startup. `maxTickGapMs` is the longest
+gap in a 5 ms timer during each layout. Neither measures browser frame time.
+The host suite checks the exported positions after layout in a real webview.
 Use the same deterministic inputs and procedure on both revisions for any
 performance claim; keep operation counts separate from elapsed timings.
