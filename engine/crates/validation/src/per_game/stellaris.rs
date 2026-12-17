@@ -51,6 +51,8 @@ pub fn validate_stellaris(
     let in_pop_jobs = parent_dir_is(file_path, "common/pop_jobs");
     let in_component_templates = parent_dir_is(file_path, "common/component_templates");
     let kw = Keys::new(table);
+    // An incomplete index would flag templates it has not seen yet, so it checks nothing.
+    let ship_index = type_index.filter(|idx| idx.complete);
 
     for child in &ast.root_children {
         let Some(block) = as_block(child, ast) else {
@@ -97,17 +99,12 @@ pub fn validate_stellaris(
                 errors,
             );
         }
+        if let Some(idx) = ship_index
+            && (block.key_lower == kw.ship_design || block.key_lower == kw.global_ship_design)
+        {
+            validate_ship_design(block.children, ast, table, &kw, file_path, idx, errors);
+        }
     }
-
-    validate_ship_designs(
-        &ast.root_children,
-        ast,
-        table,
-        &kw,
-        file_path,
-        type_index,
-        errors,
-    );
 
     walk_if_else(&ast.root_children, ast, table, &kw, file_path, errors);
 }
@@ -293,76 +290,60 @@ fn validate_pop_job(
     }
 }
 
-fn validate_ship_designs(
-    root_children: &[Child],
+fn validate_ship_design(
+    children: &[Child],
     ast: &ParsedFile,
     table: &StringTable,
     kw: &Keys,
     file_path: &crate::FilePath,
-    type_index: Option<&TypeIndex>,
+    type_index: &TypeIndex,
     errors: &mut Vec<ValidationError>,
 ) {
-    let Some(type_index) = type_index else {
-        return;
-    };
-    if !type_index.complete {
-        return;
-    }
     const DEFAULT_SECTION_TEMPLATES: &[&str] = &[
         "DEFAULT_COLONIZATION_SECTION",
         "DEFAULT_CONSTRUCTION_SECTION",
     ];
-    for child in root_children {
-        let Some(block) = as_block(child, ast) else {
+    for grandchild in children {
+        let Some(gc_block) = as_block(grandchild, ast) else {
             continue;
         };
-        if block.key_lower != kw.ship_design && block.key_lower != kw.global_ship_design {
+        let gc_key = gc_block.key_lower;
+        let (type_name, code) = if gc_key == kw.section {
+            (
+                "section_template",
+                &error_codes::CW227_UNKNOWN_SECTION_TEMPLATE,
+            )
+        } else if gc_key == kw.component {
+            (
+                "component_template",
+                &error_codes::CW229_UNKNOWN_COMPONENT_TEMPLATE,
+            )
+        } else {
+            continue;
+        };
+        let Some(template) = child_scalar(gc_block.children, ast, table, "template") else {
+            continue;
+        };
+        if type_name == "section_template"
+            && DEFAULT_SECTION_TEMPLATES
+                .iter()
+                .any(|d| d.eq_ignore_ascii_case(&template))
+        {
             continue;
         }
-        for grandchild in block.children {
-            let Some(gc_block) = as_block(grandchild, ast) else {
-                continue;
-            };
-            let gc_key = gc_block.key_lower;
-            let (type_name, code) = if gc_key == kw.section {
-                (
-                    "section_template",
-                    &error_codes::CW227_UNKNOWN_SECTION_TEMPLATE,
-                )
-            } else if gc_key == kw.component {
-                (
-                    "component_template",
-                    &error_codes::CW229_UNKNOWN_COMPONENT_TEMPLATE,
-                )
-            } else {
-                continue;
-            };
-            let Some(template) = child_scalar(gc_block.children, ast, table, "template") else {
-                continue;
-            };
-            if type_name == "section_template"
-                && DEFAULT_SECTION_TEMPLATES
-                    .iter()
-                    .any(|d| d.eq_ignore_ascii_case(&template))
-            {
-                continue;
-            }
-            if type_index.instances(type_name).is_empty()
-                || type_index.contains(type_name, &template)
-            {
-                continue;
-            }
-            errors.push(
-                ValidationError::from_code(
-                    code,
-                    file_path,
-                    gc_block.range.start.line,
-                    gc_block.range.start.col,
-                    &[&template],
-                )
-                .with_end(key_token_range(gc_block.range.start, key_len(table, gc_key)).end),
-            );
+        if type_index.instances(type_name).is_empty() || type_index.contains(type_name, &template) {
+            continue;
         }
+        errors.push(
+            ValidationError::from_code(
+                code,
+                file_path,
+                gc_block.range.start.line,
+                gc_block.range.start.col,
+                &[&template],
+            )
+            .with_end(key_token_range(gc_block.range.start, key_len(table, gc_key)).end),
+        );
     }
 }
 
@@ -1338,6 +1319,63 @@ mod tests {
             "non-ship-design blocks shouldn't fire ship-design validators, got: {:?}",
             c
         );
+    }
+
+    #[test]
+    fn global_ship_design_is_checked_and_errors_keep_source_order() {
+        let idx = index_with(&[
+            ("section_template", "SSM_known_01"),
+            ("component_template", "WEAPON_known"),
+        ]);
+        let c = codes_with(
+            "common/global_ship_designs/test.txt",
+            "global_ship_design = {\n\
+             component = { template = \"WEAPON_bad\" slot = \"X\" }\n\
+             section = { template = \"SSM_bad\" slot = \"A\" }\n\
+             }\n\
+             ship_design = {\n\
+             section = { template = \"SSM_bad2\" slot = \"A\" }\n\
+             }\n",
+            &RuleSet::new(),
+            Some(&idx),
+        );
+        let got: Vec<_> = c
+            .iter()
+            .map(|(code, line, _)| (code.as_str(), *line))
+            .collect();
+        assert_eq!(got, [("CW229", 2), ("CW227", 3), ("CW227", 6)]);
+    }
+
+    #[test]
+    fn ship_design_default_section_names_are_exempt_in_any_case() {
+        let idx = index_with(&[("section_template", "SSM_known_01")]);
+        let c = codes_with(
+            EVENTS,
+            "ship_design = {\n\
+             section = { template = \"default_construction_section\" slot = \"A\" }\n\
+             section = { template = \"DEFAULT_COLONIZATION_SECTION\" slot = \"B\" }\n\
+             component = { template = \"DEFAULT_COLONIZATION_SECTION\" slot = \"C\" }\n\
+             }\n",
+            &RuleSet::new(),
+            Some(&idx),
+        );
+        assert!(!has_code(&c, "CW227"), "got: {c:?}");
+    }
+
+    #[test]
+    fn ship_design_empty_bucket_silences_only_its_own_code() {
+        let idx = index_with(&[("component_template", "WEAPON_known")]);
+        let c = codes_with(
+            EVENTS,
+            "ship_design = {\n\
+             section = { template = \"SSM_unknown\" slot = \"A\" }\n\
+             component = { template = \"WEAPON_unknown\" slot = \"X\" }\n\
+             }\n",
+            &RuleSet::new(),
+            Some(&idx),
+        );
+        assert!(!has_code(&c, "CW227"), "got: {c:?}");
+        assert_eq!(count_code(&c, "CW229"), 1, "got: {c:?}");
     }
 
     #[test]

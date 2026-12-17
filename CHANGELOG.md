@@ -1,6 +1,17 @@
 ### Unreleased
 
 * Find-references on a localization key skips closed script files that cannot hold the key. Each scan keeps a small word filter per file, checked against the file's size and modification time, so a repeat lookup of a rare key reads one file instead of all of them. Open buffers are never filtered, and files edited in the last two seconds are always read. (#1432)
+* Completion logs its per-request summary through one timings value instead of repeating the start time and three phase durations at each of its twelve exits. The logged fields are unchanged. (#1688)
+* The flat fallback completion (no rule context) filters every known variable and event target by what you typed before capping the list at 2,000, so a matching name is always offered and the same input gives the same list in every session. Before, it kept whichever 2,000 the hash map listed first and filtered only those. (#1672)
+* The server scans one workspace folder. When a client opens several, it now warns that only the first is scanned and names the rest, instead of silently leaving them unindexed. The bundled extension runs one server per folder and is unaffected. (#1240)
+* Create-localisation-key actions now collect the file's type instances once and resolve each language's fallback file once per request, instead of once per diagnostic. (#1553)
+* Validation reuses the cardinality table cached with each wide rule list's candidate index instead of rebuilding a key map for every block. In a test that validates 50 blocks against a 20-field rule list, dispatch builds went from 50 to 0. Diagnostics and their order are unchanged, and short rule lists keep the linear scan. (#1433)
+* The diagnostics guard reads corpus and rules revisions through one helper instead of two near-identical ones. A short `rev-parse` with empty output now also reports "not a git checkout". (#1699)
+* `cwtools validate` with `--file` or `--since` no longer lints localization files the report would drop. Keys still come from every file, so the diagnostics are unchanged. (#1571)
+* The diagnostics guard runs the current and comparison validate through one helper, so a comparison run that times out now prints the last lines of its log, as the current run already did. (#1673)
+* Check Stellaris ship designs for unknown section and component templates (CW227, CW229) during the root block pass, instead of scanning the file's root blocks a second time. The diagnostics are unchanged. (#1563)
+* A watched delete, rename away or newly ignored file now drops alias-key references to its definitions, matching a fresh load. (#1651)
+* Remove the host test launcher's display note, which was always empty, and the two places that printed it. (#1701)
 
 ### 4.0.17
 

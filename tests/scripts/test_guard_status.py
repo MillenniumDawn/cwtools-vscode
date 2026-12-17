@@ -44,7 +44,7 @@ def _fixed_work_dir(
     work = tmp_path / "work"
     work.mkdir()
     monkeypatch.setattr(guard.tempfile, "mkdtemp", lambda **_kwargs: str(work))
-    monkeypatch.setattr(guard, "describe", lambda _directory: REVISION)
+    monkeypatch.setattr(guard, "revision", lambda _directory, **_kwargs: REVISION)
     return work
 
 
@@ -82,11 +82,14 @@ def _stub_validate_status(
     monkeypatch: pytest.MonkeyPatch,
     guard: ModuleType,
     work: Path,
-    statuses: dict[str, int],
+    statuses: dict[str, int | None],
     *,
     write_report: bool = True,
 ) -> None:
-    """Each validate writes a plausible report, then returns its status by binary."""
+    """Each validate writes a plausible report, then returns its status by binary.
+
+    A status of None times out instead, after writing 60 log lines.
+    """
 
     def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
         if command[0] == "git":
@@ -108,7 +111,11 @@ def _stub_validate_status(
                 encoding="utf-8",
             )
         kind = "comparison" if "comparison-worktree" in command[0] else "current"
-        return subprocess.CompletedProcess(command, statuses[kind])
+        status = statuses[kind]
+        if status is None:
+            log.write("".join(f"{kind} line {n}\n" for n in range(60)))
+            raise subprocess.TimeoutExpired(command, guard.VALIDATE_TIMEOUT_SECONDS)
+        return subprocess.CompletedProcess(command, status)
 
     monkeypatch.setattr(guard.subprocess, "run", run)
 
@@ -166,6 +173,44 @@ def test_run_guard_abnormal_comparison_exit_keeps_log_and_never_compares(
     assert "no report to compare" in captured.err
     assert f"guard: artifacts in {work}" in captured.out
     assert (work / "comparison-validate.log").is_file()
+
+
+@pytest.mark.parametrize(
+    ("statuses", "log_name", "message"),
+    [
+        ({"current": None}, "validate.log", "guard: validate timed out"),
+        (
+            {"current": 1, "comparison": None},
+            "comparison-validate.log",
+            "guard: comparison validate timed out",
+        ),
+    ],
+    ids=["current", "comparison"],
+)
+def test_run_guard_timeout_prints_the_log_tail(
+    guard: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    *,
+    statuses: dict[str, int | None],
+    log_name: str,
+    message: str,
+) -> None:
+    config = guard.build_config(_config_args(tmp_path, "--compare", REVISION), {})
+    work = _fixed_work_dir(monkeypatch, guard, tmp_path)
+    _stub_validate_status(monkeypatch, guard, work, statuses)
+
+    with pytest.raises(SystemExit, match="2"):
+        guard.run_guard(config)
+
+    err = capsys.readouterr().err
+    kind = "comparison" if "comparison" in statuses else "current"
+    assert f"last {guard.VALIDATE_LOG_TAIL_LINES} lines of {log_name}:" in err
+    assert f"{kind} line 59" in err and f"{kind} line 20" in err
+    assert f"{kind} line 19\n" not in err
+    assert message in err
+    assert (work / log_name).is_file()
 
 
 @pytest.mark.parametrize("status", [0, 1])
