@@ -64,6 +64,46 @@ fn test_did_change_workspace_folders_repoints_and_rescans() {
     );
 }
 
+fn is_inactive_root_warning(frame: &Value) -> bool {
+    frame["method"] == "window/showMessage"
+        && frame["params"]["type"] == 2
+        && frame["params"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("one workspace folder per server"))
+}
+
+#[test]
+fn test_initialize_with_two_roots_warns_that_only_the_first_is_scanned() {
+    // #1240: the second folder is accepted but not scanned, and the client is told.
+    let second = second_folder();
+    let mut server = TestServer::builder()
+        .rules_file("editor_rules.cwt", EDITOR_RULES)
+        .file("events/old.txt", OLD_EVENT)
+        .no_root()
+        .spawn_uninitialized();
+    let first_uri = path_uri(server.workspace());
+    let second_uri = path_uri(second.path());
+    server.initialize_merging(json!({
+        "workspaceFolders": [
+            { "uri": first_uri, "name": "first" },
+            { "uri": second_uri, "name": "second" },
+        ],
+    }));
+    server.initialized();
+    let warning = server.read_until("the inactive-root warning", is_inactive_root_warning);
+    let message = warning["params"]["message"].as_str().unwrap();
+    let second_name = second.path().file_name().and_then(|n| n.to_str()).unwrap();
+    assert!(message.contains(second_name), "{message}");
+    server.wait_for_scan_done();
+    let symbols = server.request("workspace/symbol", json!({ "query": "moved_focus" }));
+    assert!(
+        symbols
+            .as_array()
+            .is_none_or(|s| s.iter().all(|s| s["name"] != "moved_focus")),
+        "the second folder must not be indexed"
+    );
+}
+
 #[test]
 fn test_did_change_workspace_folders_keeps_a_remaining_root_primary() {
     // #661: a removal-only event that takes out the primary promotes the

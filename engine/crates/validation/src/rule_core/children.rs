@@ -4,9 +4,7 @@ use cwtools_parser::{
     unquote,
 };
 use cwtools_rules::rules_types::*;
-use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
-use std::hash::Hasher;
 use std::sync::LazyLock;
 
 use crate::common::*;
@@ -265,107 +263,86 @@ pub(crate) fn validate_children(
     );
 }
 
+#[derive(Clone, Copy)]
 struct KeyCard<'a> {
     key: &'a str,
     min: i32,
     max: i32,
     strict_min: bool,
     severity: ErrorSeverity,
-    count: i32,
 }
 
+// Wide rule lists reuse the cardinality table cached with their candidate
+// index (`shared`), so only the per-block counts are built here. Short lists
+// keep a borrowed linear table in `local`: building a map or cloning an Arc
+// loses until the rule list is wide.
 struct BlockRules<'a> {
-    cards: SmallVec<[KeyCard<'a>; 8]>,
-    by_key: FxHashMap<u64, SmallVec<[u32; 1]>>,
-    candidate_index: Option<MatchingCandidatesIndex>,
+    shared: Option<MatchingCandidatesIndex>,
+    local: SmallVec<[KeyCard<'a>; 8]>,
+    counts: SmallVec<[i32; 8]>,
     leafvalue: bool,
     valueclause: bool,
 }
 
-fn ascii_ci_hash(key: &str) -> u64 {
-    // ASCII fold only, matching eq_ignore_ascii_case, so lookup allocates nothing.
-    let mut hasher = rustc_hash::FxHasher::default();
-    hasher.write_usize(key.len());
-    for &b in key.as_bytes() {
-        hasher.write_u8(b.to_ascii_lowercase());
-    }
-    hasher.finish()
-}
-
-// A map allocation loses to a linear scan until the rule list is wide.
 const KEY_MAP_MIN_RULES: usize = RULE_BODY_INDEX_MIN_RULES;
 
 impl<'a> BlockRules<'a> {
     fn of(rules: &'a [(RuleType, Options)], ruleset: &RuleSet) -> Self {
-        let use_map = rules.len() > KEY_MAP_MIN_RULES;
-        let mut out = BlockRules {
-            cards: SmallVec::new(),
-            by_key: FxHashMap::default(),
-            candidate_index: use_map.then(|| MatchingCandidatesIndex::new(rules, ruleset)),
-            leafvalue: false,
-            valueclause: false,
-        };
-        for (rule_type, opts) in rules {
-            match rule_type {
-                RuleType::LeafValueRule { .. } => out.leafvalue = true,
-                RuleType::ValueClauseRule { .. } => out.valueclause = true,
-                _ => {}
-            }
-            let Some(key) = get_rule_key(rule_type) else {
-                continue;
+        if rules.len() > KEY_MAP_MIN_RULES {
+            let shared = MatchingCandidatesIndex::new(rules, ruleset);
+            let index = shared.index();
+            return BlockRules {
+                counts: smallvec::smallvec![0; index.cardinalities().len()],
+                leafvalue: index.has_leaf_value(),
+                valueclause: index.has_value_clause(),
+                shared: Some(shared),
+                local: SmallVec::new(),
             };
-            if let Some(i) = out.card_index(key) {
-                let c = &mut out.cards[i];
-                c.min = c.min.min(opts.min);
-                c.max = c.max.max(opts.max);
-                c.strict_min = c.strict_min && opts.strict_min;
-            } else {
-                let i = out.cards.len();
-                if use_map {
-                    if out.by_key.capacity() == 0 {
-                        out.by_key.reserve(rules.len());
-                    }
-                    out.by_key
-                        .entry(ascii_ci_hash(key))
-                        .or_default()
-                        .push(i as u32);
-                }
-                out.cards.push(KeyCard {
-                    key,
-                    min: opts.min,
-                    max: opts.max,
-                    strict_min: opts.strict_min,
-                    severity: opts
-                        .severity
-                        .as_ref()
-                        .map(severity_to_error)
-                        .unwrap_or(ErrorSeverity::Warning),
-                    count: 0,
-                });
-            }
         }
-        out
+        let local = local_cards(rules);
+        BlockRules {
+            shared: None,
+            counts: smallvec::smallvec![0; local.len()],
+            leafvalue: rules
+                .iter()
+                .any(|(rt, _)| matches!(rt, RuleType::LeafValueRule { .. })),
+            valueclause: rules
+                .iter()
+                .any(|(rt, _)| matches!(rt, RuleType::ValueClauseRule { .. })),
+            local,
+        }
     }
 
-    fn card_index(&self, key: &str) -> Option<usize> {
-        if self.by_key.is_empty() {
-            return self
-                .cards
+    fn card_index(&self, rules: &[(RuleType, Options)], key: &str) -> Option<usize> {
+        match &self.shared {
+            Some(shared) => shared.index().cardinality_index(rules, key),
+            None => self
+                .local
                 .iter()
-                .position(|c| c.key.eq_ignore_ascii_case(key));
+                .position(|c| c.key.eq_ignore_ascii_case(key)),
         }
-        let bucket = self.by_key.get(&ascii_ci_hash(key))?;
-        bucket.iter().find_map(|&i| {
-            let i = i as usize;
-            self.cards
-                .get(i)
-                .filter(|c| c.key.eq_ignore_ascii_case(key))
-                .map(|_| i)
-        })
+    }
+
+    fn card(&self, rules: &'a [(RuleType, Options)], i: usize) -> KeyCard<'a> {
+        let Some(shared) = &self.shared else {
+            return self.local[i];
+        };
+        let card = &shared.index().cardinalities()[i];
+        KeyCard {
+            key: get_rule_key(&rules[card.rule_index].0).unwrap_or_default(),
+            min: card.min,
+            max: card.max,
+            strict_min: card.strict_min,
+            severity: card
+                .severity
+                .as_ref()
+                .map(severity_to_error)
+                .unwrap_or(ErrorSeverity::Warning),
+        }
     }
 
     fn any(&self) -> bool {
-        !self.cards.is_empty() || self.leafvalue || self.valueclause
+        !self.counts.is_empty() || self.leafvalue || self.valueclause
     }
 
     fn matching_candidates(
@@ -375,11 +352,38 @@ impl<'a> BlockRules<'a> {
         ruleset: &RuleSet,
         type_index: Option<&cwtools_index::TypeIndex>,
     ) -> SmallVec<[&'a (RuleType, Options); 4]> {
-        self.candidate_index.as_ref().map_or_else(
-            || matching_candidates(rules, key, ruleset, type_index),
-            |index| index.matching_candidates(rules, key, ruleset, type_index),
-        )
+        match &self.shared {
+            Some(shared) => shared.matching_candidates(rules, key, ruleset, type_index),
+            None => matching_candidates(rules, key, ruleset, type_index),
+        }
     }
+}
+
+fn local_cards(rules: &[(RuleType, Options)]) -> SmallVec<[KeyCard<'_>; 8]> {
+    let mut cards: SmallVec<[KeyCard<'_>; 8]> = SmallVec::new();
+    for (rule_type, opts) in rules {
+        let Some(key) = get_rule_key(rule_type) else {
+            continue;
+        };
+        if let Some(c) = cards.iter_mut().find(|c| c.key.eq_ignore_ascii_case(key)) {
+            c.min = c.min.min(opts.min);
+            c.max = c.max.max(opts.max);
+            c.strict_min = c.strict_min && opts.strict_min;
+        } else {
+            cards.push(KeyCard {
+                key,
+                min: opts.min,
+                max: opts.max,
+                strict_min: opts.strict_min,
+                severity: opts
+                    .severity
+                    .as_ref()
+                    .map(severity_to_error)
+                    .unwrap_or(ErrorSeverity::Warning),
+            });
+        }
+    }
+    cards
 }
 
 const MODIFIER_ALIAS: &str = "modifier";
@@ -506,7 +510,7 @@ fn count_and_validate_children<'r>(
         })
     };
 
-    let any_keyed = !block.cards.is_empty();
+    let any_keyed = !block.counts.is_empty();
     let any_leafvalue = block.leafvalue;
     let any_valueclause = block.valueclause;
 
@@ -547,8 +551,8 @@ fn count_and_validate_children<'r>(
                     );
                     continue;
                 }
-                if any_keyed && let Some(i) = block.card_index(key) {
-                    block.cards[i].count += 1;
+                if any_keyed && let Some(i) = block.card_index(rules, key) {
+                    block.counts[i] += 1;
                 }
                 let mut candidates = block.matching_candidates(rules, key, ruleset, type_index);
                 // A block rule cannot take a scalar, so a known modifier with a
@@ -836,11 +840,11 @@ fn expand_inline_script_call<'r>(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn enforce_cardinality(
+fn enforce_cardinality<'r>(
     ctx: &ValidationCtx,
     children: &[Child],
-    rules: &[(RuleType, Options)],
-    block: &mut BlockRules<'_>,
+    rules: &'r [(RuleType, Options)],
+    block: &mut BlockRules<'r>,
     block_pos: (u32, u16),
     leafvalue_counts: &[usize],
     valueclause_counts: &[usize],
@@ -863,8 +867,9 @@ fn enforce_cardinality(
             .unwrap_or(block_pos)
     };
 
-    for card in &block.cards {
-        let count = card.count;
+    for i in 0..block.counts.len() {
+        let card = block.card(rules, i);
+        let count = block.counts[i];
         if count < card.min && card.strict_min {
             errors.push(ValidationError::from_code_with(
                 &error_codes::CW242_WRONG_NUMBER,
@@ -973,8 +978,58 @@ fn enforce_cardinality(
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::{BlockRules, KEY_MAP_MIN_RULES};
+    use crate::rule_core::matching::FRESH_INDEX_BUILDS;
+    use cwtools_parser::parser::parse_string;
+    use cwtools_rules::rules_converter::ast_to_ruleset;
     use cwtools_rules::rules_types::{NewField, Options, RuleSet, RuleType};
+    use cwtools_string_table::string_table::StringTable;
+
+    fn builds_for_blocks(fields: usize, blocks: usize) -> usize {
+        let table = StringTable::new();
+        let mut cwt = String::from(
+            "types = { type[thing] = { path = \"game/common/things\" } }\nthing = {\n",
+        );
+        for i in 0..fields {
+            cwt.push_str(&format!("    field_{i} = int\n"));
+        }
+        cwt.push_str("}\n");
+        let ruleset = ast_to_ruleset(&parse_string(&cwt, &table), &table);
+        let mut script = String::new();
+        for b in 0..blocks {
+            script.push_str(&format!("ent_{b} = {{\n"));
+            for i in 0..fields {
+                script.push_str(&format!("    field_{i} = {b}\n"));
+            }
+            script.push_str("}\n");
+        }
+        let ast = parse_string(&script, &table);
+        FRESH_INDEX_BUILDS.with(|n| n.set(0));
+        let errors = crate::validate_ast(
+            &ast,
+            &ruleset,
+            &table,
+            "game/common/things/test.txt",
+            None,
+            None,
+            None,
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        FRESH_INDEX_BUILDS.with(Cell::get)
+    }
+
+    #[test]
+    fn wide_rule_list_reuses_cached_dispatch_for_repeated_blocks() {
+        // Before the cardinality table was cached with the index, each of the 50 blocks built its own.
+        assert_eq!(builds_for_blocks(KEY_MAP_MIN_RULES + 12, 50), 0);
+    }
+
+    #[test]
+    fn compact_rule_list_never_builds_a_map() {
+        assert_eq!(builds_for_blocks(KEY_MAP_MIN_RULES, 50), 0);
+    }
 
     fn specific(name: &str) -> (RuleType, Options) {
         (
@@ -992,9 +1047,9 @@ mod tests {
             .map(|i| specific(&format!("field_{i}")))
             .collect();
         let block = BlockRules::of(&rules, &RuleSet::default());
-        assert!(!block.by_key.is_empty());
-        assert_eq!(block.card_index("FIELD_0"), Some(0));
-        assert_eq!(block.card_index("no_such_field"), None);
+        assert!(block.shared.is_some());
+        assert_eq!(block.card_index(&rules, "FIELD_0"), Some(0));
+        assert_eq!(block.card_index(&rules, "no_such_field"), None);
     }
 
     #[test]
@@ -1027,7 +1082,7 @@ mod tests {
     fn short_rule_list_keeps_the_linear_scan() {
         let rules = vec![specific("icon")];
         let block = BlockRules::of(&rules, &RuleSet::default());
-        assert!(block.by_key.is_empty());
-        assert_eq!(block.card_index("ICON"), Some(0));
+        assert!(block.shared.is_none());
+        assert_eq!(block.card_index(&rules, "ICON"), Some(0));
     }
 }

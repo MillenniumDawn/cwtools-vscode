@@ -17,10 +17,9 @@ use crate::state::LineIndex;
 use crate::{AstSource, Backend, CompletionCacheEntry};
 
 use super::{
-    CONTEXT_CAP, CONTEXT_COMPLETE_THRESHOLD, ValueCompletionSets, anchor_items,
+    CONTEXT_CAP, CONTEXT_COMPLETE_THRESHOLD, ValueCompletionSets, anchor_items, best_matches,
     completions_from_rules, cwt, filter_by_token, loc_completions, loc_keys, prepare_context_items,
-    root_type_snippets, scope_names, sort_by_token, sort_for_kind, token_matches,
-    value_completions, value_rules_need_loc_keys,
+    root_type_snippets, scope_names, sort_for_kind, value_completions, value_rules_need_loc_keys,
 };
 
 fn completion_request_is_current(
@@ -71,30 +70,39 @@ type RulesSnapshot = (
     Option<Arc<cwtools_game::scope_registry::ScopeRegistry>>,
 );
 
-#[allow(clippy::too_many_arguments)]
-fn log_completion_summary(
-    total: Duration,
+/// Phase timings for one completion request, logged once at whichever exit it takes.
+struct CompletionTimings {
+    start: Instant,
     ast: Duration,
     rules: Duration,
     build: Duration,
-    items: usize,
-    strategy: &str,
-    path: &str,
-    ast_source: &str,
-) {
-    let incomplete = strategy == "filtered";
-    tracing::info!(
-        target: "cwtools_completion",
-        total_us = total.as_micros() as u64,
-        ast_us = ast.as_micros() as u64,
-        rules_us = rules.as_micros() as u64,
-        build_us = build.as_micros() as u64,
-        items,
-        incomplete,
-        strategy,
-        path,
-        ast_source,
-    );
+}
+
+impl CompletionTimings {
+    fn start() -> Self {
+        Self {
+            start: Instant::now(),
+            ast: Duration::ZERO,
+            rules: Duration::ZERO,
+            build: Duration::ZERO,
+        }
+    }
+
+    fn log(&self, items: usize, strategy: &str, path: &str, ast_source: &str) {
+        let incomplete = strategy == "filtered";
+        tracing::info!(
+            target: "cwtools_completion",
+            total_us = self.start.elapsed().as_micros() as u64,
+            ast_us = self.ast.as_micros() as u64,
+            rules_us = self.rules.as_micros() as u64,
+            build_us = self.build.as_micros() as u64,
+            items,
+            incomplete,
+            strategy,
+            path,
+            ast_source,
+        );
+    }
 }
 
 impl Backend {
@@ -140,10 +148,7 @@ impl Backend {
 
     fn completion_impl_sync(&self, params: CompletionParams) -> Result<Option<CompletionResponse>> {
         self.mark_activity();
-        let t_start = Instant::now();
-        let mut ast_dur = Duration::ZERO;
-        let mut rules_dur = Duration::ZERO;
-        let mut build_dur = Duration::ZERO;
+        let mut timings = CompletionTimings::start();
 
         let uri = params.text_document_position.text_document.uri.to_string();
         let pos = params.text_document_position.position;
@@ -174,16 +179,7 @@ impl Backend {
             );
             anchor_items(&mut items, range);
             let strategy = if items.is_empty() { "none" } else { "complete" };
-            log_completion_summary(
-                t_start.elapsed(),
-                ast_dur,
-                rules_dur,
-                build_dur,
-                items.len(),
-                strategy,
-                "cwt",
-                AstSource::None.as_str(),
-            );
+            timings.log(items.len(), strategy, "cwt", AstSource::None.as_str());
             return Ok(
                 (!items.is_empty()).then_some(CompletionResponse::List(CompletionList {
                     is_incomplete: true,
@@ -193,16 +189,7 @@ impl Backend {
         }
 
         if !crate::paths::is_loc_file(&uri) && !crate::paths::is_script_file(&uri) {
-            log_completion_summary(
-                t_start.elapsed(),
-                ast_dur,
-                rules_dur,
-                build_dur,
-                0,
-                "none",
-                "unsupported",
-                AstSource::None.as_str(),
-            );
+            timings.log(0, "none", "unsupported", AstSource::None.as_str());
             return Ok(None);
         }
         let my_generation = {
@@ -228,16 +215,7 @@ impl Backend {
             )
         };
         if is_stale() {
-            log_completion_summary(
-                t_start.elapsed(),
-                ast_dur,
-                rules_dur,
-                build_dur,
-                0,
-                "none",
-                "none",
-                AstSource::None.as_str(),
-            );
+            timings.log(0, "none", "none", AstSource::None.as_str());
             return Ok(None);
         }
 
@@ -278,16 +256,7 @@ impl Backend {
             )
         };
         if is_stale() {
-            log_completion_summary(
-                t_start.elapsed(),
-                ast_dur,
-                rules_dur,
-                build_dur,
-                0,
-                "none",
-                "none",
-                AstSource::None.as_str(),
-            );
+            timings.log(0, "none", "none", AstSource::None.as_str());
             return Ok(None);
         }
 
@@ -314,14 +283,10 @@ impl Backend {
                     .0
                 })
                 .unwrap_or_else(fallback_scripted_loc_items);
-            build_dur = t_build.elapsed();
+            timings.build = t_build.elapsed();
             items = filter_by_token(items, &token);
             anchor_items(&mut items, replace_range);
-            log_completion_summary(
-                t_start.elapsed(),
-                ast_dur,
-                rules_dur,
-                build_dur,
+            timings.log(
                 items.len(),
                 if items.is_empty() { "none" } else { "context" },
                 "scripted-loc",
@@ -353,14 +318,10 @@ impl Backend {
             };
             let items =
                 loc_completions(&loc_keys, &language, scope_registry_arc.as_deref(), context);
-            build_dur = t_build.elapsed();
+            timings.build = t_build.elapsed();
             let mut items = filter_by_token(items, &loc_token);
             anchor_items(&mut items, loc_range);
-            log_completion_summary(
-                t_start.elapsed(),
-                ast_dur,
-                rules_dur,
-                build_dur,
+            timings.log(
                 items.len(),
                 if items.is_empty() { "none" } else { "filtered" },
                 "loc",
@@ -380,22 +341,13 @@ impl Backend {
             ast_source = snapshot.source;
             snapshot.ast
         });
-        ast_dur = t_ast.elapsed();
+        timings.ast = t_ast.elapsed();
         let mut context_is_clean = false;
         let context_items: Option<(Vec<CompletionItem>, usize, bool)> =
             match (effective_ast, ruleset_arc.as_ref()) {
                 (Some(ast), Some(rs)) => {
                     if is_stale() {
-                        log_completion_summary(
-                            t_start.elapsed(),
-                            ast_dur,
-                            rules_dur,
-                            build_dur,
-                            0,
-                            "none",
-                            "none",
-                            ast_source.as_str(),
-                        );
+                        timings.log(0, "none", "none", ast_source.as_str());
                         return Ok(None);
                     }
                     context_is_clean = ast.errors.is_empty();
@@ -418,7 +370,7 @@ impl Backend {
                     let t_rules = Instant::now();
                     let rctx_opt =
                         rules_at_pos(&ast, &logical_path, &prepared, lsp_line, lsp_col, true);
-                    rules_dur = t_rules.elapsed();
+                    timings.rules = t_rules.elapsed();
                     let t_build = Instant::now();
                     let items = match rctx_opt {
                         None => Some((root_type_snippets(rs, &logical_path), 0, false)),
@@ -525,7 +477,7 @@ impl Backend {
                             Some((items, built_dropped, resolved_value_pos))
                         }
                     };
-                    build_dur = t_build.elapsed();
+                    timings.build = t_build.elapsed();
                     items
                 }
                 _ => None,
@@ -543,16 +495,7 @@ impl Backend {
                     CONTEXT_CAP,
                 );
                 anchor_items(&mut items, replace_range);
-                log_completion_summary(
-                    t_start.elapsed(),
-                    ast_dur,
-                    rules_dur,
-                    build_dur,
-                    items.len(),
-                    strategy,
-                    "context",
-                    ast_source.as_str(),
-                );
+                timings.log(items.len(), strategy, "context", ast_source.as_str());
                 return Ok(Some(CompletionResponse::List(CompletionList {
                     is_incomplete,
                     items,
@@ -562,16 +505,7 @@ impl Backend {
             // flat variable dump (the #74/#75/#79 bug); key positions and unresolved
             // contexts still fall back.
             if resolved_value_pos {
-                log_completion_summary(
-                    t_start.elapsed(),
-                    ast_dur,
-                    rules_dur,
-                    build_dur,
-                    0,
-                    "none",
-                    "none",
-                    ast_source.as_str(),
-                );
+                timings.log(0, "none", "none", ast_source.as_str());
                 return Ok(None);
             }
         }
@@ -584,31 +518,15 @@ impl Backend {
         let hit = {
             let guard = self.state.fallback_cache.lock();
             match guard.as_ref() {
-                Some(cached) if cached.revision == revision && !cached.items.is_empty() => Some(
-                    cached
-                        .items
-                        .iter()
-                        .filter(|it| token_matches(it, &token))
-                        .cloned()
-                        .collect::<Vec<_>>(),
-                ),
+                Some(cached) if cached.revision == revision && !cached.items.is_empty() => {
+                    Some(best_matches(&cached.items, &token, FALLBACK_CAP))
+                }
                 _ => None,
             }
         };
         if let Some(mut items) = hit {
-            sort_by_token(&mut items, &token);
-            items.truncate(FALLBACK_CAP);
             anchor_items(&mut items, replace_range);
-            log_completion_summary(
-                t_start.elapsed(),
-                ast_dur,
-                rules_dur,
-                build_dur,
-                items.len(),
-                "filtered",
-                "fallback",
-                ast_source.as_str(),
-            );
+            timings.log(items.len(), "filtered", "fallback", ast_source.as_str());
             return Ok(Some(CompletionResponse::List(CompletionList {
                 is_incomplete: true,
                 items,
@@ -618,10 +536,9 @@ impl Backend {
 
         let t_fallback_build = Instant::now();
         let info = self.state.info_service.read();
+        // Build the whole list: it is cached for later keystrokes, and the cap applies only
+        // after the typed token has filtered it.
         for var in info.variable_counts.keys() {
-            if items.len() >= FALLBACK_CAP {
-                break;
-            }
             items.push(CompletionItem {
                 label: var.clone(),
                 kind: Some(CompletionItemKind::CONSTANT),
@@ -631,9 +548,6 @@ impl Backend {
             });
         }
         for et in info.event_target_counts.keys() {
-            if items.len() >= FALLBACK_CAP {
-                break;
-            }
             let label = format!("event_target:{}", et);
             items.push(CompletionItem {
                 label: label.clone(),
@@ -643,43 +557,19 @@ impl Backend {
                 ..Default::default()
             });
         }
-        build_dur += t_fallback_build.elapsed();
+        timings.build += t_fallback_build.elapsed();
 
         if items.is_empty() {
-            log_completion_summary(
-                t_start.elapsed(),
-                ast_dur,
-                rules_dur,
-                build_dur,
-                0,
-                "none",
-                "none",
-                ast_source.as_str(),
-            );
+            timings.log(0, "none", "none", ast_source.as_str());
             Ok(None)
         } else {
             // Always flag the fallback `is_incomplete` so the client re-requests on each
             // keystroke; otherwise VS Code keeps filtering this generic dump after the
             // parse recovers and a context-aware list is available (#41).
-            let mut returned: Vec<CompletionItem> = items
-                .iter()
-                .filter(|it| token_matches(it, &token))
-                .cloned()
-                .collect();
+            let mut returned = best_matches(&items, &token, FALLBACK_CAP);
             *self.state.fallback_cache.lock() = Some(CompletionCacheEntry { revision, items });
-            sort_by_token(&mut returned, &token);
-            returned.truncate(FALLBACK_CAP);
             anchor_items(&mut returned, replace_range);
-            log_completion_summary(
-                t_start.elapsed(),
-                ast_dur,
-                rules_dur,
-                build_dur,
-                returned.len(),
-                "filtered",
-                "fallback",
-                ast_source.as_str(),
-            );
+            timings.log(returned.len(), "filtered", "fallback", ast_source.as_str());
             Ok(Some(CompletionResponse::List(CompletionList {
                 is_incomplete: true,
                 items: returned,
@@ -826,6 +716,76 @@ mod tests {
             CHILDREN,
             "the request must still answer from the rule traversal"
         );
+    }
+
+    #[test]
+    fn fallback_offers_a_matching_variable_past_the_cap() {
+        let tmp = tempfile::TempDir::new().expect("tmpdir");
+        let ws_uri = Url::from_file_path(tmp.path())
+            .expect("workspace url")
+            .to_string();
+        let backend = crate::testing::test_backend();
+        backend.state.config.write().workspace_prefix =
+            Some(crate::paths::workspace_prefix_of(&ws_uri));
+        {
+            let mut info = backend.state.info_service.write();
+            // Far more than the cap, so map order puts the match past it most of the time.
+            for i in 0..20_000 {
+                info.variable_counts.insert(format!("filler_{i:05}"), 1);
+            }
+            info.variable_counts.insert("zzz_target_var".into(), 1);
+            info.event_target_counts.insert("zzz_target_et".into(), 1);
+        }
+        let text = "zzz_tar";
+        let doc_url = Url::from_file_path(tmp.path().join("common/ideas/fallback.txt"))
+            .expect("document url");
+        let ast = parse_string(text, &backend.state.string_table);
+        backend
+            .state
+            .documents
+            .lock()
+            .open(
+                doc_url.to_string(),
+                crate::state::ParsedDoc {
+                    version: 1,
+                    text: text.into(),
+                    ast: Some(Arc::new(ast)),
+                    ast_version: Some(1),
+                    ast_source_bytes: 0,
+                    loc_cache: None,
+                },
+            )
+            .expect("open document");
+        let request = |character| CompletionParams {
+            text_document_position: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier {
+                    uri: doc_url.clone(),
+                },
+                position: Position { line: 0, character },
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+            context: None,
+        };
+
+        // The first request builds and caches the list; the second filters the cache.
+        for character in [7, 6] {
+            let labels: Vec<String> =
+                completion_list_items(backend.completion_impl_sync(request(character)))
+                    .into_iter()
+                    .map(|item| item.label)
+                    .collect();
+            assert!(
+                labels.iter().any(|label| label == "zzz_target_var"),
+                "{labels:?}"
+            );
+            assert!(
+                labels
+                    .iter()
+                    .any(|label| label == "event_target:zzz_target_et"),
+                "{labels:?}"
+            );
+        }
     }
 
     const IDEA_RULES: &str = "types = {\n    type[idea] = {\n        path = \"common/ideas\"\n    }\n}\n\
