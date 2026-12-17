@@ -419,6 +419,8 @@ pub(crate) struct DocumentState {
     pub(crate) loc_live_overlay: parking_lot::RwLock<HashMap<String, HashSet<String>>>,
     pub(crate) loc_watched_overlay: parking_lot::RwLock<HashMap<String, HashSet<String>>>,
     pub(crate) loc_overlay_revision: AtomicU64,
+    /// Word filters of closed script files, so a loc key lookup reads only files that can hold it (#1432).
+    pub(crate) script_word_filters: parking_lot::Mutex<crate::navigation::ScriptWordFilters>,
     pub(crate) loc_overlay_keys_cache: parking_lot::Mutex<Option<(u64, Arc<HashSet<String>>)>>,
     pub(crate) loc_ref_names_cache: parking_lot::Mutex<Option<(u64, Arc<HashSet<String>>)>>,
     pub(crate) hover_show_all_languages: std::sync::atomic::AtomicBool,
@@ -2088,6 +2090,7 @@ impl DocumentState {
             loc_locations: parking_lot::RwLock::new(LocLocations::default()),
             loc_live_overlay: parking_lot::RwLock::new(HashMap::new()),
             loc_watched_overlay: parking_lot::RwLock::new(HashMap::new()),
+            script_word_filters: parking_lot::Mutex::new(Default::default()),
             loc_overlay_revision: AtomicU64::new(0),
             loc_overlay_keys_cache: parking_lot::Mutex::new(None),
             loc_ref_names_cache: parking_lot::Mutex::new(None),

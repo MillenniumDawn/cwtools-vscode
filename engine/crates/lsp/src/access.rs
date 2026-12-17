@@ -352,7 +352,7 @@ pub(crate) fn scan_authorized_text_with_budget<T>(
     roots: &[PathBuf],
     max_file_bytes: u64,
     budget: &ReadBudget,
-    scan: impl FnOnce(&str) -> T,
+    scan: impl FnOnce(&str, &std::fs::Metadata) -> T,
 ) -> Result<Option<T>, ReadBudgetExceeded> {
     let Some(path) = authorized_path(uri, roots) else {
         return Ok(None);
@@ -385,7 +385,7 @@ pub(crate) fn scan_authorized_text_with_budget<T>(
         return Ok(None);
     }
     let (text, _) = cwtools_file_manager::file_manager::decode_bytes(bytes);
-    let result = scan(&text);
+    let result = scan(&text, &metadata);
     drop(text);
     drop(reservation);
     Ok(Some(result))

@@ -154,6 +154,59 @@ pub mod bench_support {
         collect_doc_tokens, export_name_tokens, loc_extra_valid_refs, parse_loc_buffer,
     };
 
+    /// Replay script reference lookups against the real document store and read budget.
+    pub struct LocScriptWorkspace(crate::Backend);
+
+    impl LocScriptWorkspace {
+        pub fn new(root: &std::path::Path, paths: &[std::path::PathBuf]) -> Self {
+            let state = std::sync::Arc::new(crate::DocumentState::new());
+            state.config.write().authorized_roots = [root.canonicalize().unwrap()].into();
+            {
+                let mut info = state.info_service.write();
+                for path in paths {
+                    info.files
+                        .insert(crate::paths::path_to_uri(path), Default::default());
+                }
+            }
+            let (service, _) =
+                tower_lsp::LspService::new(|client| crate::Backend { client, state });
+            Self(service.inner().clone())
+        }
+
+        pub fn open(&self, path: &std::path::Path, text: &str) {
+            self.0
+                .state
+                .documents
+                .lock()
+                .open_with_hash(
+                    crate::paths::path_to_uri(path),
+                    crate::state::ParsedDoc {
+                        version: 1,
+                        text: text.into(),
+                        ast: None,
+                        ast_version: None,
+                        ast_source_bytes: 0,
+                        loc_cache: None,
+                    },
+                    cwtools_cache::workspace::content_hash(text),
+                )
+                .expect("open benchmark buffer");
+        }
+
+        pub async fn lookup(
+            &self,
+            key: &str,
+            filtered: bool,
+        ) -> (Vec<tower_lsp::lsp_types::Location>, usize) {
+            let keys = std::collections::HashSet::from([key.to_ascii_lowercase()]);
+            let fallback = tower_lsp::lsp_types::Url::parse("file:///fallback.txt").unwrap();
+            self.0
+                .loc_script_scan(&keys, &fallback, filtered)
+                .await
+                .expect("scan scripts")
+        }
+    }
+
     /// The display maps one workspace-scan localisation pass builds, kept alive so a
     /// bench can measure what they retain.
     pub struct LocDisplay(crate::loc_text::LocText, crate::loc_locations::LocLocations);
