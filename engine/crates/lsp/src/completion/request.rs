@@ -618,10 +618,9 @@ impl Backend {
 
         let t_fallback_build = Instant::now();
         let info = self.state.info_service.read();
+        // Build the whole list: it is cached for later keystrokes, and the cap applies only
+        // after the typed token has filtered it.
         for var in info.variable_counts.keys() {
-            if items.len() >= FALLBACK_CAP {
-                break;
-            }
             items.push(CompletionItem {
                 label: var.clone(),
                 kind: Some(CompletionItemKind::CONSTANT),
@@ -631,9 +630,6 @@ impl Backend {
             });
         }
         for et in info.event_target_counts.keys() {
-            if items.len() >= FALLBACK_CAP {
-                break;
-            }
             let label = format!("event_target:{}", et);
             items.push(CompletionItem {
                 label: label.clone(),
@@ -826,6 +822,76 @@ mod tests {
             CHILDREN,
             "the request must still answer from the rule traversal"
         );
+    }
+
+    #[test]
+    fn fallback_offers_a_matching_variable_past_the_cap() {
+        let tmp = tempfile::TempDir::new().expect("tmpdir");
+        let ws_uri = Url::from_file_path(tmp.path())
+            .expect("workspace url")
+            .to_string();
+        let backend = crate::testing::test_backend();
+        backend.state.config.write().workspace_prefix =
+            Some(crate::paths::workspace_prefix_of(&ws_uri));
+        {
+            let mut info = backend.state.info_service.write();
+            // Far more than the cap, so map order puts the match past it most of the time.
+            for i in 0..20_000 {
+                info.variable_counts.insert(format!("filler_{i:05}"), 1);
+            }
+            info.variable_counts.insert("zzz_target_var".into(), 1);
+            info.event_target_counts.insert("zzz_target_et".into(), 1);
+        }
+        let text = "zzz_tar";
+        let doc_url = Url::from_file_path(tmp.path().join("common/ideas/fallback.txt"))
+            .expect("document url");
+        let ast = parse_string(text, &backend.state.string_table);
+        backend
+            .state
+            .documents
+            .lock()
+            .open(
+                doc_url.to_string(),
+                crate::state::ParsedDoc {
+                    version: 1,
+                    text: text.into(),
+                    ast: Some(Arc::new(ast)),
+                    ast_version: Some(1),
+                    ast_source_bytes: 0,
+                    loc_cache: None,
+                },
+            )
+            .expect("open document");
+        let request = |character| CompletionParams {
+            text_document_position: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier {
+                    uri: doc_url.clone(),
+                },
+                position: Position { line: 0, character },
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+            context: None,
+        };
+
+        // The first request builds and caches the list; the second filters the cache.
+        for character in [7, 6] {
+            let labels: Vec<String> =
+                completion_list_items(backend.completion_impl_sync(request(character)))
+                    .into_iter()
+                    .map(|item| item.label)
+                    .collect();
+            assert!(
+                labels.iter().any(|label| label == "zzz_target_var"),
+                "{labels:?}"
+            );
+            assert!(
+                labels
+                    .iter()
+                    .any(|label| label == "event_target:zzz_target_et"),
+                "{labels:?}"
+            );
+        }
     }
 
     const IDEA_RULES: &str = "types = {\n    type[idea] = {\n        path = \"common/ideas\"\n    }\n}\n\
