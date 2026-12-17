@@ -83,28 +83,45 @@ def server_binaries(root: Path) -> tuple[dict[str, list[Path]], list[str]]:
 def read_header(stream: BinaryIO) -> tuple[str, int] | None:
     """Return (kind, machine type) of an ELF, Mach-O or PE file, else None."""
     head = stream.read(64)
-    if head.startswith(b"\x7fELF") and len(head) >= 20 and head[4:6] == b"\x02\x01":
-        return "ELF", struct.unpack_from("<H", head, 18)[0]
-    if head.startswith(b"\xcf\xfa\xed\xfe"):
-        return "Mach-O", struct.unpack_from("<I", head, 4)[0]
+    if head.startswith(b"\x7fELF\x02\x01") and len(head) == 64:
+        kind, machine = struct.unpack_from("<HH", head, 16)
+        if kind in (2, 3):  # ET_EXEC or ET_DYN (PIE)
+            return "ELF", machine
+    if head.startswith(b"\xcf\xfa\xed\xfe") and len(head) >= 32:
+        cpu, _, kind = struct.unpack_from("<III", head, 4)
+        if kind == 2:  # MH_EXECUTE
+            return "Mach-O", cpu
     if head.startswith(b"MZ") and len(head) == 64:
         stream.seek(struct.unpack_from("<I", head, 0x3C)[0])
-        pe = stream.read(6)
-        if pe.startswith(b"PE\0\0") and len(pe) == 6:
-            return "PE", struct.unpack_from("<H", pe, 4)[0]
+        pe = stream.read(24)
+        if pe.startswith(b"PE\0\0") and len(pe) == 24:
+            flags = struct.unpack_from("<H", pe, 22)[0]
+            if flags & 0x0002 and not flags & 0x2000:  # executable, not a DLL
+                return "PE", struct.unpack_from("<H", pe, 4)[0]
     return None
 
 
-def header_error(binary: Path, platform: str) -> str | None:
+def checked_platform(binary: Path, platform: str) -> str:
     with binary.open("rb") as stream:
         found = read_header(stream)
-    expected = EXPECTED_HEADERS[platform]
-    if found == expected:
-        return None
-    seen = (
-        "no known executable header" if found is None else f"{found[0]} {found[1]:#x}"
-    )
-    return f"{platform} needs {expected[0]} {expected[1]:#x}, found {seen}"
+    if platform == "flat":
+        for name, header in EXPECTED_HEADERS.items():
+            if header == found and binary.name == server_exe(name):
+                return name
+        raise ValueError(f"no supported executable header for {binary.name}")
+    expected = EXPECTED_HEADERS.get(platform)
+    if expected is None:
+        raise ValueError(f"unknown server platform {platform}")
+    if found != expected:
+        seen = (
+            "no known executable header"
+            if found is None
+            else f"{found[0]} {found[1]:#x}"
+        )
+        raise ValueError(
+            f"{platform} needs {expected[0]} {expected[1]:#x}, found {seen}"
+        )
+    return platform
 
 
 class LspError(RuntimeError):
@@ -284,8 +301,10 @@ def check_built_binary(
     binary: Path, platform: str, *, execute: bool, record: Path | None
 ) -> list[str]:
     """Check one built binary; on success write its sha256 to record."""
-    if problem := header_error(binary, platform):
-        return [problem]
+    try:
+        checked_platform(binary, platform)
+    except ValueError as error:
+        return [str(error)]
     if execute:
         if platform != native_platform():
             return [f"cannot execute {platform} on this runner"]
@@ -333,16 +352,19 @@ def check_binaries(
             if binary.stat().st_size == 0:
                 errors.append(f"server executable {relative} is empty")
                 continue
-            # The flat layout has no platform directory; the file name implies one.
-            platform = key
-            if key == "flat":
-                platform = "win-x64" if binary.suffix == ".exe" else "linux-x64"
-            problem = header_error(binary, platform)
-            if problem is None and tested is not None and platform not in CROSS_BUILT:
-                problem = hash_error(binary, tested.get(platform))
-            if problem:
+            try:
+                platform = checked_platform(binary, key)
+            except ValueError as error:
+                errors.append(f"server executable {relative}: {error}")
+                continue
+            if (
+                tested is not None
+                and platform not in CROSS_BUILT
+                and (problem := hash_error(binary, tested.get(platform)))
+            ):
                 errors.append(f"server executable {relative}: {problem}")
-            elif platform == native:
+                continue
+            if platform == native:
                 # Extracted from this archive, so these are the packaged bytes.
                 binary.chmod(0o755)
                 if problem := lsp_handshake(binary):

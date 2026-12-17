@@ -271,8 +271,8 @@ alongside these client checks. After the first green run, require the GitHub Act
 The structural package gate, `python3 scripts/smoke_test_vsix.py artifacts/vsix`,
 requires the exact nonempty executable the host resolves in each platform
 directory: `cwtools-server.exe` for `win-x64`, and `cwtools-server` for Linux
-and macOS. A lone flat-layout package may contain either name; if both are
-present, both must be nonempty. Any other file under `bin/server` fails the
+and macOS. A lone flat-layout package may contain either name. The check reads
+the platform from each header, since Linux and macOS share a filename. Any other file under `bin/server` fails the
 gate. Targeted packages must contain only their
 platform directory, and the universal fallback must cover every targeted
 platform. Optional platform arguments require those platforms to be packaged.

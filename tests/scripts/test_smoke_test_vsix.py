@@ -25,16 +25,18 @@ PACKAGE = {
 
 
 def elf(machine: int) -> bytes:
-    return b"\x7fELF\x02\x01\x01".ljust(18, b"\0") + struct.pack("<H", machine)
+    ident = b"\x7fELF\x02\x01\x01".ljust(16, b"\0")
+    return (ident + struct.pack("<HH", 3, machine)).ljust(64, b"\0")
 
 
-def macho(cpu: int) -> bytes:
-    return b"\xcf\xfa\xed\xfe" + struct.pack("<I", cpu)
+def macho(cpu: int, file_type: int = 2) -> bytes:
+    return struct.pack("<8I", 0xFEEDFACF, cpu, 0, file_type, 0, 0, 0, 0)
 
 
 def pe(machine: int) -> bytes:
     offset = struct.pack("<I", 0x40)
-    return b"MZ".ljust(0x3C, b"\0") + offset + b"PE\0\0" + struct.pack("<H", machine)
+    coff = struct.pack("<HHIIIHH", machine, 1, 0, 0, 0, 0, 2)
+    return b"MZ".ljust(0x3C, b"\0") + offset + b"PE\0\0" + coff
 
 
 LINUX_X64 = elf(0x3E)
@@ -141,6 +143,18 @@ def test_accepts_a_lone_universal_vsix_with_only_a_flat_binary(
 ) -> None:
     write_vsix(tmp_path / "ext-1.0.0.vsix", [], include_flat=True)
 
+    assert smoke_test_vsix.main([str(tmp_path)]) == 0
+
+
+@pytest.mark.parametrize("platform", ["linux-arm64", "osx-x64", "osx-arm64"])
+def test_flat_unix_platform_comes_from_the_header(
+    smoke_test_vsix: ModuleType, tmp_path: Path, platform: str
+) -> None:
+    write_vsix(
+        tmp_path / "ext-1.0.0.vsix",
+        [],
+        server_files={"cwtools-server": FAKE_BINARIES[platform]},
+    )
     assert smoke_test_vsix.main([str(tmp_path)]) == 0
 
 
@@ -472,6 +486,26 @@ def test_reports_all_missing_expected_platforms(
             LINUX_X64,
             "osx-arm64 needs Mach-O 0x100000c, found ELF 0x3e",
             id="elf-in-a-mac-directory",
+        ),
+        *[
+            pytest.param(
+                "osx-x64/cwtools-server",
+                content,
+                "osx-x64 needs Mach-O 0x1000007, found no known executable header",
+                id=name,
+            )
+            for name, content in [
+                ("magic-only", FAKE_BINARIES["osx-x64"][:4]),
+                ("cpu-only", FAKE_BINARIES["osx-x64"][:8]),
+                ("truncated-mach-header", FAKE_BINARIES["osx-x64"][:31]),
+                ("mach-dylib", macho(0x01000007, 6)),
+            ]
+        ],
+        pytest.param(
+            "other/cwtools-server",
+            LINUX_X64,
+            "unknown server platform other",
+            id="unknown-platform",
         ),
         pytest.param(
             "linux-x64/cwtools-server",
