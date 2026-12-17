@@ -210,15 +210,15 @@ def resolve_bin(bin_path: Path) -> Path:
     return bin_path
 
 
-def resolve_compare_revision(repo_root: Path, revision: str | None) -> str:
-    if revision:
+def resolve_compare_revision(repo_root: Path, ref: str | None) -> str:
+    if ref:
         command = [
             "git",
             "-C",
             str(repo_root),
             "rev-parse",
             "--verify",
-            f"{revision}^{{commit}}",
+            f"{ref}^{{commit}}",
         ]
     else:
         command = ["git", "-C", str(repo_root), "merge-base", "main", "HEAD"]
@@ -229,7 +229,7 @@ def resolve_compare_revision(repo_root: Path, revision: str | None) -> str:
         check=False,
     )
     if resolved.returncode != 0 or not resolved.stdout.strip():
-        requested = revision or "the merge-base of main and HEAD"
+        requested = ref or "the merge-base of main and HEAD"
         die(f"could not resolve comparison revision {requested}")
     return resolved.stdout.strip()
 
