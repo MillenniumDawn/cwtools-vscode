@@ -1581,7 +1581,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn known_result_id_gets_a_delta_and_an_evicted_one_gets_full_tokens() {
+    async fn known_result_id_gets_a_delta_and_an_oversized_one_gets_full_tokens() {
         let backend = backend_with_open_doc();
         let id = full_id(&backend).await;
         assert!(matches!(
@@ -1600,16 +1600,83 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn invalidating_all_tokens_makes_a_previous_result_id_unknown() {
+    async fn changing_the_rules_directory_makes_a_previous_result_id_unknown() {
         let backend = backend_with_open_doc();
         let id = full_id(&backend).await;
-        // Config, rules and workspace reloads call this.
-        backend.invalidate_all_semantic_tokens();
+        let rules = tempfile::tempdir().unwrap();
+        std::fs::write(rules.path().join("types.cwt"), "types = { }\n").unwrap();
+        backend
+            .did_change_configuration_impl(DidChangeConfigurationParams {
+                settings: serde_json::json!({ "rulesCache": rules.path() }),
+            })
+            .await;
+        assert_eq!(
+            backend.state.config.read().rules_dir.as_deref(),
+            Some(rules.path())
+        );
         assert!(backend.state.semantic_tokens_cache.lock().is_empty());
         assert!(matches!(
             delta_for(&backend, &id).await,
             SemanticTokensFullDeltaResult::Tokens(_)
         ));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cached_tokens_keep_the_negotiated_encoding_across_eviction() {
+        let mut streams = Vec::new();
+        for encoding in [PositionEncodingKind::UTF16, PositionEncodingKind::UTF32] {
+            let backend = crate::testing::test_backend();
+            backend.state.config.write().position_encoding = encoding;
+            crate::testing::open_document(&backend, DOC_URI, "name = \"🌍\" cost = 1");
+            let id = full_id(&backend).await;
+            let first = backend
+                .state
+                .semantic_tokens_cache
+                .lock()
+                .get(DOC_URI)
+                .unwrap()
+                .data
+                .clone();
+            assert!(matches!(
+                delta_for(&backend, &id).await,
+                SemanticTokensFullDeltaResult::TokensDelta(delta) if delta.edits.is_empty()
+            ));
+            let budget = std::mem::size_of_val(first.as_slice());
+            *backend.state.semantic_tokens_cache.lock() =
+                crate::state::SemanticCache::with_budget(budget);
+            let last = full_id(&backend).await;
+            assert!(
+                backend
+                    .state
+                    .semantic_tokens_cache
+                    .lock()
+                    .contains_key(DOC_URI)
+            );
+            let mut other = full_params();
+            other.text_document.uri = other.text_document.uri.join("other.txt").unwrap();
+            let other_uri = other.text_document.uri.to_string();
+            crate::testing::open_document(&backend, &other_uri, "name = \"🌍\" cost = 1");
+            backend
+                .semantic_tokens_full_impl(other)
+                .await
+                .unwrap()
+                .unwrap();
+            {
+                let cache = backend.state.semantic_tokens_cache.lock();
+                assert!(cache.contains_key(&other_uri));
+                assert!(!cache.contains_key(DOC_URI));
+            }
+            let SemanticTokensFullDeltaResult::Tokens(full) = delta_for(&backend, &last).await
+            else {
+                panic!("missing stream requires a full response");
+            };
+            assert_eq!(full.data, first);
+            streams.push(first);
+        }
+        assert_ne!(
+            streams[0], streams[1],
+            "the astral character takes two UTF-16 units"
+        );
     }
 
     /// A cache-hit request must not keep the runtime's only async worker busy (#1181).

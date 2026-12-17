@@ -23,13 +23,15 @@ use std::hint::black_box;
 use std::path::{Path, PathBuf};
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use cwtools_lsp::bench_support::{LineIndex, semantic_tokens_indexed, semantic_tokens_with_rules};
+use cwtools_lsp::bench_support::{
+    LineIndex, SemanticReplay, semantic_tokens_indexed, semantic_tokens_with_rules,
+};
 use cwtools_parser::parser::parse_string;
 use cwtools_rules::rules_converter::ast_to_ruleset;
 use cwtools_string_table::string_table::StringTable;
 use cwtools_test_support::checkout;
 use cwtools_validation::Prepared;
-use tower_lsp::lsp_types::{PositionEncodingKind, SemanticToken};
+use tower_lsp::lsp_types::{PositionEncodingKind, Url};
 
 const SMALL_BLOCKS: usize = 2_000;
 const LARGE_BLOCKS: usize = 20_000;
@@ -69,8 +71,8 @@ fn script_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Retained bytes if every corpus script were open at once: the token streams
-/// the server's semantic cache would hold (#1429). Deterministic, no timing.
+/// Stress the cache with the largest scripts up to 512 KiB each so that the
+/// source buffers and their line indices still fit the document store (#1429).
 fn report_retained_bytes() {
     let Some(root) = checkout("CWTOOLS_CORPUS", "Millennium-Dawn") else {
         eprintln!("semantic_retained skipped (set CWTOOLS_CORPUS)");
@@ -80,35 +82,71 @@ fn report_retained_bytes() {
     for sub in ["common", "events", "history"] {
         script_files(&root.join(sub), &mut files);
     }
-    let table = StringTable::new();
-    let mut sizes: Vec<usize> = files
-        .iter()
-        .filter_map(|path| std::fs::read_to_string(path).ok())
-        .map(|text| {
-            let ast = parse_string(&text, &table);
-            let index = LineIndex::new(&text);
-            let tokens = semantic_tokens_indexed(
-                &ast,
-                &table,
-                &text,
-                &PositionEncodingKind::UTF16,
-                None,
-                &index,
-            );
-            tokens.len() * std::mem::size_of::<SemanticToken>()
+    let mut candidates: Vec<_> = files
+        .into_iter()
+        .map(|path| {
+            let bytes = path.metadata().expect("stat script").len();
+            (std::cmp::Reverse(bytes), path)
         })
+        .filter(|(size, _)| size.0 <= 512 * 1024)
         .collect();
-    sizes.sort_unstable();
-    let total: usize = sizes.iter().sum();
-    let pct = |p: usize| sizes.get(sizes.len().saturating_sub(1) * p / 100).copied();
+    candidates.sort_unstable();
+    candidates.truncate(SemanticReplay::OPEN_LIMIT);
+    let table = StringTable::new();
+    let replay = SemanticReplay::default();
+    let mut uris = Vec::new();
+    let mut unbounded = 0;
+    let mut peak = 0;
+    let mut inserts = Vec::new();
+    let mut hits = Vec::new();
+    for (_, path) in candidates {
+        let uri = Url::from_file_path(path.canonicalize().unwrap())
+            .unwrap()
+            .to_string();
+        let bytes = std::fs::read(path).expect("read script");
+        let (text, _) = cwtools_file_manager::file_manager::decode_bytes(bytes);
+        let ast = parse_string(&text, &table);
+        let tokens = semantic_tokens_indexed(
+            &ast,
+            &table,
+            &text,
+            &PositionEncodingKind::UTF16,
+            None,
+            &LineIndex::new(&text),
+        );
+        unbounded += std::mem::size_of_val(tokens.as_slice());
+        let (insert, hit) = replay.open(&uri, &text, &tokens);
+        inserts.push(insert);
+        hits.push(hit);
+        uris.push(uri);
+        peak = peak.max(replay.retained().1);
+        assert!(peak <= SemanticReplay::BUDGET);
+    }
+    let (retained, bytes) = replay.retained();
+    let opened = uris.len();
+    assert!(opened > 0);
+    if unbounded > SemanticReplay::BUDGET {
+        assert!(retained < opened, "expected eviction");
+    }
     eprintln!(
-        "semantic_retained: {} files, total {total} bytes, p50 {:?}, p95 {:?}, max {:?}, top 50 sum {}",
-        sizes.len(),
-        pct(50),
-        pct(95),
-        sizes.last(),
-        sizes.iter().rev().take(50).sum::<usize>()
+        "semantic_retained: open={opened} cached={retained} evicted={} unbounded={unbounded} retained={bytes} peak={peak} budget={}",
+        opened - retained,
+        SemanticReplay::BUDGET
     );
+    for (name, mut samples) in [("insert", inserts), ("full_hit", hits)] {
+        samples.sort_unstable();
+        eprintln!(
+            "semantic_lock {name}: n={opened} p50={:?} p95={:?} max={:?}",
+            samples[opened / 2],
+            samples[opened * 95 / 100],
+            samples[opened - 1]
+        );
+    }
+    for uri in uris {
+        replay.close(&uri);
+    }
+    assert_eq!(replay.retained(), (0, 0));
+    eprintln!("semantic_retained after close: 0 entries, 0 bytes");
 }
 
 fn bench_source(c: &mut Criterion, name: &str, text: &str) {

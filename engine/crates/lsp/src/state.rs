@@ -1591,10 +1591,8 @@ pub(crate) struct SemanticCacheEntry {
     pub(crate) hash: u64,
 }
 
-/// Token bytes the semantic cache may retain across all open files. The Millennium Dawn
-/// corpus streams are 3 KB at the median, 115 KB at p95 and 2.8 MB at the largest
-/// (`semantic_tokens` bench), so 16 MiB keeps hundreds of typical files and the largest one.
-const SEMANTIC_CACHE_BUDGET_BYTES: usize = 16 * 1024 * 1024;
+/// Budget for token vector capacities across open documents, not their source text.
+pub(crate) const SEMANTIC_CACHE_BUDGET_BYTES: usize = 16 * 1024 * 1024;
 
 /// Per-file token streams behind `full` and `full/delta`, bounded by a total byte budget.
 /// An evicted entry behaves like an unknown result id: the next request answers in full.
@@ -1629,12 +1627,10 @@ impl SemanticCache {
     }
 
     /// Bytes of token data currently retained.
-    #[cfg(test)]
     pub(crate) fn retained_bytes(&self) -> usize {
         self.bytes
     }
 
-    #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.entries.len()
     }
