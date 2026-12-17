@@ -1,5 +1,6 @@
 ### Unreleased
 
+* Check Stellaris ship designs for unknown section and component templates (CW227, CW229) during the root block pass, instead of scanning the file's root blocks a second time. The diagnostics are unchanged. (#1563)
 * A watched delete, rename away or newly ignored file now drops alias-key references to its definitions, matching a fresh load. (#1651)
 
 ### 4.0.17
