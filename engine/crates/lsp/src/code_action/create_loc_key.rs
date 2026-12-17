@@ -49,6 +49,8 @@ fn resolve_sibling_site(
 }
 
 fn pick_lang_file(discovered: &[PathBuf], lang: Lang, edit_roots: &[PathBuf]) -> Option<PathBuf> {
+    #[cfg(test)]
+    tests::FALLBACK_SORTS.with(|n| n.set(n.get() + 1));
     let marker = format!("l_{lang}").to_ascii_lowercase();
     let mut matches: Vec<&PathBuf> = discovered
         .iter()
@@ -71,22 +73,46 @@ fn generated_loc_file_path(workspace_root: &Path, lang: Lang) -> PathBuf {
         .join(format!("cwtools_generated_l_{lang}.yml"))
 }
 
-/// Check each insertion tier against editable roots so a refused target falls through (#160).
-fn resolve_loc_insert_target(
+/// The per-language fallback tiers (an existing file, else the generated one), resolved on first
+/// use and shared by every diagnostic of one request. Siblings stay specific to each key.
+struct FallbackTargets<'r> {
+    edit_roots: &'r [PathBuf],
+    discovered: &'r [PathBuf],
+    workspace_root: &'r Path,
+    resolved: HashMap<Lang, Option<LocInsertTarget>>,
+}
+
+impl<'r> FallbackTargets<'r> {
+    fn new(edit_roots: &'r [PathBuf], discovered: &'r [PathBuf], workspace_root: &'r Path) -> Self {
+        Self {
+            edit_roots,
+            discovered,
+            workspace_root,
+            resolved: HashMap::new(),
+        }
+    }
+
+    fn get(&mut self, lang: Lang) -> Option<LocInsertTarget> {
+        let Self {
+            edit_roots,
+            discovered,
+            workspace_root,
+            resolved,
+        } = self;
+        resolved
+            .entry(lang)
+            .or_insert_with(|| fallback_target(lang, discovered, edit_roots, workspace_root))
+            .clone()
+    }
+}
+
+fn fallback_target(
     lang: Lang,
-    siblings: &[String],
-    loc_locations: &crate::LocLocations,
+    discovered: &[PathBuf],
     edit_roots: &[PathBuf],
-    discovered_loc_files: &[PathBuf],
     workspace_root: &Path,
 ) -> Option<LocInsertTarget> {
-    if let Some((uri, key)) = resolve_sibling_site(siblings, loc_locations, edit_roots, lang) {
-        return Some(LocInsertTarget::ExistingFileAfterKey {
-            uri: Url::parse(&uri).ok()?,
-            key,
-        });
-    }
-    if let Some(path) = pick_lang_file(discovered_loc_files, lang, edit_roots) {
+    if let Some(path) = pick_lang_file(discovered, lang, edit_roots) {
         return Some(LocInsertTarget::ExistingFileAppend {
             uri: Url::from_file_path(&path).ok()?,
         });
@@ -96,6 +122,24 @@ fn resolve_loc_insert_target(
     Some(LocInsertTarget::NewFile {
         uri: Url::from_file_path(new_path).ok()?,
     })
+}
+
+/// Check each insertion tier against editable roots so a refused target falls through (#160).
+fn resolve_loc_insert_target(
+    lang: Lang,
+    siblings: &[String],
+    loc_locations: &crate::LocLocations,
+    fallbacks: &mut FallbackTargets<'_>,
+) -> Option<LocInsertTarget> {
+    if let Some((uri, key)) =
+        resolve_sibling_site(siblings, loc_locations, fallbacks.edit_roots, lang)
+    {
+        return Some(LocInsertTarget::ExistingFileAfterKey {
+            uri: Url::parse(&uri).ok()?,
+            key,
+        });
+    }
+    fallbacks.get(lang)
 }
 
 fn stub_line(key: &str) -> String {
@@ -514,22 +558,44 @@ impl Backend {
             }
         };
 
+        // Hold the rules and index locks only for this scope, not the filesystem work below.
+        let siblings: Vec<Vec<String>> = {
+            let rules = self.state.rules.read();
+            let info = self.state.info_service.read();
+            match rules.ruleset.as_ref() {
+                Some(ruleset) => {
+                    let instances = info.type_index.instances_in_file(uri.as_str());
+                    candidates
+                        .iter()
+                        .map(|(diag, _, key)| {
+                            sibling_loc_keys_at_line(
+                                ruleset,
+                                &instances,
+                                diag.range.start.line + 1,
+                                key,
+                            )
+                        })
+                        .collect()
+                }
+                None => vec![Vec::new(); candidates.len()],
+            }
+        };
+
         let resolved: Vec<LocKeyCandidate<'_>> = {
             let loc_locations = self.state.loc_locations.read();
+            let mut fallbacks = FallbackTargets::new(&edit_roots, &discovered, &workspace_root);
             candidates
                 .into_iter()
-                .filter_map(|(diag, title, key)| {
-                    let siblings = self.sibling_loc_keys_for_diagnostic(uri, diag, &key);
+                .zip(&siblings)
+                .filter_map(|((diag, title, key), siblings)| {
                     let targets = langs
                         .iter()
                         .map(|&lang| {
                             resolve_loc_insert_target(
                                 lang,
-                                &siblings,
+                                siblings,
                                 &loc_locations,
-                                &edit_roots,
-                                &discovered,
-                                &workspace_root,
+                                &mut fallbacks,
                             )
                             .map(|target| (lang, target))
                         })
@@ -574,34 +640,29 @@ impl Backend {
             .map(CodeActionOrCommand::CodeAction)
             .collect()
     }
+}
 
-    fn sibling_loc_keys_for_diagnostic(
-        &self,
-        uri: &Url,
-        diag: &Diagnostic,
-        create_loc_key: &str,
-    ) -> Vec<String> {
-        let rules = self.state.rules.read();
-        let Some(ruleset) = rules.ruleset.as_ref() else {
-            return Vec::new();
-        };
-        let info = self.state.info_service.read();
-        let target_line = diag.range.start.line + 1;
-        let instances = info.type_index.instances_in_file(uri.as_str());
-        instances
-            .into_iter()
-            .find_map(|(type_name, inst)| {
-                if inst.location.line != target_line {
-                    return None;
-                }
-                let td = ruleset.types.iter().find(|td| td.name == type_name)?;
-                let owns_key = td.localisation.iter().any(|loc| {
-                    loc.is_required_name_derived() && loc.derived_key(&inst.name) == create_loc_key
-                });
-                owns_key.then(|| sibling_loc_keys(&td.localisation, &inst.name, create_loc_key))
-            })
-            .unwrap_or_default()
-    }
+/// The sibling keys of the instance defined on `line` that owns `create_loc_key`, from the
+/// file's instances collected once per request.
+fn sibling_loc_keys_at_line(
+    ruleset: &cwtools_rules::rules_types::RuleSet,
+    instances: &[(&str, &cwtools_info::TypeInstance)],
+    line: u32,
+    create_loc_key: &str,
+) -> Vec<String> {
+    instances
+        .iter()
+        .find_map(|(type_name, inst)| {
+            if inst.location.line != line {
+                return None;
+            }
+            let td = ruleset.types.iter().find(|td| td.name == *type_name)?;
+            let owns_key = td.localisation.iter().any(|loc| {
+                loc.is_required_name_derived() && loc.derived_key(&inst.name) == create_loc_key
+            });
+            owns_key.then(|| sibling_loc_keys(&td.localisation, &inst.name, create_loc_key))
+        })
+        .unwrap_or_default()
 }
 
 fn existing_file_batch(
@@ -735,7 +796,26 @@ fn loc_insert_operations(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
     use std::path::Path;
+
+    thread_local! {
+        /// Counts `pick_lang_file` runs (one filter and sort each) on this test's thread.
+        pub(super) static FALLBACK_SORTS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// One-shot resolution with its own fallback cache, for tests of a single target.
+    fn resolve_loc_insert_target(
+        lang: Lang,
+        siblings: &[String],
+        loc_locations: &crate::LocLocations,
+        edit_roots: &[PathBuf],
+        discovered: &[PathBuf],
+        workspace_root: &Path,
+    ) -> Option<LocInsertTarget> {
+        let mut fallbacks = FallbackTargets::new(edit_roots, discovered, workspace_root);
+        super::resolve_loc_insert_target(lang, siblings, loc_locations, &mut fallbacks)
+    }
 
     fn loc_def(
         name: &str,
@@ -1135,6 +1215,91 @@ mod tests {
                 ws.path(),
             ),
             None
+        );
+    }
+
+    #[test]
+    fn a_batch_sorts_the_fallback_files_once_per_language_not_per_key() {
+        let ws = tempfile::tempdir().unwrap();
+        let roots = edit_roots([ws.path()]);
+        let (z, _) = write_loc_file(ws.path(), "localisation/z_l_english.yml");
+        let (a, _) = write_loc_file(ws.path(), "localisation/a_l_english.yml");
+        let (sib, sib_uri) = write_loc_file(ws.path(), "localisation/sib_l_german.yml");
+        let discovered = [z, a.clone(), sib];
+        let locs = loc_locations_with(&[("has_sibling", &sib_uri, 3)]);
+        let langs = [Lang::English, Lang::French, Lang::German];
+        let none: Vec<String> = Vec::new();
+        let with_sibling = vec!["has_sibling".to_string()];
+
+        let keys = 6;
+        FALLBACK_SORTS.with(|n| n.set(0));
+        let mut fallbacks = FallbackTargets::new(&roots, &discovered, ws.path());
+        let mut resolved = 0;
+        let mut batch = Vec::new();
+        for key in 0..keys {
+            let siblings = if key == 0 { &with_sibling } else { &none };
+            for lang in langs {
+                resolved += 1;
+                batch.push(super::resolve_loc_insert_target(
+                    lang,
+                    siblings,
+                    &locs,
+                    &mut fallbacks,
+                ));
+            }
+        }
+        // Before: one sort per fallback resolution, 18 here. After: one per language reached.
+        assert_eq!(resolved, 18);
+        assert_eq!(FALLBACK_SORTS.with(Cell::get), 3);
+
+        for (idx, got) in batch.iter().enumerate() {
+            let lang = langs[idx % 3];
+            let siblings = if idx / 3 == 0 { &with_sibling } else { &none };
+            let expected =
+                resolve_loc_insert_target(lang, siblings, &locs, &roots, &discovered, ws.path());
+            assert_eq!(got, &expected, "target {idx}");
+        }
+        assert_eq!(
+            batch[3],
+            Some(LocInsertTarget::ExistingFileAppend {
+                uri: Url::from_file_path(&a).unwrap(),
+            })
+        );
+        assert!(matches!(batch[4], Some(LocInsertTarget::NewFile { .. })));
+        // The sibling-specific key keeps its own anchor in the language that has the sibling.
+        assert!(matches!(
+            batch[2],
+            Some(LocInsertTarget::ExistingFileAfterKey { .. })
+        ));
+    }
+
+    #[test]
+    fn a_new_request_sees_changed_discovery_and_a_refused_path_stays_refused() {
+        let ws = tempfile::tempdir().unwrap();
+        let roots = edit_roots([ws.path()]);
+        let outside = tempfile::tempdir().unwrap();
+        let (foreign, _) = write_loc_file(outside.path(), "x_l_english.yml");
+        let locs = crate::LocLocations::default();
+
+        let mut first = FallbackTargets::new(&roots, std::slice::from_ref(&foreign), ws.path());
+        let refused = super::resolve_loc_insert_target(Lang::English, &[], &locs, &mut first);
+        assert_eq!(
+            refused,
+            Some(LocInsertTarget::NewFile {
+                uri: Url::from_file_path(generated_loc_file_path(ws.path(), Lang::English))
+                    .unwrap(),
+            })
+        );
+
+        let (added, _) = write_loc_file(ws.path(), "localisation/new_l_english.yml");
+        let discovered = [foreign, added.clone()];
+        let mut second = FallbackTargets::new(&roots, &discovered, ws.path());
+        let picked = super::resolve_loc_insert_target(Lang::English, &[], &locs, &mut second);
+        assert_eq!(
+            picked,
+            Some(LocInsertTarget::ExistingFileAppend {
+                uri: Url::from_file_path(&added).unwrap(),
+            })
         );
     }
 
