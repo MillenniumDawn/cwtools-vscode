@@ -44,7 +44,6 @@ DISPLAY_ENV_VARS = (
 class Display(NamedTuple):
     name: str
     prefix: list[str]
-    note: str | None
 
     def env(self) -> dict[str, str]:
         env = {
@@ -86,19 +85,19 @@ def resolve_display(*, native: bool = False, platform: str | None = None) -> Dis
             raise RuntimeError(
                 "--native is disabled in CI; host tests must stay headless"
             )
-        return Display("native", [], None)
+        return Display("native", [])
     if choice in {"xvfb", "ozone"} and not system.startswith("linux"):
         raise RuntimeError(
             f"the {choice} headless backend is only supported on Linux, not {system}"
         )
     if choice == "ozone":
-        return Display("ozone", [], None)
+        return Display("ozone", [])
     if choice == "xvfb" or system.startswith("linux"):
         xvfb_run = shutil.which("xvfb-run")
         if xvfb_run is None:
             raise RuntimeError(XVFB_MISSING)
         # -a picks a free server number, so concurrent runs do not collide.
-        return Display("xvfb", [xvfb_run, "-a"], None)
+        return Display("xvfb", [xvfb_run, "-a"])
     raise RuntimeError(
         f"no headless extension-host backend is configured for {system}; "
         "automated host tests currently require Linux with Xvfb. "
@@ -151,8 +150,6 @@ def main(argv: list[str] | None = None) -> int:
     args, extra = parser.parse_known_args(argv)
 
     display = resolve_display(native=args.native)
-    if display.note is not None:
-        sys.stderr.write(f"{display.note}\n")
     command = display.prefix + test_cli_command(
         args.labels or [DEFAULT_LABEL],
         coverage=args.coverage,

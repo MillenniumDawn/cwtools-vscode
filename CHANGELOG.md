@@ -9,6 +9,7 @@
 * The diagnostics guard runs the current and comparison validate through one helper, so a comparison run that times out now prints the last lines of its log, as the current run already did. (#1673)
 * Check Stellaris ship designs for unknown section and component templates (CW227, CW229) during the root block pass, instead of scanning the file's root blocks a second time. The diagnostics are unchanged. (#1563)
 * A watched delete, rename away or newly ignored file now drops alias-key references to its definitions, matching a fresh load. (#1651)
+* Remove the host test launcher's display note, which was always empty, and the two places that printed it. (#1701)
 
 ### 4.0.17
 
