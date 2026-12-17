@@ -7,7 +7,7 @@
 //! the cache, so they always win over disk.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::fs::Metadata;
 use std::time::{Duration, SystemTime};
 
 use super::helpers::is_ident_char;
@@ -27,8 +27,7 @@ pub(crate) struct FileStamp {
 }
 
 impl FileStamp {
-    pub(crate) fn of(path: &Path) -> Option<Self> {
-        let meta = std::fs::metadata(path).ok()?;
+    pub(crate) fn of(meta: &Metadata) -> Option<Self> {
         Some(Self {
             len: meta.len(),
             modified: meta.modified().ok()?,
@@ -118,15 +117,19 @@ impl ScriptWordFilters {
                 .all(|key| is_word_key(key) && !filter.may_contain(key))
     }
 
+    pub(crate) fn is_current(&self, uri: &str, stamp: FileStamp) -> bool {
+        self.entries
+            .get(uri)
+            .is_some_and(|(built, _)| *built == stamp)
+    }
+
     pub(crate) fn insert(&mut self, uri: String, stamp: FileStamp, filter: WordFilter) {
         self.entries.insert(uri, (stamp, filter));
     }
 
     /// Drop filters for files the workspace no longer lists.
     pub(crate) fn retain_listed(&mut self, listed: &HashSet<&str>) {
-        if self.entries.len() > listed.len() {
-            self.entries.retain(|uri, _| listed.contains(uri.as_str()));
-        }
+        self.entries.retain(|uri, _| listed.contains(uri.as_str()));
     }
 
     /// Heap bytes held by the filters and their URIs.

@@ -391,6 +391,23 @@ impl Backend {
         T: Send + 'static,
         F: Fn(&str, &str) -> Vec<T> + Send + Sync + 'static,
     {
+        self.scan_workspace_filtered(uris, None, scan)
+            .await
+            .map(|(hits, _)| hits)
+    }
+
+    /// Filter only the closed half of this snapshot. A second document lookup
+    /// could otherwise cache an unsaved buffer under a disk stamp (#1432).
+    async fn scan_workspace_filtered<T, F>(
+        &self,
+        uris: Vec<String>,
+        keys: Option<Arc<[String]>>,
+        scan: F,
+    ) -> Result<(Vec<T>, usize)>
+    where
+        T: Send + 'static,
+        F: Fn(&str, &str) -> Vec<T> + Send + Sync + 'static,
+    {
         let limit = {
             #[cfg(test)]
             {
@@ -441,8 +458,14 @@ impl Backend {
         )
         .await;
         let roots = self.state.config.read().authorized_roots.clone();
+        let state = Arc::clone(&self.state);
         let scanned = tokio::task::spawn_blocking(move || {
             let mut scanned = Vec::new();
+            let mut reads = 0;
+            if keys.is_some() {
+                let listed = closed.iter().map(String::as_str).collect();
+                state.script_word_filters.lock().retain_listed(&listed);
+            }
             for (uri, text, _, _) in &open {
                 let part = crate::access::with_read_budget(
                     &budget,
@@ -453,18 +476,43 @@ impl Backend {
                 scanned.extend(part);
             }
             for uri in closed {
+                if let Some(keys) = &keys
+                    && let Some(path) = crate::access::authorized_path(&uri, &roots)
+                    && let Ok(meta) = std::fs::metadata(path)
+                    && let Some(stamp) = FileStamp::of(&meta)
+                    && state
+                        .script_word_filters
+                        .lock()
+                        .rules_out(&uri, &stamp, keys)
+                {
+                    continue;
+                }
                 let part = crate::access::scan_authorized_text_with_budget(
                     &uri,
                     &roots,
                     crate::access::MAX_URI_READ_BYTES,
                     &budget,
-                    |text| scan(&uri, text),
+                    |text, metadata| {
+                        reads += 1;
+                        if keys.is_some()
+                            && let Some(stamp) = FileStamp::of(metadata)
+                            && stamp.settled()
+                            && !state.script_word_filters.lock().is_current(&uri, stamp)
+                        {
+                            let filter = WordFilter::from_text(text);
+                            state
+                                .script_word_filters
+                                .lock()
+                                .insert(uri.clone(), stamp, filter);
+                        }
+                        scan(&uri, text)
+                    },
                 )
                 .map_err(|_| navigation_snapshot_budget_error())?
                 .ok_or_else(navigation_snapshot_read_error)?;
                 scanned.extend(part);
             }
-            Ok::<_, tower_lsp::jsonrpc::Error>(scanned)
+            Ok::<_, tower_lsp::jsonrpc::Error>((scanned, reads))
         })
         .await
         .map_err(|_| navigation_snapshot_read_error())??;
@@ -481,70 +529,33 @@ impl Backend {
         Ok(scanned)
     }
 
-    /// The script files a lookup of `keys` must read, with the stamp each closed file
-    /// had before its read. A closed file whose word filter is still current and
-    /// lacks every key is left out; open buffers and unstampable files always stay (#1432).
-    fn loc_script_candidates(
-        &self,
-        keys: &[String],
-    ) -> (Vec<String>, Arc<HashMap<String, FileStamp>>) {
-        let uris = self.script_uris();
-        if uris.is_empty() {
-            return (uris, Arc::default());
-        }
-        let (open, closed): (Vec<String>, Vec<String>) = {
-            let docs = self.state.documents.lock();
-            uris.into_iter().partition(|uri| docs.get(uri).is_some())
-        };
-        let roots = self.state.config.read().authorized_roots.clone();
-        let mut kept = open;
-        let mut stamps = HashMap::new();
-        tokio::task::block_in_place(|| {
-            let mut filters = self.state.script_word_filters.lock();
-            filters.retain_listed(&closed.iter().map(String::as_str).collect());
-            for uri in closed {
-                let stamp = crate::access::authorized_path(&uri, &roots)
-                    .and_then(|path| FileStamp::of(&path));
-                if let Some(stamp) = stamp {
-                    if filters.rules_out(&uri, &stamp, keys) {
-                        continue;
-                    }
-                    if stamp.settled() {
-                        stamps.insert(uri.clone(), stamp);
-                    }
-                }
-                kept.push(uri);
-            }
-        });
-        (kept, Arc::new(stamps))
-    }
-
     /// Script-side uses of `keys`, from a budgeted scan of the script files that can hold them.
     pub(crate) async fn collect_loc_script_usages(
         &self,
         keys: &HashSet<String>,
         fallback: &Url,
     ) -> Result<Vec<Location>> {
+        self.loc_script_scan(keys, fallback, true)
+            .await
+            .map(|(hits, _)| hits)
+    }
+
+    pub(crate) async fn loc_script_scan(
+        &self,
+        keys: &HashSet<String>,
+        fallback: &Url,
+        filtered: bool,
+    ) -> Result<(Vec<Location>, usize)> {
         if keys.is_empty() {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), 0));
         }
-        let keys: Vec<String> = keys.iter().cloned().collect();
-        let (script_uris, stamps) = self.loc_script_candidates(&keys);
-        if script_uris.is_empty() {
-            return Ok(Vec::new());
-        }
-        let state = Arc::clone(&self.state);
+        let keys: Arc<[String]> = keys.iter().cloned().collect();
+        let script_uris = self.script_uris();
+        let filter = filtered.then(|| Arc::clone(&keys));
         let encoding = self.position_encoding();
         let fallback = fallback.clone();
-        let mut out = self
-            .scan_workspace_texts(script_uris, move |uri, text| {
-                if let Some(stamp) = stamps.get(uri) {
-                    let filter = WordFilter::from_text(text);
-                    state
-                        .script_word_filters
-                        .lock()
-                        .insert(uri.to_string(), *stamp, filter);
-                }
+        let (mut out, reads) = self
+            .scan_workspace_filtered(script_uris, filter, move |uri, text| {
                 // Most files hold no key at all; skip their line index and
                 // lowercase copy.
                 if !keys
@@ -560,7 +571,7 @@ impl Backend {
                 let lower = text.to_ascii_lowercase();
                 let mut hits = Vec::new();
                 for ((line0, line), lower_line) in lines.iter().zip(lower.lines()) {
-                    for key_lower in &keys {
+                    for key_lower in keys.iter() {
                         if !lower_line.contains(key_lower.as_str()) {
                             continue;
                         }
@@ -578,7 +589,7 @@ impl Backend {
             })
             .await?;
         out.sort_by(|a, b| (a.uri.as_str(), a.range.start).cmp(&(b.uri.as_str(), b.range.start)));
-        Ok(out)
+        Ok((out, reads))
     }
 
     pub(crate) async fn references_impl(
@@ -1249,6 +1260,38 @@ mod tests {
             (1, 0),
             "live buffer hides the disk text"
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn loc_script_lookup_never_caches_a_buffer_opened_before_the_snapshot() {
+        use crate::state::{HoldGate, HoldPoint};
+
+        let fixture = Arc::new(LocScriptFixture::new());
+        let gate = HoldGate::new(HoldPoint::NavigationSnapshotWalk);
+        *fixture.state.hold_gate.lock() = Some(gate.clone());
+        let lookup = tokio::spawn({
+            let fixture = fixture.clone();
+            async move { fixture.lookup("rare_key").await }
+        });
+        let arrived = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while !gate.has_arrived() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        fixture.open(RARE_FILE, "title = other\n");
+        gate.release();
+        arrived.expect("lookup reached the snapshot");
+        let (hits, reads) = lookup.await.unwrap();
+        assert_eq!((hits.len(), reads), (0, LOC_SCRIPT_FILES - 1));
+
+        fixture
+            .state
+            .documents
+            .lock()
+            .remove(&fixture.uri(RARE_FILE));
+        let (hits, reads) = fixture.lookup("rare_key").await;
+        assert_eq!((hits.len(), reads), (1, 1), "disk wins after close");
     }
 
     #[tokio::test(flavor = "multi_thread")]

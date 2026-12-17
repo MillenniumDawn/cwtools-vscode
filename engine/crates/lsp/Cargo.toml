@@ -53,6 +53,10 @@ name = "validate"
 harness = false
 
 [[bench]]
+name = "loc_references"
+harness = false
+
+[[bench]]
 name = "loc_display"
 harness = false
 

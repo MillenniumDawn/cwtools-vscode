@@ -1,6 +1,6 @@
 ### Unreleased
 
-* Find-references on a localization key skips closed script files that cannot hold the key. Each scan keeps a small word filter per file, checked against the file's size and modification time, so a repeat lookup of a rare key reads one file instead of all of them. Open buffers are never filtered, and files edited in the last two seconds are always read. (#1432)
+* Find-references on a localization key skips closed script files that cannot hold the key. Only disk reads populate the word filters. Each repeat lookup checks the file's size and modification time before skipping it. Open buffers are never filtered, and files edited in the last two seconds are always read. (#1432)
 * Completion logs its per-request summary through one timings value instead of repeating the start time and three phase durations at each of its twelve exits. The logged fields are unchanged. (#1688)
 * The flat fallback completion (no rule context) filters every known variable and event target by what you typed before capping the list at 2,000, so a matching name is always offered and the same input gives the same list in every session. Before, it kept whichever 2,000 the hash map listed first and filtered only those. (#1672)
 * The server scans one workspace folder. When a client opens several, it now warns that only the first is scanned and names the rest, instead of silently leaving them unindexed. The bundled extension runs one server per folder and is unaffected. (#1240)
