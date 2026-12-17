@@ -17,10 +17,9 @@ use crate::state::LineIndex;
 use crate::{AstSource, Backend, CompletionCacheEntry};
 
 use super::{
-    CONTEXT_CAP, CONTEXT_COMPLETE_THRESHOLD, ValueCompletionSets, anchor_items,
+    CONTEXT_CAP, CONTEXT_COMPLETE_THRESHOLD, ValueCompletionSets, anchor_items, best_matches,
     completions_from_rules, cwt, filter_by_token, loc_completions, loc_keys, prepare_context_items,
-    root_type_snippets, scope_names, sort_by_token, sort_for_kind, token_matches,
-    value_completions, value_rules_need_loc_keys,
+    root_type_snippets, scope_names, sort_for_kind, value_completions, value_rules_need_loc_keys,
 };
 
 fn completion_request_is_current(
@@ -584,20 +583,13 @@ impl Backend {
         let hit = {
             let guard = self.state.fallback_cache.lock();
             match guard.as_ref() {
-                Some(cached) if cached.revision == revision && !cached.items.is_empty() => Some(
-                    cached
-                        .items
-                        .iter()
-                        .filter(|it| token_matches(it, &token))
-                        .cloned()
-                        .collect::<Vec<_>>(),
-                ),
+                Some(cached) if cached.revision == revision && !cached.items.is_empty() => {
+                    Some(best_matches(&cached.items, &token, FALLBACK_CAP))
+                }
                 _ => None,
             }
         };
         if let Some(mut items) = hit {
-            sort_by_token(&mut items, &token);
-            items.truncate(FALLBACK_CAP);
             anchor_items(&mut items, replace_range);
             log_completion_summary(
                 t_start.elapsed(),
@@ -657,14 +649,8 @@ impl Backend {
             // Always flag the fallback `is_incomplete` so the client re-requests on each
             // keystroke; otherwise VS Code keeps filtering this generic dump after the
             // parse recovers and a context-aware list is available (#41).
-            let mut returned: Vec<CompletionItem> = items
-                .iter()
-                .filter(|it| token_matches(it, &token))
-                .cloned()
-                .collect();
+            let mut returned = best_matches(&items, &token, FALLBACK_CAP);
             *self.state.fallback_cache.lock() = Some(CompletionCacheEntry { revision, items });
-            sort_by_token(&mut returned, &token);
-            returned.truncate(FALLBACK_CAP);
             anchor_items(&mut returned, replace_range);
             log_completion_summary(
                 t_start.elapsed(),
