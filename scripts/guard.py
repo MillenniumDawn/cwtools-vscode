@@ -413,6 +413,44 @@ def validate_status_problem(status: int) -> str | None:
     return f"exited {status}"
 
 
+def run_validate(
+    cmd: list[str], raw_path: Path, log_path: Path, env: dict[str, str]
+) -> str | None:
+    """Run one validate into log_path; return why there is no report, or None."""
+    try:
+        with log_path.open("w", encoding="utf-8", errors="surrogateescape") as log:
+            status = subprocess.run(
+                cmd,
+                env=env,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                check=False,
+                timeout=VALIDATE_TIMEOUT_SECONDS,
+            ).returncode
+    except subprocess.TimeoutExpired:
+        text = log_path.read_text(encoding="utf-8", errors="replace")
+        tail = text.splitlines()[-VALIDATE_LOG_TAIL_LINES:]
+        print(
+            f"guard: validate timed out after {VALIDATE_TIMEOUT_SECONDS} seconds",
+            file=sys.stderr,
+        )
+        print(
+            f"guard: last {VALIDATE_LOG_TAIL_LINES} lines of {log_path.name}:",
+            file=sys.stderr,
+        )
+        if tail:
+            print("\n".join(tail), file=sys.stderr)
+        return "validate timed out, no report to compare"
+    problem = validate_status_problem(status)
+    if problem is not None:
+        text = log_path.read_text(encoding="utf-8", errors="replace")
+        print("\n".join(text.splitlines()[:40]), file=sys.stderr)
+        return f"validate {problem}, no report to compare"
+    if not raw_path.is_file() or raw_path.stat().st_size == 0:
+        return f"validate wrote no report to {raw_path}"
+    return None
+
+
 def die(message: str) -> NoReturn:
     print(f"guard: {message}", file=sys.stderr)
     raise SystemExit(2)
@@ -669,59 +707,26 @@ def run_guard(config: Config) -> int:
         print(f"guard: {corpus} [{corpus_rev}]")
         print(f"guard: {rules} [{rules_rev}]")
 
-        cmd = [
-            str(config.bin),
-            "validate",
-            "--game",
-            config.game,
-            "--directory",
-            str(corpus),
-            "--rules",
-            str(rules),
-            "--report-type",
-            "csv",
-            "--output-file",
-            str(raw_path),
-            *strict_config,
-        ]
+        def validate_cmd(binary: Path, report: Path) -> list[str]:
+            cmd = [str(binary), "validate", "--game", config.game]
+            cmd += ["--directory", str(corpus), "--rules", str(rules)]
+            cmd += ["--report-type", "csv", "--output-file", str(report)]
+            cmd += strict_config
+            if vanilla is not None:
+                cmd += ["--vanilla", str(vanilla), "--no-vanilla-cache"]
+            return cmd
+
         if vanilla is not None:
             print(f"guard: {vanilla} [{vanilla_rev}]")
-            cmd.extend(["--vanilla", str(vanilla), "--no-vanilla-cache"])
-
-        try:
-            with log_path.open("w", encoding="utf-8", errors="surrogateescape") as log:
-                status = subprocess.run(
-                    cmd,
-                    env=validation_env(work / "current-cache", config.exact_inputs),
-                    stdout=log,
-                    stderr=subprocess.STDOUT,
-                    check=False,
-                    timeout=VALIDATE_TIMEOUT_SECONDS,
-                ).returncode
-        except subprocess.TimeoutExpired:
+        failure = run_validate(
+            validate_cmd(config.bin, raw_path),
+            raw_path,
+            log_path,
+            validation_env(work / "current-cache", config.exact_inputs),
+        )
+        if failure is not None:
             keep = True
-            text = log_path.read_text(encoding="utf-8", errors="replace")
-            tail = text.splitlines()[-VALIDATE_LOG_TAIL_LINES:]
-            print(
-                f"guard: validate timed out after {VALIDATE_TIMEOUT_SECONDS} seconds",
-                file=sys.stderr,
-            )
-            print(
-                f"guard: last {VALIDATE_LOG_TAIL_LINES} lines of validate.log:",
-                file=sys.stderr,
-            )
-            if tail:
-                print("\n".join(tail), file=sys.stderr)
-            die("validate timed out, no report to compare")
-        problem = validate_status_problem(status)
-        if problem is not None:
-            keep = True
-            text = log_path.read_text(encoding="utf-8", errors="replace")
-            print("\n".join(text.splitlines()[:40]), file=sys.stderr)
-            die(f"validate {problem}, no report to compare")
-        if not raw_path.is_file() or raw_path.stat().st_size == 0:
-            keep = True
-            die(f"validate wrote no report to {raw_path}")
+            die(failure)
 
         raw = raw_path.read_text(encoding="utf-8", errors="surrogateescape")
         rule_root = rules if config.preset == "stellaris" else None
@@ -737,52 +742,15 @@ def run_guard(config: Config) -> int:
                 die("comparison binary was not prepared")
             comparison_raw_path = work / "comparison-report.csv"
             comparison_log_path = work / "comparison-validate.log"
-            comparison_cmd = [
-                str(comparison_bin),
-                "validate",
-                "--game",
-                config.game,
-                "--directory",
-                str(corpus),
-                "--rules",
-                str(rules),
-                "--report-type",
-                "csv",
-                "--output-file",
-                str(comparison_raw_path),
-                *strict_config,
-            ]
-            if vanilla is not None:
-                comparison_cmd.extend(["--vanilla", str(vanilla), "--no-vanilla-cache"])
-            try:
-                with comparison_log_path.open(
-                    "w", encoding="utf-8", errors="surrogateescape"
-                ) as log:
-                    comparison_status = subprocess.run(
-                        comparison_cmd,
-                        env=validation_env(
-                            work / "comparison-cache", config.exact_inputs
-                        ),
-                        stdout=log,
-                        stderr=subprocess.STDOUT,
-                        check=False,
-                        timeout=VALIDATE_TIMEOUT_SECONDS,
-                    ).returncode
-            except subprocess.TimeoutExpired:
+            failure = run_validate(
+                validate_cmd(comparison_bin, comparison_raw_path),
+                comparison_raw_path,
+                comparison_log_path,
+                validation_env(work / "comparison-cache", config.exact_inputs),
+            )
+            if failure is not None:
                 keep = True
-                die("comparison validate timed out, no report to compare")
-            comparison_problem = validate_status_problem(comparison_status)
-            if comparison_problem is not None:
-                keep = True
-                text = comparison_log_path.read_text(encoding="utf-8", errors="replace")
-                print("\n".join(text.splitlines()[:40]), file=sys.stderr)
-                die(f"comparison validate {comparison_problem}, no report to compare")
-            if (
-                not comparison_raw_path.is_file()
-                or comparison_raw_path.stat().st_size == 0
-            ):
-                keep = True
-                die(f"comparison validate wrote no report to {comparison_raw_path}")
+                die(f"comparison {failure}")
             comparison_raw = comparison_raw_path.read_text(
                 encoding="utf-8", errors="surrogateescape"
             )
