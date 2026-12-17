@@ -16,7 +16,7 @@ pub(crate) use scope_names::loc_completions;
 
 pub use filter::{CONTEXT_CAP, CONTEXT_COMPLETE_THRESHOLD, prepare_context_items};
 pub(crate) use filter::{
-    anchor_items, filter_by_token, sort_by_token, sort_for_kind, subsequence_match, token_matches,
+    anchor_items, best_matches, filter_by_token, sort_for_kind, subsequence_match,
 };
 pub(crate) use snippets::generate_node_snippet;
 

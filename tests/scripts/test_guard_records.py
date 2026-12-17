@@ -33,7 +33,7 @@ def _run_guard(
     work = tmp_path / "work"
     work.mkdir(exist_ok=True)
     monkeypatch.setattr(guard.tempfile, "mkdtemp", lambda **_kwargs: str(work))
-    monkeypatch.setattr(guard, "describe", lambda _directory: REVISION)
+    monkeypatch.setattr(guard, "revision", lambda _directory, **_kwargs: REVISION)
 
     def run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
         if command[0] == "git":

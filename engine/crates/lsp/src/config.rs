@@ -174,6 +174,30 @@ fn folders_to_paths(uris: &[String]) -> Vec<std::path::PathBuf> {
         .collect()
 }
 
+/// The warning for workspace folders the server accepted but does not scan (#1240), or
+/// `None` when the primary is the only folder. The server scans one root; the rest stay
+/// tracked so removing the primary promotes the next one (#661).
+fn inactive_roots_notice(
+    primary_uri: Option<&str>,
+    roots: &[std::path::PathBuf],
+) -> Option<String> {
+    let primary = primary_uri.and_then(crate::access::file_uri_to_path)?;
+    let ignored: Vec<String> = roots
+        .iter()
+        .filter(|root| **root != primary)
+        .map(|root| root.display().to_string())
+        .collect();
+    if ignored.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "CWTools scans one workspace folder per server. Scanning {}; not scanning {}. \
+         Open each folder in its own server, or remove the first folder to switch.",
+        primary.display(),
+        ignored.join(", "),
+    ))
+}
+
 /// The primary after a folder change (#661): a surviving primary stays put,
 /// otherwise an added folder wins, else the first surviving root is promoted.
 fn replacement_primary(
@@ -931,6 +955,17 @@ impl Backend {
         true
     }
 
+    /// Tells the client about accepted folders that are not scanned (#1240).
+    pub(crate) async fn warn_inactive_roots(&self) {
+        let notice = {
+            let cfg = self.state.config.read();
+            inactive_roots_notice(cfg.workspace_uri.as_deref(), &cfg.workspace_roots)
+        };
+        if let Some(notice) = notice {
+            self.client.show_message(MessageType::WARNING, notice).await;
+        }
+    }
+
     pub(crate) async fn did_change_workspace_folders_impl(
         &self,
         params: DidChangeWorkspaceFoldersParams,
@@ -992,6 +1027,7 @@ impl Backend {
                 .fetch_add(1, Ordering::Release);
             next
         };
+        self.warn_inactive_roots().await;
         let open_uris: Vec<String> = {
             let documents = self.state.documents.lock();
             documents.keys().cloned().collect()
@@ -2491,6 +2527,35 @@ mod tests {
         };
         let paths = folders_to_paths(&[file_uri.to_string()]);
         assert_eq!(paths.len(), 1);
+    }
+
+    #[test]
+    fn inactive_roots_notice_names_every_unscanned_folder() {
+        let uri = |name: &str| {
+            if cfg!(windows) {
+                format!("file:///C:/{name}")
+            } else {
+                format!("file:///{name}")
+            }
+        };
+        let (a, b, c) = (uri("ws-a"), uri("ws-b"), uri("ws-c"));
+        let roots = folders_to_paths(&[a.clone(), b, c]);
+        let notice = inactive_roots_notice(Some(&a), &roots).expect("two folders are not scanned");
+        assert!(
+            notice.contains("one workspace folder per server"),
+            "{notice}"
+        );
+        assert!(
+            notice.contains("ws-b") && notice.contains("ws-c"),
+            "{notice}"
+        );
+        assert!(notice.starts_with(&format!(
+            "CWTools scans one workspace folder per server. Scanning {}",
+            roots[0].display()
+        )));
+
+        assert_eq!(inactive_roots_notice(Some(&a), &roots[..1]), None);
+        assert_eq!(inactive_roots_notice(None, &roots), None);
     }
 
     #[test]

@@ -156,8 +156,6 @@ def main(argv: list[str] | None = None) -> int:
     clean_coverage()
     try:
         display = resolve_display()
-        if display.note is not None:
-            sys.stderr.write(f"{display.note}\n")
         if not args.skip_compile:
             _run(
                 "extension compilation",

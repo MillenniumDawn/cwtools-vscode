@@ -655,10 +655,13 @@ fn analyze(job: &Job, first_run: bool) -> Analysis {
             format!("{}{}", s, std::path::MAIN_SEPARATOR)
         }
     };
-    for d in session.loc_project_diagnostics() {
-        if !d.file.starts_with(&dir_prefix)
-            || !codes::wanted(d.code, only_codes, ignore_codes)
-            || !scope::wanted(scope.as_ref(), &d.file)
+    // The directory and scope filters run before linting, so excluded files are never
+    // linted. Every diagnostic's `file` is the path of the file it came from.
+    let loc_diagnostics = session.loc_project_diagnostics_where(|file| {
+        file.starts_with(&dir_prefix) && scope::wanted(scope.as_ref(), file)
+    });
+    for d in loc_diagnostics {
+        if !codes::wanted(d.code, only_codes, ignore_codes)
             || sources.inline_suppressed(&d.file, d.line as u32, d.code)
         {
             continue;

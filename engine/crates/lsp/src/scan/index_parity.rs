@@ -1028,10 +1028,9 @@ async fn watched_creates_and_deletes_match_a_fresh_load() {
     .await;
 }
 
-// A watched delete of a definition leaves the alias-key references to it in
-// the index (se_b's `se_a = yes`); a fresh load has none.
+// A watched delete must drop the alias-key references to the deleted definition
+// (se_b's `se_a = yes`).
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "a watched delete keeps alias-key references to the deleted definition, see report"]
 async fn deleting_a_referenced_definition_matches_a_fresh_load() {
     replay(&[Op::Delete(SE_A_PATH)]).await;
 }

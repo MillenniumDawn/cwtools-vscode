@@ -37,7 +37,6 @@ def test_linux_uses_xvfb_run(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert display.name == "xvfb"
     assert display.prefix == ["/usr/bin/xvfb-run", "-a"]
-    assert display.note is None
 
 
 @pytest.mark.usefixtures("no_override")
@@ -70,7 +69,6 @@ def test_native_flag_wins_over_the_linux_backend(
 
     assert display.name == "native"
     assert display.prefix == []
-    assert display.note is None
 
 
 def test_ozone_override_adds_no_prefix(monkeypatch: pytest.MonkeyPatch) -> None:
