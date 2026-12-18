@@ -1,6 +1,7 @@
 ### Unreleased
 
 * Update `semver` from 7.8.5 to 7.8.6 to fix excessive CPU use when parsing long version ranges (GHSA-rfgr-cjwv-66j6).
+* The fix-all and format-workspace commands share one handler, and the palette context keys come from one table that reads the server's command list once. The messages and the key states are unchanged. The comment that called the graph panel lazily imported now says it loads at every activation. (#1694, #1695)
 
 ### 4.0.18
 

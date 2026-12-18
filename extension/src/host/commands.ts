@@ -8,9 +8,10 @@ import {
 	type GraphData,
 	type GraphPanelState,
 } from "../common/graphTypes";
-import { serverCommand } from "../common/serverCommandContract";
+import { serverCommand, type ServerCommandName } from "../common/serverCommandContract";
 import {
 	graphDataAvailable,
+	graphEntityAtPositionAvailable,
 	fixAllWorkspaceAvailable,
 	formatWorkspaceAvailable,
 	validateWorkspaceAvailable,
@@ -18,98 +19,78 @@ import {
 import type { EditorTracker } from "./documentLanguage";
 import { errorMessage, logError, outputChannel } from "./logger";
 import { hostTimings, profilingReport, webviewTimings } from "./hostTimings";
-import { runCancellableExecuteCommand } from "./commandProgress";
+import {
+	runCancellableExecuteCommand,
+	type CommandProgressOptions,
+} from "./commandProgress";
 import { showServerBlockedDialog } from "./serverBlockedDialog";
 import { GAMES } from "./games";
 import { findVanillaInstallations, vanillaContentRoot } from "./baseGame";
 import { ignoreDiagnosticCode } from "./ignoreDiagnostic";
 import { applyCodeAction } from "./codeActionEdit";
-// Type-only: the graph panel stays lazily imported (it pulls in the webview
-// plumbing), and `import type` is erased, so naming its shape here doesn't
-// pull it into the activation path.
+// Type-only: the commands reach the graph panel through `import()`, never a
+// static import. `registerCommands` still loads it on every activation (for
+// the webview serializer), so it is not deferred; `import type` is erased.
 import type * as graphPanelModule from "./graphPanel";
 
 type GraphPanelModule = typeof graphPanelModule;
 
+type ServerCommandList = readonly string[] | undefined;
+
+// The one read of what the running server advertises.
+function advertisedCommands(client: LanguageClient): ServerCommandList {
+	return client.initializeResult?.capabilities.executeCommandProvider?.commands;
+}
+
 function serverProvidesGraphData(client: LanguageClient): boolean {
-	return graphDataAvailable(
-		client.initializeResult?.capabilities.executeCommandProvider?.commands,
-	);
+	return graphDataAvailable(advertisedCommands(client));
 }
 
 function serverProvidesGraphEntityAtPosition(client: LanguageClient): boolean {
-	return client.initializeResult?.capabilities.executeCommandProvider?.commands?.includes(
-		serverCommand("getGraphEntityAtPosition"),
-	) ?? false;
+	return graphEntityAtPositionAvailable(advertisedCommands(client));
 }
 
 function serverProvidesFixAll(client: LanguageClient): boolean {
-	return fixAllWorkspaceAvailable(
-		client.initializeResult?.capabilities.executeCommandProvider?.commands,
-	);
+	return fixAllWorkspaceAvailable(advertisedCommands(client));
 }
 
 function serverProvidesFormatWorkspace(client: LanguageClient): boolean {
-	return formatWorkspaceAvailable(
-		client.initializeResult?.capabilities.executeCommandProvider?.commands,
-	);
+	return formatWorkspaceAvailable(advertisedCommands(client));
 }
 
-function serverProvidesValidateWorkspace(client: LanguageClient): boolean {
-	return validateWorkspaceAvailable(
-		client.initializeResult?.capabilities.executeCommandProvider?.commands,
-	);
-}
-
-// Gates the palette entries and the editor-title button. The client state
-// handler calls it whenever the client reaches Running, when the server's
-// capabilities are known.
-export function publishCommandAvailability(client: LanguageClient): void {
+// The context keys that gate the palette entries and the editor-title button,
+// in the order they are set, each with whether the server's advertised commands
+// turn it on. Publish evaluates the predicates; clear sets every key false.
+const COMMAND_CONTEXTS: ReadonlyArray<
+	readonly [key: string, available: (serverCommands: ServerCommandList) => boolean]
+> = [
 	// The server-owned palette commands exist only while the server that
 	// registered them is running.
-	void commands.executeCommand("setContext", "cwtoolsServerRunning", true);
-	void commands.executeCommand(
-		"setContext",
-		"cwtoolsGraphAvailable",
-		serverProvidesGraphData(client),
-	);
-	void commands.executeCommand(
-		"setContext",
+	["cwtoolsServerRunning", () => true],
+	["cwtoolsGraphAvailable", graphDataAvailable],
+	[
 		"cwtoolsGraphFromHereAvailable",
-		serverProvidesGraphData(client) && serverProvidesGraphEntityAtPosition(client),
-	);
-	void commands.executeCommand(
-		"setContext",
-		"cwtoolsFixAllAvailable",
-		serverProvidesFixAll(client),
-	);
-	void commands.executeCommand(
-		"setContext",
-		"cwtoolsFormatWorkspaceAvailable",
-		serverProvidesFormatWorkspace(client),
-	);
-	void commands.executeCommand(
-		"setContext",
-		"cwtoolsValidateWorkspaceAvailable",
-		serverProvidesValidateWorkspace(client),
-	);
+		(serverCommands) =>
+			graphDataAvailable(serverCommands) && graphEntityAtPositionAvailable(serverCommands),
+	],
+	["cwtoolsFixAllAvailable", fixAllWorkspaceAvailable],
+	["cwtoolsFormatWorkspaceAvailable", formatWorkspaceAvailable],
+	["cwtoolsValidateWorkspaceAvailable", validateWorkspaceAvailable],
+];
+
+// The client state handler calls it whenever the client reaches Running, when
+// the server's capabilities are known.
+export function publishCommandAvailability(client: LanguageClient): void {
+	const serverCommands = advertisedCommands(client);
+	for (const [key, available] of COMMAND_CONTEXTS) {
+		void commands.executeCommand("setContext", key, available(serverCommands));
+	}
 }
 
 export function clearCommandAvailability(): void {
-	void commands.executeCommand("setContext", "cwtoolsServerRunning", false);
-	void commands.executeCommand("setContext", "cwtoolsGraphAvailable", false);
-	void commands.executeCommand("setContext", "cwtoolsGraphFromHereAvailable", false);
-	void commands.executeCommand("setContext", "cwtoolsFixAllAvailable", false);
-	void commands.executeCommand(
-		"setContext",
-		"cwtoolsFormatWorkspaceAvailable",
-		false,
-	);
-	void commands.executeCommand(
-		"setContext",
-		"cwtoolsValidateWorkspaceAvailable",
-		false,
-	);
+	for (const [key] of COMMAND_CONTEXTS) {
+		void commands.executeCommand("setContext", key, false);
+	}
 }
 
 function requireRunningServer(client: LanguageClient): boolean {
@@ -122,6 +103,51 @@ function requireRunningServer(client: LanguageClient): boolean {
 		),
 	);
 	return false;
+}
+
+interface WorkspaceCommand {
+	command: ServerCommandName;
+	available: (client: LanguageClient) => boolean;
+	// Localized by the caller, so each `l10n.t` keeps its literal for extraction.
+	unsupported: string;
+	title: string;
+	failed: (message: string) => string;
+	progress?: CommandProgressOptions;
+}
+
+// Runs one server command over the whole workspace and shows its reply.
+async function runWorkspaceCommand(
+	client: LanguageClient,
+	spec: WorkspaceCommand,
+): Promise<void> {
+	if (!requireRunningServer(client)) {
+		return;
+	}
+	if (!spec.available(client)) {
+		window.showWarningMessage(spec.unsupported);
+		return;
+	}
+	try {
+		const result = await runCancellableExecuteCommand(
+			client,
+			spec.command,
+			[],
+			spec.title,
+			spec.progress,
+		);
+		if (typeof result === "string" && result.length > 0) {
+			window.showInformationMessage(`CWTools: ${result}`);
+		}
+	} catch (err) {
+		if (!client.isRunning()) {
+			requireRunningServer(client);
+			return;
+		}
+		if (err instanceof vscode.CancellationError) {
+			return;
+		}
+		window.showErrorMessage(spec.failed(errorMessage(err)));
+	}
 }
 
 // The server rejects any depth below 1, so the prompt and the stored depth share this.
@@ -677,84 +703,34 @@ export function registerCommands(
 	);
 
 	context.subscriptions.push(
-		commands.registerCommand("cwtools.fixAllWorkspace", async () => {
-			if (!requireRunningServer(client)) {
-				return;
-			}
-			if (!serverProvidesFixAll(client)) {
-				window.showWarningMessage(
-					l10n.t(
-						"CWTools: this language server doesn't support fixing the workspace. Update the language server to enable it.",
-					),
-				);
-				return;
-			}
-			try {
-				const result = await runCancellableExecuteCommand(
-					client,
-					serverCommand("fixAllWorkspace"),
-					[],
-					l10n.t("CWTools: Fix all auto-fixable problems in workspace"),
-					// Lands as a single workspace edit from an already-computed
-					// snapshot: there is no half-applied state to stop in, so
-					// Cancel stays the `$/cancelRequest` fallback.
-					{ serverProgress: false },
-				);
-				if (typeof result === "string" && result.length > 0) {
-					window.showInformationMessage(`CWTools: ${result}`);
-				}
-			} catch (err) {
-				if (!client.isRunning()) {
-					requireRunningServer(client);
-					return;
-				}
-				if (err instanceof vscode.CancellationError) {
-					return;
-				}
-				const msg = errorMessage(err);
-				window.showErrorMessage(
-					l10n.t("CWTools: fixAllWorkspace failed: {0}", msg),
-				);
-			}
-		}),
+		commands.registerCommand("cwtools.fixAllWorkspace", () =>
+			runWorkspaceCommand(client, {
+				command: serverCommand("fixAllWorkspace"),
+				available: serverProvidesFixAll,
+				unsupported: l10n.t(
+					"CWTools: this language server doesn't support fixing the workspace. Update the language server to enable it.",
+				),
+				title: l10n.t("CWTools: Fix all auto-fixable problems in workspace"),
+				failed: (msg) => l10n.t("CWTools: fixAllWorkspace failed: {0}", msg),
+				// Lands as a single workspace edit from an already-computed
+				// snapshot: there is no half-applied state to stop in, so
+				// Cancel stays the `$/cancelRequest` fallback.
+				progress: { serverProgress: false },
+			}),
+		),
 	);
 
 	context.subscriptions.push(
-		commands.registerCommand("cwtools.formatWorkspace", async () => {
-			if (!requireRunningServer(client)) {
-				return;
-			}
-			if (!serverProvidesFormatWorkspace(client)) {
-				window.showWarningMessage(
-					l10n.t(
-						"CWTools: this language server doesn't support formatting the workspace. Update the language server to enable it.",
-					),
-				);
-				return;
-			}
-			try {
-				const result = await runCancellableExecuteCommand(
-					client,
-					serverCommand("formatWorkspace"),
-					[],
-					l10n.t("CWTools: Format workspace"),
-				);
-				if (typeof result === "string" && result.length > 0) {
-					window.showInformationMessage(`CWTools: ${result}`);
-				}
-			} catch (err) {
-				if (!client.isRunning()) {
-					requireRunningServer(client);
-					return;
-				}
-				if (err instanceof vscode.CancellationError) {
-					return;
-				}
-				const msg = errorMessage(err);
-				window.showErrorMessage(
-					l10n.t("CWTools: formatWorkspace failed: {0}", msg),
-				);
-			}
-		}),
+		commands.registerCommand("cwtools.formatWorkspace", () =>
+			runWorkspaceCommand(client, {
+				command: serverCommand("formatWorkspace"),
+				available: serverProvidesFormatWorkspace,
+				unsupported: l10n.t(
+					"CWTools: this language server doesn't support formatting the workspace. Update the language server to enable it.",
+				),
+				title: l10n.t("CWTools: Format workspace"),
+				failed: (msg) => l10n.t("CWTools: formatWorkspace failed: {0}", msg),
+			}),
+		),
 	);
 }

@@ -9,6 +9,14 @@ export function graphDataAvailable(serverCommands: readonly string[] | undefined
 	return serverCommands?.includes(GRAPH_DATA_COMMAND) ?? false;
 }
 
+export const GRAPH_ENTITY_AT_POSITION_COMMAND = serverCommand("getGraphEntityAtPosition");
+
+export function graphEntityAtPositionAvailable(
+	serverCommands: readonly string[] | undefined,
+): boolean {
+	return serverCommands?.includes(GRAPH_ENTITY_AT_POSITION_COMMAND) ?? false;
+}
+
 // The workspace-wide auto-fix runs the server's `fixAllWorkspace` command. The
 // pinned engine doesn't advertise it, so the palette entry is hidden rather than
 // dead-ending in a protocol error; a newer server lights it back up.

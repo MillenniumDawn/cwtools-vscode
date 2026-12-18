@@ -115,6 +115,7 @@ vi.mock("../../src/host/baseGame", async (importOriginal) => ({
 
 import {
 	clearCommandAvailability,
+	publishCommandAvailability,
 	registerCommands,
 } from "../../src/host/commands";
 import { GraphPanel } from "../../src/host/graphPanel";
@@ -291,6 +292,68 @@ suite("registered workspace commands", () => {
 			["setContext", "cwtoolsFormatWorkspaceAvailable", false],
 			["setContext", "cwtoolsValidateWorkspaceAvailable", false],
 		]);
+	});
+
+	suite("publishCommandAvailability", () => {
+		const published = () =>
+			Object.fromEntries(
+				state.executeCommand.mock.calls.map(([, key, value]) => [key, value]),
+			) as Record<string, boolean>;
+
+		test("sets each context from the commands the server advertises, in table order", () => {
+			publishCommandAvailability(
+				fakeClient(["getGraphData", "formatWorkspace"]) as unknown as LanguageClient,
+			);
+
+			assert.deepStrictEqual(state.executeCommand.mock.calls, [
+				["setContext", "cwtoolsServerRunning", true],
+				["setContext", "cwtoolsGraphAvailable", true],
+				["setContext", "cwtoolsGraphFromHereAvailable", false],
+				["setContext", "cwtoolsFixAllAvailable", false],
+				["setContext", "cwtoolsFormatWorkspaceAvailable", true],
+				["setContext", "cwtoolsValidateWorkspaceAvailable", false],
+			]);
+		});
+
+		test("graph-from-here needs both the graph data and the cursor lookup", () => {
+			publishCommandAvailability(
+				fakeClient(["getGraphData", "getGraphEntityAtPosition"]) as unknown as LanguageClient,
+			);
+			assert.strictEqual(published().cwtoolsGraphFromHereAvailable, true);
+
+			state.executeCommand.mockReset();
+			publishCommandAvailability(
+				fakeClient(["getGraphEntityAtPosition"]) as unknown as LanguageClient,
+			);
+			assert.strictEqual(published().cwtoolsGraphFromHereAvailable, false);
+		});
+
+		test("a server with no command list still marks itself running", () => {
+			publishCommandAvailability({} as unknown as LanguageClient);
+
+			assert.deepStrictEqual(Object.values(published()), [
+				true,
+				false,
+				false,
+				false,
+				false,
+				false,
+			]);
+		});
+
+		test("reads the server's command list once", () => {
+			let reads = 0;
+			const client = {
+				get initializeResult() {
+					reads += 1;
+					return { capabilities: { executeCommandProvider: { commands: [] } } };
+				},
+			};
+
+			publishCommandAvailability(client as unknown as LanguageClient);
+
+			assert.strictEqual(reads, 1);
+		});
 	});
 
 	suite("graph requests", () => {
