@@ -332,7 +332,23 @@ fn validate_alias_usage_uncached(
     let mut best_is_block = false;
     let mut only_match: Option<ValidationError> = None;
     let mut temp: Vec<ValidationError> = Vec::new();
+    // `= yes` accepts any block, so it must not shadow a block overload (#1202).
+    let skip_specific_leaf = clause_overload
+        && overloads_conf
+            .iter()
+            .any(|((rt, _), _)| matches!(rt, RuleType::NodeRule { .. }));
     for &((rule_type, opts), _) in &overloads_conf {
+        if skip_specific_leaf
+            && matches!(
+                rule_type,
+                RuleType::LeafRule {
+                    right: NewField::SpecificField(_),
+                    ..
+                }
+            )
+        {
+            continue;
+        }
         temp.clear();
         match rule_type {
             RuleType::LeafRule { .. } => {
@@ -533,14 +549,18 @@ alias[effect:recurse] = { alias_name[effect] = alias_match_left[effect] }
     }
 
     fn clause_overload_errors(rules: &str) -> Vec<ValidationError> {
+        overload_errors(
+            rules,
+            "foo = { recurse = { unexpected_a = yes unexpected_b = yes } }\n",
+        )
+    }
+
+    fn overload_errors(rules: &str, script: &str) -> Vec<ValidationError> {
         let source = format!(
             "types = {{ type[foo] = {{ path = \"game/common/foo\" }} }}\nfoo = {{ alias_name[effect] = alias_match_left[effect] }}\n{rules}"
         );
         let (table, ruleset) = prepared_for(&source);
-        let parsed = parse_string(
-            "foo = { recurse = { unexpected_a = yes unexpected_b = yes } }\n",
-            &table,
-        );
+        let parsed = parse_string(script, &table);
         let registry = build_scope_registry_arc(&ruleset, None);
         let prepared = Prepared {
             ruleset: &ruleset,
@@ -584,6 +604,57 @@ alias[effect:recurse] = { alias_name[effect] = alias_match_left[effect] }
                 "the leaf shape mismatch should not hide the clause errors: {errors:?}"
             );
         }
+    }
+
+    /// `= yes` accepts a block in `field_matches_value`, so it must not shadow
+    /// the block overload for the same key (#1202).
+    const YES_AND_BLOCK: &str = r#"
+        alias[effect:recurse] = yes
+        alias[effect:recurse] = { known = scalar }
+    "#;
+
+    fn codes(errors: &[ValidationError]) -> Vec<Option<&str>> {
+        errors.iter().map(|error| error.code).collect()
+    }
+
+    #[test]
+    fn specific_leaf_overload_does_not_shadow_the_block_overload() {
+        let reversed = r#"
+            alias[effect:recurse] = { known = scalar }
+            alias[effect:recurse] = yes
+        "#;
+        for rules in [YES_AND_BLOCK, reversed] {
+            let errors = overload_errors(
+                rules,
+                "foo = { recurse = { known = 1 unexpected = yes } }\n",
+            );
+            assert_eq!(
+                codes(&errors),
+                [Some("CW263")],
+                "the undeclared field must reach the block overload: {errors:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn specific_leaf_overload_still_accepts_its_own_value() {
+        let errors = overload_errors(YES_AND_BLOCK, "foo = { recurse = yes }\n");
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
+    fn block_overload_accepts_its_declared_fields() {
+        let errors = overload_errors(YES_AND_BLOCK, "foo = { recurse = { known = 1 } }\n");
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
+    fn specific_leaf_overload_alone_keeps_accepting_a_block() {
+        let errors = overload_errors(
+            "alias[effect:recurse] = yes\n",
+            "foo = { recurse = { unexpected = yes } }\n",
+        );
+        assert!(errors.is_empty(), "{errors:?}");
     }
 
     #[test]
