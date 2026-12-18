@@ -1,6 +1,7 @@
 ### Unreleased
 
 * Update `semver` from 7.8.5 to 7.8.6 to fix excessive CPU use when parsing long version ranges (GHSA-rfgr-cjwv-66j6).
+* Modifier completion now ranks `enum[...]` modifiers such as `enum[project_tag]_speed_factor` by their category's scopes. Before, the expanded keys were offered but had no scope entry, so they always ranked as neutral and never sank in a scope they do not support. (#1685)
 
 ### 4.0.18
 
