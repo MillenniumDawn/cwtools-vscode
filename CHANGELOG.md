@@ -4,6 +4,7 @@
 * Update `semver` from 7.8.5 to 7.8.6 to fix excessive CPU use when parsing long version ranges (GHSA-rfgr-cjwv-66j6).
 * Modifier completion now ranks `enum[...]` modifiers such as `enum[project_tag]_speed_factor` by their category's scopes. Before, the expanded keys were offered but had no scope entry, so they always ranked as neutral and never sank in a scope they do not support. (#1685)
 * When an alias key has both a `= yes` overload and a block overload, a block value is now checked against the block overload. The `= yes` overload used to accept any block, so mistakes inside scripted effect calls like `my_effect = { ... }`, and inside scope blocks whose name matches a scripted effect, went unreported. Values written as `= yes` are unchanged. (#1202)
+* The fix-all and format-workspace commands share one handler, and the palette context keys come from one table that reads the server's command list once. The messages and the key states are unchanged. The comment that called the graph panel lazily imported now says it loads at every activation. (#1694, #1695)
 
 ### 4.0.18
 
