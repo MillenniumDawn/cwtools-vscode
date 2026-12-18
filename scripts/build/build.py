@@ -21,7 +21,6 @@ from paths import (
     EXTENSION_DIST_ROOT,
     EXTENSION_DOCS_ROOT,
     EXTENSION_PACKAGE_ROOT,
-    EXTENSION_TEST_ROOT,
     EXTENSION_WEBVIEW_ROOT,
     REPO_ROOT,
     VSIX_ROOT,
@@ -194,13 +193,6 @@ def copy_webview_css() -> None:
             shutil.copy2(path, dest / path.name)
 
 
-def copy_test_samples() -> None:
-    copy_dir(
-        EXTENSION_TEST_ROOT / "workspaces" / "stellaris",
-        EXTENSION_DIST_ROOT / "bin" / "client" / "test" / "workspaces" / "stellaris",
-    )
-
-
 def clean_extension_dist() -> None:
     remove_tree(EXTENSION_DIST_ROOT)
 
@@ -210,7 +202,6 @@ def assemble_client(*, release: bool = False) -> None:
     build_client(release=release)
     copy_docs()
     copy_webview_css()
-    copy_test_samples()
 
 
 def package_vsix(target: str | None = None) -> list[str]:
