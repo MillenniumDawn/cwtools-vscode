@@ -2696,6 +2696,8 @@ common/national_focus/05_cuba.txt,8796,Information,CW272,This is a deprecated co
 common/national_focus/05_cuba.txt,9283,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_cuba.txt,9581,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_czech_republic.txt,10366,Information,CW272,Alias for custom_override_tooltip trigger (see that trigger for more info). Kept for backward compatibility.Prefer custom_override_tooltip instead.
+common/national_focus/05_czech_republic.txt,10673,Warning,CW100,Localisation key BIS is not defined for any language
+common/national_focus/05_czech_republic.txt,10720,Warning,CW100,Localisation key UZSI is not defined for any language
 common/national_focus/05_czech_republic.txt,12349,Information,CW272,Alias for custom_override_tooltip trigger (see that trigger for more info). Kept for backward compatibility.Prefer custom_override_tooltip instead.
 common/national_focus/05_czech_republic.txt,12695,Information,CW272,Alias for custom_override_tooltip trigger (see that trigger for more info). Kept for backward compatibility.Prefer custom_override_tooltip instead.
 common/national_focus/05_czech_republic.txt,14173,Information,CW272,Alias for custom_override_tooltip trigger (see that trigger for more info). Kept for backward compatibility.Prefer custom_override_tooltip instead.
@@ -2972,6 +2974,7 @@ common/national_focus/05_hong_kong.txt,2,Warning,CW100,Localisation key hong_kon
 common/national_focus/05_hong_kong.txt,205,Information,CW272,Alias for custom_override_tooltip trigger (see that trigger for more info). Kept for backward compatibility.Prefer custom_override_tooltip instead.
 common/national_focus/05_hong_kong.txt,215,Information,CW272,Alias for custom_override_tooltip trigger (see that trigger for more info). Kept for backward compatibility.Prefer custom_override_tooltip instead.
 common/national_focus/05_india.txt,11295,Information,CW272,Alias for custom_override_tooltip trigger (see that trigger for more info). Kept for backward compatibility.Prefer custom_override_tooltip instead.
+common/national_focus/05_india.txt,12058,Warning,CW100,Localisation key HINDUSTANI-NKVD is not defined for any language
 common/national_focus/05_india.txt,14965,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_india.txt,15011,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_india.txt,15058,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -10191,6 +10194,8 @@ events/Turkey.txt,2076,Information,CW272,This is a deprecated command. Use add_c
 events/Turkey.txt,4860,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Turkey.txt,4887,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Turkey.txt,6757,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/UN_Voting_Events.txt,1921,Error,CW240,"Field 'relation' has value 'offer_air_base_access', expected Enum(""diplomatic_relations"")"
+events/UN_Voting_Events.txt,2487,Error,CW240,"Field 'relation' has value 'OFFER_AIR_BASE_ACCESS', expected Enum(""diplomatic_relations"")"
 events/UN_Voting_Events.txt,336,Information,CW272,'is_puppet' is often mixed up with is_subject. Verify that 'is_puppet' is the intended trigger
 events/UN_Voting_Events.txt,717,Information,CW272,'is_puppet' is often mixed up with is_subject. Verify that 'is_puppet' is the intended trigger
 events/UN_Voting_Events.txt,792,Information,CW272,'is_puppet' is often mixed up with is_subject. Verify that 'is_puppet' is the intended trigger
@@ -19378,6 +19383,7 @@ history/countries/ISR - Israel.txt,1141,Warning,CW284,"Icon ""gfx/interface/tech
 history/countries/ISR - Israel.txt,1164,Warning,CW284,"Icon ""gfx/interface/technologies/ISR/AIR/AH3.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 history/countries/ISR - Israel.txt,1173,Warning,CW284,"Icon ""gfx/interface/technologies/ISR/AIR/UH4.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 history/countries/ISR - Israel.txt,1181,Warning,CW284,"Icon ""gfx/interface/technologies/ISR/AIR/UH2.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
+history/countries/ISR - Israel.txt,122,Warning,CW100,Localisation key Mossad is not defined for any language
 history/countries/ISR - Israel.txt,1466,Warning,CW284,"Icon ""gfx/interface/technologies/ISR/AIR/MR1.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 history/countries/ISR - Israel.txt,1482,Warning,CW284,"Icon ""gfx/interface/technologies/ISR/AIR/MR1.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 history/countries/ISR - Israel.txt,1504,Warning,CW284,"Icon ""gfx/interface/technologies/ISR/AIR/MR2.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
