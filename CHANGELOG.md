@@ -1,5 +1,6 @@
 ### Unreleased
 
+* Drop the unused `cwtools_lsp` and `cwtools_cli` entries from the engine's workspace dependencies. No crate inherited them, and newer cargo warned about them on every build. (#1666)
 * Update `semver` from 7.8.5 to 7.8.6 to fix excessive CPU use when parsing long version ranges (GHSA-rfgr-cjwv-66j6).
 * When an alias key has both a `= yes` overload and a block overload, a block value is now checked against the block overload. The `= yes` overload used to accept any block, so mistakes inside scripted effect calls like `my_effect = { ... }`, and inside scope blocks whose name matches a scripted effect, went unreported. Values written as `= yes` are unchanged. (#1202)
 
