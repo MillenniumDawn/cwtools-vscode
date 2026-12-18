@@ -3,6 +3,8 @@ import * as assert from "assert";
 import {
 	GRAPH_DATA_COMMAND,
 	graphDataAvailable,
+	GRAPH_ENTITY_AT_POSITION_COMMAND,
+	graphEntityAtPositionAvailable,
 	FIX_ALL_WORKSPACE_COMMAND,
 	fixAllWorkspaceAvailable,
 	FORMAT_WORKSPACE_COMMAND,
@@ -14,6 +16,7 @@ import {
 suite("graphAvailability", () => {
 	test.each([
 		[GRAPH_DATA_COMMAND, graphDataAvailable],
+		[GRAPH_ENTITY_AT_POSITION_COMMAND, graphEntityAtPositionAvailable],
 		[FIX_ALL_WORKSPACE_COMMAND, fixAllWorkspaceAvailable],
 		[FORMAT_WORKSPACE_COMMAND, formatWorkspaceAvailable],
 		[VALIDATE_WORKSPACE_COMMAND, validateWorkspaceAvailable],

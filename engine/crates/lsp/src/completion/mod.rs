@@ -1138,6 +1138,97 @@ modifiers = {
         );
     }
 
+    #[test]
+    fn enum_modifiers_rank_by_their_category_scopes() {
+        let table = cwtools_string_table::string_table::StringTable::new();
+        let ruleset = cwtools_rules::rules_converter::ast_to_ruleset(
+            &cwtools_parser::parser::parse_string(
+                r#"
+enums = { enum[branch] = { army navy } }
+modifier_categories = {
+    Countries = { supported_scopes = { country } }
+}
+modifiers = {
+    enum[branch]_cost_factor = Countries
+    enum[project_tag]_speed_factor = Countries
+}
+"#,
+                &table,
+            ),
+            &table,
+        );
+        let mut type_index = cwtools_info::TypeIndex::new();
+        type_index.complex_enum_values.merge_file(
+            "file:///game/common/special_projects/project_tags/tags.txt",
+            std::collections::HashMap::from([(
+                "project_tag".to_string(),
+                vec!["sp_tag_Radar".to_string()],
+            )]),
+        );
+        let modifier_keys = cwtools_validation::build_modifier_keys(&ruleset, &type_index);
+        let modifier_scopes = expanded_modifier_scopes(&ruleset, &type_index);
+
+        let mut offered: Vec<_> = modifier_scopes.keys().map(String::as_str).collect();
+        offered.sort_unstable();
+        assert_eq!(
+            offered,
+            [
+                "army_cost_factor",
+                "navy_cost_factor",
+                "sp_tag_radar_speed_factor"
+            ],
+            "the templates themselves get no scope entry"
+        );
+
+        let registry = cwtools_game::scope_registry::ScopeRegistry::from_config(
+            &["Country", "State"].map(|name| cwtools_game::scope_registry::ScopeInput {
+                name: name.to_string(),
+                aliases: vec![name.to_lowercase()],
+                is_subscope_of: Vec::new(),
+            }),
+            &[],
+            cwtools_game::constants::Game::Hoi4,
+        );
+        let info = cwtools_info::InfoService::new();
+        let rules = vec![(
+            RuleType::LeafRule {
+                left: NewField::AliasValueKeysField("modifier".to_string()),
+                right: NewField::ValueField(ValueType::Float {
+                    min: -1e8,
+                    max: 1e8,
+                }),
+            },
+            Options::default(),
+        )];
+        let sort_text_in = |scope: &str, label: &str| {
+            let scope_id = registry
+                .id_of(scope)
+                .unwrap_or_else(|| panic!("scope `{scope}` should resolve"));
+            let items = completions_from_rules(
+                &rules,
+                &ruleset,
+                &info,
+                "hoi4",
+                &modifier_keys,
+                &modifier_scopes,
+                Some(&registry),
+                Some(scope_id),
+                "",
+            )
+            .0;
+            items
+                .into_iter()
+                .find(|item| item.label == label)
+                .unwrap_or_else(|| panic!("`{label}` missing in `{scope}` completions"))
+                .sort_text
+        };
+
+        for label in ["army_cost_factor", "sp_tag_radar_speed_factor"] {
+            assert_eq!(sort_text_in("country", label), Some(format!("0_{label}")));
+            assert_eq!(sort_text_in("state", label), Some(format!("z_{label}")));
+        }
+    }
+
     // ── #66: duplicate labels are removed from the completion list ───────────
 
     #[test]

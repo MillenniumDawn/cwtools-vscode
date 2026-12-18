@@ -52,8 +52,6 @@ cwtools_game = { path = "crates/game" }
 cwtools_localization = { path = "crates/localization" }
 cwtools_info = { path = "crates/info" }
 cwtools_driver = { path = "crates/driver" }
-cwtools_lsp = { path = "crates/lsp" }
-cwtools_cli = { path = "crates/cli" }
 cwtools_test_support = { path = "crates/test_support" }
 clap = { version = "4.5", features = ["derive"] }
 clap_complete = "4.5"
