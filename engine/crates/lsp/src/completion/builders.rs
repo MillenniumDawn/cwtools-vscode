@@ -776,6 +776,20 @@ pub fn expanded_modifier_scopes(
             .get(category)
             .map(Vec::as_slice)
             .unwrap_or(&[]);
+        // Mirrors `build_modifier_keys`, so every offered key finds its scopes (#1685).
+        if let Some((pre, rest)) = name.split_once("enum[")
+            && let Some((enum_name, suf)) = rest.split_once(']')
+        {
+            let listed = ruleset
+                .enum_by_name()
+                .get(enum_name)
+                .map_or(&[][..], |&idx| ruleset.enums[idx].values.as_slice());
+            let collected = type_index.complex_enum_values.values(enum_name);
+            for value in listed.iter().map(String::as_str).chain(collected) {
+                map.insert(format!("{pre}{value}{suf}").to_lowercase(), scopes.to_vec());
+            }
+            continue;
+        }
         match (name.find('<'), name.find('>')) {
             (Some(open), Some(close)) if open < close => {
                 let tn = &name[open + 1..close];
