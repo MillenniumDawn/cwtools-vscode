@@ -740,6 +740,32 @@ fn known_modifier_scalar_is_not_taken_for_a_lenient_block_rule() {
 }
 
 #[test]
+fn modifier_filter_keeps_the_scalar_alias_beside_a_lenient_block() {
+    let rules = r#"
+types = {
+    type[foo] = { path = "game/common/foo" }
+    type[unit] = { path = "game/common/units" }
+}
+foo = {
+    <unit> = { dummy = scalar }
+    alias_name[modifier] = alias_match_left[modifier]
+}
+alias[modifier:attack_factor] = float
+"#;
+    let modifiers = modifier_set(&["attack_factor", "mödifier"]);
+    for (script, expected) in [
+        ("foo = { attack_factor = invalid }", "CW240"),
+        ("foo = { Attack_Factor = 0 }", "CW235"),
+        // No ASCII uppercase byte, and no alias left after removing <unit>.
+        ("foo = { mÖdifier = 0 }", "CW235"),
+        ("foo = { other_key = 0 }", "CW267"),
+    ] {
+        let c = codes(rules, script, &with_modifiers(&modifiers));
+        assert_eq!(c, [expected], "{script}");
+    }
+}
+
+#[test]
 fn known_modifier_scalar_is_still_wrong_for_a_block_rule_of_that_name() {
     let c = codes(
         r#"
