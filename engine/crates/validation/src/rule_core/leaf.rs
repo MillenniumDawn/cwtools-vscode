@@ -370,7 +370,10 @@ pub(super) fn field_scope_error(
             raw
         };
         let is_variable = |name: &str| {
-            ctx.is_loop_var(name) || ctx.type_index.is_some_and(|idx| idx.var_index.contains(name))
+            ctx.is_loop_var(name)
+                || ctx
+                    .type_index
+                    .is_some_and(|idx| idx.var_index.contains(name))
         };
         scope_target_error(sc, target, expected, is_variable, pos, ctx.file_path)
     })
@@ -557,9 +560,10 @@ pub(crate) fn field_matches_value(
         ) => table
             .with_string(t.normal, |s| !s.is_empty())
             .unwrap_or(false),
-        (NewField::ScopeField(_) | NewField::ScopeGroupField(_), Value::Int(_) | Value::Float(_)) => {
-            true
-        }
+        (
+            NewField::ScopeField(_) | NewField::ScopeGroupField(_),
+            Value::Int(_) | Value::Float(_),
+        ) => true,
 
         (NewField::VariableField { min, max, .. }, Value::Float(v)) => *v >= *min && *v <= *max,
         (NewField::VariableField { min, max, .. }, Value::Int(v)) => {

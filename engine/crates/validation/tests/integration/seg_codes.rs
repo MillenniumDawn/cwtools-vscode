@@ -349,15 +349,25 @@ fn scope_group_resolves_across_files_and_preserves_explicit_any() {
         &rules,
         r#"types = { type[foo] = { path = "game/common/foo" } }
         foo = {
+            ## cardinality = 0..1
             target = scope_group[objects]
+            ## cardinality = 0..1
             free = scope[any]
+            ## cardinality = 0..1
             broken = scope_group[typo]
+            ## cardinality = 0..1
             empty = scope_group[nothing]
+            ## cardinality = 0..1
             malformed = scope_group[damaged]
+            ## cardinality = 0..1
             list = { scope_group[objects] }
+            ## cardinality = 0..1
             mixed = { scope_group[objects] scope_group[countries] }
+            ## cardinality = 0..1
             group_first = { scope_group[objects] scope[country] }
+            ## cardinality = 0..1
             scope_first = { scope[country] scope_group[objects] }
+            ## cardinality = 0..1
             counted = {
                 ## cardinality = 0..1
                 scope_group[objects]
@@ -398,9 +408,9 @@ fn scope_group_resolves_across_files_and_preserves_explicit_any() {
         "scope_group `damaged` contains undefined scope `nonexistent`",
     ] {
         assert!(
-            diagnostics.iter().any(|d| {
-                d.file == rules && d.code == "CW601" && d.message.contains(message)
-            }),
+            diagnostics
+                .iter()
+                .any(|d| { d.file == rules && d.code == "CW601" && d.message.contains(message) }),
             "{diagnostics:?}"
         );
     }
@@ -427,19 +437,18 @@ fn scope_group_resolves_across_files_and_preserves_explicit_any() {
             "{body}: {errors:?}"
         );
         assert!(
-            !errors.iter().any(|e| matches!(e.code, Some("CW244" | "CW245"))),
+            !errors
+                .iter()
+                .any(|e| matches!(e.code, Some("CW244" | "CW245"))),
             "{body}: {errors:?}"
         );
     }
-    for (values, over_limit) in [
-        ("to_planet to_country", false),
-        ("to_planet to_ship", true),
-    ] {
+    for (values, over_limit) in [("to_planet to_country", false), ("to_planet to_ship", true)] {
         let script = format!("foo = {{ counted = {{ {values} }} }}");
         let errors = super::common::validate_with(&table, &rs, &script, &HOI4);
         assert_eq!(
-            errors.iter().any(|e| e.code == Some("CW242")),
-            over_limit,
+            errors.iter().filter(|e| e.code == Some("CW242")).count(),
+            usize::from(over_limit),
             "{values}: {errors:?}"
         );
     }

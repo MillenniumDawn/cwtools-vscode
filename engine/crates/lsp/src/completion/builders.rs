@@ -330,7 +330,10 @@ pub fn completions_from_rules(
             } => {
                 let names =
                     scope_names.get_or_insert_with(|| scope_completion_names(language, registry));
-                push_scope_names(&mut items, scope_candidates(names, field, ruleset, registry));
+                push_scope_names(
+                    &mut items,
+                    scope_candidates(names, field, ruleset, registry),
+                );
             }
             RuleType::LeafValueRule {
                 right: NewField::ValueField(ValueType::Bool),
@@ -2262,10 +2265,7 @@ mod resolve_data_tests {
             (NewField::ScopeGroupField("malformed".into()), false, false),
             (NewField::ScopeField(vec!["any".into()]), false, true),
         ] {
-            let rules = [(
-                RuleType::LeafValueRule { right: field },
-                Options::default(),
-            )];
+            let rules = [(RuleType::LeafValueRule { right: field }, Options::default())];
             let (at_value, _) = value_completions(
                 &rules,
                 &rs,
@@ -2294,7 +2294,11 @@ mod resolve_data_tests {
             for items in [at_value, at_key] {
                 let has = |label: &str| items.iter().any(|item| item.label == label);
                 for label in ["planet", "ship", "to_planet", "root"] {
-                    assert_eq!(has(label), known_group || unrestricted, "{label}: {items:?}");
+                    assert_eq!(
+                        has(label),
+                        known_group || unrestricted,
+                        "{label}: {items:?}"
+                    );
                 }
                 for label in ["country", "to_country"] {
                     assert_eq!(has(label), unrestricted, "{label}: {items:?}");

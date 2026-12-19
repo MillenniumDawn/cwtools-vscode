@@ -726,8 +726,10 @@ fn count_and_validate_children<'r>(
                             // With a group in the alternatives, a plain typed scope must also
                             // accept the target, not just its lexical shape. Count only actual
                             // matches, while preserving historical behavior for unrelated lists.
-                            if matches!(right, NewField::ScopeGroupField(_) | NewField::ScopeField(_))
-                                && *grouped_bare
+                            if matches!(
+                                right,
+                                NewField::ScopeGroupField(_) | NewField::ScopeField(_)
+                            ) && *grouped_bare
                                 && let Some(error) =
                                     field_scope_error(ctx, right, &lv.value, lv.pos, scope_context)
                             {
