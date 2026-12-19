@@ -1,5 +1,6 @@
 ### Unreleased
 
+* An explicitly quoted value field in a CWT rule now requires quotes on the corresponding script value. Unquoted rules still accept either spelling whenever the field allows it. (#1716)
 * Release the compressed vanilla cache as soon as decoding finishes, before rebuilding the index. (#1684)
 * Use one FNV-1a implementation for parse and vanilla cache keys, replacement paths and diagnostic hashes. Existing caches and hash baselines still match. (#1693)
 * Reserve space for each file's parse cache string pool and use `FxHashMap` for lookups. The cache format is unchanged. (#1682)

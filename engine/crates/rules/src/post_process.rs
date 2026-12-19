@@ -213,7 +213,8 @@ impl Expander {
                 let left = extract_leaf_left(&rule.0);
                 match resolved.0 {
                     RuleType::LeafRule { right: ar, .. } => {
-                        rule.0 = RuleType::LeafRule { left, right: ar }
+                        rule.1.value_required_quotes |= resolved.1.value_required_quotes;
+                        rule.0 = RuleType::LeafRule { left, right: ar };
                     }
                     RuleType::NodeRule { rules: ar, .. } => {
                         rule.0 = RuleType::NodeRule { left, rules: ar }
@@ -256,9 +257,10 @@ impl Expander {
                     right: NewField::SingleAliasField(name),
                 } => {
                     let name = name.clone();
-                    let opts = rule.1.clone();
-                    match self.take_alias(&name).map(|resolved| resolved.0) {
-                        Some(RuleType::LeafRule { right: ar, .. }) => {
+                    let mut opts = rule.1.clone();
+                    match self.take_alias(&name) {
+                        Some((RuleType::LeafRule { right: ar, .. }, alias_opts)) => {
+                            opts.value_required_quotes |= alias_opts.value_required_quotes;
                             out.push((
                                 RuleType::LeafRule {
                                     left: extract_leaf_left(&rule.0),
@@ -267,7 +269,7 @@ impl Expander {
                                 opts,
                             ));
                         }
-                        Some(RuleType::NodeRule { rules: ar, .. }) => {
+                        Some((RuleType::NodeRule { rules: ar, .. }, _)) => {
                             out.push((
                                 RuleType::NodeRule {
                                     left: extract_leaf_left(&rule.0),

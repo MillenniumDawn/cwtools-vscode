@@ -17,7 +17,9 @@ use cwtools_error_codes as error_codes;
 const INLINE_SCRIPT: &str = "inline_script";
 
 use super::alias::validate_alias_usage;
-use super::leaf::{check_variable_get, field_matches_value, validate_leaf};
+use super::leaf::{
+    check_variable_get, field_matches_value, missing_value_quotes, validate_leaf, value_quote_error,
+};
 use super::matching::{MatchingCandidatesIndex, get_rule_key, matching_candidates};
 use super::subtype_merge::flatten_nested_subtype_rules;
 use super::suggest::best_suggestion;
@@ -79,6 +81,10 @@ fn validate_leaf_against_rule(
     match rule_type {
         RuleType::LeafRule { left, .. } => {
             if let NewField::AliasField(category) = left {
+                if missing_value_quotes(opts, &leaf.value) {
+                    errors.push(value_quote_error(ctx, leaf.value_pos));
+                    return;
+                }
                 let leaf_pos = (leaf.pos.start.line, leaf.pos.start.col);
                 validate_alias_usage(
                     ctx,
@@ -91,7 +97,7 @@ fn validate_leaf_against_rule(
                     errors,
                 );
             } else {
-                validate_leaf(ctx, leaf, rule_type, scope_context, errors);
+                validate_leaf(ctx, leaf, rule_type, opts, scope_context, errors);
                 if let Some(default) = opts.default_bool {
                     with_leaf_value_str(&leaf.value, ctx.table, |raw| {
                         let v = raw.trim_matches('"').trim();
@@ -570,7 +576,9 @@ fn count_and_validate_children<'r>(
                     });
                 }
                 if let Value::Clause(math_children) = &leaf.value
-                    && candidates.iter().any(|(rt, _)| rule_right_is_math_expr(rt))
+                    && candidates.iter().any(|(rt, opts)| {
+                        rule_right_is_math_expr(rt) && !opts.value_required_quotes
+                    })
                 {
                     let pos = (leaf.pos.start.line, leaf.pos.start.col);
                     validate_math_clause(ctx, math_children, scope_context, pos, errors);
@@ -718,10 +726,15 @@ fn count_and_validate_children<'r>(
                     }
                 } else {
                     let mut matched = false;
-                    for (rule_type, _opts) in rules {
+                    let mut needs_quotes = false;
+                    for (rule_type, opts) in rules {
                         if let RuleType::LeafValueRule { right } = rule_type
                             && field_matches_value(right, &lv.value, table, ruleset)
                         {
+                            if missing_value_quotes(opts, &lv.value) {
+                                needs_quotes = true;
+                                continue;
+                            }
                             if let NewField::VariableGetField(ns) = right {
                                 with_leaf_value_str(&lv.value, table, |raw| {
                                     check_variable_get(
@@ -744,7 +757,9 @@ fn count_and_validate_children<'r>(
                             break;
                         }
                     }
-                    if !matched {
+                    if !matched && needs_quotes {
+                        errors.push(value_quote_error(ctx, lv.pos));
+                    } else if !matched {
                         let val_str = leaf_value_to_string(&lv.value, table);
                         errors.push(
                             ValidationError::from_code(

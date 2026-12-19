@@ -319,11 +319,11 @@ fn validate_alias_usage_uncached(
 
     if let Some(leaf) = leaf
         && matches!(&leaf.value, Value::Clause(_))
-        && let Some(((mrt, _), _)) = overloads_conf
-            .iter()
-            .find(|((rt, _), _)| rule_right_is_math_expr(rt))
+        && let Some(((mrt, opts), _)) = overloads_conf.iter().find(|((rt, opts), _)| {
+            rule_right_is_math_expr(rt) && !opts.value_required_quotes
+        })
     {
-        validate_leaf(ctx, leaf, mrt, scope_context, errors);
+        validate_leaf(ctx, leaf, mrt, opts, scope_context, errors);
         return;
     }
 
@@ -353,7 +353,7 @@ fn validate_alias_usage_uncached(
         match rule_type {
             RuleType::LeafRule { .. } => {
                 if let Some(leaf) = leaf {
-                    validate_leaf(ctx, leaf, rule_type, scope_context, &mut temp);
+                    validate_leaf(ctx, leaf, rule_type, opts, scope_context, &mut temp);
                 } else {
                     let (line, col) = fallback_pos;
                     temp.push(alias_mismatch_error(

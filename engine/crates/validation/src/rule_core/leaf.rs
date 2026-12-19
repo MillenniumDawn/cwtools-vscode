@@ -1,6 +1,6 @@
 use cwtools_game::scope_engine::ScopeContext;
 use cwtools_parser::{
-    ast::{SourcePos, Value},
+    ast::{SourcePos, SourceRange, Value},
     unquote,
 };
 use cwtools_rules::rules_types::*;
@@ -78,11 +78,27 @@ fn texture_sibling_exists(candidate: &str, file_index: &cwtools_index::FileIndex
     file_index.contains(&sibling)
 }
 
+pub(super) fn missing_value_quotes(opts: &Options, value: &Value) -> bool {
+    opts.value_required_quotes && !matches!(value, Value::QString(_))
+}
+
+pub(super) fn value_quote_error(ctx: &ValidationCtx, pos: SourceRange) -> ValidationError {
+    ValidationError::from_code(
+        &error_codes::CW272_FROM_RULES_CUSTOM_ERROR,
+        ctx.file_path,
+        pos.start.line,
+        pos.start.col,
+        &["This value is expected to be quoted"],
+    )
+    .with_end(pos.end)
+}
+
 #[tracing::instrument(level = "trace", skip_all)]
 pub(super) fn validate_leaf(
     ctx: &ValidationCtx,
     leaf: &cwtools_parser::ast::Leaf,
     rule_type: &RuleType,
+    opts: &Options,
     scope_context: &mut Option<ScopeContext>,
     errors: &mut Vec<ValidationError>,
 ) {
@@ -90,6 +106,10 @@ pub(super) fn validate_leaf(
     let file_path = ctx.file_path;
     let type_index = ctx.type_index;
     if let RuleType::LeafRule { right, .. } = rule_type {
+        if missing_value_quotes(opts, &leaf.value) {
+            errors.push(value_quote_error(ctx, leaf.value_pos));
+            return;
+        }
         if let NewField::ValueField(ValueType::MathExpr) = right {
             if let Value::Clause(math_children) = &leaf.value {
                 let pos = (leaf.pos.start.line, leaf.pos.start.col);

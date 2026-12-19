@@ -165,6 +165,7 @@ pub(crate) fn options_from_comments(comments: &[String], is_comparison: bool) ->
         max,
         strict_min,
         leafvalue: false,
+        value_required_quotes: false,
         description,
         push_scope,
         replace_scopes: replace_scopes.map(Box::new),

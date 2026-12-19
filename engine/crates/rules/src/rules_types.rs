@@ -1598,6 +1598,8 @@ pub struct Options {
     pub max: i32,
     pub strict_min: bool,
     pub leafvalue: bool,
+    /// Set only when a value field in the CWT schema is explicitly quoted.
+    pub value_required_quotes: bool,
     pub description: Option<String>,
     pub push_scope: Option<String>,
     pub replace_scopes: Option<Box<ReplaceScopes>>,
@@ -1616,6 +1618,7 @@ impl Default for Options {
             max: 1000,
             strict_min: true,
             leafvalue: false,
+            value_required_quotes: false,
             description: None,
             push_scope: None,
             replace_scopes: None,

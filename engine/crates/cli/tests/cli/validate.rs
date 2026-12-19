@@ -1,7 +1,41 @@
-use crate::common::{broken_rules_dir, cwtools, fixtures_dir, validate_dir};
+use crate::common::{broken_rules_dir, cwtools, fixtures_dir, validate_dir, write_tree};
 use predicates::prelude::*;
 
 // ── Validate ─────────────────────────────────────────────────────────────────
+
+#[test]
+fn cli_respects_explicit_quotes_in_cwt_value_rules() {
+    let rules = r#"
+types = { type[foo] = { path = "game/common/foo" } }
+foo = { description = "scalar" }
+"#;
+    let path = "mod/common/foo/quote.txt";
+    let tmp = write_tree(&[
+        ("rules/quote.cwt", rules),
+        (path, "foo = { description = bare }\n"),
+    ]);
+    let run = || {
+        let mut cmd = cwtools();
+        cmd.current_dir(tmp.path()).args([
+            "validate",
+            "--game",
+            "hoi4",
+            "--directory",
+            "mod",
+            "--rules",
+            "rules",
+            "--only-code",
+            "CW272",
+        ]);
+        cmd
+    };
+    run()
+        .assert()
+        .failure()
+        .stdout(predicate::str::contains("This value is expected to be quoted"));
+    std::fs::write(tmp.path().join(path), r#"foo = { description = "bare" }"#).unwrap();
+    run().assert().success();
+}
 
 #[test]
 fn test_validate_with_rules() {
