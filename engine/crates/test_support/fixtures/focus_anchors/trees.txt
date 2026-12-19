@@ -11,6 +11,7 @@ focus_tree = {
     focus = { id = offset_only offset = { x = 9 trigger = { has_focus_tree = alpha } } }
     focus = { id = unresolved relative_position_id = @future }
     focus = { id = conflicting relative_position_id = conflicting relative_position_id = other }
+    focus = { id = compared relative_position_id != compared }
 }
 focus_tree = {
     id = beta

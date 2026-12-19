@@ -1,6 +1,6 @@
 use crate::ctx::ValidationCtx;
 use crate::{ValidationError, error_codes};
-use cwtools_parser::ast::{Child, ParsedFile, SourcePos, SourceRange, Value};
+use cwtools_parser::ast::{Child, Leaf, Operator, ParsedFile, SourcePos, SourceRange, Value};
 use cwtools_rules::rules_types::{RuleSet, TypeDefinition};
 use cwtools_string_table::string_table::{StringId, StringTable};
 
@@ -47,6 +47,14 @@ pub(crate) fn literal_script_id(value: &Value, table: &StringTable) -> Option<St
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')))
         .then(|| id.to_owned())
     })?
+}
+
+/// Only `=` defines a static value; comparison/conditional operators cannot
+/// establish an identifier or an edge in an engine-owned data definition.
+pub(crate) fn assigned_leaf<'a>(child: &Child, ast: &'a ParsedFile) -> Option<&'a Leaf> {
+    let Child::Leaf(idx) = child else { return None };
+    let leaf = &ast.arena.leaves[*idx as usize];
+    (leaf.op == Operator::Equals).then_some(leaf)
 }
 
 pub(crate) fn child_key_eq(

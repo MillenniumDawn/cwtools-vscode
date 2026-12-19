@@ -1,6 +1,6 @@
 //! Proven relative-position cycles in one self-contained HOI4 focus tree.
 //! Do not merge similarly named focuses across mutually exclusive trees.
-use super::common::{as_block, child_key_eq, literal_script_id, under_common_txt};
+use super::common::{as_block, assigned_leaf, child_key_eq, literal_script_id, under_common_txt};
 use crate::{FilePath, ValidationError, error_codes};
 use cwtools_parser::ast::{Child, ParsedFile, SourceRange};
 use cwtools_string_table::string_table::StringTable;
@@ -21,12 +21,11 @@ fn read_focus(children: &[Child], ast: &ParsedFile, table: &StringTable) -> Opti
         {
             return None;
         }
-        let Child::Leaf(idx) = child else { continue };
-        let leaf = &ast.arena.leaves[*idx as usize];
         if child_key_eq(child, ast, table, "id") {
             if id.is_some() {
                 return None;
             }
+            let leaf = assigned_leaf(child, ast)?;
             id = Some(literal_script_id(&leaf.value, table)?);
         } else if child_key_eq(child, ast, table, "relative_position_id") {
             // A computed or repeated anchor makes this edge uncertain, not
@@ -34,7 +33,9 @@ fn read_focus(children: &[Child], ast: &ParsedFile, table: &StringTable) -> Opti
             anchor = if saw_anchor {
                 None
             } else {
-                literal_script_id(&leaf.value, table).map(|id| (id, leaf.value_pos))
+                assigned_leaf(child, ast).and_then(|leaf| {
+                    literal_script_id(&leaf.value, table).map(|id| (id, leaf.value_pos))
+                })
             };
             saw_anchor = true;
         }
@@ -66,6 +67,7 @@ fn local_tree(children: &[Child], ast: &ParsedFile, table: &StringTable) -> Opti
                     _ => None,
                 })??;
                 if is_focus {
+                    assigned_leaf(child, ast)?;
                     focuses.push(read_focus(as_block(child, ast)?.children, ast, table)?);
                 }
             }
@@ -174,6 +176,7 @@ pub(super) fn check(
     }
     for child in &ast.root_children {
         if child_key_eq(child, ast, table, "focus_tree")
+            && assigned_leaf(child, ast).is_some()
             && let Some(tree) = as_block(child, ast)
             && let Some(focuses) = local_tree(tree.children, ast, table)
         {
