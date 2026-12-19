@@ -1,3 +1,4 @@
+import cytoscape from "cytoscape";
 import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 import { installGraph, node, render, resetGraphState, send, state } from "./support/graphHeadless";
 
@@ -9,6 +10,11 @@ async function flushExport() {
 	await new Promise<void>((resolve) => setImmediate(resolve));
 }
 
+test("the installed canvas renderer supplies the unencoded raster used for export", () => {
+	const canvas = cytoscape("renderer", "canvas") as { prototype: { bufferCanvasImage?: unknown } };
+	expect(typeof canvas.prototype.bufferCanvasImage).toBe("function");
+});
+
 test.each([
 	["PNG encoding", "encode failed", () => { state.encodeImage.mockRejectedValueOnce(new Error("encode failed")); }],
 	["blob read", "read failed", () => { state.fileReaderFailure = new Error("read failed"); }],
@@ -19,8 +25,8 @@ test.each([
 	// leaving the actual export command, composition, and error handling intact.
 	const graph = { width: 100, height: 80 };
 	const bufferCanvasImage = vi.fn(() => graph);
-	vi.spyOn(cy as typeof cy & { renderer(): { bufferCanvasImage: typeof bufferCanvasImage } }, "renderer")
-		.mockReturnValue({ bufferCanvasImage });
+	const renderer = (cy as typeof cy & { renderer(): object }).renderer();
+	Object.assign(renderer, { bufferCanvasImage });
 	fail();
 
 	const unhandled: unknown[] = [];
