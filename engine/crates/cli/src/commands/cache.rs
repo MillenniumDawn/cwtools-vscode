@@ -52,7 +52,7 @@ pub(super) fn deserialize(input: PathBuf) {
 }
 
 pub(super) fn vanilla(game: String, vanilla: PathBuf, rules: PathBuf, output: PathBuf) {
-    parse_game(&game);
+    let dialect_game = parse_game(&game);
 
     let rules_table = StringTable::new();
     let ruleset = load_rules(&rules, &rules_table);
@@ -66,14 +66,15 @@ pub(super) fn vanilla(game: String, vanilla: PathBuf, rules: PathBuf, output: Pa
         });
     // Loc keys + file paths + variable names ride along so a cache hit
     // also skips the loc walk and file-index walk over the install.
-    let aux = cwtools_driver::build_vanilla_cache_aux(&vanilla, &index).unwrap_or_else(|e| {
-        eprintln!(
-            "Error discovering vanilla auxiliary data {}: {}",
-            vanilla.display(),
-            e
-        );
-        std::process::exit(EXIT_DISCOVERY_FAILED);
-    });
+    let aux = cwtools_driver::build_vanilla_cache_aux(&vanilla, &index, Some(dialect_game), None)
+        .unwrap_or_else(|e| {
+            eprintln!(
+                "Error discovering vanilla auxiliary data {}: {}",
+                vanilla.display(),
+                e
+            );
+            std::process::exit(EXIT_DISCOVERY_FAILED);
+        });
     // Combined fingerprint = game version + ruleset shape, so a cache
     // built against one rules set is treated as stale by another (the
     // cached instances are extracted by the rules; a rules change can

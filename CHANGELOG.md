@@ -1,6 +1,7 @@
 ### Unreleased
 
 * Release the compressed vanilla cache as soon as decoding finishes, before rebuilding the index. (#1684)
+* Read quoted semicolons in Crusader Kings II and Victoria II localisation without shifting translations into the wrong languages. CSV reference diagnostics point to the original value column. Vanilla caches now use the same quoting rules as a live scan. Rebuild explicit `.cwv` files with `cache-vanilla`. (#1715)
 * Use one FNV-1a implementation for parse and vanilla cache keys, replacement paths and diagnostic hashes. Existing caches and hash baselines still match. (#1693)
 * Reserve space for each file's parse cache string pool and use `FxHashMap` for lookups. The cache format is unchanged. (#1682)
 * Drop the unused `cwtools_lsp` and `cwtools_cli` entries from the engine's workspace dependencies. No crate inherited them, and newer cargo warned about them on every build. (#1666)

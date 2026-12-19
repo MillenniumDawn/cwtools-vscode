@@ -184,7 +184,7 @@ pub fn parse_loc_text(text: &str, name: &str) -> Result<LocFile, LocFileParseErr
         path: name.to_string(),
         language_prefix: language_key.to_string(),
         lang,
-        is_csv: false,
+        csv_dialect: None,
         entries,
         parse_errors,
         encoding: None,

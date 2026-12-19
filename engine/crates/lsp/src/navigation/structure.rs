@@ -242,8 +242,9 @@ impl Backend {
                 return None;
             }
             let path = crate::paths::uri_to_path_str(&uri);
-            let files =
-                cwtools_localization::parse_loc_files(&path, &text, None).unwrap_or_default();
+            let game = self.state.config.read().game();
+            let files = cwtools_localization::parse_loc_files_for_game(&path, &text, None, game)
+                .unwrap_or_default();
             if files.iter().all(|f| f.entries.is_empty()) {
                 return None;
             }

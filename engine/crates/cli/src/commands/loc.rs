@@ -1,9 +1,10 @@
-//! `loc`: the standalone localisation lint over a directory of `.yml` files.
+//! `loc`: the standalone localisation lint over a directory of YAML or CSV files.
 
 use std::borrow::Cow;
 use std::path::Path;
 
 use cwtools_driver::RulesInput;
+use cwtools_game::constants::Game;
 use cwtools_localization::{LocScopeData, validate_loc_project_commands};
 use cwtools_string_table::string_table::StringTable;
 use cwtools_validation::build_scope_registry_arc;
@@ -87,12 +88,17 @@ pub(super) fn run(args: LocArgs) {
         divert,
     );
     let langs = (!loc_language.is_empty()).then_some(loc_language.as_slice());
-    let service =
-        cwtools_driver::load_loc_service(&[&directory], langs, &ignore_files, &ignore_dirs)
-            .unwrap_or_else(|error| {
-                eprintln!("error: localisation discovery incomplete: {error}");
-                std::process::exit(EXIT_DISCOVERY_FAILED);
-            });
+    let service = cwtools_driver::load_loc_service(
+        &[&directory],
+        langs,
+        &ignore_files,
+        &ignore_dirs,
+        game.as_deref().and_then(Game::from_str),
+    )
+    .unwrap_or_else(|error| {
+        eprintln!("error: localisation discovery incomplete: {error}");
+        std::process::exit(EXIT_DISCOVERY_FAILED);
+    });
     exit_if_empty(
         service.files().len(),
         allow_empty,
@@ -289,7 +295,7 @@ fn loc_scope_data(game: Option<&str>, rules: Option<&Path>) -> Option<LocScopeDa
             let given = if game.is_some() { "--game" } else { "--rules" };
             eprintln!(
                 "warn: the loc scope checks (CW226/CW260/CW266) need both --game and --rules; \
-                 {given} on its own does nothing"
+                 {given} on its own does not enable scope checks"
             );
             return None;
         }

@@ -67,6 +67,62 @@ fn test_cache_vanilla_missing_directory_fails() {
 }
 
 #[test]
+fn cached_csv_keys_match_the_live_game_dialect() {
+    for (game, present, missing) in [("ck2", "ck_key", "vic_key"), ("vic2", "vic_key", "ck_key")] {
+        let tmp = write_tree(&[
+            ("rules/things.cwt", THING_RULES),
+            ("mod/script.txt", "anyway_valid = { }\n"),
+            ("mod/localisation/mod.csv", "ref;$ck_key$ $vic_key$\n"),
+            (
+                "vanilla/localisation/base.csv",
+                "\"ck_key\";CK\n~vic_key~;Vic\n",
+            ),
+        ]);
+        cwtools()
+            .current_dir(tmp.path())
+            .args([
+                "cache-vanilla",
+                "--game",
+                game,
+                "--vanilla",
+                "vanilla",
+                "--rules",
+                "rules",
+                "--output",
+                "base.cwv",
+            ])
+            .assert()
+            .success();
+
+        for source in [
+            &["--vanilla", "vanilla", "--no-vanilla-cache"][..],
+            &["--vanilla-cache", "base.cwv"],
+        ] {
+            cwtools()
+                .current_dir(tmp.path())
+                .args([
+                    "validate",
+                    "--game",
+                    game,
+                    "--directory",
+                    "mod",
+                    "--rules",
+                    "rules",
+                    "--only-code",
+                    "CW225",
+                ])
+                .args(source)
+                .assert()
+                .code(1)
+                .stdout(predicate::str::contains(format!(
+                    "references \"{missing}\""
+                )))
+                .stdout(predicate::str::contains(format!("references \"{present}\"")).not());
+        }
+    }
+}
+
+#[test]
 fn test_cache_vanilla_writes_instances_and_validate_loads_cache() {
     let tmp = tempfile::tempdir().unwrap();
     let vanilla = fixtures_dir().join("discover").join("mod_a");

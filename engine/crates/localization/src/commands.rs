@@ -144,10 +144,9 @@ pub struct LocFile {
     pub path: String,
     pub language_prefix: String,
     pub lang: Option<Lang>,
-    /// True for CK2/VIC2-style CSV loc (routed through `csv_parser`), false for
-    /// the default YAML format. CSV files have no `l_xxx:` header line, so the
-    /// YAML-only lang-header check (CW255/256/257) must skip them.
-    pub is_csv: bool,
+    /// Quote convention for a CSV localisation file, or `None` for YAML.
+    /// CSV files have no `l_xxx:` header (CW255/256/257).
+    pub csv_dialect: Option<crate::csv_parser::CsvDialect>,
     pub entries: Vec<LocEntry>,
     /// Line-level parse errors collected during lenient recovery (CW001).
     /// Empty for well-formed files.
