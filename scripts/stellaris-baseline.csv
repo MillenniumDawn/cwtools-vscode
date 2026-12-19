@@ -172,4 +172,5 @@ scope_changes.cwt,871,Error,CW601,rule references undefined type `trigger`
 scope_changes.cwt,915,Error,CW601,rule references undefined type `trigger`
 scope_changes.cwt,959,Error,CW601,rule references undefined type `trigger`
 triggers.cwt,2299,Error,CW601,rule references undefined type `resource_name`
+triggers.cwt,2981,Error,CW601,rule references undefined scope_group `target_pop_job`
 triggers.cwt,3090,Error,CW605,Malformed alias directive `alias[trigger:is_market_leader`; expected `alias[category:name]` with nonempty names

@@ -105,6 +105,11 @@ fn fill_ruleset(ast: &ParsedFile, table: &StringTable) -> RuleSet {
                         extract_scope_defs(children, ast, table, &mut ruleset);
                     }
                 }
+                "scope_groups" => {
+                    if let Value::Clause(children) = &leaf.value {
+                        extract_scope_groups(children, ast, table, &mut ruleset);
+                    }
+                }
                 "localisation_commands" => {
                     if let Value::Clause(children) = &leaf.value {
                         extract_localisation_commands(children, ast, table, &mut ruleset);

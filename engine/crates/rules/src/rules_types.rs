@@ -36,6 +36,8 @@ pub struct RuleSet {
     pub modifier_categories: rustc_hash::FxHashMap<String, Vec<String>>,
     pub scope_links: rustc_hash::FxHashSet<String>,
     pub scope_inputs: Vec<ScopeInput>,
+    pub scope_groups: rustc_hash::FxHashMap<String, Vec<String>>,
+    pub(crate) invalid_scope_group_members: rustc_hash::FxHashMap<String, String>,
     pub link_inputs: Vec<LinkInput>,
     pub folders: Vec<String>,
     pub localisation_commands: rustc_hash::FxHashSet<String>,
@@ -441,6 +443,51 @@ impl Default for RuleSet {
 }
 
 impl RuleSet {
+    /// Invalid groups are config errors, not an alternative spelling of `scope[any]`.
+    pub fn scope_group_members(&self, name: &str) -> Option<&[String]> {
+        if self.invalid_scope_group_members.contains_key(name) {
+            return None;
+        }
+        self.scope_groups
+            .get(name)
+            .filter(|members| !members.is_empty())
+            .map(Vec::as_slice)
+    }
+
+    /// Cross-file group validity is computed once after all scope names and aliases are known.
+    fn index_scope_groups(&mut self) {
+        self.invalid_scope_group_members.clear();
+        // Partial configs without any scope declarations cannot prove a name is invalid.
+        if self.scope_groups.is_empty() || self.scope_inputs.is_empty() {
+            return;
+        }
+        let mut known: rustc_hash::FxHashSet<_> = self
+            .scope_inputs
+            .iter()
+            .flat_map(|s| std::iter::once(&s.name).chain(&s.aliases))
+            .map(|s| s.to_ascii_lowercase())
+            .collect();
+        // ScopeRegistry::id_of recognizes these even without a declaration.
+        known.extend(["any", "all", "none", "invalid"].map(str::to_owned));
+        for (group, members) in &self.scope_groups {
+            if let Some(bad) = members
+                .iter()
+                .find(|s| !known.contains(&s.trim().to_ascii_lowercase()))
+            {
+                self.invalid_scope_group_members
+                    .insert(group.clone(), bad.clone());
+            }
+        }
+    }
+
+    pub fn expected_scopes<'a>(&'a self, field: &'a NewField) -> Option<&'a [String]> {
+        match field {
+            NewField::ScopeField(scopes) => Some(scopes),
+            NewField::ScopeGroupField(name) => self.scope_group_members(name),
+            _ => None,
+        }
+    }
+
     pub fn new() -> Self {
         Self {
             types: Vec::new(),
@@ -454,6 +501,8 @@ impl RuleSet {
             modifier_categories: rustc_hash::FxHashMap::default(),
             scope_links: rustc_hash::FxHashSet::default(),
             scope_inputs: Vec::new(),
+            scope_groups: rustc_hash::FxHashMap::default(),
+            invalid_scope_group_members: rustc_hash::FxHashMap::default(),
             link_inputs: Vec::new(),
             folders: Vec::new(),
             localisation_commands: rustc_hash::FxHashSet::default(),
@@ -479,6 +528,7 @@ impl RuleSet {
     }
 
     pub fn reindex(&mut self) {
+        self.index_scope_groups();
         let mut normalized_enums = Vec::with_capacity(self.enums.len());
         let mut enum_by_name = rustc_hash::FxHashMap::default();
         let mut enum_values_lower = Vec::with_capacity(self.enums.len());
@@ -1508,6 +1558,7 @@ pub enum NewField {
     ScalarField,
     TypeField(TypeType),
     ScopeField(Vec<String>),
+    ScopeGroupField(String),
     LocalisationField {
         synced: bool,
         is_inline: bool,

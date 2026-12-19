@@ -13,6 +13,7 @@
 * Semantic highlighting reads lines directly from the document instead of copying each line into a character buffer. (#1680)
 * Split the LSP validation tests by the behavior they exercise; watched-file tests now live beside the scanner. No validation behavior changes. (#1689)
 * Watch `**/*.cwt` only when the selected rules folder is in the workspace. External rules folders keep their own watcher. (#1696)
+* Resolve named CWT scope groups across config files. Validation checks target membership and completion filters known incompatible targets. Missing groups, empty groups, and groups with unknown members report CW601 at the reference without cascading into game scripts. (#1713)
 * The client build no longer copies the Stellaris test workspace into `dist/extension/bin/client/test/workspaces`. Nothing read that copy, and the vsix already excluded it. (#1700)
 * Modifier completions now share one scope list per category instead of copying it for every expanded key. (#1686)
 * Warn when an explicit balance-of-power selector names another balance's side instead of one of its own. Dynamic and omitted selectors stay quiet. Out-of-range numeric literals are underlined at the value rather than the whole assignment. (#1719)

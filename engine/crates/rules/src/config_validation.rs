@@ -40,15 +40,26 @@ pub fn resolve_reference_candidates(
         .collect();
     let mut errors = Vec::new();
     for c in candidates {
-        if !is_defined(ruleset, &single_alias_names, c.kind, &c.name) {
-            errors.push(RuleParseError::new(
-                &CW601_RULES_UNDEFINED_REFERENCE,
-                c.file.clone(),
-                c.line,
-                c.col,
-                format!("rule references undefined {} `{}`", c.kind.label(), c.name),
-            ));
-        }
+        let message = if !is_defined(ruleset, &single_alias_names, c.kind, &c.name) {
+            format!("rule references undefined {} `{}`", c.kind.label(), c.name)
+        } else if matches!(c.kind, RefKind::ScopeGroup) {
+            if let Some(bad) = ruleset.invalid_scope_group_members.get(&c.name) {
+                format!("scope_group `{}` contains undefined scope `{bad}`", c.name)
+            } else if ruleset.scope_group_members(&c.name).is_none() {
+                format!("rule references empty scope_group `{}`", c.name)
+            } else {
+                continue;
+            }
+        } else {
+            continue;
+        };
+        errors.push(RuleParseError::new(
+            &CW601_RULES_UNDEFINED_REFERENCE,
+            c.file.clone(),
+            c.line,
+            c.col,
+            message,
+        ));
     }
     errors
 }
@@ -180,6 +191,7 @@ enum RefKind {
     Type,
     Enum,
     SingleAlias,
+    ScopeGroup,
 }
 
 impl RefKind {
@@ -188,6 +200,7 @@ impl RefKind {
             RefKind::Type => "type",
             RefKind::Enum => "enum",
             RefKind::SingleAlias => "single_alias",
+            RefKind::ScopeGroup => "scope_group",
         }
     }
 }
@@ -197,6 +210,7 @@ fn referenced_name(field: &NewField) -> Option<(RefKind, String)> {
         NewField::TypeField(t) => Some((RefKind::Type, t.base_name().to_string())),
         NewField::ValueField(ValueType::Enum(n)) => Some((RefKind::Enum, n.clone())),
         NewField::SingleAliasField(n) => Some((RefKind::SingleAlias, n.clone())),
+        NewField::ScopeGroupField(n) => Some((RefKind::ScopeGroup, n.clone())),
         _ => None,
     }
 }
@@ -216,6 +230,7 @@ fn is_defined(
                 || name == "scripted_effect_params"
         }
         RefKind::SingleAlias => single_alias_names.contains(name),
+        RefKind::ScopeGroup => ruleset.scope_groups.contains_key(name),
     }
 }
 
