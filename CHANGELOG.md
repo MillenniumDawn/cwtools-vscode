@@ -6,6 +6,7 @@
 * Drop the unused `cwtools_lsp` and `cwtools_cli` entries from the engine's workspace dependencies. No crate inherited them, and newer cargo warned about them on every build. (#1666)
 * The CLI reuses the file metadata it already read for a parse cache lookup. It still checks for changes after reading the entry. (#1681)
 * Remove a per-file reference refresh that could never run during a workspace scan. The server still refreshes open buffers from their unsaved text after rebuilding the index. (#1671)
+* Batch and single-string interning now use the same code. On a miss, the string table prepares both spellings before taking the shard's write lock. (#1678)
 * Update `semver` from 7.8.5 to 7.8.6 to fix excessive CPU use when parsing long version ranges (GHSA-rfgr-cjwv-66j6).
 * Watch `**/*.cwt` only when the selected rules folder is in the workspace. External rules folders keep their own watcher. (#1696)
 * The client build no longer copies the Stellaris test workspace into `dist/extension/bin/client/test/workspaces`. Nothing read that copy, and the vsix already excluded it. (#1700)
