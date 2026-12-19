@@ -12,6 +12,8 @@
 * Reuse one tooltip as you move between graph nodes instead of keeping a tooltip for every node you hovered over. Hold the pointer still for a second to see the details. (#1698)
 * The fix-all and format-workspace commands share one handler, and the palette context keys come from one table that reads the server's command list once. The messages and the key states are unchanged. The comment that called the graph panel lazily imported now says it loads at every activation. (#1694, #1695)
 
+* Benchmarks find the corpus and rule checkouts from nested linked worktrees. Explicit checkout paths still take precedence. (#1736)
+
 ### 4.0.18
 
 * Run ELK in a web worker so the panel can stop a layout after 60 seconds. Only graph data goes to the worker. The panel applies the returned positions by node ID. (#1324)

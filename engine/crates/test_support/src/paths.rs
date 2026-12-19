@@ -36,8 +36,8 @@ pub fn projects_dir() -> Option<PathBuf> {
 }
 
 /// A checkout for the benches: the folder `var` names, else `name` under
-/// [`projects_dir`]. Without `CWTOOLS_PROJECTS`, the folder above it is tried
-/// too. `None` when none exists, so a bench can say why it measured nothing.
+/// [`projects_dir`]. Without `CWTOOLS_PROJECTS`, search up to two parents for
+/// sibling checkouts outside linked worktrees. `None` when none exists.
 pub fn checkout(var: &str, name: &str) -> Option<PathBuf> {
     if let Ok(dir) = std::env::var(var) {
         return Some(PathBuf::from(dir));
@@ -46,13 +46,13 @@ pub fn checkout(var: &str, name: &str) -> Option<PathBuf> {
     find_checkout(&projects_dir()?, name, !explicit)
 }
 
-/// `name` under `dir`, else under `dir`'s parent when `search_parent`: a linked
-/// worktree sits one folder deeper than the checkouts beside the main repo.
-fn find_checkout(dir: &Path, name: &str, search_parent: bool) -> Option<PathBuf> {
-    let parent = dir.parent().filter(|_| search_parent);
-    [Some(dir), parent]
-        .into_iter()
-        .flatten()
+/// Check the nearest folder first. Nested worktrees under
+/// `<projects>/worktrees/<repo>/<tree>` can be two levels below the sibling
+/// checkouts. An explicit projects directory never searches outside itself.
+fn find_checkout(dir: &Path, name: &str, search_parents: bool) -> Option<PathBuf> {
+    let candidates = if search_parents { 3 } else { 1 };
+    dir.ancestors()
+        .take(candidates)
         .map(|base| base.join(name))
         .find(|candidate| candidate.is_dir())
 }
@@ -78,6 +78,34 @@ mod tests {
             Some(tree.path().join("rules/Config"))
         );
         assert_eq!(find_checkout(&worktrees, "rules/Config", false), None);
+    }
+
+    #[test]
+    fn find_checkout_finds_corpus_and_rules_from_nested_worktrees() {
+        let tree = tempfile::tempdir().unwrap();
+        let root = tree.path();
+        let nested = root.join("worktrees/cwtools-vscode");
+        std::fs::create_dir_all(&nested).unwrap();
+        for name in ["Millennium-Dawn", "cwtools-hoi4-config/Config"] {
+            let checkout = root.join(name);
+            std::fs::create_dir_all(&checkout).unwrap();
+            assert_eq!(find_checkout(&nested, name, true), Some(checkout));
+            assert_eq!(find_checkout(&nested, name, false), None);
+        }
+        std::fs::create_dir_all(nested.join("Millennium-Dawn")).unwrap();
+        assert_eq!(
+            find_checkout(&nested, "Millennium-Dawn", false),
+            Some(nested.join("Millennium-Dawn"))
+        );
+    }
+
+    #[test]
+    fn find_checkout_does_not_walk_above_two_parents() {
+        let tree = tempfile::tempdir().unwrap();
+        let nested = tree.path().join("worktrees/cwtools-vscode/extra");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::create_dir_all(tree.path().join("corpus")).unwrap();
+        assert_eq!(find_checkout(&nested, "corpus", true), None);
     }
 
     #[test]
