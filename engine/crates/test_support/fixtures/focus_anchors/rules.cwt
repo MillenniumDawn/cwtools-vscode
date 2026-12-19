@@ -1,0 +1,18 @@
+types = {
+    type[focus_tree] = { path = "game/common/national_focus" }
+}
+focus_tree = {
+    id = scalar
+    ## cardinality = 0..inf
+    shared_focus = scalar
+    ## cardinality = 0..inf
+    focus = {
+        id = scalar
+        ## cardinality = 0..1
+        relative_position_id = scalar
+        ## cardinality = 0..inf
+        prerequisite = { focus = scalar }
+        ## cardinality = 0..inf
+        offset = { x = int trigger = { has_focus_tree = scalar } }
+    }
+}

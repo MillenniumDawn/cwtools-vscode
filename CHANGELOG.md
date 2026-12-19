@@ -9,6 +9,7 @@
 * The CLI reuses the file metadata it already read for a parse cache lookup. It still checks for changes after reading the entry. (#1681)
 * Remove a per-file reference refresh that could never run during a workspace scan. The server still refreshes open buffers from their unsaved text after rebuilding the index. (#1671)
 * Batch and single-string interning now use the same code. On a miss, the string table prepares both spellings before taking the shard's write lock. (#1678)
+* The CLI and editor flag proven circular `relative_position_id` chains in self-contained HOI4 focus trees. Prerequisites and conditional offsets are not layout anchors. (#1720)
 * Update `semver` from 7.8.5 to 7.8.6 to fix excessive CPU use when parsing long version ranges (GHSA-rfgr-cjwv-66j6).
 * Semantic highlighting reads lines directly from the document instead of copying each line into a character buffer. (#1680)
 * Split the LSP validation tests by the behavior they exercise; watched-file tests now live beside the scanner. No validation behavior changes. (#1689)

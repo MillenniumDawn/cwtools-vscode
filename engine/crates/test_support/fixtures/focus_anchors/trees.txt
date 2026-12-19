@@ -1,0 +1,30 @@
+focus_tree = {
+    id = alpha
+    focus = { id = real relative_position_id = self_id }
+    focus = { id = self_id relative_position_id = self_id }
+    focus = { id = first relative_position_id = second }
+    focus = { id = second relative_position_id = first }
+    focus = { id = straight relative_position_id = real }
+    focus = { id = sibling relative_position_id = other_tree }
+    focus = { id = top prerequisite = { focus = base } }
+    focus = { id = base prerequisite = { focus = top } }
+    focus = { id = offset_only offset = { x = 9 trigger = { has_focus_tree = alpha } } }
+    focus = { id = unresolved relative_position_id = @future }
+    focus = { id = conflicting relative_position_id = conflicting relative_position_id = other }
+    focus = { id = compared relative_position_id != compared }
+}
+focus_tree = {
+    id = beta
+    focus = { id = other_tree relative_position_id = sibling }
+    focus = { id = self_id }
+}
+focus_tree = {
+    id = ambiguous
+    focus = { id = dup relative_position_id = dup }
+    focus = { id = DUP }
+}
+focus_tree = {
+    id = imported
+    shared_focus = external_root
+    focus = { id = maybe_replaced relative_position_id = maybe_replaced }
+}

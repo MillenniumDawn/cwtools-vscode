@@ -2,6 +2,40 @@ use serde_json::Value;
 
 use crate::common::{TestServer, diagnostics_of};
 
+#[test]
+fn focus_anchor_cycles_are_scoped_and_located_in_the_editor() {
+    let path = "common/national_focus/anchors.txt";
+    let text = include_str!("../../../test_support/fixtures/focus_anchors/trees.txt");
+    let mut server = TestServer::builder()
+        .rules_file(
+            "anchors.cwt",
+            include_str!("../../../test_support/fixtures/focus_anchors/rules.cwt"),
+        )
+        .file(path, text)
+        .spawn();
+    server.initialized();
+    server.open(path, text);
+    let frame = server.read_until("versioned anchor-cycle diagnostics", |frame| {
+        frame["method"] == "textDocument/publishDiagnostics"
+            && frame["params"]["version"].as_i64().is_some()
+            && frame["params"]["uri"]
+                .as_str()
+                .is_some_and(|u| u.ends_with("/anchors.txt"))
+            && diagnostics_of(frame).iter().any(|d| d["code"] == "CW286")
+    });
+    server.stop();
+    let mut spans: Vec<_> = diagnostics_of(&frame)
+        .iter()
+        .filter(|d| d["code"] == "CW286")
+        .map(|d| {
+            let at = &d["range"]["start"];
+            (at["line"].as_u64(), at["character"].as_u64())
+        })
+        .collect();
+    spans.sort();
+    assert_eq!(spans, [(Some(3), Some(50)), (Some(4), Some(48))]);
+}
+
 const REL: &str = "common/scripted_effects/e.txt";
 const TEXT: &str = "my_effect = {\n    NOT = { a = 1 b = 2 }\n    x = yes\n}\n";
 
