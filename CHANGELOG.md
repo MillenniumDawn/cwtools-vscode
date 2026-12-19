@@ -1,5 +1,7 @@
 ### Unreleased
 
+### 4.0.19
+
 * Use one FNV-1a implementation for parse and vanilla cache keys, replacement paths and diagnostic hashes. Existing caches and hash baselines still match. (#1693)
 * Drop the unused `cwtools_lsp` and `cwtools_cli` entries from the engine's workspace dependencies. No crate inherited them, and newer cargo warned about them on every build. (#1666)
 * Remove a per-file reference refresh that could never run during a workspace scan. The server still refreshes open buffers from their unsaved text after rebuilding the index. (#1671)
