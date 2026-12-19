@@ -139,16 +139,21 @@ fn load_or_parse(
     // Charge the source size before either reading it or accepting a metadata
     // cache hit. A bounded cold read may not exceed this reservation if the
     // file grows while the scan is in progress.
-    let reservation = if let Some(budget) = read_budget {
-        let metadata = std::fs::metadata(path)?;
-        let size = metadata.len();
-        if size > budget.max_file_size {
+    let bounded = read_budget.is_some() || snapshot_size.is_some();
+    let source = if bounded {
+        Some(std::fs::metadata(path)?)
+    } else {
+        std::fs::metadata(path).ok()
+    };
+    let source_size = source.as_ref().map_or(0, std::fs::Metadata::len);
+    if let Some(budget) = read_budget {
+        if source_size > budget.max_file_size {
             return Err(FileError::OverLimit {
                 path: path.to_path_buf(),
                 limit: budget.max_file_size,
             });
         }
-        if !budget.bytes.try_reserve(size, budget.max_scan_bytes) {
+        if !budget.bytes.try_reserve(source_size, budget.max_scan_bytes) {
             budget.incomplete.store(true, Ordering::Relaxed);
             eprintln!(
                 "warn: skipping {}: scan byte budget exceeded",
@@ -156,52 +161,35 @@ fn load_or_parse(
             );
             return Ok(None);
         }
-        Some((
-            size,
-            workspace_cache::source_cache_key_from_metadata(path, &metadata),
-        ))
-    } else if let Some(size) = snapshot_size {
-        let metadata = std::fs::metadata(path)?;
-        if metadata.len() != size {
-            return Err(FileError::Io(std::io::Error::other(
-                "source changed during scan",
-            )));
-        }
-        Some((
-            size,
-            workspace_cache::source_cache_key_from_metadata(path, &metadata),
-        ))
-    } else {
-        None
-    };
-    let source_size = reservation
+    } else if snapshot_size.is_some_and(|size| size != source_size) {
+        return Err(FileError::Io(std::io::Error::other(
+            "source changed during scan",
+        )));
+    }
+    // Look up the exact snapshot used for the size check. Both loads confirm
+    // the key against the source again after reading the cached tree.
+    let lookup_key = source
         .as_ref()
-        .map(|(size, _)| *size)
-        .or_else(|| std::fs::metadata(path).ok().map(|metadata| metadata.len()))
-        .unwrap_or(0);
-    if let Some(cache) = cache {
+        .map(|source| workspace_cache::source_cache_key_from_metadata(path, source));
+    if let (Some(cache), Some(key)) = (cache, lookup_key.as_ref()) {
         let cached = match cache_use {
             ParseCacheUse::Full => {
-                workspace_cache::load_path(&cache.dir, cache.fingerprint, path, table)
-                    .map(|(parsed, key, _)| (parsed, key))
+                workspace_cache::load_path_with_key(&cache.dir, cache.fingerprint, path, key, table)
+                    .map(|(parsed, _)| parsed)
             }
-            ParseCacheUse::Index => {
-                workspace_cache::load_path_for_index(&cache.dir, cache.fingerprint, path, table)
-            }
+            ParseCacheUse::Index => workspace_cache::load_path_for_index_with_key(
+                &cache.dir,
+                cache.fingerprint,
+                path,
+                key,
+                table,
+            ),
         };
-        if let Some((parsed, metadata)) = cached {
-            if reservation
-                .as_ref()
-                .is_some_and(|(_, expected)| *expected != metadata)
-            {
-                return Err(FileError::Io(std::io::Error::other(
-                    "source changed during scan",
-                )));
-            }
+        if let Some(parsed) = cached {
             return Ok(Some(LoadedParse {
                 parsed,
                 fingerprint: SourceFingerprint {
-                    metadata: Some(metadata),
+                    metadata: lookup_key,
                     content_hash: None,
                     source_size,
                 },
@@ -209,10 +197,12 @@ fn load_or_parse(
         }
     }
 
+    // A miss can mean the source changed during the cache read. Fingerprint
+    // the cold read separately, still enforcing the original reservation.
     let metadata = workspace_cache::source_cache_key(path);
-    let text = if let Some((reserved, expected)) = reservation {
-        let (text, read) = read_text_reserved(path, reserved)?;
-        if read != reserved || workspace_cache::source_cache_key(path).as_ref() != Some(&expected) {
+    let text = if bounded {
+        let (text, read) = read_text_reserved(path, source_size)?;
+        if read != source_size || workspace_cache::source_cache_key(path) != lookup_key {
             return Err(FileError::Io(std::io::Error::other(
                 "source changed during scan",
             )));
@@ -2402,6 +2392,39 @@ mod tests {
             workspace_cache::source_cache_key(&path),
             loaded.fingerprint.metadata
         );
+    }
+
+    #[test]
+    fn load_or_parse_without_a_budget_preserves_warm_load_modes_and_fingerprints() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("source.txt");
+        let text = "a = \"unterminated";
+        std::fs::write(&path, text).unwrap();
+        let table = StringTable::new();
+        let cache = open_parse_cache(tmp.path(), "hoi4", tmp.path()).unwrap();
+        let load = |mode, snapshot_size| {
+            load_or_parse(&path, &table, Some(&cache), mode, None, snapshot_size)
+                .unwrap()
+                .unwrap()
+        };
+        let cold = load(ParseCacheUse::Full, None);
+        assert!(!cold.parsed.errors.is_empty());
+        assert_eq!(cold.fingerprint.source_size, text.len() as u64);
+        assert_eq!(
+            cold.fingerprint.metadata,
+            workspace_cache::source_cache_key(&path)
+        );
+        cache.wrote.store(false, Ordering::Relaxed);
+
+        for snapshot_size in [None, Some(text.len() as u64)] {
+            let full = load(ParseCacheUse::Full, snapshot_size);
+            assert_eq!(full.parsed.errors.len(), cold.parsed.errors.len());
+            assert!(full.fingerprint == cold.fingerprint);
+            let index = load(ParseCacheUse::Index, snapshot_size);
+            assert!(index.parsed.errors.is_empty());
+            assert!(index.fingerprint == cold.fingerprint);
+        }
+        assert!(!cache.wrote.load(Ordering::Relaxed));
     }
 
     #[test]
