@@ -10,6 +10,45 @@ pub(crate) fn under_dir_segment(file_path: &str, segment: &str) -> bool {
         .is_some_and(|(dir, _)| dir.split('/').any(|s| s.eq_ignore_ascii_case(segment)))
 }
 
+/// Match an engine's common/<directory> text paths without allocating or relying
+/// on the host platform's path separators. A DLC prefix and subfolders are valid.
+pub(crate) fn under_common_txt(path: &str, directory: &str) -> bool {
+    let mut parts = path.rsplit(['/', '\\']);
+    let Some(file) = parts.next() else {
+        return false;
+    };
+    if !file
+        .rsplit_once('.')
+        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("txt"))
+    {
+        return false;
+    }
+    let mut below_directory = false;
+    for part in parts {
+        if below_directory && part.eq_ignore_ascii_case("common") {
+            return true;
+        }
+        below_directory = part.eq_ignore_ascii_case(directory);
+    }
+    false
+}
+
+/// A literal script identifier. Do not turn an unresolved expression into a
+/// missing name or an edge. Preserve case for the calling game's comparison.
+pub(crate) fn literal_script_id(value: &Value, table: &StringTable) -> Option<String> {
+    let (Value::String(tokens) | Value::QString(tokens)) = value else {
+        return None;
+    };
+    table.with_string(tokens.normal, |raw| {
+        let id = cwtools_parser::unquote(raw);
+        (!id.is_empty()
+            && id
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')))
+        .then(|| id.to_owned())
+    })?
+}
+
 pub(crate) fn child_key_eq(
     child: &Child,
     ast: &ParsedFile,

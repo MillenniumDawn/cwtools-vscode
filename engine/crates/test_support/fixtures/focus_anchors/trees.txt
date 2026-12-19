@@ -9,6 +9,8 @@ focus_tree = {
     focus = { id = top prerequisite = { focus = base } }
     focus = { id = base prerequisite = { focus = top } }
     focus = { id = offset_only offset = { x = 9 trigger = { has_focus_tree = alpha } } }
+    focus = { id = unresolved relative_position_id = @future }
+    focus = { id = conflicting relative_position_id = conflicting relative_position_id = other }
 }
 focus_tree = {
     id = beta
