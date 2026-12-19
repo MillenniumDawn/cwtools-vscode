@@ -38,7 +38,9 @@ impl LocService {
 
         let results: Vec<Result<Vec<LocFile>, (String, String)>> = files
             .into_par_iter()
-            .map(|(path, text, encoding)| parse_loc_file_entry(path, text, encoding, CsvDialect::Auto))
+            .map(|(path, text, encoding)| {
+                parse_loc_file_entry(path, text, encoding, CsvDialect::Auto)
+            })
             .collect();
         Self::from_results(results)
     }
@@ -568,7 +570,12 @@ mod tests {
                 .iter()
                 .any(|file| file.path.ends_with("fr.yml"))
         );
-        assert!(service.files().iter().any(|file| file.csv_dialect.is_some()));
+        assert!(
+            service
+                .files()
+                .iter()
+                .any(|file| file.csv_dialect.is_some())
+        );
     }
 
     #[test]

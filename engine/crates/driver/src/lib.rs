@@ -1509,11 +1509,7 @@ fn localisation_paths(
     )
 }
 
-fn read_vanilla_loc(
-    paths: Vec<PathBuf>,
-    langs: Option<&[Lang]>,
-    game: Option<Game>,
-) -> LocService {
+fn read_vanilla_loc(paths: Vec<PathBuf>, langs: Option<&[Lang]>, game: Option<Game>) -> LocService {
     #[cfg(test)]
     probe::LOC_READS.with_borrow_mut(|reads| reads.extend(paths.iter().cloned()));
     LocService::from_paths_for_game(paths, ScanBudget::default(), langs, game)
@@ -3028,13 +3024,19 @@ mod tests {
         .unwrap();
         let all = load_loc_service(&[tmp.path()], None, &[], &[], None).unwrap();
         assert_eq!(all.files().len(), 2);
-        let scoped = load_loc_service(&[tmp.path()], Some(&[Lang::English]), &[], &[], None).unwrap();
+        let scoped =
+            load_loc_service(&[tmp.path()], Some(&[Lang::English]), &[], &[], None).unwrap();
         assert_eq!(scoped.files().len(), 1);
         assert_eq!(scoped.files()[0].lang, Some(Lang::English));
         std::fs::write(loc.join("names.csv"), "key;english;french\nfoo;Foo;Bar\n").unwrap();
         let scoped_with_csv =
             load_loc_service(&[tmp.path()], Some(&[Lang::English]), &[], &[], None).unwrap();
-        assert!(scoped_with_csv.files().iter().any(|f| f.csv_dialect.is_some()));
+        assert!(
+            scoped_with_csv
+                .files()
+                .iter()
+                .any(|f| f.csv_dialect.is_some())
+        );
     }
 
     #[test]
@@ -3048,7 +3050,8 @@ mod tests {
             "l_english:\n k2:0 \"hi\"\n",
         )
         .unwrap();
-        let filtered = load_loc_service(&[tmp.path()], None, &["skip_*".to_string()], &[], None).unwrap();
+        let filtered =
+            load_loc_service(&[tmp.path()], None, &["skip_*".to_string()], &[], None).unwrap();
         assert_eq!(filtered.files().len(), 1);
         assert!(filtered.files()[0].path.contains("keep"));
     }
