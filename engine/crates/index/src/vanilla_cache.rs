@@ -6,6 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use cwtools_rules::rules_types::{ComplexEnumDef, RuleSet, SkipRootKey};
+use cwtools_string_table::fnv::{FNV_OFFSET, fnv1a};
 
 use crate::{SourceLocation, TypeIndex, TypeInstance};
 
@@ -75,7 +76,7 @@ pub struct VanillaCacheData {
 /// version, or the directory's mtime when no version file exists.
 pub fn fingerprint(dir: &Path) -> String {
     let root = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
-    let root_hash = fnv1a(root.to_string_lossy().as_bytes(), 0xcbf2_9ce4_8422_2325u64);
+    let root_hash = fnv1a(root.to_string_lossy().as_bytes(), FNV_OFFSET);
     let root_id = format!("root-{root_hash:016x}");
     let launcher = dir.join("launcher-settings.json");
     if let Ok(text) = std::fs::read_to_string(&launcher)
@@ -96,20 +97,6 @@ pub fn fingerprint(dir: &Path) -> String {
     }
     format!("{root_id}-unknown")
 }
-
-/// FNV-1a over `bytes`, continuing from `hash`. A stable, dependency-free hash
-/// (unlike `std::hash::DefaultHasher`, whose output isn't guaranteed across Rust
-/// versions) so a cache fingerprint stays comparable across restarts/toolchains.
-fn fnv1a(bytes: &[u8], mut hash: u64) -> u64 {
-    const PRIME: u64 = 0x0000_0100_0000_01b3;
-    for &b in bytes {
-        hash ^= b as u64;
-        hash = hash.wrapping_mul(PRIME);
-    }
-    hash
-}
-
-const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 
 /// A stable hash of the ruleset parts that decide which vanilla type instances and
 /// complex enum members get extracted, and under what name. Base-game data built from
@@ -1324,6 +1311,7 @@ mod tests {
         let mut c = RuleSet::new();
         c.types = vec![mk("event", Some("id")), mk("tech", Some("id"))];
         assert_ne!(ruleset_shape_hash(&a), ruleset_shape_hash(&c));
+        assert_eq!(ruleset_shape_hash(&a), "ca29a7cefdbeb346");
     }
 
     #[test]

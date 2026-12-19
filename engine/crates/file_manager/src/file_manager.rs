@@ -1,5 +1,6 @@
 use cwtools_parser::ast::{Arena, Child, ParseError};
 use cwtools_parser::parser::{parse_string, parse_string_without_comments};
+use cwtools_string_table::fnv::{FNV_OFFSET, fnv1a};
 use cwtools_string_table::string_table::StringTable;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
@@ -1188,12 +1189,10 @@ impl LayerShadow {
         let mut paths = self.replaced.clone();
         paths.sort();
         paths.dedup();
-        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        let mut hash = FNV_OFFSET;
         for path in paths {
-            for byte in path.bytes().chain([0x1e]) {
-                hash ^= u64::from(byte);
-                hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-            }
+            hash = fnv1a(path.as_bytes(), hash);
+            hash = fnv1a(b"\x1e", hash);
         }
         format!("rp:{hash:016x}")
     }
@@ -2175,6 +2174,18 @@ mod tests {
         let (_, enc, len) = read_text_capped_with_encoding(plain.path(), 1024).expect("read");
         assert_eq!(enc, FileEncoding::Utf8NoBom);
         assert_eq!(len, body.len() as u64);
+    }
+
+    #[test]
+    fn layer_shadow_replacement_fingerprint_is_stable_and_order_independent() {
+        let mut first = LayerShadow::default();
+        first.claim([], &["common\\Ideas/".to_string(), "events".to_string()]);
+        assert_eq!(first.replacement_fingerprint(), "rp:02d0a63899a8bce8");
+
+        let mut reversed = LayerShadow::default();
+        reversed.claim([], &["events".to_string(), "common/ideas".to_string()]);
+        reversed.claim([], &["events".to_string()]);
+        assert_eq!(reversed.replacement_fingerprint(), "rp:02d0a63899a8bce8");
     }
 
     #[test]
