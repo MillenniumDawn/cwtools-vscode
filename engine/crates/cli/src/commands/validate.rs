@@ -181,6 +181,7 @@ pub(super) fn run(args: ValidateArgs) {
     };
     let Analysis {
         diags,
+        baseline_suppressed,
         known_hashes,
         vanilla_notice,
         discovery_failed,
@@ -193,19 +194,11 @@ pub(super) fn run(args: ValidateArgs) {
         poller.retune(session.ruleset().folders.clone());
     }
 
-    let total_errors = diags
-        .iter()
-        .filter(|d| d.severity == cwtools_validation::ErrorSeverity::Error)
-        .count();
-    let total_warnings = diags
-        .iter()
-        .filter(|d| d.severity == cwtools_validation::ErrorSeverity::Warning)
-        .count();
-
+    let totals = report::ReportTotals::new(&diags, baseline_suppressed);
     let out = report::render(
         report_type,
         &diags,
-        (total_errors, total_warnings),
+        &totals,
         "Validation complete",
         color_enabled(output_file.is_none()),
         vanilla_notice.as_deref(),
@@ -222,8 +215,8 @@ pub(super) fn run(args: ValidateArgs) {
                     format!(
                         "Wrote {} report ({} errors, {} warnings) to {}",
                         report_type.as_str(),
-                        total_errors,
-                        total_warnings,
+                        totals.errors,
+                        totals.warnings,
                         p.display()
                     ),
                     false,
@@ -358,6 +351,7 @@ struct Job {
 /// What a pass found.
 struct Analysis {
     diags: Vec<Diag>,
+    baseline_suppressed: usize,
     known_hashes: Vec<String>,
     vanilla_notice: Option<String>,
     discovery_failed: bool,
@@ -578,6 +572,7 @@ fn analyze(job: &Job, first_run: bool) -> Analysis {
     let want_legacy_hash = !ignored.is_empty();
     let mut sources = SourceLines::default();
     let mut diags: Vec<Diag> = Vec::new();
+    let mut baseline_suppressed = 0;
     let mut known_hashes: Vec<String> = Vec::new();
     let mut place_row = |d: Diag| {
         if let Some(min_sev) = min_severity
@@ -586,6 +581,7 @@ fn analyze(job: &Job, first_run: bool) -> Analysis {
             return;
         }
         if is_ignored(ignored, &d) {
+            baseline_suppressed += 1;
             if *refresh_hashes {
                 known_hashes.push(d.hash);
             }
@@ -731,6 +727,7 @@ fn analyze(job: &Job, first_run: bool) -> Analysis {
 
     Analysis {
         diags,
+        baseline_suppressed,
         known_hashes,
         vanilla_notice,
         discovery_failed: session.discovery_failed,

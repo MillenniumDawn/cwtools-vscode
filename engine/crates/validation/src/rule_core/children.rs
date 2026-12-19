@@ -5,6 +5,7 @@ use cwtools_parser::{
 };
 use cwtools_rules::rules_types::*;
 use smallvec::SmallVec;
+use std::cell::LazyCell;
 use std::sync::LazyLock;
 
 use crate::common::*;
@@ -501,12 +502,13 @@ fn count_and_validate_children<'r>(
     let modifier_keys = ctx.modifier_keys;
     let key_is_modifier = |key: &str| {
         modifier_keys.is_some_and(|mk| {
-            let key_lower = if key.is_ascii() {
-                key.to_ascii_lowercase()
+            if !key.is_ascii() {
+                mk.contains(&key.to_lowercase())
+            } else if key.bytes().any(|b| b.is_ascii_uppercase()) {
+                mk.contains(&key.to_ascii_lowercase())
             } else {
-                key.to_lowercase()
-            };
-            mk.contains(key_lower.as_str())
+                mk.contains(key)
+            }
         })
     };
 
@@ -555,14 +557,16 @@ fn count_and_validate_children<'r>(
                     block.counts[i] += 1;
                 }
                 let mut candidates = block.matching_candidates(rules, key, ruleset, type_index);
+                let is_modifier = LazyCell::new(|| key_is_modifier(key));
                 // A block rule cannot take a scalar, so a known modifier with a
                 // scalar value is a modifier even where a lenient `<type> = { }`
                 // or `enum[...] = { }` rule also matched its key. A block rule
                 // that spells the key out still reports the scalar.
-                if !matches!(leaf.value, Value::Clause(_)) && key_is_modifier(key) {
+                if modifier_keys.is_some() && !matches!(leaf.value, Value::Clause(_)) {
                     candidates.retain(|(rule_type, _)| {
                         !matches!(rule_type, RuleType::NodeRule { .. })
                             || get_rule_key(rule_type).is_some()
+                            || !*is_modifier
                     });
                 }
                 if let Value::Clause(math_children) = &leaf.value
@@ -573,12 +577,11 @@ fn count_and_validate_children<'r>(
                     continue;
                 }
                 if candidates.is_empty() {
-                    let is_modifier = key_is_modifier(key);
-                    if is_modifier && value_is_zero(&leaf.value) {
+                    if value_is_zero(&leaf.value) && *is_modifier {
                         push_zero_modifier(file_path, leaf, key, errors);
                     }
                     let is_define = key.starts_with('@');
-                    if !is_modifier && !is_define {
+                    if !is_define && !*is_modifier {
                         let is_block = matches!(leaf.value, Value::Clause(_));
                         let (msg, code) = if is_block {
                             (
@@ -623,7 +626,7 @@ fn count_and_validate_children<'r>(
                 } else {
                     if value_is_zero(&leaf.value)
                         && candidates_are_modifier_alias_only(&candidates)
-                        && key_is_modifier(key)
+                        && *is_modifier
                     {
                         push_zero_modifier(file_path, leaf, key, errors);
                     }

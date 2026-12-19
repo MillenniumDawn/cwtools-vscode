@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use serde_json::Value;
 use tower_lsp::lsp_types::*;
@@ -15,6 +16,7 @@ use super::generate_node_snippet;
 use super::scope_names::scope_completion_names;
 use super::snippets::{alias_completion_snippet, choice_list, quote_if_needed};
 use super::sort_for_kind;
+use crate::state::ModifierScopes;
 
 type ScopeCtx<'a> = Option<(ScopeId, &'a ScopeRegistry)>;
 
@@ -197,7 +199,7 @@ pub fn completions_from_rules(
     info: &InfoService,
     language: &str,
     modifier_keys: &HashSet<String>,
-    modifier_scopes: &HashMap<String, Vec<String>>,
+    modifier_scopes: &ModifierScopes,
     registry: Option<&cwtools_game::scope_registry::ScopeRegistry>,
     current_scope: Option<ScopeId>,
     token: &str,
@@ -563,7 +565,7 @@ fn push_alias_keys<'a>(
     ruleset: &'a RuleSet,
     info: &'a InfoService,
     modifier_keys: &HashSet<String>,
-    modifier_scopes: &HashMap<String, Vec<String>>,
+    modifier_scopes: &ModifierScopes,
     cat: &str,
     scope: ScopeCtx,
     flt: &mut BuildFilter,
@@ -740,7 +742,7 @@ fn push_alias_keys<'a>(
             }
             let scope_rank = match scope {
                 Some((current, reg)) => {
-                    let scopes = modifier_scopes.get(m).map(Vec::as_slice).unwrap_or(&[]);
+                    let scopes = modifier_scopes.get(m).map(Arc::as_ref).unwrap_or(&[]);
                     if !scope_matches_required(current, reg, scopes) {
                         ScopeRank::Mismatch
                     } else if is_specific_requirement(scopes) {
@@ -768,14 +770,16 @@ fn push_alias_keys<'a>(
 pub fn expanded_modifier_scopes(
     ruleset: &RuleSet,
     type_index: &cwtools_info::TypeIndex,
-) -> HashMap<String, Vec<String>> {
-    let mut map: HashMap<String, Vec<String>> = HashMap::new();
+) -> ModifierScopes {
+    let by_category: HashMap<_, Arc<[String]>> = ruleset
+        .modifier_categories
+        .iter()
+        .map(|(category, scopes)| (category, Arc::from(scopes.as_slice())))
+        .collect();
+    let unknown = Arc::default();
+    let mut map = ModifierScopes::new();
     for (name, category) in &ruleset.modifiers {
-        let scopes = ruleset
-            .modifier_categories
-            .get(category)
-            .map(Vec::as_slice)
-            .unwrap_or(&[]);
+        let scopes = by_category.get(category).unwrap_or(&unknown);
         // Mirrors `build_modifier_keys`, so every offered key finds its scopes (#1685).
         if let Some((pre, rest)) = name.split_once("enum[")
             && let Some((enum_name, suf)) = rest.split_once(']')
@@ -786,7 +790,10 @@ pub fn expanded_modifier_scopes(
                 .map_or(&[][..], |&idx| ruleset.enums[idx].values.as_slice());
             let collected = type_index.complex_enum_values.values(enum_name);
             for value in listed.iter().map(String::as_str).chain(collected) {
-                map.insert(format!("{pre}{value}{suf}").to_lowercase(), scopes.to_vec());
+                map.insert(
+                    format!("{pre}{value}{suf}").to_lowercase(),
+                    Arc::clone(scopes),
+                );
             }
             continue;
         }
@@ -798,12 +805,12 @@ pub fn expanded_modifier_scopes(
                 for (_, inst) in type_index.instances(tn) {
                     map.insert(
                         format!("{}{}{}", pre, inst.name, suf).to_lowercase(),
-                        scopes.to_vec(),
+                        Arc::clone(scopes),
                     );
                 }
             }
             _ => {
-                map.insert(name.to_lowercase(), scopes.to_vec());
+                map.insert(name.to_lowercase(), Arc::clone(scopes));
             }
         }
     }
@@ -812,18 +819,14 @@ pub fn expanded_modifier_scopes(
             if !modifier.is_template {
                 continue;
             }
-            let scopes = ruleset
-                .modifier_categories
-                .get(&modifier.category)
-                .map(Vec::as_slice)
-                .unwrap_or(&[]);
+            let scopes = by_category.get(&modifier.category).unwrap_or(&unknown);
             for (_, inst) in type_index.instances(&td.name) {
                 let name =
                     format!("{}{}{}", modifier.prefix, inst.name, modifier.suffix).to_lowercase();
                 // A concrete key can be declared both globally and from a
                 // type template. Preserve the established global entry when
                 // present; only add scope metadata for generated-only keys.
-                map.entry(name).or_insert_with(|| scopes.to_vec());
+                map.entry(name).or_insert_with(|| Arc::clone(scopes));
             }
         }
     }
@@ -1053,7 +1056,7 @@ fn icon_values<'a>(
 #[derive(Clone, Copy)]
 pub struct ValueCompletionSets<'a> {
     pub modifier_keys: &'a HashSet<String>,
-    pub modifier_scopes: &'a HashMap<String, Vec<String>>,
+    pub modifier_scopes: &'a ModifierScopes,
     pub loc_keys: &'a HashSet<String>,
 }
 

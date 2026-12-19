@@ -243,6 +243,15 @@ impl Expander {
             let mut rule = rule.clone();
             match &rule.0 {
                 RuleType::LeafRule {
+                    left: NewField::MarkerField(Marker::ClauseSingleAlias),
+                    right: NewField::SingleAliasField(name),
+                } => {
+                    if let Some((RuleType::NodeRule { rules, .. }, _)) = self.take_alias(name) {
+                        rule.0 = RuleType::ValueClauseRule { rules };
+                    }
+                    out.push(rule);
+                }
+                RuleType::LeafRule {
                     left: _,
                     right: NewField::SingleAliasField(name),
                 } => {
@@ -844,6 +853,29 @@ alias[effect:node_test] = {
         } else {
             panic!("expected outer NodeRule");
         }
+    }
+
+    #[test]
+    fn clause_single_alias_shares_the_keyed_expansion_budget_and_preserves_options() {
+        let input = r#"
+single_alias[block] = { count = int }
+alias[effect:test] = {
+    keyed = single_alias_right[block]
+    ## cardinality = 0..2
+    clause_single_alias[first] = single_alias_right[block]
+    clause_single_alias[second] = single_alias_right[block]
+}
+"#;
+        let (ruleset, errors) = parse_and_post_with_budget(input, 4);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].message.contains("4-node expansion budget"));
+        let body = body_at(alias_body(&ruleset, "effect:test"), &[]);
+        let (RuleType::ValueClauseRule { rules }, opts) = &body[1] else {
+            panic!("expected an anonymous clause: {body:?}");
+        };
+        assert_eq!((opts.min, opts.max), (0, 2));
+        assert_eq!(rules.as_ref(), body_at(&body[0], &[]));
+        assert!(is_single_alias_ref(&body[2].0));
     }
 
     #[test]

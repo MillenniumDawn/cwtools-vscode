@@ -1,4 +1,6 @@
-use crate::common::{cwtools, fix_mod, fixture_text, fixtures_dir, validate_dir, write_tree};
+use crate::common::{
+    broken_rules_dir, cwtools, fix_mod, fixture_text, fixtures_dir, validate_dir, write_tree,
+};
 use predicates::prelude::*;
 
 // ── Report formats: github / sarif ───────────────────────────────────────────
@@ -173,9 +175,8 @@ fn test_loc_github_and_sarif_reports() {
     assert_balanced_json(&stdout);
 }
 
-/// Only the two new formats divert status lines. The report types that existed
-/// before keep every line exactly where it was, including the ones whose stdout
-/// was already a mix of banner and report.
+/// The original formats keep every line where it was, including those whose
+/// stdout was already a mix of banner and report.
 #[test]
 fn test_only_the_new_formats_divert_status_lines() {
     let loc_dir = fixtures_dir().join("loc_invalid");
@@ -222,28 +223,197 @@ fn test_unknown_report_type_fails() {
         .failure()
         .code(2)
         .stderr(predicate::str::contains("invalid report type 'sarrif'"))
-        .stderr(predicate::str::contains("cli, csv, json, github, sarif"));
+        .stderr(predicate::str::contains(
+            "cli, csv, json, github, sarif, json-detailed",
+        ));
 }
 
 #[test]
-fn test_validate_json_report() {
-    let discover_dir = fixtures_dir().join("discover").join("mod_a");
-    let rules_dir = fixtures_dir().join("rules");
-    cwtools()
-        .args([
-            "validate",
-            "--game",
-            "stellaris",
-            "--directory",
-            discover_dir.to_str().unwrap(),
-            "--rules",
-            rules_dir.to_str().unwrap(),
-            "--report-type",
-            "json",
-        ])
-        .assert()
+fn test_validate_json_preserves_flat_array_bytes() {
+    let root = fixtures_dir().join("discover").join("mod_a");
+    let file = root.join("events").join("test.txt");
+    let message = cwtools_error_codes::CW107_EVENT_EVERY_TICK.message();
+    let hash = cwtools_driver::diagnostic_hash::diag_hash(
+        &root,
+        file.to_str().unwrap(),
+        "CW107",
+        message,
+        "country_event = {",
+    );
+    let file = serde_json::to_string(&file).unwrap();
+    let message = serde_json::to_string(message).unwrap();
+    let row = format!(
+        r#"  {{"file":{file},"line":3,"severity":"Information","code":"CW107","message":{message},"hash":"{hash}"}}"#
+    );
+    validate_dir(&root, &["--report-type", "json"])
         .success()
-        .stdout(predicate::str::contains("["));
+        .stdout(format!("[\n{row}\n]\n"));
+}
+
+fn json_stdout(run: assert_cmd::assert::Assert) -> serde_json::Value {
+    serde_json::from_slice(&run.get_output().stdout).expect("only the report on stdout")
+}
+
+#[test]
+fn test_validate_json_detailed_empty_report() {
+    let tmp = write_tree(&[("events/clean.txt", "namespace = test_events\n")]);
+    let run = cwtools()
+        .env_remove("GITHUB_WORKSPACE")
+        .current_dir(tmp.path())
+        .args(["validate", "--game", "stellaris", "--directory", "."])
+        .arg("--rules")
+        .arg(fixtures_dir().join("rules"))
+        .args(["--report-type", "json-detailed"])
+        .assert()
+        .success();
+    let report = json_stdout(run);
+    assert_eq!(report["schemaVersion"], 1);
+    assert_eq!(report["reported"], 0);
+    assert_eq!(report["baselineSuppressed"], 0);
+    assert_eq!(report["diagnostics"], serde_json::json!([]));
+    assert_eq!(
+        std::fs::canonicalize(report["root"].as_str().unwrap()).unwrap(),
+        tmp.path().canonicalize().unwrap()
+    );
+}
+
+#[test]
+fn test_validate_json_detailed_same_line_unicode_ranges() {
+    let tmp = write_tree(&[(
+        "events/test.txt",
+        "x = \"é🪐\" country_event = { id = test.1 } country_event = { id = test.2 }\n",
+    )]);
+    let run = cwtools()
+        .env("GITHUB_WORKSPACE", tmp.path())
+        .args(["validate", "--game", "stellaris", "--directory"])
+        .arg(tmp.path())
+        .arg("--rules")
+        .arg(fixtures_dir().join("rules"))
+        .args(["--only-code", "CW107", "--report-type", "json-detailed"])
+        .args(["--fail-on", "info"])
+        .assert()
+        .code(1);
+    let report = json_stdout(run);
+    assert_eq!(
+        report["root"],
+        tmp.path().to_string_lossy().replace('\\', "/")
+    );
+    assert_eq!(report["reported"], 2);
+    assert_eq!(report["baselineSuppressed"], 0);
+    let rows = report["diagnostics"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    for (row, start) in rows.iter().zip([10, 42]) {
+        assert_eq!(row["file"], "events/test.txt");
+        assert_eq!(row["code"], "CW107");
+        assert_eq!(row["severity"], "Information");
+        assert_eq!(row["startLine"], 1);
+        assert_eq!(row["startColumn"], start);
+        assert_eq!(row["endLine"], 1);
+        assert_eq!(row["endColumn"], start + 13);
+    }
+    assert!(rows[0]["message"].is_string() && rows[0]["hash"].is_string());
+    assert_eq!(rows[0]["hash"], rows[1]["hash"]);
+}
+
+#[test]
+fn test_validate_json_detailed_counts_scoped_baseline_matches_not_hashes() {
+    const KNOWN: &str = "x = { if = { } if = { } }\n";
+    let tmp = write_tree(&[
+        ("mod/common/a.txt", KNOWN),
+        ("mod/common/b.txt", "y = { if = { } }\n"),
+    ]);
+    let root = tmp.path().join("mod");
+    let baseline = tmp.path().join("baseline.hashes");
+    let path = baseline.to_str().unwrap();
+    validate_dir(&root, &["--output-hashes", path]).success();
+    assert_eq!(read_hashes(&baseline).len(), 2);
+    // Neither known nor new findings outside --file belong in the counts.
+    std::fs::write(
+        root.join("common/b.txt"),
+        "y = { if = { } }\nw = { if = { } }\n",
+    )
+    .unwrap();
+    let selected = root.join("common/a.txt");
+    let scoped = |extra: &[&str]| {
+        let mut args = vec![
+            "--file",
+            selected.to_str().unwrap(),
+            "--report-type",
+            "json-detailed",
+            "--ignore-hashes",
+            path,
+            "--fail-on",
+            "warning",
+        ];
+        args.extend_from_slice(extra);
+        validate_dir(&root, &args)
+    };
+    let suppressed = json_stdout(scoped(&[]).success());
+    assert_eq!(suppressed["reported"], 0);
+    assert_eq!(suppressed["baselineSuppressed"], 2);
+    assert_eq!(suppressed["diagnostics"], serde_json::json!([]));
+    for filter in [["--min-severity", "error"], ["--ignore-code", "CW121"]] {
+        let filtered = json_stdout(scoped(&filter).success());
+        assert_eq!(filtered["baselineSuppressed"], 0);
+    }
+
+    std::fs::write(&selected, format!("# cwtools-ignore CW121\n{KNOWN}")).unwrap();
+    let inline = json_stdout(scoped(&[]).success());
+    assert_eq!(inline["baselineSuppressed"], 0);
+
+    // The scoped refresh includes the known digest once and the new one,
+    // but only the new warning reaches the gate and report.
+    std::fs::write(&selected, [KNOWN, "z = { if = { } }\n"].concat()).unwrap();
+    let refreshed = json_stdout(scoped(&["--refresh-hashes", "--output-hashes", path]).code(1));
+    assert_eq!(refreshed["reported"], 1);
+    assert_eq!(refreshed["baselineSuppressed"], 2);
+    let new = &refreshed["diagnostics"][0];
+    assert_eq!(new["startLine"], 2);
+    let hashes = read_hashes(&baseline);
+    assert_eq!(hashes.len(), 2);
+    assert!(hashes.iter().any(|hash| new["hash"] == *hash));
+}
+
+#[test]
+fn test_loc_json_detailed_reports_points_and_counts_baseline_matches() {
+    let tmp = tempfile::tempdir().unwrap();
+    let baseline = tmp.path().join("baseline.hashes");
+    let loc = |flag: &str| {
+        cwtools()
+            .arg("loc")
+            .arg(fixtures_dir().join("loc_error"))
+            .args(["--report-type", "json-detailed", flag])
+            .arg(&baseline)
+            .assert()
+    };
+    let report = json_stdout(loc("--output-hashes").code(1));
+    assert_eq!(report["reported"], 1);
+    let row = &report["diagnostics"][0];
+    assert_eq!(row["code"], "CW225");
+    assert_eq!(row["startLine"], 2);
+    assert_eq!(row["startColumn"], 1);
+    assert!(row.get("endLine").is_none() && row.get("endColumn").is_none());
+    let suppressed = json_stdout(loc("--ignore-hashes").success());
+    assert_eq!(suppressed["reported"], 0);
+    assert_eq!(suppressed["baselineSuppressed"], 1);
+}
+
+#[test]
+fn test_rules_json_detailed_keeps_summary_off_stdout() {
+    let rules = broken_rules_dir();
+    let report = json_stdout(
+        cwtools()
+            .arg("rules")
+            .arg(rules.path())
+            .args(["--report-type", "json-detailed"])
+            .assert()
+            .code(1),
+    );
+    assert_eq!(report["reported"], 2);
+    assert_eq!(report["baselineSuppressed"], 0);
+    for row in report["diagnostics"].as_array().unwrap() {
+        assert!(row.get("endLine").is_none() && row.get("endColumn").is_none());
+    }
 }
 
 #[test]

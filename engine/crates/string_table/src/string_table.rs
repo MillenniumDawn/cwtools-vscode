@@ -326,8 +326,8 @@ impl StringTable {
             }
         }
 
+        let lower_key = lowered(s);
         if let Some(region) = &self.overlay {
-            let lower_key = lowered(s);
             let base_lower = lower_key.as_deref().and_then(|key| {
                 let guard = shard.read();
                 guard.exact_map.get(key).map(|t| t.lower)
@@ -337,8 +337,10 @@ impl StringTable {
             }
         }
 
+        let normal_arc = Arc::from(s);
+        let lower_arc = lower_key.map(Arc::from);
         let mut guard = shard.write();
-        intern_locked(&mut guard, idx, s)
+        intern_locked(&mut guard, idx, normal_arc, lower_arc)
     }
 
     fn overlay_region(&self, id: StringId) -> Option<Arc<OverlayRegion>> {
@@ -361,31 +363,7 @@ impl StringTable {
     where
         I: IntoIterator<Item = &'a str>,
     {
-        let it = it.into_iter();
-        let mut out = Vec::with_capacity(it.size_hint().0);
-        for s in it {
-            out.push(self.intern_cold(s));
-        }
-        out
-    }
-
-    fn intern_cold(&self, s: &str) -> StringTokens {
-        if s.is_empty() {
-            return EMPTY_TOKENS;
-        }
-        if self.overlay.is_some() {
-            return self.intern(s);
-        }
-        let idx = shard_of(s);
-        let shard = &self.shards[idx];
-        {
-            let guard = shard.read();
-            if let Some(&existing) = guard.exact_map.get(s) {
-                return existing;
-            }
-        }
-        let mut guard = shard.write();
-        intern_locked(&mut guard, idx, s)
+        it.into_iter().map(|s| self.intern(s)).collect()
     }
 
     pub fn with_read<R>(&self, f: impl FnOnce(StringResolver<'_>) -> R) -> R {
@@ -497,20 +475,23 @@ impl StringResolver<'_> {
     }
 }
 
-fn intern_locked(shard: &mut Shard, idx: usize, s: &str) -> StringTokens {
-    if let Some(&existing) = shard.exact_map.get(s) {
+fn intern_locked(
+    shard: &mut Shard,
+    idx: usize,
+    normal_arc: Arc<str>,
+    lower_arc: Option<Arc<str>>,
+) -> StringTokens {
+    // Another writer may have interned either spelling since the read miss.
+    if let Some(&existing) = shard.exact_map.get(normal_arc.as_ref()) {
         return existing;
     }
 
-    let normal_arc: Arc<str> = Arc::from(s);
     let normal_id = shard.push(idx, &normal_arc);
-
-    let lower_id = match lowered(s) {
+    let lower_id = match lower_arc {
         None => normal_id,
-        Some(lower_key) => match shard.exact_map.get(lower_key.as_str()) {
+        Some(lower_arc) => match shard.exact_map.get(lower_arc.as_ref()) {
             Some(known) => known.lower,
             None => {
-                let lower_arc: Arc<str> = Arc::from(lower_key);
                 let id = shard.push(idx, &lower_arc);
                 shard.exact_map.insert(
                     lower_arc,
@@ -746,20 +727,28 @@ mod tests {
 
     #[test]
     fn intern_batch_concurrent_hits_and_misses_are_canonical() {
+        const THREADS: usize = 8;
         let table = StringTable::new();
         let warm = table.intern("Mixed");
+        let inputs = ["Mixed", "FRESH", "fresh", "", "İ", "i\u{307}"];
+        let start = std::sync::Barrier::new(THREADS);
         std::thread::scope(|scope| {
-            for _ in 0..8 {
+            for _ in 0..THREADS {
                 scope.spawn(|| {
-                    let batch = table.intern_batch(["Mixed", "FRESH", "fresh", ""]);
+                    start.wait();
+                    let batch = table.intern_batch(inputs);
                     assert_eq!(batch[0], warm);
                     assert_eq!(batch[1].lower, batch[2].lower);
                     assert_eq!(batch[3], EMPTY_TOKENS);
-                    assert_eq!(table.get_string(batch[1].normal).as_deref(), Some("FRESH"));
-                    assert_eq!(table.get_string(batch[2].normal).as_deref(), Some("fresh"));
+                    assert_eq!(batch[4].lower, batch[5].normal);
+                    for (tokens, s) in batch.into_iter().zip(inputs) {
+                        assert_eq!(tokens, table.intern(s));
+                        assert_eq!(table.get_string(tokens.normal).as_deref(), Some(s));
+                    }
                 });
             }
         });
+        assert_eq!(table.stats().entries, SHARD_COUNT + 6, "three casing pairs");
     }
 
     #[test]
@@ -997,7 +986,10 @@ mod tests {
                 .resize(MAX_OVERLAY_ENTRIES - 1, Arc::clone(&filler));
         }
 
-        let tokens = scratch.intern("Does_Not_Fit");
+        let batch = scratch.intern_batch(["Does_Not_Fit", "does_not_fit", "fits_in_the_last_slot"]);
+        let tokens = batch[0];
+        assert_eq!(tokens.lower, batch[1].normal);
+        assert_eq!(tokens, table.intern("Does_Not_Fit"));
         assert!(
             !is_overlay(tokens.normal),
             "a novel string needing two slots must fall back to base"
@@ -1007,7 +999,7 @@ mod tests {
             Some("Does_Not_Fit")
         );
 
-        let last = scratch.intern("fits_in_the_last_slot");
+        let last = batch[2];
         assert!(is_overlay(last.normal), "a lowercase word needs one slot");
     }
 
