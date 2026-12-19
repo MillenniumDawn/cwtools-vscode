@@ -1,6 +1,5 @@
 ### Unreleased
 
-* Resolve named CWT scope groups across config files. Validation checks target membership and completion filters known incompatible targets. Missing groups, empty groups, and groups with unknown members report CW601 at the reference without cascading into game scripts. (#1713)
 * Release the compressed vanilla cache as soon as decoding finishes, before rebuilding the index. (#1684)
 * Use one FNV-1a implementation for parse and vanilla cache keys, replacement paths and diagnostic hashes. Existing caches and hash baselines still match. (#1693)
 * Reserve space for each file's parse cache string pool and use `FxHashMap` for lookups. The cache format is unchanged. (#1682)
@@ -11,6 +10,7 @@
 * Update `semver` from 7.8.5 to 7.8.6 to fix excessive CPU use when parsing long version ranges (GHSA-rfgr-cjwv-66j6).
 * Semantic highlighting reads lines directly from the document instead of copying each line into a character buffer. (#1680)
 * Watch `**/*.cwt` only when the selected rules folder is in the workspace. External rules folders keep their own watcher. (#1696)
+* Resolve named CWT scope groups across config files. Validation checks target membership and completion filters known incompatible targets. Missing groups, empty groups, and groups with unknown members report CW601 at the reference without cascading into game scripts. (#1713)
 * The client build no longer copies the Stellaris test workspace into `dist/extension/bin/client/test/workspaces`. Nothing read that copy, and the vsix already excluded it. (#1700)
 * Modifier completions now share one scope list per category instead of copying it for every expanded key. (#1686)
 * Modifier completion now ranks `enum[...]` modifiers such as `enum[project_tag]_speed_factor` by their category's scopes. Before, the expanded keys were offered but had no scope entry, so they always ranked as neutral and never sank in a scope they do not support. (#1685)
