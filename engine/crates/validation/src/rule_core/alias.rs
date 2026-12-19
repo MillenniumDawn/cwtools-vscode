@@ -231,8 +231,25 @@ fn validate_alias_usage_uncached(
     let table = ctx.table;
     let file_path = ctx.file_path;
     let ruleset = ctx.ruleset;
-    let overloads_conf =
+    let mut overloads_conf =
         alias_overloads_with_confidence(ruleset, ctx.type_index, category, key, true);
+    // The specific leaf is not a candidate for a block when a block overload
+    // exists. Exclude it from the budget and scope checks as well as validation.
+    if leaf.is_some_and(|leaf| matches!(&leaf.value, Value::Clause(_)))
+        && overloads_conf
+            .iter()
+            .any(|((rt, _), _)| matches!(rt, RuleType::NodeRule { .. }))
+    {
+        overloads_conf.retain(|((rt, _), _)| {
+            !matches!(
+                rt,
+                RuleType::LeafRule {
+                    right: NewField::SpecificField(_),
+                    ..
+                }
+            )
+        });
+    }
     if overloads_conf.is_empty() {
         return;
     }
@@ -332,23 +349,7 @@ fn validate_alias_usage_uncached(
     let mut best_is_block = false;
     let mut only_match: Option<ValidationError> = None;
     let mut temp: Vec<ValidationError> = Vec::new();
-    // `= yes` accepts any block, so it must not shadow a block overload (#1202).
-    let skip_specific_leaf = clause_overload
-        && overloads_conf
-            .iter()
-            .any(|((rt, _), _)| matches!(rt, RuleType::NodeRule { .. }));
     for &((rule_type, opts), _) in &overloads_conf {
-        if skip_specific_leaf
-            && matches!(
-                rule_type,
-                RuleType::LeafRule {
-                    right: NewField::SpecificField(_),
-                    ..
-                }
-            )
-        {
-            continue;
-        }
         temp.clear();
         match rule_type {
             RuleType::LeafRule { .. } => {
@@ -655,6 +656,51 @@ alias[effect:recurse] = { alias_name[effect] = alias_match_left[effect] }
             "foo = { recurse = { unexpected = yes } }\n",
         );
         assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
+    fn ignored_specific_leaf_neither_waives_block_scope_nor_consumes_branch_budget() {
+        let (table, ruleset) = prepared_for(
+            r#"
+scopes = {
+    Country = { aliases = { country } }
+    State = { aliases = { state } }
+}
+types = { type[foo] = { path = "game/common/foo" } }
+foo = { alias_name[effect] = alias_match_left[effect] }
+## scope = country
+alias[effect:pick] = yes
+## scope = state
+alias[effect:pick] = { known = scalar }
+"#,
+        );
+        let game = cwtools_game::constants::Game::Hoi4;
+        let registry = build_scope_registry_arc(&ruleset, Some(game));
+        let prepared = Prepared {
+            ruleset: &ruleset,
+            table: &table,
+            game: Some(game),
+            type_index: None,
+            modifier_keys: None,
+            loc_index: None,
+            extra_loc_keys: None,
+            inline_scripts: None,
+            registry: registry.as_ref(),
+            scope_checks: true,
+            var_checks: false,
+        };
+        let validate = |text| {
+            let parsed = parse_string(text, &table);
+            validate_prepared_inner(&parsed, "game/common/foo/test.txt", &prepared, None, None)
+        };
+
+        let (errors, block_branches) = validate("foo = { pick = { known = 1 } }");
+        assert_eq!(codes(&errors), [Some("CW105")], "{errors:?}");
+        assert_eq!(block_branches, 0, "only the block overload is eligible");
+
+        let (errors, scalar_branches) = validate("foo = { pick = yes }");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(scalar_branches > block_branches);
     }
 
     #[test]
