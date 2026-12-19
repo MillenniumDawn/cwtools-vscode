@@ -455,6 +455,13 @@ pub const CW284_RAW_EQUIPMENT_ICON: ErrorCode = ErrorCode {
     message_template: "Icon \"{}\" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux.",
 };
 
+/// An explicit HOI4 balance-of-power selector names no side in its own definition.
+pub const CW285_UNKNOWN_BOP_SIDE: ErrorCode = ErrorCode {
+    id: "CW285",
+    severity: ErrorSeverity::Warning,
+    message_template: "Side '{}' is not defined in this balance of power",
+};
+
 // ── Tier B — Stellaris-specific if/else + set_name (per_game::stellaris) ────
 
 /// Nested `if`/`else` in effects, deprecated with Stellaris 2.1. F# `DeprecatedElse`.
@@ -822,6 +829,7 @@ catalog![
     CW282_REDUNDANT_DEFAULT_BOOL,
     CW283_SCRIPTED_GUI_CALLBACK_NOT_FOUND,
     CW284_RAW_EQUIPMENT_ICON,
+    CW285_UNKNOWN_BOP_SIDE,
     CW500_TYPE_NOT_FOUND,
     CW600_RULES_FILE_UNREADABLE,
     CW601_RULES_UNDEFINED_REFERENCE,

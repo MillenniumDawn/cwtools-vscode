@@ -132,3 +132,35 @@ fn test_scan_publish_falls_back_and_did_open_republishes_precise_range() {
     );
     assert_eq!(open_range["end"]["character"], 7, "range: {open_range}");
 }
+
+#[test]
+fn bop_selectors_and_bounds_have_one_value_span_in_the_editor() {
+    let path = "common/bop/sides.txt";
+    let source = include_str!("../../../test_support/fixtures/bop/sides.txt");
+    let mut server = TestServer::builder()
+        .rules_file(
+            "bop.cwt",
+            include_str!("../../../test_support/fixtures/bop/rules.cwt"),
+        )
+        .file(path, source)
+        .spawn();
+    server.initialized();
+    server.open(path, source);
+    let frame = server.read_until("the open BoP document's diagnostics", |frame| {
+        frame["method"] == "textDocument/publishDiagnostics"
+            && frame["params"]["version"].as_i64().is_some()
+            && frame["params"]["uri"].as_str().is_some_and(|u| u.ends_with("sides.txt"))
+            && diagnostics_of(frame).iter().any(|d| d["code"] == "CW285")
+    });
+    server.stop();
+    let diagnostics = diagnostics_of(&frame);
+    for (code, line, start, end) in [("CW285", 1, 16, 25), ("CW240", 3, 20, 24)] {
+        let hits: Vec<_> = diagnostics.iter().filter(|d| d["code"] == code).collect();
+        assert_eq!(hits.len(), 1, "{code}: {diagnostics:?}");
+        let range = &hits[0]["range"];
+        assert_eq!(range["start"]["line"], line);
+        assert_eq!(range["start"]["character"], start);
+        assert_eq!(range["end"]["line"], line);
+        assert_eq!(range["end"]["character"], end);
+    }
+}

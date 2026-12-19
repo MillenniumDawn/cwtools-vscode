@@ -693,3 +693,35 @@ fn test_validate_refresh_hashes_flag_behavior() {
         .code(2)
         .stderr(predicate::str::contains("--refresh-hashes"));
 }
+
+#[test]
+fn bop_selectors_and_bounds_have_one_value_span_in_sarif() {
+    let tmp = write_tree(&[
+        (
+            "rules/bop.cwt",
+            include_str!("../../../test_support/fixtures/bop/rules.cwt"),
+        ),
+        (
+            "mod/common/bop/sides.txt",
+            include_str!("../../../test_support/fixtures/bop/sides.txt"),
+        ),
+    ]);
+    let out = cwtools()
+        .args(["validate", "--game", "hoi4", "--directory"])
+        .arg(tmp.path().join("mod"))
+        .arg("--rules")
+        .arg(tmp.path().join("rules"))
+        .args(["--report-type", "sarif"])
+        .output()
+        .unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let results = report["runs"][0]["results"].as_array().unwrap();
+    for (code, line, start, end) in [("CW285", 2, 17, 26), ("CW240", 4, 21, 25)] {
+        let hits: Vec<_> = results.iter().filter(|row| row["ruleId"] == code).collect();
+        assert_eq!(hits.len(), 1, "{code}: {results:?}");
+        let region = &hits[0]["locations"][0]["physicalLocation"]["region"];
+        assert_eq!(region["startLine"], line);
+        assert_eq!(region["startColumn"], start);
+        assert_eq!(region["endColumn"], end);
+    }
+}

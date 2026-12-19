@@ -1,0 +1,31 @@
+first = {
+    left_side = peer_only
+    right_side = first_right
+    initial_value = 1.01
+    side = { id = first_left }
+    side = { id = first_right }
+}
+peer = {
+    left_side = peer_only
+    right_side = peer_right
+    initial_value = -1
+    side = { id = "peer_only" }
+    side = { id = peer_right }
+}
+extra = {
+    initial_value = 1
+    side = { id = extra_left range = { min = -1 max = 0 } }
+    side = { id = extra_right range = { min = 0 max = 1 } }
+    side = { id = standby }
+}
+dynamic = {
+    left_side = @selected
+    right_side = undecidable
+    initial_value = @amount
+    side = { id = @runtime_side }
+}
+inlined = {
+    left_side = from_inline
+    inline_script = add_sides
+    side = { id = known }
+}
