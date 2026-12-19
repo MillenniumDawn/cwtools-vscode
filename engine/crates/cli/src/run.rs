@@ -345,10 +345,11 @@ pub(crate) fn rebuild_vanilla_cache_if_stale(
     };
     match index {
         Ok(index) => {
-            let aux = match cwtools_driver::build_vanilla_cache_aux_with_shadow(
+            let aux = match cwtools_driver::build_vanilla_cache_aux(
                 vanilla_dir,
                 &index,
-                &shadow,
+                Some(game),
+                Some(&shadow),
             ) {
                 Ok(aux) => aux,
                 Err(error) => {

@@ -87,10 +87,12 @@ pub(super) fn index_vanilla_dir_with_shadow(
         ),
         (None, None) => cwtools_driver::index_game_dir(dir, ruleset, table, &var_effects),
     }?;
-    let aux = match replacement_shadow {
-        Some(shadow) => cwtools_driver::build_vanilla_cache_aux_with_shadow(dir, &index, shadow),
-        None => cwtools_driver::build_vanilla_cache_aux(dir, &index),
-    }?;
+    let aux = cwtools_driver::build_vanilla_cache_aux(
+        dir,
+        &index,
+        Game::from_str(game),
+        replacement_shadow,
+    )?;
     let per_type = index.into_map().into_iter().collect();
     Ok((per_type, aux))
 }

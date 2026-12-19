@@ -1827,34 +1827,21 @@ fn discover_file_index_paths(
 pub fn build_vanilla_cache_aux(
     vanilla_dir: &Path,
     index: &TypeIndex,
-) -> Result<cwtools_index::vanilla_cache::VanillaCacheAux, FileError> {
-    build_vanilla_cache_aux_with_optional_shadow(vanilla_dir, index, None)
-}
-
-pub fn build_vanilla_cache_aux_with_shadow(
-    vanilla_dir: &Path,
-    index: &TypeIndex,
-    shadow: &LayerShadow,
-) -> Result<cwtools_index::vanilla_cache::VanillaCacheAux, FileError> {
-    build_vanilla_cache_aux_with_optional_shadow(vanilla_dir, index, Some(shadow))
-}
-
-fn build_vanilla_cache_aux_with_optional_shadow(
-    vanilla_dir: &Path,
-    index: &TypeIndex,
+    game: Option<Game>,
     shadow: Option<&LayerShadow>,
 ) -> Result<cwtools_index::vanilla_cache::VanillaCacheAux, FileError> {
-    build_vanilla_cache_aux_with_budget(vanilla_dir, index, shadow, ScanBudget::default())
+    build_vanilla_cache_aux_with_budget(vanilla_dir, index, game, shadow, ScanBudget::default())
 }
 
 fn build_vanilla_cache_aux_with_budget(
     vanilla_dir: &Path,
     index: &TypeIndex,
+    game: Option<Game>,
     shadow: Option<&LayerShadow>,
     budget: ScanBudget,
 ) -> Result<cwtools_index::vanilla_cache::VanillaCacheAux, FileError> {
     let report = vanilla_walk(vanilla_dir, budget)?;
-    let loc = read_vanilla_loc(vanilla_loc_paths(&report, vanilla_dir, shadow), None, None);
+    let loc = read_vanilla_loc(vanilla_loc_paths(&report, vanilla_dir, shadow), None, game);
     Ok(vanilla_cache_aux(&report, &loc, index, shadow))
 }
 
@@ -2516,7 +2503,7 @@ mod tests {
                 max_files,
                 ..ScanBudget::default()
             };
-            build_vanilla_cache_aux_with_budget(&root, &TypeIndex::new(), None, budget)
+            build_vanilla_cache_aux_with_budget(&root, &TypeIndex::new(), None, None, budget)
         };
         std::fs::create_dir_all(root.join("gfx")).unwrap();
         for name in ["a.dds", "b.dds", "c.dds"] {
