@@ -18,6 +18,7 @@
 * When an alias key has both a `= yes` overload and a block overload, a block value is now checked against the block overload. The `= yes` overload used to accept any block, so mistakes inside scripted effect calls like `my_effect = { ... }`, and inside scope blocks whose name matches a scripted effect, went unreported. Values written as `= yes` are unchanged. (#1202)
 * Skip modifier lookups for scalar fields where the result cannot affect validation. Zero modifiers still report CW235. (#1670)
 * Reuse one tooltip as you move between graph nodes instead of keeping a tooltip for every node you hovered over. Hold the pointer still for a second to see the details. (#1698)
+* A graph request now takes one snapshot of open files instead of taking a new one for each node. (#1549)
 * The fix-all and format-workspace commands share one handler, and the palette context keys come from one table that reads the server's command list once. The messages and the key states are unchanged. The comment that called the graph panel lazily imported now says it loads at every activation. (#1694, #1695)
 
 ### 4.0.18

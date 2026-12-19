@@ -15,7 +15,7 @@ use crate::paths::{loc_ref_at_cursor_with_encoding, logical_path_from_uri, parse
 use crate::{Backend, FileTextSnapshot};
 use cwtools_info::ReferenceHint;
 
-use super::{BoundedUseSiteScan, FileStamp, WordFilter, scan_use_sites, scan_use_sites_bounded};
+use super::{FileStamp, PreparedOpenSites, WordFilter, scan_use_sites};
 use super::{
     dedup_locations, locations_at_with_lines, source_range_without_text, value_col_in_line,
     value_start_after_eq,
@@ -105,6 +105,11 @@ fn closed_use_sites(
     );
     sites.extend(aliases);
     (sites, total + alias_total)
+}
+
+struct OpenSiteSnapshot {
+    asts: Vec<(String, Arc<ParsedFile>)>,
+    open_uris: HashSet<String>,
 }
 
 impl Backend {
@@ -721,16 +726,34 @@ impl Backend {
         type_name: &str,
         instance_name: &str,
     ) -> Vec<cwtools_info::UseSite> {
-        let (asts, open_uris): (Vec<(String, Arc<ParsedFile>)>, HashSet<String>) = {
-            let docs = self.state.documents.lock();
-            (
-                docs.iter()
-                    .filter_map(|(uri, doc)| doc.ast.clone().map(|ast| (uri.clone(), ast)))
-                    .collect(),
-                docs.keys().cloned().collect(),
-            )
-        };
+        let OpenSiteSnapshot { asts, open_uris } = self.open_site_snapshot();
         self.use_sites_from_snapshot(type_name, instance_name, &asts, &open_uris)
+    }
+
+    fn open_site_snapshot(&self) -> OpenSiteSnapshot {
+        let docs = self.state.documents.lock();
+        OpenSiteSnapshot {
+            asts: docs
+                .iter()
+                .filter_map(|(uri, doc)| doc.ast.clone().map(|ast| (uri.clone(), ast)))
+                .collect(),
+            open_uris: docs.keys().cloned().collect(),
+        }
+    }
+
+    pub(crate) fn prepare_graph_sites<'a>(
+        &'a self,
+        ruleset: &'a cwtools_rules::rules_types::RuleSet,
+        workspace_prefix: &Option<Arc<str>>,
+    ) -> PreparedOpenSites<'a> {
+        let OpenSiteSnapshot { asts, open_uris } = self.open_site_snapshot();
+        PreparedOpenSites::new(
+            asts,
+            open_uris,
+            ruleset,
+            workspace_prefix,
+            &self.state.string_table,
+        )
     }
 
     /// Rename reparses matching open scripts from current text. Only other buffers
@@ -808,21 +831,11 @@ impl Backend {
     /// the returned count includes every omitted match for graph diagnostics.
     pub(crate) fn collect_use_sites_bounded(
         &self,
+        prepared: &PreparedOpenSites<'_>,
         type_name: &str,
         instance_name: &str,
         limit: usize,
     ) -> (Vec<cwtools_info::UseSite>, usize) {
-        let (asts, open_uris): (Vec<(String, Arc<ParsedFile>)>, HashSet<String>) = {
-            let docs = self.state.documents.lock();
-            (
-                docs.iter()
-                    .filter_map(|(uri, doc)| doc.ast.clone().map(|ast| (uri.clone(), ast)))
-                    .collect(),
-                docs.keys().cloned().collect(),
-            )
-        };
-        let ruleset = self.state.rules.read().ruleset.clone();
-        let ws_prefix = self.state.config.read().workspace_prefix.clone();
         let definitions = {
             let info = self.state.info_service.read();
             info.type_index
@@ -832,27 +845,14 @@ impl Backend {
                 .collect::<Vec<_>>()
         };
 
-        let open = ruleset.as_ref().map_or_else(Default::default, |rs| {
-            scan_use_sites_bounded(
-                BoundedUseSiteScan {
-                    type_name,
-                    instance_name,
-                    docs: &asts,
-                    ruleset: rs,
-                    workspace_prefix: &ws_prefix,
-                    string_table: &self.state.string_table,
-                    definitions: &definitions,
-                },
-                limit,
-            )
-        });
+        let open = prepared.scan_bounded(type_name, instance_name, &definitions, limit);
         let mut sites = open.sites;
         let remaining = limit.saturating_sub(sites.len());
         let (closed, closed_total) = closed_use_sites(
             &self.state.info_service.read(),
             type_name,
             instance_name,
-            &open_uris,
+            &prepared.open_uris,
             remaining,
         );
         sites.extend(closed);
@@ -1573,7 +1573,10 @@ mod tests {
             .expect("the open fixture is accepted");
 
         let complete = backend.collect_use_sites("my_type", "my_instance");
-        let (bounded, omitted) = backend.collect_use_sites_bounded("my_type", "my_instance", 3);
+        let prefix = state.config.read().workspace_prefix.clone();
+        let prepared = backend.prepare_graph_sites(&rules, &prefix);
+        let (bounded, omitted) =
+            backend.collect_use_sites_bounded(&prepared, "my_type", "my_instance", 3);
 
         assert_eq!(complete.len(), 13, "references/rename must remain complete");
         assert_eq!(bounded.len(), 3);

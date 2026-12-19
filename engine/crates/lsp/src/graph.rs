@@ -629,6 +629,12 @@ fn graph_not_ready(message: impl Into<String>) -> Error {
 
 struct BackendGraphSource<'a> {
     backend: &'a Backend,
+    open: crate::navigation::PreparedOpenSites<'a>,
+}
+
+#[cfg(test)]
+thread_local! {
+    static AFTER_FIRST_LOOKUP: std::cell::Cell<Option<fn(&Backend)>> = const { std::cell::Cell::new(None) };
 }
 
 impl GraphSource for BackendGraphSource<'_> {
@@ -682,7 +688,11 @@ impl GraphSource for BackendGraphSource<'_> {
     fn use_sites(&self, type_name: &str, name: &str, limit: usize) -> GraphUseSites {
         let (sites, omitted) = self
             .backend
-            .collect_use_sites_bounded(type_name, name, limit);
+            .collect_use_sites_bounded(&self.open, type_name, name, limit);
+        #[cfg(test)]
+        if let Some(edit) = AFTER_FIRST_LOOKUP.take() {
+            edit(self.backend);
+        }
         GraphUseSites {
             sites: sites
                 .into_iter()
@@ -802,6 +812,80 @@ impl GraphSource for BenchGraph {
             .filter(|entity| entity.file_uri == file_uri)
             .cloned()
             .collect()
+    }
+}
+
+/// A rooted `getGraphData` request over unsaved edits, with parsing and indexing
+/// outside the timed loop. The index points every caller at f_0; only the open
+/// buffers form a chain, alternating value references and alias keys.
+#[doc(hidden)]
+pub struct BenchGraphRequest {
+    backend: Backend,
+    arguments: [Value; 3],
+}
+
+impl BenchGraphRequest {
+    pub fn open_chain(buffers: usize) -> Self {
+        use cwtools_parser::parser::parse_string;
+
+        let state = Arc::new(crate::DocumentState::new());
+        let table = &state.string_table;
+        let schema = r#"
+            types = { type[focus] = { path = "game/common/national_focus" name_field = id } }
+            focus = { id = scalar base = <focus> }
+            alias[effect:unlock_<focus>] = yes
+        "#;
+        let rules =
+            cwtools_rules::rules_converter::ast_to_ruleset(&parse_string(schema, table), table);
+        state.config.write().workspace_prefix =
+            Some(crate::paths::workspace_prefix_of("file:///mod"));
+        for i in 0..buffers {
+            let path = format!("common/national_focus/{i}.txt");
+            let uri = format!("file:///mod/{path}");
+            let indexed = format!("focus = {{ id = f_{i} base = f_0 }}");
+            state.info_service.write().index_file_with_path(
+                &uri,
+                &parse_string(&indexed, table),
+                table,
+                &rules,
+                &path,
+            );
+            let link = match i {
+                0 => String::new(),
+                _ if i.is_multiple_of(2) => format!("unlock_f_{} = yes", i - 1),
+                _ => format!("base = f_{}", i - 1),
+            };
+            let text = format!("focus = {{ id = f_{i} {link} }}");
+            let hash = cwtools_cache::workspace::content_hash(&text);
+            let doc = crate::state::ParsedDoc {
+                version: 1,
+                ast: Some(Arc::new(parse_string(&text, table))),
+                ast_version: Some(1),
+                ast_source_bytes: text.len(),
+                text: text.into(),
+                loc_cache: None,
+            };
+            state
+                .documents
+                .lock()
+                .open_with_hash(uri, doc, hash)
+                .expect("open graph fixture within server limits");
+        }
+        state.rules.write().ruleset = Some(Arc::new(rules));
+        state.index_ready.store(true, Ordering::Relaxed);
+        let (service, _) = tower_lsp::LspService::new(|client| Backend { client, state });
+        Self {
+            backend: service.inner().clone(),
+            arguments: ["focus".into(), buffers.into(), "f_0".into()],
+        }
+    }
+
+    pub async fn run(&self) -> Value {
+        self.backend
+            .get_graph_data(&self.arguments)
+            .await
+            .expect("valid graph request")
+            .expect("graph response")
     }
 }
 
@@ -935,50 +1019,42 @@ impl Backend {
             ));
         }
 
-        let (canonical, related_types, rules_loaded) = {
-            let rules = self.state.rules.read();
-            match rules.ruleset.as_ref() {
-                Some(rs) => {
-                    let idx = rs.type_by_name().get(&requested_type).copied().or_else(|| {
-                        rs.types
-                            .iter()
-                            .position(|t| t.name.eq_ignore_ascii_case(&requested_type))
-                    });
-                    match idx {
-                        Some(i) => (
-                            Some(rs.types[i].name.clone()),
-                            rs.types[i].graph_related_types.clone(),
-                            true,
-                        ),
-                        None => (None, Vec::new(), true),
-                    }
-                }
-                None => (None, Vec::new(), false),
-            }
-        };
-        if !rules_loaded {
-            return Err(graph_not_ready(
-                "getGraphData: no rules config is loaded, so no entity types are known",
-            ));
-        }
-
-        let (entity_type, index_empty) = {
+        let ruleset = self.state.rules.read().ruleset.clone().ok_or_else(|| {
+            graph_not_ready("getGraphData: no rules config is loaded, so no entity types are known")
+        })?;
+        let rule = ruleset
+            .type_by_name()
+            .get(&requested_type)
+            .map(|&i| &ruleset.types[i])
+            .or_else(|| {
+                ruleset
+                    .types
+                    .iter()
+                    .find(|t| t.name.eq_ignore_ascii_case(&requested_type))
+            });
+        // File replacement uses Arc::make_mut. A weak handle detects it without
+        // making a concurrent edit copy the entire index. Alias reclassification
+        // can separately drain pending names after the file write lock drops.
+        let (entity_type, index, aliases_pending) = {
             let info = self.state.info_service.read();
-            let index_empty = info.type_index.map().values().all(Vec::is_empty);
-            let resolved = canonical.or_else(|| {
+            if info.type_index.map().values().all(Vec::is_empty) {
+                return Err(graph_not_ready(
+                    "getGraphData: the workspace index is empty; no entities have been indexed",
+                ));
+            }
+            let resolved = rule.map(|t| t.name.clone()).or_else(|| {
                 info.type_index
                     .map()
                     .keys()
                     .find(|k| k.eq_ignore_ascii_case(&requested_type))
                     .cloned()
             });
-            (resolved, index_empty)
+            (
+                resolved,
+                Arc::downgrade(&info.type_index),
+                info.type_index.has_instance_name_changes(),
+            )
         };
-        if index_empty {
-            return Err(graph_not_ready(
-                "getGraphData: the workspace index is empty; no entities have been indexed",
-            ));
-        }
         let entity_type = entity_type.ok_or_else(|| {
             Error::invalid_params(format!(
                 "getGraphData: unknown entity type '{requested_type}' \
@@ -990,7 +1066,7 @@ impl Backend {
             entity_type,
             root_instance,
             depth: u32::try_from(depth).unwrap_or(u32::MAX),
-            related_types,
+            related_types: rule.map_or_else(Vec::new, |t| t.graph_related_types.clone()),
             max_nodes: MAX_GRAPH_NODES,
             max_edges: MAX_GRAPH_EDGES,
             max_use_sites_per_node: MAX_GRAPH_USE_SITES_PER_NODE,
@@ -998,9 +1074,34 @@ impl Backend {
         };
 
         let mut build = tokio::task::block_in_place(|| {
-            let src = BackendGraphSource { backend: self };
+            let src = BackendGraphSource {
+                backend: self,
+                open: self.prepare_graph_sites(&ruleset, &req.workspace_prefix),
+            };
             build_graph(&src, &req)
         });
+
+        // Owner, definition and closed-site lookups take short, independent
+        // guards. Never publish a graph assembled across index or rule changes.
+        {
+            let rules = self.state.rules.read();
+            let info = self.state.info_service.read();
+            if rules
+                .ruleset
+                .as_ref()
+                .is_none_or(|rs| !Arc::ptr_eq(rs, &ruleset))
+                || !index.ptr_eq(&Arc::downgrade(&info.type_index))
+                || aliases_pending != info.type_index.has_instance_name_changes()
+            {
+                return Err(Error {
+                    code: ErrorCode::ContentModified,
+                    message: "getGraphData: workspace changed during graph traversal; try again"
+                        .into(),
+                    data: None,
+                });
+            }
+            self.fill_display_names(&mut build.nodes, &ruleset, &info.type_index);
+        }
 
         if build.nodes.is_empty() {
             if let Some(root) = &req.root_instance {
@@ -1015,7 +1116,6 @@ impl Backend {
             )));
         }
 
-        self.fill_display_names(&mut build.nodes);
         build.add_truncation_notice(&req.entity_type);
         if build.truncated() {
             self.client
@@ -1049,20 +1149,20 @@ impl Backend {
         )))
     }
 
-    fn fill_display_names(&self, nodes: &mut [GraphNode]) {
+    fn fill_display_names(
+        &self,
+        nodes: &mut [GraphNode],
+        ruleset: &cwtools_rules::rules_types::RuleSet,
+        index: &cwtools_info::TypeIndex,
+    ) {
         // Lock order: rules -> info_service -> loc_text (as in hover).
-        let rules = self.state.rules.read();
-        let Some(ruleset) = rules.ruleset.as_ref() else {
-            return;
-        };
-        let info = self.state.info_service.read();
         let loc_text = self.state.loc_text.read();
         if loc_text.is_empty() {
             return;
         }
         for node in nodes {
             let mut keys: Vec<String> = Vec::new();
-            if let Some(k) = info.type_index.primary_loc_key(&node.entity_type, &node.id) {
+            if let Some(k) = index.primary_loc_key(&node.entity_type, &node.id) {
                 keys.push(k.to_ascii_lowercase());
             }
             if let Some(&i) = ruleset.type_by_name().get(&node.entity_type) {
@@ -1587,6 +1687,107 @@ mod tests {
         assert_eq!(build.seed_total, 2);
     }
 
+    #[tokio::test(flavor = "multi_thread")]
+    async fn graph_prepares_open_sites_once_and_sees_edits_on_the_next_request() {
+        use crate::navigation::GRAPH_PREPARATIONS;
+        use cwtools_parser::parser::parse_string;
+
+        const URI: &str = "file:///mod/common/national_focus/2.txt";
+        let graph = BenchGraphRequest::open_chain(6);
+        let state = &graph.backend.state;
+        // The new spelling exists only in this AST's overlay. Replacing the
+        // document during the walk must not drop the old region too early.
+        let text = "focus = { id = f_2 unlock_F_1 = yes }";
+        let ast = parse_string(text, &state.string_table.with_overlay());
+        crate::testing::open_document(&graph.backend, URI, text);
+        assert!(state.documents.lock().set_ast(URI, 1, Arc::new(ast)));
+        GRAPH_PREPARATIONS.set(0);
+        AFTER_FIRST_LOOKUP.set(Some(|backend| {
+            let text = "focus = { id = f_2 }";
+            let ast = parse_string(text, &backend.state.string_table.with_overlay());
+            let mut docs = backend
+                .state
+                .documents
+                .try_lock()
+                .expect("walk released documents");
+            docs.change(URI, 2, text.into()).unwrap();
+            assert!(docs.set_ast(URI, 2, Arc::new(ast)));
+        }));
+        let first = graph.run().await;
+        assert_eq!(first.as_array().unwrap().len(), 6);
+        assert_eq!(GRAPH_PREPARATIONS.get(), 1);
+        let second = graph.run().await;
+        assert_eq!(second.as_array().unwrap().len(), 2);
+        assert_eq!(GRAPH_PREPARATIONS.get(), 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn graph_rejects_mid_walk_file_replacement_alias_refresh_or_rules_reload() {
+        let edits: [fn(&Backend); 3] = [
+            |backend| {
+                let mut info = backend
+                    .state
+                    .info_service
+                    .try_write()
+                    .expect("walk released index");
+                info.clear_file("file:///mod/common/national_focus/2.txt");
+            },
+            |backend| {
+                let rules = backend.state.rules.read().ruleset.clone().unwrap();
+                let mut info = backend.state.info_service.write();
+                let index = Arc::downgrade(&info.type_index);
+                assert!(info.refresh_alias_key_names(&rules).is_some());
+                assert!(index.ptr_eq(&Arc::downgrade(&info.type_index)));
+            },
+            |backend| {
+                let mut rules = backend
+                    .state
+                    .rules
+                    .try_write()
+                    .expect("walk released rules");
+                rules.ruleset = Some(Arc::new(rules.ruleset.as_deref().unwrap().clone()));
+            },
+        ];
+        for edit in edits {
+            let graph = BenchGraphRequest::open_chain(6);
+            AFTER_FIRST_LOOKUP.set(Some(edit));
+            let err = graph
+                .backend
+                .get_graph_data(&graph.arguments)
+                .await
+                .unwrap_err();
+            assert_eq!(err.code, ErrorCode::ContentModified);
+        }
+    }
+
+    #[test]
+    fn backend_graph_counts_only_closed_and_live_sites_under_the_cap() {
+        let graph = BenchGraphRequest::open_chain(6);
+        let backend = &graph.backend;
+        // An open file without an AST must still mask its stale indexed edge.
+        crate::testing::open_document(backend, "file:///mod/common/national_focus/3.txt", "");
+        for i in [4, 5] {
+            backend
+                .state
+                .documents
+                .lock()
+                .remove(&format!("file:///mod/common/national_focus/{i}.txt"))
+                .unwrap();
+        }
+        let rules = backend.state.rules.read().ruleset.clone().unwrap();
+        let prefix = backend.state.config.read().workspace_prefix.clone();
+        let source = BackendGraphSource {
+            backend,
+            open: backend.prepare_graph_sites(&rules, &prefix),
+        };
+        let mut req = rooted("focus", "f_0");
+        req.max_use_sites_per_node = 1;
+        let build = build_graph(&source, &req);
+        let ids: Vec<_> = build.nodes.iter().map(|node| node.id.as_str()).collect();
+        assert_eq!(ids, ["f_0", "f_1", "f_2"]);
+        assert_eq!(build.omitted_use_sites, 2, "only the two closed callers");
+    }
+
     #[test]
     fn backend_graph_source_bounds_high_fanout_before_graph_walk() {
         use crate::navigation::test_rules::type_ref_ruleset;
@@ -1622,7 +1823,10 @@ mod tests {
             }
         }
 
-        let source = BackendGraphSource { backend: &backend };
+        let source = BackendGraphSource {
+            backend: &backend,
+            open: backend.prepare_graph_sites(&rules, &None),
+        };
         let bounded = source.use_sites("my_type", "my_instance", 3);
 
         assert_eq!(bounded.sites.len(), 3);
@@ -2335,7 +2539,10 @@ mod tests {
             }
         }
 
-        let source = BackendGraphSource { backend: &backend };
+        let source = BackendGraphSource {
+            backend: &backend,
+            open: backend.prepare_graph_sites(&rules, &None),
+        };
         let mut named: Vec<(String, String)> = source
             .instances_named("my_type", "mY_iNsTaNcE")
             .into_iter()
