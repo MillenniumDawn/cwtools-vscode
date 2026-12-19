@@ -78,6 +78,49 @@ fn completion_items(response: &Value) -> &[Value] {
         .unwrap_or_else(|| panic!("no completion items in: {response}"))
 }
 
+#[test]
+fn enum_completion_respects_value_quotes_and_permissive_overloads() {
+    let rules = r#"
+types = { type[foo] = { path = "game/common/foo" } }
+enums = { enum[game] = { base_game "extra pack" } }
+foo = {
+    required = "enum[game]"
+    ## cardinality = 0..1
+    either = "enum[game]"
+    ## cardinality = 0..1
+    either = enum[game]
+}
+"#;
+    let rel = "common/foo/quotes.txt";
+    let text = "foo = {\nrequired = bas\neither = bas\n}";
+    let mut server = completion_server(rules, rel, text, &[]);
+    let complete = |server: &mut TestServer, line, col, label: &str| {
+        let response = request_completion(server, rel, line, col);
+        let item = completion_items(&response)
+            .iter()
+            .find(|item| item["label"] == label)
+            .unwrap_or_else(|| panic!("missing {label}: {response}"));
+        item["textEdit"]["newText"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(
+        complete(&mut server, 1, 3, "required"),
+        r#"required = "${1|base_game,extra pack|}""#
+    );
+    let required = complete(&mut server, 1, 14, "base_game");
+    let either = complete(&mut server, 2, 12, "base_game");
+    assert_eq!(required, "\"base_game\"");
+    assert_eq!(either, "base_game");
+    server.change(
+        rel,
+        2,
+        &format!("foo = {{\nrequired = {required}\neither = {either}\n}}"),
+    );
+    let diagnostics = server.wait_for_diags("quotes.txt");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(complete(&mut server, 1, 21, "base_game"), "base_game");
+    server.stop();
+}
+
 /// Spawn a server with COMPLETION_RULES loaded, open `rel_path` with `text`,
 /// request completion at (line0, char0), and return the completion labels.
 fn completion_labels(rel_path: &str, text: &str, line0: u32, char0: u32) -> Vec<String> {

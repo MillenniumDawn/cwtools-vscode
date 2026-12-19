@@ -14,7 +14,7 @@ use cwtools_validation::scope_matches_required;
 
 use super::generate_node_snippet;
 use super::scope_names::scope_completion_names;
-use super::snippets::{alias_completion_snippet, choice_list, quote_if_needed};
+use super::snippets::{alias_completion_snippet, leaf_right_placeholder, quote_if_needed};
 use super::sort_for_kind;
 use crate::state::ModifierScopes;
 
@@ -221,6 +221,7 @@ pub fn completions_from_rules(
     let mut seen_alias_cats: HashSet<&str> = HashSet::new();
 
     for (rule_type, opts) in rules {
+        let start = items.len();
         match rule_type {
             RuleType::LeafRule {
                 left: NewField::SpecificField(k),
@@ -239,7 +240,12 @@ pub fn completions_from_rules(
                 ruleset,
                 info,
                 e,
-                right,
+                match (right, opts.value_required_quotes) {
+                    (NewField::ValueField(ValueType::Bool), true) => "\"${1|yes,no|}\"",
+                    (NewField::ValueField(ValueType::Bool), false) => "${1|yes,no|}",
+                    (_, true) => "\"${1}\"",
+                    (_, false) => "${1}",
+                },
                 &mut flt,
             ),
             RuleType::NodeRule {
@@ -257,7 +263,9 @@ pub fn completions_from_rules(
                 let style = if matches!(rule_type, RuleType::NodeRule { .. }) {
                     TypeInstanceStyle::NodeKey
                 } else {
-                    TypeInstanceStyle::LeafKey
+                    TypeInstanceStyle::LeafKey {
+                        quoted: opts.value_required_quotes,
+                    }
                 };
                 push_type_instances(&mut items, info, t, style, &mut flt);
             }
@@ -337,6 +345,9 @@ pub fn completions_from_rules(
             } => push_bool_leaf_values(&mut items),
             _ => {}
         }
+        if opts.value_required_quotes && matches!(rule_type, RuleType::LeafValueRule { .. }) {
+            quote_values(&mut items[start..]);
+        }
     }
 
     // Dedup by label: subtype flattening can repeat a field across subtypes. Keep the
@@ -357,30 +368,13 @@ fn push_specific_leaf_key(
     opts: &cwtools_rules::rules_types::Options,
     ruleset: &RuleSet,
 ) {
-    let snippet = match right {
-        NewField::ValueField(ValueType::Bool) => Some(format!("{} = ${{1|yes,no|}}", k)),
-        NewField::ValueField(ValueType::Enum(e)) => {
-            let vals = enum_values_for(ruleset, e);
-            if !vals.is_empty() && vals.len() <= 20 {
-                Some(format!("{} = ${{1|{}|}}", k, choice_list(vals)))
-            } else {
-                Some(format!("{} = $0", k))
-            }
-        }
-        // Any other value kind: complete `key = ` with the cursor after the `=`,
-        // not a bare `key` with no operator (cwtools-vscode#16).
-        _ => Some(format!("{} = $0", k)),
-    };
+    let placeholder = leaf_right_placeholder(right, 0, ruleset, opts.value_required_quotes);
     items.push(CompletionItem {
         label: k.to_string(),
         kind: Some(CompletionItemKind::FIELD),
         detail: opts.description.clone(),
-        insert_text: snippet.clone(),
-        insert_text_format: if snippet.is_some() {
-            Some(InsertTextFormat::SNIPPET)
-        } else {
-            None
-        },
+        insert_text: Some(format!("{k} = {placeholder}")),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
         sort_text: sort_for_kind(Some(CompletionItemKind::FIELD), k),
         ..Default::default()
     });
@@ -416,13 +410,9 @@ fn push_enum_keyed_leaf<'a>(
     ruleset: &'a RuleSet,
     info: &'a InfoService,
     e: &str,
-    right: &NewField,
+    snippet_value: &str,
     flt: &mut BuildFilter,
 ) {
-    let snippet_value = match right {
-        NewField::ValueField(ValueType::Bool) => "${1|yes,no|}".to_string(),
-        _ => "${1}".to_string(),
-    };
     for v in all_enum_values_cached(enum_cache, ruleset, info, e, flt) {
         if !flt.admit(v) {
             continue;
@@ -487,7 +477,7 @@ fn push_enum_leaf_values<'a>(
 
 enum TypeInstanceStyle {
     NodeKey,
-    LeafKey,
+    LeafKey { quoted: bool },
     Reference,
 }
 
@@ -514,10 +504,13 @@ fn push_type_instances(
                 CompletionItemKind::STRUCT,
                 Some(format!("{} = {{\n\t$0\n}}", inst.name)),
             ),
-            TypeInstanceStyle::LeafKey => (
-                CompletionItemKind::STRUCT,
-                Some(format!("{} = ${{1}}", inst.name)),
-            ),
+            TypeInstanceStyle::LeafKey { quoted } => {
+                let value = if quoted { "\"${1}\"" } else { "${1}" };
+                (
+                    CompletionItemKind::STRUCT,
+                    Some(format!("{} = {value}", inst.name)),
+                )
+            }
             TypeInstanceStyle::Reference => (CompletionItemKind::REFERENCE, None),
         };
         items.push(CompletionItem {
@@ -596,7 +589,7 @@ fn push_alias_keys<'a>(
     });
     let mut seen: HashMap<&str, usize> = HashMap::new();
     for &alias_idx in plain_alias_indices {
-        let (alias_name, (rule, _)) = &ruleset.aliases[alias_idx];
+        let (alias_name, (rule, opts)) = &ruleset.aliases[alias_idx];
         let Some(k) = alias_name.strip_prefix(&prefix) else {
             continue;
         };
@@ -621,7 +614,8 @@ fn push_alias_keys<'a>(
         if let Some(&idx) = seen.get(k) {
             let item: &mut CompletionItem = &mut items[idx];
             if item.insert_text.is_none()
-                && let Some(snip) = alias_completion_snippet(k, rule, ruleset)
+                && let Some(snip) =
+                    alias_completion_snippet(k, rule, ruleset, opts.value_required_quotes)
             {
                 item.insert_text = Some(snip);
                 item.insert_text_format = Some(InsertTextFormat::SNIPPET);
@@ -629,7 +623,7 @@ fn push_alias_keys<'a>(
             continue;
         }
         seen.insert(k, items.len());
-        let snippet = alias_completion_snippet(k, rule, ruleset);
+        let snippet = alias_completion_snippet(k, rule, ruleset, opts.value_required_quotes);
         let sort_text = scope_rank.sort_text(Some(CompletionItemKind::KEYWORD), k);
         let data = if alias_has_description(ruleset, cat, k) {
             ResolveData::Alias {
@@ -657,7 +651,10 @@ fn push_alias_keys<'a>(
             if !pattern.prefix.is_empty() || !pattern.suffix.is_empty() {
                 continue;
             }
-            let (_, (rule, _)) = &ruleset.aliases[pattern.alias_idx];
+            let (_, (rule, opts)) = &ruleset.aliases[pattern.alias_idx];
+            let snippet_for = |key: &str| {
+                alias_completion_snippet(key, rule, ruleset, opts.value_required_quotes)
+            };
             match pattern.kind {
                 PatternKind::Type => {
                     for (_, inst) in info.type_index.instances(&pattern.placeholder_name) {
@@ -667,7 +664,7 @@ fn push_alias_keys<'a>(
                         if !flt.admit(&inst.name) {
                             continue;
                         }
-                        let snippet = alias_completion_snippet(&inst.name, rule, ruleset);
+                        let snippet = snippet_for(&inst.name);
                         items.push(CompletionItem {
                             label: inst.name.clone(),
                             kind: Some(CompletionItemKind::KEYWORD),
@@ -693,7 +690,7 @@ fn push_alias_keys<'a>(
                         if !flt.admit(v) {
                             continue;
                         }
-                        let snippet = alias_completion_snippet(v, rule, ruleset);
+                        let snippet = snippet_for(v);
                         items.push(CompletionItem {
                             label: v.to_string(),
                             kind: Some(CompletionItemKind::KEYWORD),
@@ -717,7 +714,7 @@ fn push_alias_keys<'a>(
                         if !flt.admit(v) {
                             continue;
                         }
-                        let snippet = alias_completion_snippet(v, rule, ruleset);
+                        let snippet = snippet_for(v);
                         items.push(CompletionItem {
                             label: v.to_string(),
                             kind: Some(CompletionItemKind::KEYWORD),
@@ -1079,6 +1076,13 @@ pub(crate) fn value_rules_need_loc_keys(
     })
 }
 
+fn quote_values(items: &mut [CompletionItem]) {
+    for item in items {
+        item.insert_text
+            .get_or_insert_with(|| format!("\"{}\"", item.label));
+    }
+}
+
 #[tracing::instrument(skip_all, fields(value_rules = value_rules.len()))]
 #[allow(clippy::too_many_arguments)]
 pub fn value_completions(
@@ -1120,7 +1124,14 @@ pub fn value_completions(
         }
     };
 
-    for (rule_type, _opts) in value_rules {
+    // Dedup keeps the first spelling, so offer permissive overloads first.
+    let rules = value_rules.iter();
+    for (rule_type, opts) in rules
+        .clone()
+        .filter(|(_, opts)| !opts.value_required_quotes)
+        .chain(rules.filter(|(_, opts)| opts.value_required_quotes))
+    {
+        let start = items.len();
         let right = match rule_type {
             RuleType::LeafRule { right, .. } => right,
             RuleType::LeafValueRule { right } => right,
@@ -1409,6 +1420,9 @@ pub fn value_completions(
             )
             | NewField::MarkerField(_)
             | NewField::IgnoreMarkerField => {}
+        }
+        if opts.value_required_quotes {
+            quote_values(&mut items[start..]);
         }
     }
 

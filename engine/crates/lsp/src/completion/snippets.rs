@@ -25,7 +25,8 @@ pub(crate) fn generate_node_snippet(
                     continue;
                 }
                 seen.insert(k.clone());
-                let placeholder = leaf_right_placeholder(right, tab_stop, ruleset);
+                let placeholder =
+                    leaf_right_placeholder(right, tab_stop, ruleset, opts.value_required_quotes);
                 required_parts.push(format!("\t{} = {}", k, placeholder));
                 tab_stop += 1;
             }
@@ -56,33 +57,61 @@ pub(super) fn alias_completion_snippet(
     key: &str,
     rule: &RuleType,
     ruleset: &RuleSet,
+    required_quotes: bool,
 ) -> Option<String> {
     match rule {
         RuleType::NodeRule { rules, .. } => Some(generate_node_snippet(key, rules, ruleset)),
         RuleType::LeafRule { right, .. } => Some(format!(
             "{} = {}$0",
             key,
-            leaf_right_placeholder(right, 1, ruleset)
+            leaf_right_placeholder(right, 1, ruleset, required_quotes)
         )),
         _ => None,
     }
 }
 
-pub(crate) fn leaf_right_placeholder(right: &NewField, tab_stop: u32, ruleset: &RuleSet) -> String {
-    match right {
-        NewField::ValueField(ValueType::Bool) => {
-            format!("${{{}|yes,no|}}", tab_stop)
+pub(super) fn leaf_right_placeholder(
+    right: &NewField,
+    tab_stop: u32,
+    ruleset: &RuleSet,
+    required_quotes: bool,
+) -> String {
+    let choice_stop = tab_stop.max(1);
+    let placeholder = || {
+        if tab_stop == 0 {
+            "$0".to_string()
+        } else {
+            format!("${{{tab_stop}}}")
         }
+    };
+    let value = match right {
+        NewField::ValueField(ValueType::Bool) => format!("${{{choice_stop}|yes,no|}}"),
         NewField::ValueField(ValueType::Enum(e)) => {
-            let vals = enum_values_for(ruleset, e);
-            if !vals.is_empty() && vals.len() <= 20 {
-                format!("${{{}|{}|}}", tab_stop, choice_list(vals))
+            let values = enum_values_for(ruleset, e);
+            if (1..=20).contains(&values.len()) {
+                let choices = values
+                    .iter()
+                    .map(|v| {
+                        if required_quotes {
+                            escape_choice(v)
+                        } else {
+                            escape_choice(&quote_if_needed(v))
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(",");
+                format!("${{{choice_stop}|{choices}|}}")
             } else {
-                format!("${{{}}}", tab_stop)
+                placeholder()
             }
         }
-        NewField::SpecificField(s) if !s.is_empty() => escape_snippet_text(s),
-        _ => format!("${{{}}}", tab_stop),
+        NewField::SpecificField(s) if tab_stop != 0 && !s.is_empty() => escape_snippet_text(s),
+        _ => placeholder(),
+    };
+    if required_quotes {
+        format!("\"{value}\"")
+    } else {
+        value
     }
 }
 
@@ -95,13 +124,6 @@ pub(super) fn escape_snippet_text(s: &str) -> String {
         out.push(c);
     }
     out
-}
-
-pub(super) fn choice_list(vals: &[String]) -> String {
-    vals.iter()
-        .map(|v| escape_choice(&quote_if_needed(v)))
-        .collect::<Vec<_>>()
-        .join(",")
 }
 
 pub(super) fn escape_choice(s: &str) -> String {
