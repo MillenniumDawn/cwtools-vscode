@@ -36,6 +36,7 @@ pub struct RuleSet {
     pub modifier_categories: rustc_hash::FxHashMap<String, Vec<String>>,
     pub scope_links: rustc_hash::FxHashSet<String>,
     pub scope_inputs: Vec<ScopeInput>,
+    pub scope_groups: rustc_hash::FxHashMap<String, Vec<String>>,
     pub link_inputs: Vec<LinkInput>,
     pub folders: Vec<String>,
     pub localisation_commands: rustc_hash::FxHashSet<String>,
@@ -441,6 +442,20 @@ impl Default for RuleSet {
 }
 
 impl RuleSet {
+    /// Resolve after all config files are merged; unknown or empty groups are config errors,
+    /// not an alternative spelling of `scope[any]`.
+    pub fn expected_scopes<'a>(&'a self, field: &'a NewField) -> Option<&'a [String]> {
+        match field {
+            NewField::ScopeField(scopes) => Some(scopes),
+            NewField::ScopeGroupField(name) => self
+                .scope_groups
+                .get(name)
+                .filter(|members| !members.is_empty())
+                .map(Vec::as_slice),
+            _ => None,
+        }
+    }
+
     pub fn new() -> Self {
         Self {
             types: Vec::new(),
@@ -454,6 +469,7 @@ impl RuleSet {
             modifier_categories: rustc_hash::FxHashMap::default(),
             scope_links: rustc_hash::FxHashSet::default(),
             scope_inputs: Vec::new(),
+            scope_groups: rustc_hash::FxHashMap::default(),
             link_inputs: Vec::new(),
             folders: Vec::new(),
             localisation_commands: rustc_hash::FxHashSet::default(),
@@ -1508,6 +1524,7 @@ pub enum NewField {
     ScalarField,
     TypeField(TypeType),
     ScopeField(Vec<String>),
+    ScopeGroupField(String),
     LocalisationField {
         synced: bool,
         is_inline: bool,

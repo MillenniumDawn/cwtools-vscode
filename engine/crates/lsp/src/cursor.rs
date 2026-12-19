@@ -92,7 +92,7 @@ fn field_to_hint(field: &NewField, value: &str, ruleset: &RuleSet) -> ReferenceH
             name: value.to_string(),
             namespace: ns.clone(),
         },
-        NewField::ScopeField(_) => {
+        NewField::ScopeField(_) | NewField::ScopeGroupField(_) => {
             scope_prefixed_type_ref(value, ruleset).unwrap_or_else(|| ReferenceHint::ScopeName {
                 name: value.to_string(),
             })

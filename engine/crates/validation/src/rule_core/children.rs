@@ -17,7 +17,7 @@ use cwtools_error_codes as error_codes;
 const INLINE_SCRIPT: &str = "inline_script";
 
 use super::alias::validate_alias_usage;
-use super::leaf::{check_variable_get, field_matches_value, validate_leaf};
+use super::leaf::{check_variable_get, field_matches_value, field_scope_error, validate_leaf};
 use super::matching::{MatchingCandidatesIndex, get_rule_key, matching_candidates};
 use super::subtype_merge::flatten_nested_subtype_rules;
 use super::suggest::best_suggestion;
@@ -718,10 +718,20 @@ fn count_and_validate_children<'r>(
                     }
                 } else {
                     let mut matched = false;
+                    let mut rejected_group = None;
                     for (rule_type, _opts) in rules {
                         if let RuleType::LeafValueRule { right } = rule_type
                             && field_matches_value(right, &lv.value, table, ruleset)
                         {
+                            // A later alternative may accept this target. Report the group's
+                            // first rejection only if no matching alternative accepts it.
+                            if matches!(right, NewField::ScopeGroupField(_))
+                                && let Some(error) =
+                                    field_scope_error(ctx, right, &lv.value, lv.pos, scope_context)
+                            {
+                                rejected_group.get_or_insert(error);
+                                continue;
+                            }
                             if let NewField::VariableGetField(ns) = right {
                                 with_leaf_value_str(&lv.value, table, |raw| {
                                     check_variable_get(
@@ -744,7 +754,9 @@ fn count_and_validate_children<'r>(
                             break;
                         }
                     }
-                    if !matched {
+                    if let Some(error) = rejected_group.filter(|_| !matched) {
+                        errors.push(error);
+                    } else if !matched {
                         let val_str = leaf_value_to_string(&lv.value, table);
                         errors.push(
                             ValidationError::from_code(

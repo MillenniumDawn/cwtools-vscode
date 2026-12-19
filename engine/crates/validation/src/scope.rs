@@ -38,26 +38,25 @@ pub fn scope_matches_required(
     })
 }
 
-pub(crate) fn validate_scope_target(
+pub(crate) fn scope_target_error(
     ctx: &mut ScopeContext,
     value: &str,
     expected: &[String],
     is_variable: impl Fn(&str) -> bool,
-    leaf: &cwtools_parser::ast::Leaf,
+    pos: cwtools_parser::ast::SourceRange,
     file_path: &crate::FilePath,
-    errors: &mut Vec<ValidationError>,
-) {
+) -> Option<ValidationError> {
     if value.is_empty() || looks_like_data_ref(value) {
-        return;
+        return None;
     }
     let reg = ctx.registry.as_ref();
     if reg.is_empty() {
-        return;
+        return None;
     }
     if expected.iter().any(|s| {
         !s.eq_ignore_ascii_case("any") && !s.eq_ignore_ascii_case("all") && reg.id_of(s).is_none()
     }) {
-        return;
+        return None;
     }
     // Probe the live context and put it back, rather than cloning its stacks.
     let saved = ctx.save();
@@ -91,19 +90,19 @@ pub(crate) fn validate_scope_target(
             let code = &error_codes::CW244_INVALID_TARGET;
             (code, code.format(&[value, &expected.join(" or ")]))
         }
-        _ => return,
+        _ => return None,
     };
-    errors.push(
+    Some(
         ValidationError::from_code_with(
             code,
             code.severity,
             file_path,
-            leaf.pos.start.line,
-            leaf.pos.start.col,
+            pos.start.line,
+            pos.start.col,
             message,
         )
-        .with_end(leaf.pos.end),
-    );
+        .with_end(pos.end),
+    )
 }
 
 pub(crate) fn seed_root_scope(

@@ -221,6 +221,7 @@ pub fn merge_ruleset(dst: &mut RuleSet, src: RuleSet) {
     dst.modifier_categories.extend(src.modifier_categories);
     dst.scope_links.extend(src.scope_links);
     dst.scope_inputs.extend(src.scope_inputs);
+    dst.scope_groups.extend(src.scope_groups);
     dst.link_inputs.extend(src.link_inputs);
     dst.folders.extend(src.folders);
     dst.localisation_commands.extend(src.localisation_commands);

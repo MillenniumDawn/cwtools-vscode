@@ -40,13 +40,16 @@ pub fn resolve_reference_candidates(
         .collect();
     let mut errors = Vec::new();
     for c in candidates {
-        if !is_defined(ruleset, &single_alias_names, c.kind, &c.name) {
+        let empty_group = matches!(c.kind, RefKind::ScopeGroup)
+            && ruleset.scope_groups.get(&c.name).is_some_and(Vec::is_empty);
+        if empty_group || !is_defined(ruleset, &single_alias_names, c.kind, &c.name) {
+            let reason = if empty_group { "empty" } else { "undefined" };
             errors.push(RuleParseError::new(
                 &CW601_RULES_UNDEFINED_REFERENCE,
                 c.file.clone(),
                 c.line,
                 c.col,
-                format!("rule references undefined {} `{}`", c.kind.label(), c.name),
+                format!("rule references {reason} {} `{}`", c.kind.label(), c.name),
             ));
         }
     }
@@ -180,6 +183,7 @@ enum RefKind {
     Type,
     Enum,
     SingleAlias,
+    ScopeGroup,
 }
 
 impl RefKind {
@@ -188,6 +192,7 @@ impl RefKind {
             RefKind::Type => "type",
             RefKind::Enum => "enum",
             RefKind::SingleAlias => "single_alias",
+            RefKind::ScopeGroup => "scope_group",
         }
     }
 }
@@ -197,6 +202,7 @@ fn referenced_name(field: &NewField) -> Option<(RefKind, String)> {
         NewField::TypeField(t) => Some((RefKind::Type, t.base_name().to_string())),
         NewField::ValueField(ValueType::Enum(n)) => Some((RefKind::Enum, n.clone())),
         NewField::SingleAliasField(n) => Some((RefKind::SingleAlias, n.clone())),
+        NewField::ScopeGroupField(n) => Some((RefKind::ScopeGroup, n.clone())),
         _ => None,
     }
 }
@@ -216,6 +222,7 @@ fn is_defined(
                 || name == "scripted_effect_params"
         }
         RefKind::SingleAlias => single_alias_names.contains(name),
+        RefKind::ScopeGroup => ruleset.scope_groups.contains_key(name),
     }
 }
 
