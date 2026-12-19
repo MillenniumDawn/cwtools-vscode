@@ -5,6 +5,7 @@ use cwtools_parser::{
 };
 use cwtools_rules::rules_types::*;
 use smallvec::SmallVec;
+use std::cell::LazyCell;
 use std::sync::LazyLock;
 
 use crate::common::*;
@@ -181,17 +182,42 @@ fn pick_best_candidate<F, G>(
     mut validate_one: F,
     mut only_match_error: G,
     errors: &mut Vec<ValidationError>,
-    n: usize,
+    candidates: &[&(RuleType, Options)],
+    clause: bool,
 ) where
     F: FnMut(usize, &mut Vec<ValidationError>),
     G: FnMut(usize) -> Option<ValidationError>,
 {
-    let mut best: Option<Vec<ValidationError>> = None;
+    // Prefer errors inside a declared block over an inapplicable scalar's
+    // shape mismatch. CK3 character history permits death = yes/date/{ ... }.
+    let named_block = clause
+        && candidates.len() > 1
+        && candidates.iter().any(|(rule, _)| {
+            matches!(
+                rule,
+                RuleType::NodeRule {
+                    left: NewField::SpecificField(_),
+                    ..
+                }
+            )
+        });
+    let mut best: Option<(bool, Vec<ValidationError>)> = None;
     let mut only_match: Option<ValidationError> = None;
-    let mut temp: Vec<ValidationError> = Vec::new();
-    for i in 0..n {
+    let mut temp = Vec::new();
+    for (i, (rule, _)) in candidates.iter().enumerate() {
         if ctx.stop_traversal() {
             return;
+        }
+        if named_block
+            && matches!(
+                rule,
+                RuleType::LeafRule {
+                    right: NewField::SpecificField(_),
+                    ..
+                }
+            )
+        {
+            continue;
         }
         temp.clear();
         validate_one(i, &mut temp);
@@ -208,15 +234,18 @@ fn pick_best_candidate<F, G>(
                 None => return, // directive-free clean match — accept
             }
         } else {
-            match &best {
-                Some(b) if b.len() <= temp.len() => {}
-                _ => best = Some(std::mem::take(&mut temp)),
+            let shape_mismatch = named_block && !matches!(rule, RuleType::NodeRule { .. });
+            if best
+                .as_ref()
+                .is_none_or(|(prev, rows)| (shape_mismatch, temp.len()) < (*prev, rows.len()))
+            {
+                best = Some((shape_mismatch, std::mem::take(&mut temp)));
             }
         }
     }
     if let Some(custom) = only_match {
         errors.push(custom);
-    } else if let Some(b) = best {
+    } else if let Some((_, b)) = best {
         errors.extend(b);
     }
 }
@@ -501,12 +530,13 @@ fn count_and_validate_children<'r>(
     let modifier_keys = ctx.modifier_keys;
     let key_is_modifier = |key: &str| {
         modifier_keys.is_some_and(|mk| {
-            let key_lower = if key.is_ascii() {
-                key.to_ascii_lowercase()
+            if !key.is_ascii() {
+                mk.contains(&key.to_lowercase())
+            } else if key.bytes().any(|b| b.is_ascii_uppercase()) {
+                mk.contains(&key.to_ascii_lowercase())
             } else {
-                key.to_lowercase()
-            };
-            mk.contains(key_lower.as_str())
+                mk.contains(key)
+            }
         })
     };
 
@@ -555,14 +585,16 @@ fn count_and_validate_children<'r>(
                     block.counts[i] += 1;
                 }
                 let mut candidates = block.matching_candidates(rules, key, ruleset, type_index);
+                let is_modifier = LazyCell::new(|| key_is_modifier(key));
                 // A block rule cannot take a scalar, so a known modifier with a
                 // scalar value is a modifier even where a lenient `<type> = { }`
                 // or `enum[...] = { }` rule also matched its key. A block rule
                 // that spells the key out still reports the scalar.
-                if !matches!(leaf.value, Value::Clause(_)) && key_is_modifier(key) {
+                if modifier_keys.is_some() && !matches!(leaf.value, Value::Clause(_)) {
                     candidates.retain(|(rule_type, _)| {
                         !matches!(rule_type, RuleType::NodeRule { .. })
                             || get_rule_key(rule_type).is_some()
+                            || !*is_modifier
                     });
                 }
                 if let Value::Clause(math_children) = &leaf.value
@@ -573,12 +605,11 @@ fn count_and_validate_children<'r>(
                     continue;
                 }
                 if candidates.is_empty() {
-                    let is_modifier = key_is_modifier(key);
-                    if is_modifier && value_is_zero(&leaf.value) {
+                    if value_is_zero(&leaf.value) && *is_modifier {
                         push_zero_modifier(file_path, leaf, key, errors);
                     }
                     let is_define = key.starts_with('@');
-                    if !is_modifier && !is_define {
+                    if !is_define && !*is_modifier {
                         let is_block = matches!(leaf.value, Value::Clause(_));
                         let (msg, code) = if is_block {
                             (
@@ -623,11 +654,10 @@ fn count_and_validate_children<'r>(
                 } else {
                     if value_is_zero(&leaf.value)
                         && candidates_are_modifier_alias_only(&candidates)
-                        && key_is_modifier(key)
+                        && *is_modifier
                     {
                         push_zero_modifier(file_path, leaf, key, errors);
                     }
-                    let n = candidates.len();
                     pick_best_candidate(
                         ctx,
                         |i, out| {
@@ -662,7 +692,8 @@ fn count_and_validate_children<'r>(
                             })
                         },
                         errors,
-                        n,
+                        &candidates,
+                        matches!(leaf.value, Value::Clause(_)),
                     );
                 }
             }
@@ -986,6 +1017,48 @@ mod tests {
     use cwtools_rules::rules_converter::ast_to_ruleset;
     use cwtools_rules::rules_types::{NewField, Options, RuleSet, RuleType};
     use cwtools_string_table::string_table::StringTable;
+
+    // The pinned CK3 character-history rule has all three overloads. The
+    // accepted-block fallback on a lone literal is a compatibility constraint.
+    #[test]
+    fn plain_key_selects_its_block_without_masking_nested_findings() {
+        let date = "death = date_field";
+        let yes = "death = yes";
+        let block = "death = { known = scalar }";
+        let check = |rules: &str, value: &str| {
+            let table = StringTable::new();
+            let rules = format!(
+                "types = {{ type[thing] = {{ path = \"game/common/things\" }} }}\nthing = {{\n{rules}\n}}"
+            );
+            let ruleset = ast_to_ruleset(&parse_string(&rules, &table), &table);
+            let input = format!("entry = {{ death = {value} }}");
+            crate::validate_ast(
+                &parse_string(&input, &table),
+                &ruleset,
+                &table,
+                "game/common/things/test.txt",
+                None,
+                None,
+                None,
+            )
+            .into_iter()
+            .map(|e| e.code)
+            .collect::<Vec<_>>()
+        };
+        for rules in [
+            format!("{yes}\n{date}\n{block}"),
+            format!("{block}\n{date}\n{yes}"),
+        ] {
+            assert_eq!(
+                check(&rules, "{ known = x typo = yes another_typo = no }"),
+                [Some("CW263"), Some("CW263")]
+            );
+            for input in ["yes", "1066.10.14", "{ known = x }"] {
+                assert!(check(&rules, input).is_empty(), "{input}");
+            }
+        }
+        assert!(check(yes, "{ old_content = yes }").is_empty());
+    }
 
     fn builds_for_blocks(fields: usize, blocks: usize) -> usize {
         let table = StringTable::new();

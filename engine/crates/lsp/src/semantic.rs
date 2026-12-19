@@ -7,7 +7,7 @@ use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::*;
 
 use cwtools_info::ReferenceHint;
-use cwtools_parser::ast::{Arena, Child, ParsedFile, Value};
+use cwtools_parser::ast::{Arena, Child, ParsedFile, SourcePos, Value};
 use cwtools_rules::rules_types::{NewField, Options, RuleSet, RuleType};
 use cwtools_string_table::string_table::StringTable;
 use cwtools_validation::Prepared;
@@ -104,8 +104,9 @@ type LineSpan = (u32, u32);
 struct Ctx<'a> {
     arena: &'a Arena,
     table: &'a StringTable,
-    lines: Vec<Vec<char>>,
-    first_line0: u32,
+    text: &'a str,
+    line_index: &'a crate::state::LineIndex,
+    cursor: Cell<Option<LineCursor<'a>>>,
     encoding: &'a PositionEncodingKind,
     rules: Option<RuleCtx<'a>>,
     span: Option<LineSpan>,
@@ -158,52 +159,76 @@ impl RuleCtx<'_> {
     }
 }
 
-impl Ctx<'_> {
-    fn line(&self, line0: u32) -> &[char] {
-        line0
-            .checked_sub(self.first_line0)
-            .and_then(|index| self.lines.get(index as usize))
-            .map_or(&[], |l| l.as_slice())
+/// The borrowed suffix starting at a child's parser position. Token spans within
+/// it are byte offsets; `start` is the suffix's column in the client encoding.
+#[derive(Clone, Copy)]
+struct LineCursor<'a> {
+    pos: SourcePos,
+    text: &'a str,
+    start: u32,
+    ascii: bool,
+    encoding: &'a PositionEncodingKind,
+}
+
+impl LineCursor<'_> {
+    fn byte_at(&self, col: usize) -> Option<usize> {
+        if self.ascii {
+            return (col <= self.text.len()).then_some(col);
+        }
+        let mut chars = self.text.chars();
+        if col > 0 {
+            chars.nth(col - 1)?;
+        }
+        Some(self.text.len() - chars.as_str().len())
     }
 
-    /// Absolute token covering `[start_col, end_col)` of `line0`, converted from parser char
-    /// columns into the negotiated encoding. `None` outside the request's span, so a `range`
-    /// result holds only the lines that were asked for.
-    fn token(
-        &self,
-        line0: u32,
-        start_col: usize,
-        end_col: usize,
-        token_type: u32,
-        modifiers: u32,
-    ) -> Option<AbsToken> {
-        if let Some((first, last)) = self.span
-            && !(first..=last).contains(&(line0 + 1))
-        {
-            return None;
+    fn encoded_len(&self, text: &str) -> u32 {
+        if self.ascii {
+            text.len() as u32
+        } else {
+            crate::paths::encoded_position_len(text, self.encoding)
         }
-        let line = self.line(line0);
-        if start_col >= end_col || end_col > line.len() {
-            return None;
-        }
-        Some(AbsToken {
-            line: line0,
-            start: encoded_len(&line[..start_col], self.encoding),
-            length: encoded_len(&line[start_col..end_col], self.encoding),
+    }
+
+    fn token(&self, start: usize, end: usize, token_type: u32, modifiers: u32) -> AbsToken {
+        AbsToken {
+            line: self.pos.line.saturating_sub(1),
+            start: self.start + self.encoded_len(&self.text[..start]),
+            length: self.encoded_len(&self.text[start..end]),
             token_type,
             modifiers,
-        })
+        }
     }
 }
 
-/// Length of `chars` in the negotiated encoding: the same conversion
-/// `paths::source_column_to_lsp` does, over an already-split line so a token costs no
-/// allocation.
-fn encoded_len(chars: &[char], encoding: &PositionEncodingKind) -> u32 {
-    if encoding == &PositionEncodingKind::UTF32 {
-        chars.len() as u32
-    } else {
-        chars.iter().map(|c| c.len_utf16() as u32).sum()
+impl<'a> Ctx<'a> {
+    fn line_at(&self, pos: SourcePos) -> Option<LineCursor<'a>> {
+        if let Some((first, last)) = self.span
+            && !(first..=last).contains(&pos.line)
+        {
+            return None;
+        }
+        // Children arrive in source order, so even on long Unicode lines we only
+        // convert the gap from the previous child, never the whole line prefix.
+        let mut cursor = match self.cursor.get() {
+            Some(prev) if prev.pos.line == pos.line && prev.pos.col <= pos.col => prev,
+            _ => {
+                let text = self.line_index.line(self.text, pos.line.saturating_sub(1));
+                LineCursor {
+                    pos: SourcePos { col: 0, ..pos },
+                    text,
+                    start: 0,
+                    ascii: text.is_ascii(),
+                    encoding: self.encoding,
+                }
+            }
+        };
+        let byte = cursor.byte_at((pos.col - cursor.pos.col) as usize)?;
+        cursor.start += cursor.encoded_len(&cursor.text[..byte]);
+        cursor.text = &cursor.text[byte..];
+        cursor.pos = pos;
+        self.cursor.set(Some(cursor));
+        Some(cursor)
     }
 }
 
@@ -229,25 +254,17 @@ pub(crate) fn semantic_tokens_indexed(
     span: Option<LineSpan>,
     line_index: &crate::state::LineIndex,
 ) -> Vec<AbsToken> {
-    let first_line0 = span.map_or(0, |(first, _)| first.saturating_sub(1));
-    let last_line0 = span.map_or_else(
-        || line_index.line_count().saturating_sub(1),
-        |(_, last)| last.saturating_sub(1),
-    );
-    let lines = if first_line0 < line_index.line_count() && first_line0 <= last_line0 {
-        (first_line0..=last_line0.min(line_index.line_count() - 1))
-            .map(|line| line_index.line(text, line).chars().collect())
-            .collect()
-    } else {
-        Vec::new()
-    };
+    if span.is_some_and(|(first, last)| first > last || first > line_index.line_count()) {
+        return Vec::new();
+    }
     let position_resolver =
         rules.map(|(prepared, logical_path)| FilePositionResolver::new(logical_path, prepared));
     let cx = Ctx {
         arena: &file.arena,
         table,
-        lines,
-        first_line0,
+        text,
+        line_index,
+        cursor: Cell::new(None),
         encoding,
         rules: rules
             .zip(position_resolver.as_ref())
@@ -329,21 +346,17 @@ fn collect(
         match child {
             Child::Comment(idx) => {
                 let c = &cx.arena.comments[*idx as usize];
-                let line0 = c.pos.start.line.saturating_sub(1);
-                if let Some(t) = cx.token(
-                    line0,
-                    c.pos.start.col as usize,
-                    c.pos.end.col as usize,
-                    TY_COMMENT,
-                    MOD_NONE,
-                ) {
-                    out.push(t);
+                let len = c.pos.end.col.saturating_sub(c.pos.start.col);
+                if len > 0
+                    && let Some(line) = cx.line_at(c.pos.start)
+                    && let Some(end) = line.byte_at(len as usize)
+                {
+                    out.push(line.token(0, end, TY_COMMENT, MOD_NONE));
                 }
             }
             Child::Leaf(idx) => collect_leaf(*idx, cx, block_rules, matcher.as_ref(), out),
             Child::LeafValue(idx) => {
                 let lv = &cx.arena.leaf_values[*idx as usize];
-                let line0 = lv.pos.start.line.saturating_sub(1);
                 if let Value::Clause(inner) = &lv.value {
                     let inner_rules = block_rules.map(valueclause_body_refs);
                     collect(
@@ -354,13 +367,11 @@ fn collect(
                     );
                     continue;
                 }
-                let start = lv.pos.start.col as usize;
-                let Some((s, e)) = value_token_span(cx.line(line0), start) else {
-                    continue;
-                };
-                let ty = leaf_value_token_type(&lv.value, cx, block_rules);
-                if let Some(t) = cx.token(line0, s, e, ty, MOD_NONE) {
-                    out.push(t);
+                if let Some(line) = cx.line_at(lv.pos.start)
+                    && let Some((start, end)) = value_token_span(line.text, 0)
+                {
+                    let ty = leaf_value_token_type(&lv.value, cx, block_rules);
+                    out.push(line.token(start, end, ty, MOD_NONE));
                 }
             }
             // A conditional parameter boundary is structure, not a value to
@@ -401,11 +412,7 @@ fn collect_leaf(
     out: &mut Vec<AbsToken>,
 ) {
     let leaf = &cx.arena.leaves[idx as usize];
-    let line0 = leaf.pos.start.line.saturating_sub(1);
-    let line = cx.line(line0);
     let raw_key = cx.table.get_string(leaf.key.normal).unwrap_or_default();
-    let key_col = leaf.pos.start.col as usize;
-    let key_len = raw_key.chars().count();
     let key = raw_key.trim_matches('"');
 
     let (matched, is_alias_key) = match (cx.rules.as_ref(), block_rules, matcher) {
@@ -415,23 +422,25 @@ fn collect_leaf(
         _ => (Vec::new(), false),
     };
 
-    let (key_ty, key_mods) = key_token_class(cx, block_rules, &matched, is_alias_key);
-    if let Some(t) = cx.token(line0, key_col, key_col + key_len, key_ty, key_mods) {
-        out.push(t);
-    }
-
-    let op = leaf.op.as_str();
-    let op_col = find_token_col(line, op, key_col + key_len);
-    if let Some(op_col) = op_col
-        && let Some(t) = cx.token(
-            line0,
-            op_col,
-            op_col + op.chars().count(),
-            TY_OPERATOR,
-            MOD_NONE,
-        )
+    if let Some(line) = cx.line_at(leaf.pos.start)
+        && let Some(key_end) = line.byte_at(raw_key.chars().count())
     {
-        out.push(t);
+        if key_end > 0 {
+            let (key_ty, key_mods) = key_token_class(cx, block_rules, &matched, is_alias_key);
+            out.push(line.token(0, key_end, key_ty, key_mods));
+        }
+        let op = leaf.op.as_str();
+        let mut from = key_end;
+        if let Some(start) = find_token_byte(line.text, op, key_end) {
+            from = start + op.len();
+            out.push(line.token(start, from, TY_OPERATOR, MOD_NONE));
+        }
+        if !matches!(leaf.value, Value::Clause(_))
+            && let Some((start, end)) = value_token_span(line.text, from)
+        {
+            let ty = value_token_type(&leaf.value, &matched, cx);
+            out.push(line.token(start, end, ty, MOD_NONE));
+        }
     }
 
     if let Value::Clause(inner) = &leaf.value {
@@ -450,18 +459,6 @@ fn collect_leaf(
             .map(RuleList::Slice)
             .or_else(|| borrowed_inner_rules.as_deref().map(RuleList::References));
         collect(inner, cx, inner_rules, out);
-        return;
-    }
-
-    let from = op_col
-        .map(|c| c + op.chars().count())
-        .unwrap_or(key_col + key_len);
-    let Some((s, e)) = value_token_span(line, from) else {
-        return;
-    };
-    let ty = value_token_type(&leaf.value, &matched, cx);
-    if let Some(t) = cx.token(line0, s, e, ty, MOD_NONE) {
-        out.push(t);
     }
 }
 
@@ -590,42 +587,33 @@ pub(crate) fn valueclause_bodies(rules: &[(RuleType, Options)]) -> Vec<(RuleType
         .collect()
 }
 
-fn find_token_col(line: &[char], needle: &str, from: usize) -> Option<usize> {
-    let needle_len = needle.chars().count();
-    if needle_len == 0 || line.len() < needle_len {
+fn find_token_byte(line: &str, needle: &str, from: usize) -> Option<usize> {
+    if needle.is_empty() {
         return None;
     }
-    (from..=line.len().saturating_sub(needle_len))
-        .find(|&i| line[i..i + needle_len].iter().copied().eq(needle.chars()))
+    line.get(from..)?.find(needle).map(|offset| from + offset)
 }
 
-fn value_token_span(line: &[char], from: usize) -> Option<(usize, usize)> {
-    let mut i = from.min(line.len());
-    while i < line.len() && line[i].is_whitespace() {
-        i += 1;
-    }
-    if i >= line.len() || line[i] == '#' || line[i] == '{' || line[i] == '}' {
-        return None;
-    }
-    let start = i;
-    if line[i] == '"' {
-        i += 1;
-        while i < line.len() {
-            if line[i] == '\\' && i + 1 < line.len() && matches!(line[i + 1], '\\' | '"') {
-                i += 2;
-            } else if line[i] == '"' {
-                i += 1;
-                break;
-            } else {
-                i += 1;
+fn value_token_span(line: &str, from: usize) -> Option<(usize, usize)> {
+    let value = line.get(from..)?.trim_start();
+    let start = line.len() - value.len();
+    if let Some(quoted) = value.strip_prefix('"') {
+        let mut chars = quoted.char_indices().peekable();
+        while let Some((offset, ch)) = chars.next() {
+            match ch {
+                '\\' => {
+                    chars.next_if(|(_, next)| matches!(next, '\\' | '"'));
+                }
+                '"' => return Some((start, start + offset + 2)),
+                _ => {}
             }
         }
-    } else {
-        while i < line.len() && !line[i].is_whitespace() && !matches!(line[i], '#' | '{' | '}') {
-            i += 1;
-        }
+        return Some((start, line.len()));
     }
-    Some((start, i))
+    let len = value
+        .find(|ch: char| ch.is_whitespace() || matches!(ch, '#' | '{' | '}'))
+        .unwrap_or(value.len());
+    (len > 0).then_some((start, start + len))
 }
 
 fn compute_semantic_delta(
@@ -1270,28 +1258,68 @@ mod tests {
         assert_eq!(number.start, 5, "char col 4 is UTF-16 col 5");
     }
 
+    #[test]
+    fn unicode_list_values_advance_utf16_columns_and_reset_at_crlf() {
+        let tokens = tokens_for("list = { \"😀\"\u{2003}漢 2 }\r\n# β\r\n");
+        assert_eq!(
+            &tokens[2..],
+            &[
+                abs_token(0, 9, 4, TY_STRING),
+                abs_token(0, 14, 1, TY_STRING),
+                abs_token(0, 16, 1, TY_NUMBER),
+                abs_token(1, 0, 3, TY_COMMENT),
+            ]
+        );
+    }
+
+    #[test]
+    fn long_unicode_line_keeps_full_and_range_columns_through_the_crlf_comment() {
+        let count = 2_000;
+        let body = "β = \"😀\" ".repeat(count);
+        let text = format!("outer = {{\r\n{body}# 終😀\r\n}}\r\n");
+        let table = StringTable::new();
+        let ast = cwtools_parser::parser::parse_string(&text, &table);
+        for (encoding, width, value_len, comment_len) in [
+            (PositionEncodingKind::UTF16, 9, 4, 5),
+            (PositionEncodingKind::UTF32, 8, 3, 4),
+        ] {
+            let full = semantic_tokens(&ast, &table, &text, &encoding, None, None);
+            let range = semantic_tokens(&ast, &table, &text, &encoding, None, Some((2, 2)));
+            assert_eq!(range, full[2..]);
+            assert_eq!(range.len(), count * 3 + 1);
+            let (assignments, trailing) = range.as_chunks::<3>();
+            for (i, group) in assignments.iter().enumerate() {
+                let start = i as u32 * width;
+                assert_eq!(group[0], abs_token(1, start, 1, TY_PROPERTY));
+                assert_eq!(group[1], abs_token(1, start + 2, 1, TY_OPERATOR));
+                assert_eq!(group[2], abs_token(1, start + 4, value_len, TY_STRING));
+            }
+            assert_eq!(
+                trailing,
+                &[abs_token(1, count as u32 * width, comment_len, TY_COMMENT)]
+            );
+        }
+    }
+
     const PAST_EQ: usize = 3;
 
     #[test]
     fn value_span_skips_whitespace_and_stops_at_a_comment() {
-        let line: Vec<char> = "a =   b # c".chars().collect();
-        assert_eq!(value_token_span(&line, PAST_EQ), Some((6, 7)));
+        let line = "a =   b # c";
+        assert_eq!(value_token_span(line, PAST_EQ), Some((6, 7)));
     }
 
     #[test]
     fn value_span_is_none_at_a_clause_or_end_of_line() {
-        let brace: Vec<char> = "a = {".chars().collect();
-        assert_eq!(value_token_span(&brace, PAST_EQ), None);
-        let bare: Vec<char> = "a =".chars().collect();
-        assert_eq!(value_token_span(&bare, PAST_EQ), None);
-        let comment: Vec<char> = "a = # x".chars().collect();
-        assert_eq!(value_token_span(&comment, PAST_EQ), None);
+        assert_eq!(value_token_span("a = {", PAST_EQ), None);
+        assert_eq!(value_token_span("a =", PAST_EQ), None);
+        assert_eq!(value_token_span("a = # x", PAST_EQ), None);
     }
 
     #[test]
     fn value_span_covers_a_quoted_string_including_spaces() {
-        let line: Vec<char> = r#"a = "two words" # c"#.chars().collect();
-        assert_eq!(value_token_span(&line, PAST_EQ), Some((4, 15)));
+        let line = r#"a = "two words" # c"#;
+        assert_eq!(value_token_span(line, PAST_EQ), Some((4, 15)));
     }
 
     #[test]
@@ -1302,9 +1330,8 @@ mod tests {
             (r#"a = "unfinished\"x"#, r#""unfinished\"x"#),
             (r#"a = "plain" # c"#, r#""plain""#),
         ] {
-            let line: Vec<char> = text.chars().collect();
-            let (start, end) = value_token_span(&line, PAST_EQ).unwrap();
-            assert_eq!(line[start..end].iter().collect::<String>(), expected);
+            let (start, end) = value_token_span(text, PAST_EQ).unwrap();
+            assert_eq!(&text[start..end], expected);
         }
     }
 
@@ -1339,9 +1366,9 @@ mod tests {
 
     #[test]
     fn operator_lookup_starts_after_the_key() {
-        let line: Vec<char> = "a = b".chars().collect();
-        assert_eq!(find_token_col(&line, "=", 1), Some(2));
-        assert_eq!(find_token_col(&line, "!=", 1), None);
+        let line = "a = b";
+        assert_eq!(find_token_byte(line, "=", 1), Some(2));
+        assert_eq!(find_token_byte(line, "!=", 1), None);
     }
 
     const DOC_URI: &str = if cfg!(windows) {

@@ -58,8 +58,9 @@ pub(crate) enum Commands {
         /// Path to a .cwt file or a directory containing .cwt files
         file: PathBuf,
         /// Report format for the rules problems: cli (default, grouped text),
-        /// csv, json, github (Actions workflow commands) or sarif (SARIF
-        /// 2.1.0). Anything but cli moves the ruleset summary to stderr so the
+        /// csv, json, json-detailed (versioned, with positions and counts),
+        /// github (Actions workflow commands) or sarif (SARIF 2.1.0).
+        /// Anything but cli moves the ruleset summary to stderr so the
         /// report has stdout to itself.
         #[arg(long, value_name = "FORMAT", value_parser = report::parse_report_type)]
         report_type: Option<ReportType>,
@@ -172,7 +173,8 @@ pub(crate) struct ValidateArgs {
     /// `--vanilla` install, and overwrite the cache with the result.
     #[arg(long)]
     pub(crate) refresh_vanilla_cache: bool,
-    /// Report format: cli (default, grouped text), csv, json, github
+    /// Report format: cli (default, grouped text), csv, json, json-detailed
+    /// (versioned, with ranges and baseline suppression counts), github
     /// (Actions workflow commands, annotating the PR diff), or sarif
     /// (SARIF 2.1.0 for code-scanning upload).
     #[arg(long, value_name = "FORMAT", value_parser = report::parse_report_type)]
@@ -289,7 +291,8 @@ pub(crate) struct LocArgs {
     /// discovered or indexed. Needs --game to take effect.
     #[arg(long, short)]
     pub(crate) rules: Option<PathBuf>,
-    /// Report format: cli (default, grouped text), csv, json, github
+    /// Report format: cli (default, grouped text), csv, json, json-detailed
+    /// (versioned, with positions and baseline suppression counts), github
     /// (Actions workflow commands), or sarif (SARIF 2.1.0).
     #[arg(long, value_name = "FORMAT", value_parser = report::parse_report_type)]
     pub(crate) report_type: Option<ReportType>,

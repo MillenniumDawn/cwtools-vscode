@@ -138,9 +138,10 @@ fn versioned_layout_fixture_has_expected_ast_and_rkyv_payload() {
     let fixture_tmp = tempfile::NamedTempFile::with_suffix(".cwb").unwrap();
     std::fs::write(fixture_tmp.path(), &fixture).unwrap();
     let table = StringTable::new();
-    let actual_semantics = io::with_archived_file(fixture_tmp.path(), |archived| {
+    let (actual_semantics, original) = io::with_archived_file(fixture_tmp.path(), |archived| {
         let (arena, roots) = convert::archived_to_arena(archived, &table).unwrap();
-        canonical(&arena, &roots, &table)
+        let original = rkyv::deserialize::<CachedFile, rkyv::rancor::Error>(archived).unwrap();
+        (canonical(&arena, &roots, &table), original)
     })
     .unwrap();
     assert_eq!(actual_semantics, expected_semantics);
@@ -150,6 +151,10 @@ fn versioned_layout_fixture_has_expected_ast_and_rkyv_payload() {
         payload(&fixture),
         "serialized rkyv payload changed without updating the tagged fixture"
     );
+
+    // Compare complete files with the same zstd version, keeping the fixture's original pool.
+    io::serialize_to_file(&original, fixture_tmp.path()).unwrap();
+    assert_eq!(generated, std::fs::read(fixture_tmp.path()).unwrap());
 }
 
 /// The tracked v7 and v6 fixtures pin the previous on-disk layouts: after the v8

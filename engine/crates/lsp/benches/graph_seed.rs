@@ -4,10 +4,12 @@
 //! A rooted request wants one instance. An unrooted request counts every
 //! instance but keeps only the earliest distinct IDs up to the seed cap (#1550).
 //!
-//! The source is synthetic and has no use sites, so the walk adds nothing and
-//! the timings are seeding alone. Files are visited in a scrambled order, as an
-//! index built in scan order would hold them, because feeding the sort input
+//! The seed cases have no use sites. Files are visited in a scrambled order, as
+//! an index built in scan order would hold them, because feeding the sort input
 //! that is already ordered would flatter it.
+//!
+//! The separate graph_request case times the full handler with 128 open buffers
+//! whose unsaved edits form a chain of references (#1549).
 //!
 //!   cargo bench -p cwtools_lsp --bench graph_seed
 
@@ -15,7 +17,7 @@ use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 
-use cwtools_lsp::bench_support::BenchGraph;
+use cwtools_lsp::bench_support::{BenchGraph, BenchGraphRequest};
 
 const TYPE_NAME: &str = "focus";
 const FILES: u32 = 500;
@@ -64,9 +66,28 @@ fn bench_graph_seed(c: &mut Criterion) {
     });
 }
 
+fn bench_graph_request(c: &mut Criterion) {
+    const BUFFERS: usize = 128;
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let graph = BenchGraphRequest::open_chain(BUFFERS);
+    let response = runtime.block_on(graph.run());
+    let nodes = response.as_array().unwrap();
+    assert_eq!(nodes.len(), BUFFERS);
+    assert_eq!(nodes[0]["references"], serde_json::json!([]));
+    for (i, node) in nodes.iter().enumerate().skip(1) {
+        assert_eq!(node["id"], format!("f_{i}"));
+        assert_eq!(node["references"].as_array().unwrap().len(), 1);
+        assert_eq!(node["references"][0]["key"], nodes[i - 1]["id"]);
+    }
+
+    c.bench_function("graph_request/128_open_buffers", |b| {
+        b.iter(|| black_box(runtime.block_on(graph.run())))
+    });
+}
+
 criterion_group! {
     name = benches;
     config = Criterion::default().sample_size(30);
-    targets = bench_graph_seed
+    targets = bench_graph_seed, bench_graph_request
 }
 criterion_main!(benches);

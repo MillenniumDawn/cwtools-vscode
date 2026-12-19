@@ -7,7 +7,7 @@ use cwtools_parser::ast::{
 use cwtools_parser::parser::MAX_CLAUSE_DEPTH;
 use cwtools_string_table::string_table::{StringId, StringTable, StringTokens};
 use rkyv::primitive::ArchivedU32;
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::sync::Arc;
 
 /// [`MAX_CLAUSE_DEPTH`] levels it descends into, plus the empty clause it leaves
@@ -21,7 +21,7 @@ pub fn arena_to_cached(
     string_table: &StringTable,
 ) -> CachedFile {
     // Leaves, then leaf values, then params: the order fixes the pool's layout.
-    let mut pool = StringPool::default();
+    let mut pool = StringPool::with_capacity(arena.leaves.len() + arena.leaf_values.len());
     let leaves: Vec<CachedLeaf> = arena
         .leaves
         .iter()
@@ -69,13 +69,19 @@ pub fn arena_to_cached(
 }
 
 /// The distinct string ids of one file, numbered in first-use order.
-#[derive(Default)]
 struct StringPool {
-    index_of: HashMap<StringId, u32>,
+    index_of: FxHashMap<StringId, u32>,
     ids: Vec<StringId>,
 }
 
 impl StringPool {
+    fn with_capacity(capacity: usize) -> Self {
+        Self {
+            index_of: FxHashMap::with_capacity_and_hasher(capacity, Default::default()),
+            ids: Vec::with_capacity(capacity),
+        }
+    }
+
     /// The pool index of `token`'s original spelling, added on first use.
     fn index(&mut self, token: StringTokens) -> u32 {
         let ids = &mut self.ids;

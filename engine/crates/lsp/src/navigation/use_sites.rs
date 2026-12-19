@@ -1,10 +1,12 @@
 use std::cell::OnceCell;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 #[cfg(test)]
 thread_local! {
     static AST_LEAF_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static POSITION_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static GRAPH_PREPARATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -30,14 +32,19 @@ pub(crate) struct BoundedUseSites {
     limit: usize,
 }
 
-pub(crate) struct BoundedUseSiteScan<'a> {
-    pub(crate) type_name: &'a str,
-    pub(crate) instance_name: &'a str,
-    pub(crate) docs: &'a [(String, Arc<ParsedFile>)],
-    pub(crate) ruleset: &'a RuleSet,
-    pub(crate) workspace_prefix: &'a Option<Arc<str>>,
-    pub(crate) string_table: &'a StringTable,
-    pub(crate) definitions: &'a [(String, cwtools_info::SourceLocation)],
+struct OpenScript {
+    uri: String,
+    logical_path: String,
+    ast: Arc<ParsedFile>,
+}
+
+/// One graph request's search inputs. Even buffers with no AST mask the index.
+pub(crate) struct PreparedOpenSites<'a> {
+    pub(super) open_uris: HashSet<String>,
+    scripts: Vec<OpenScript>,
+    ruleset: &'a RuleSet,
+    patterns: Vec<cwtools_info::TypePatternAlias>,
+    table: &'a StringTable,
 }
 
 trait UseSiteSink {
@@ -126,50 +133,66 @@ pub(crate) fn scan_use_sites(
     results
 }
 
-/// Walk open documents while retaining only `limit` sites. `total` counts all
-/// matches, so callers can report omissions without building the full vector.
-pub(crate) fn scan_use_sites_bounded(
-    scan: BoundedUseSiteScan<'_>,
-    limit: usize,
-) -> BoundedUseSites {
-    let BoundedUseSiteScan {
-        type_name,
-        instance_name,
-        docs,
-        ruleset,
-        workspace_prefix,
-        string_table,
-        definitions,
-    } = scan;
-    let mut results = BoundedUseSites {
-        sites: Vec::with_capacity(limit),
-        total: 0,
-        limit,
-    };
-    let patterns = cwtools_info::build_type_patterns(ruleset);
-
-    for (file_uri, ast) in docs {
-        let logical_path = logical_path_from_uri(file_uri, workspace_prefix);
-
-        scan_ast_for_type_ref(
-            &ast.root_children,
-            &TypeRefSearch {
-                type_name,
-                instance_name,
-                file_uri,
-                ruleset,
-                logical_path: &logical_path,
-                table: string_table,
-                patterns: &patterns,
-                definitions,
+impl<'a> PreparedOpenSites<'a> {
+    pub(super) fn new(
+        docs: Vec<(String, Arc<ParsedFile>)>,
+        open_uris: HashSet<String>,
+        ruleset: &'a RuleSet,
+        workspace_prefix: &Option<Arc<str>>,
+        table: &'a StringTable,
+    ) -> Self {
+        #[cfg(test)]
+        GRAPH_PREPARATIONS.set(GRAPH_PREPARATIONS.get() + 1);
+        let scripts = docs
+            .into_iter()
+            .map(|(uri, ast)| OpenScript {
+                logical_path: logical_path_from_uri(&uri, workspace_prefix),
+                uri,
                 ast,
-                references: OnceCell::new(),
-            },
-            &mut results,
-        );
+            })
+            .collect();
+        Self {
+            open_uris,
+            scripts,
+            ruleset,
+            patterns: cwtools_info::build_type_patterns(ruleset),
+            table,
+        }
     }
 
-    results
+    /// Retain only `limit` sites but count every match for omission reporting.
+    pub(super) fn scan_bounded(
+        &self,
+        type_name: &str,
+        instance_name: &str,
+        definitions: &[(String, cwtools_info::SourceLocation)],
+        limit: usize,
+    ) -> BoundedUseSites {
+        let mut results = BoundedUseSites {
+            sites: Vec::with_capacity(limit),
+            total: 0,
+            limit,
+        };
+        for script in &self.scripts {
+            scan_ast_for_type_ref(
+                &script.ast.root_children,
+                &TypeRefSearch {
+                    type_name,
+                    instance_name,
+                    file_uri: &script.uri,
+                    ruleset: self.ruleset,
+                    logical_path: &script.logical_path,
+                    table: self.table,
+                    patterns: &self.patterns,
+                    definitions,
+                    ast: &script.ast,
+                    references: OnceCell::new(),
+                },
+                &mut results,
+            );
+        }
+        results
+    }
 }
 
 /// What [`scan_ast_for_type_ref`] is looking for: the reference target plus the
@@ -387,18 +410,8 @@ alias[effect:country_event] = { id = <event> }
         let docs = vec![(IN_PATH.to_string(), Arc::new(parsed))];
         let ws_uri: Option<Arc<str>> = Some("file:///".into());
         let ruleset = type_ref_ruleset();
-        let bounded = scan_use_sites_bounded(
-            BoundedUseSiteScan {
-                type_name: "my_type",
-                instance_name: "my_instance",
-                docs: &docs,
-                ruleset: &ruleset,
-                workspace_prefix: &ws_uri,
-                string_table: &table,
-                definitions: &[],
-            },
-            3,
-        );
+        let prepared = PreparedOpenSites::new(docs, HashSet::new(), &ruleset, &ws_uri, &table);
+        let bounded = prepared.scan_bounded("my_type", "my_instance", &[], 3);
 
         assert_eq!(bounded.sites.len(), 3);
         assert_eq!(bounded.total, 64);
@@ -465,18 +478,8 @@ alias[effect:country_event] = { id = <event> }
         let docs = vec![(IN_PATH.to_string(), Arc::new(parse_string(&source, &table)))];
         let ws_uri: Option<Arc<str>> = Some("file:///".into());
         let ruleset = type_ref_ruleset();
-        let bounded = scan_use_sites_bounded(
-            BoundedUseSiteScan {
-                type_name: "my_type",
-                instance_name: "my_instance",
-                docs: &docs,
-                ruleset: &ruleset,
-                workspace_prefix: &ws_uri,
-                string_table: &table,
-                definitions: &[],
-            },
-            5,
-        );
+        let prepared = PreparedOpenSites::new(docs, HashSet::new(), &ruleset, &ws_uri, &table);
+        let bounded = prepared.scan_bounded("my_type", "my_instance", &[], 5);
         assert_eq!(spots(&bounded.sites), expected[..5]);
         assert_eq!(bounded.total, FANOUT);
     }
