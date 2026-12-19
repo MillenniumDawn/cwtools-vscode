@@ -447,6 +447,13 @@ pub const CW283_SCRIPTED_GUI_CALLBACK_NOT_FOUND: ErrorCode = ErrorCode {
     message_template: "Localisation key \"{}\" calls scripted GUI callback \"{}\" which does not exist",
 };
 
+/// A closed chain of literal HOI4 focus-position anchors in one effective tree.
+pub const CW286_FOCUS_ANCHOR_CYCLE: ErrorCode = ErrorCode {
+    id: "CW286",
+    severity: ErrorSeverity::Warning,
+    message_template: "Focus relative-position cycle: {}",
+};
+
 /// HOI4 equipment-variant/designer icons must use registered sprites to avoid
 /// crashing the air battle window on macOS and Linux. Arg is the raw path.
 pub const CW284_RAW_EQUIPMENT_ICON: ErrorCode = ErrorCode {
@@ -821,6 +828,7 @@ catalog![
     CW281_EMPTY_LIMIT,
     CW282_REDUNDANT_DEFAULT_BOOL,
     CW283_SCRIPTED_GUI_CALLBACK_NOT_FOUND,
+    CW286_FOCUS_ANCHOR_CYCLE,
     CW284_RAW_EQUIPMENT_ICON,
     CW500_TYPE_NOT_FOUND,
     CW600_RULES_FILE_UNREADABLE,

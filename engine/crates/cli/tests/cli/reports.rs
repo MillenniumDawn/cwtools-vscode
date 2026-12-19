@@ -3,6 +3,40 @@ use crate::common::{
 };
 use predicates::prelude::*;
 
+#[test]
+fn focus_anchor_cycles_are_scoped_and_located_in_sarif() {
+    let tmp = write_tree(&[
+        (
+            "rules/anchors.cwt",
+            include_str!("../../../test_support/fixtures/focus_anchors/rules.cwt"),
+        ),
+        (
+            "mod/common/national_focus/anchors.txt",
+            include_str!("../../../test_support/fixtures/focus_anchors/trees.txt"),
+        ),
+    ]);
+    let out = cwtools()
+        .args(["validate", "--game", "hoi4", "--directory"])
+        .arg(tmp.path().join("mod"))
+        .arg("--rules")
+        .arg(tmp.path().join("rules"))
+        .args(["--report-type", "sarif"])
+        .output()
+        .unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let rows = report["runs"][0]["results"].as_array().unwrap();
+    let mut spans: Vec<_> = rows
+        .iter()
+        .filter(|r| r["ruleId"] == "CW286")
+        .map(|r| {
+            let at = &r["locations"][0]["physicalLocation"]["region"];
+            (at["startLine"].as_u64(), at["startColumn"].as_u64())
+        })
+        .collect();
+    spans.sort();
+    assert_eq!(spans, [(Some(4), Some(51)), (Some(5), Some(49))]);
+}
+
 // ── Report formats: github / sarif ───────────────────────────────────────────
 
 #[test]
