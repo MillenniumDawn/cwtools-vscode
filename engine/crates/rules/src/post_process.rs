@@ -278,7 +278,7 @@ impl Expander {
                                 opts,
                             ));
                         }
-                        Some(other) => out.push((other, opts)),
+                        Some((other, _)) => out.push((other, opts)),
                         None => out.push(rule),
                     }
                 }

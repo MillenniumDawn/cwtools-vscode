@@ -319,9 +319,9 @@ fn validate_alias_usage_uncached(
 
     if let Some(leaf) = leaf
         && matches!(&leaf.value, Value::Clause(_))
-        && let Some(((mrt, opts), _)) = overloads_conf.iter().find(|((rt, opts), _)| {
-            rule_right_is_math_expr(rt) && !opts.value_required_quotes
-        })
+        && let Some(((mrt, opts), _)) = overloads_conf
+            .iter()
+            .find(|((rt, opts), _)| rule_right_is_math_expr(rt) && !opts.value_required_quotes)
     {
         validate_leaf(ctx, leaf, mrt, opts, scope_context, errors);
         return;

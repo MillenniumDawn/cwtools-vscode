@@ -29,10 +29,9 @@ foo = { description = "scalar" }
         ]);
         cmd
     };
-    run()
-        .assert()
-        .failure()
-        .stdout(predicate::str::contains("This value is expected to be quoted"));
+    run().assert().failure().stdout(predicate::str::contains(
+        "This value is expected to be quoted",
+    ));
     std::fs::write(tmp.path().join(path), r#"foo = { description = "bare" }"#).unwrap();
     run().assert().success();
 }
