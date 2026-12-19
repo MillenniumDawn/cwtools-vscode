@@ -22,7 +22,6 @@ suite("runtime dependency classification (#572)", () => {
 			"cytoscape-elk",
 			"cytoscape-popper",
 			"tippy.js",
-			"merge-images",
 		]) {
 			assert.ok(
 				rootPackage.dependencies[library],

@@ -11,7 +11,6 @@ import popper from "cytoscape-popper";
 import type { Props } from "tippy.js";
 import tippy, { type Instance } from "tippy.js";
 import "tippy.js/dist/tippy.css";
-import mergeimages from "merge-images";
 import type {
 	GraphLayoutOutcome,
 	GraphLayoutTiming,
@@ -963,27 +962,39 @@ export async function exportImage(pixelRatio: number) {
 		return;
 	}
 
-	const png = cy.png({ full: true, output: "base64uri", scale: pixelRatio });
-	const boundingBox = cy.elements().boundingBox({});
+	// Cytoscape's full PNG exporter renders every element at device scale. Its
+	// public renderTo() uses the current viewport, which can omit off-screen
+	// elements. Take the same unencoded canvas that the pinned renderer uses.
+	const graph = (cy as cytoscape.Core & {
+		renderer(): { bufferCanvasImage(options: { full: true; scale: number }): HTMLCanvasElement };
+	}).renderer().bufferCanvasImage({ full: true, scale: pixelRatio });
+	const bb = cy.elements().boundingBox({});
+	const width = Math.trunc(Math.ceil(bb.w) * pixelRatio);
+	const height = Math.trunc(Math.ceil(bb.h) * pixelRatio);
 	const canvas = new OffscreenCanvas(
-		Math.ceil(boundingBox.x2 - boundingBox.x1) * pixelRatio,
-		Math.ceil(boundingBox.y2 - boundingBox.y1) * pixelRatio,
+		Math.max(graph.width, width),
+		Math.max(graph.height, height),
 	);
-
 	const ctx = canvas.getContext("2d");
 	if (!ctx) throw new Error("couldn't create an export canvas context");
 
+	// Keep the overlay's logical size and transparent background, even on a
+	// high-DPI or zoomed-out display where the two layers have different sizes.
+	ctx.save();
+	ctx.beginPath();
+	ctx.rect(0, 0, width, height);
+	ctx.clip();
 	ctx.scale(pixelRatio, pixelRatio);
-	ctx.translate(-1 * boundingBox.x1, -1 * boundingBox.y1);
-
+	ctx.translate(-bb.x1, -bb.y1);
 	drawExtra(cy.nodes(), ctx, 1 / pixelRatio);
+	ctx.restore();
 
-	const canvasImage = await canvas.convertToBlob({ type: "png" });
-	const bufferImage = await blobToDataURL(canvasImage);
-	const mergedImages = await mergeimages([png, bufferImage]);
+	ctx.globalCompositeOperation = "destination-over";
+	ctx.drawImage(graph, 0, 0);
+	const image = await blobToDataURL(await canvas.convertToBlob({ type: "image/png" }));
 	vscode.postMessage({
 		command: "saveImage",
-		image: mergedImages.substring(mergedImages.indexOf(",") + 1),
+		image: image.substring(image.indexOf(",") + 1),
 	});
 }
 
