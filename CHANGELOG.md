@@ -1,5 +1,6 @@
 ### Unreleased
 
+* Read quoted semicolons in Crusader Kings II and Victoria II localisation without shifting translations into the wrong languages. CSV reference diagnostics point to the original value column. (#1715)
 * Release the compressed vanilla cache as soon as decoding finishes, before rebuilding the index. (#1684)
 * Use one FNV-1a implementation for parse and vanilla cache keys, replacement paths and diagnostic hashes. Existing caches and hash baselines still match. (#1693)
 * Reserve space for each file's parse cache string pool and use `FxHashMap` for lookups. The cache format is unchanged. (#1682)

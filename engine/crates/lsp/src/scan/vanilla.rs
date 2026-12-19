@@ -6,6 +6,7 @@ use std::sync::atomic::Ordering;
 use tower_lsp::lsp_types::*;
 
 use cwtools_file_manager::file_manager::FileError;
+use cwtools_game::constants::Game;
 use cwtools_localization::Lang;
 use cwtools_rules::rules_types::RuleSet;
 
@@ -136,7 +137,14 @@ pub(crate) struct VanillaLoc {
     pub(crate) locations: LocLocations,
 }
 
-pub(crate) type VanillaLocKey = (std::path::PathBuf, String, Option<Vec<Lang>>, Lang, bool);
+pub(crate) type VanillaLocKey = (
+    std::path::PathBuf,
+    String,
+    Option<Vec<Lang>>,
+    Lang,
+    bool,
+    Option<Game>,
+);
 
 /// The fingerprint the editor keys its base-game cache by, for the install at `dir`.
 pub(crate) fn vanilla_fingerprint(

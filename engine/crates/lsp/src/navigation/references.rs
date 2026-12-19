@@ -316,14 +316,16 @@ impl Backend {
                     }
                 }
             }
+            let game = self.state.config.read().game();
             for (uri, text, cache) in &open_loc {
                 let parsed;
                 let files = match cache {
                     Some(cache) => cache.files.as_slice(),
                     None => {
                         let path = crate::paths::uri_to_path_str(uri);
-                        parsed = cwtools_localization::parse_loc_files(&path, text, None)
-                            .unwrap_or_default();
+                        parsed =
+                            cwtools_localization::parse_loc_files_for_game(&path, text, None, game)
+                                .unwrap_or_default();
                         parsed.as_slice()
                     }
                 };

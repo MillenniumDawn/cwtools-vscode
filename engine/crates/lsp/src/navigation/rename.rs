@@ -540,14 +540,15 @@ impl Backend {
             return Ok(Vec::new());
         }
         let encoding = self.position_encoding();
+        let game = self.state.config.read().game();
         let destinations: HashSet<String> = target_to_new
             .values()
             .map(|key| key.to_ascii_lowercase())
             .collect();
         self.scan_workspace_texts(loc_uris, move |uri, text| {
             let path = crate::paths::uri_to_path_str(uri);
-            let files =
-                cwtools_localization::parse_loc_files(&path, text, None).unwrap_or_default();
+            let files = cwtools_localization::parse_loc_files_for_game(&path, text, None, game)
+                .unwrap_or_default();
             let lines = DocLines::new(text, encoding.clone());
             let mut edits = Vec::new();
             for entry in files.iter().flat_map(|file| &file.entries) {
