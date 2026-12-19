@@ -366,6 +366,7 @@ dependencies = [
  "cwtools_string_table",
  "cwtools_test_support",
  "rkyv",
+ "rustc-hash",
  "tempfile",
  "thiserror",
  "tracing",

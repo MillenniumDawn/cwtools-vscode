@@ -2,6 +2,7 @@
 
 * Release the compressed vanilla cache as soon as decoding finishes, before rebuilding the index. (#1684)
 * Use one FNV-1a implementation for parse and vanilla cache keys, replacement paths and diagnostic hashes. Existing caches and hash baselines still match. (#1693)
+* Reserve space for each file's parse cache string pool and use `FxHashMap` for lookups. The cache format is unchanged. (#1682)
 * Drop the unused `cwtools_lsp` and `cwtools_cli` entries from the engine's workspace dependencies. No crate inherited them, and newer cargo warned about them on every build. (#1666)
 * Remove a per-file reference refresh that could never run during a workspace scan. The server still refreshes open buffers from their unsaved text after rebuilding the index. (#1671)
 * Update `semver` from 7.8.5 to 7.8.6 to fix excessive CPU use when parsing long version ranges (GHSA-rfgr-cjwv-66j6).

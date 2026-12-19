@@ -114,6 +114,7 @@ dependencies = [
  "cwtools_parser",
  "cwtools_string_table",
  "rkyv",
+ "rustc-hash",
  "thiserror",
  "tracing",
  "zstd",
