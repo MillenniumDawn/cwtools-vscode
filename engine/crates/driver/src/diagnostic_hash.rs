@@ -1,23 +1,18 @@
 //! Stable diagnostic digests shared by batch and editor diagnostics.
 
 use cwtools_file_manager::path_identity;
+use cwtools_string_table::fnv::{FNV_OFFSET, fnv1a};
 use std::borrow::Cow;
 use std::path::Path;
 
 /// FNV-1a-64 hex digest of `parts`, joined by `|`, stable across processes.
 fn fnv1a_digest(parts: [&str; 4]) -> String {
-    let mut h: u64 = 0xcbf29ce484222325;
-    let mut mix = |b: u8| {
-        h ^= b as u64;
-        h = h.wrapping_mul(0x100000001b3);
-    };
+    let mut h = FNV_OFFSET;
     for (i, part) in parts.iter().enumerate() {
         if i > 0 {
-            mix(b'|');
+            h = fnv1a(b"|", h);
         }
-        for b in part.bytes() {
-            mix(b);
-        }
+        h = fnv1a(part.as_bytes(), h);
     }
     format!("{:016x}", h)
 }

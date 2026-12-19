@@ -11,6 +11,7 @@ use crate::io::{
     read_errors_from_file, serialize_errors_to_file, serialize_to_file, with_archived_file,
 };
 use cwtools_parser::ast::ParsedFile;
+use cwtools_string_table::fnv::{FNV_OFFSET, fnv1a};
 use cwtools_string_table::string_table::StringTable;
 
 /// Bump when cache layout or fingerprint semantics change so old parse entries miss.
@@ -20,21 +21,6 @@ const CACHE_VERSION: u32 = 12;
 pub const PATH_METADATA_CACHE_SUPPORTED: bool = cfg!(unix);
 
 // ── Fingerprinting ──────────────────────────────────────────────────────────
-
-/// FNV-1a over `bytes`, continuing from `hash`. Unlike `DefaultHasher` it is stable
-/// across toolchains, so cache keys survive restarts. Mirrors
-/// `cwtools_index::vanilla_cache::fnv1a`.
-fn fnv1a(bytes: &[u8], mut hash: u64) -> u64 {
-    const PRIME: u64 = 0x0000_0100_0000_01b3;
-    for &b in bytes {
-        hash ^= b as u64;
-        hash = hash.wrapping_mul(PRIME);
-    }
-    hash
-}
-
-/// FNV-1a offset basis — the conventional seed for a fresh hash.
-const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 
 /// Fast FNV-1a hash of source text for content-keyed cache entries.
 pub fn content_hash(text: &str) -> u64 {
@@ -812,6 +798,12 @@ mod tests {
             settings_fingerprint("hoi4", Path::new(".")),
             settings_fingerprint("hoi4", &absolute)
         );
+    }
+
+    #[test]
+    fn content_hash_golden_vector() {
+        assert_eq!(content_hash("foo = 1"), 0x091f_4fcd_13ec_8f1b);
+        assert_eq!(content_hash(""), 0xcbf2_9ce4_8422_2325);
     }
 
     #[test]
