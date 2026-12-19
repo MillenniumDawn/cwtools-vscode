@@ -83,6 +83,36 @@ The `.cwt` rules are a separate repo, not bundled. HOI4 uses
 [cwtools-hoi4-config](https://github.com/MillenniumDawn/cwtools-hoi4-config); point
 `--rules` at its `Config` directory.
 
+## CLI JSON reports
+
+`--report-type json` keeps the original flat array. For source positions and
+baseline counts, use `--report-type json-detailed` with `validate`, `loc` or
+`rules`. For example, a clean report looks like this:
+
+```json
+{
+  "schemaVersion": 1,
+  "root": "/work/checkout",
+  "reported": 0,
+  "baselineSuppressed": 0,
+  "diagnostics": []
+}
+```
+
+- `root` is `GITHUB_WORKSPACE` when nonempty, otherwise the working directory,
+  not necessarily the mod directory. Resolve relative `file` paths against
+  `root`. Files outside it use absolute paths. Both use forward slashes.
+- `reported` counts all rows in `diagnostics`, regardless of `--fail-on`.
+  `baselineSuppressed` counts findings removed by `--ignore-hashes` **after**
+  path, code, inline and severity filters. Two findings matching one digest
+  count twice. `--refresh-hashes` changes the baseline export, not these counts.
+  Without a baseline, including for `rules`, `baselineSuppressed` is zero.
+- Each row contains `file`, `severity`, `code`, `message` and `hash`. When
+  available, `startLine` and `startColumn` are inclusive and `endLine` and
+  `endColumn` mark the exclusive end. Lines and columns start at 1. Columns
+  count Unicode code points, not bytes or UTF-16 code units. A point has no
+  end fields; a whole-file finding has no positions.
+
 ## Where the code lives
 
 The `engine/` directory is the whole engine, a Rust workspace of 16 crates under

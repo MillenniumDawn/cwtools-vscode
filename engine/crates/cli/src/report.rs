@@ -4,13 +4,13 @@ use cwtools_error_codes::ErrorCode;
 use cwtools_validation::ErrorSeverity;
 use std::path::{Path, PathBuf};
 
-/// `--report-type`. The three original spellings render exactly as they did
-/// before; `github` and `sarif` are the CI additions.
+/// `--report-type`. `json` is the original flat array, distinct from `json-detailed`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ReportType {
     Cli,
     Csv,
     Json,
+    JsonDetailed,
     Github,
     Sarif,
 }
@@ -22,9 +22,34 @@ impl ReportType {
             ReportType::Cli => "cli",
             ReportType::Csv => "csv",
             ReportType::Json => "json",
+            ReportType::JsonDetailed => "json-detailed",
             ReportType::Github => "github",
             ReportType::Sarif => "sarif",
         }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct ReportTotals {
+    pub(crate) errors: usize,
+    pub(crate) warnings: usize,
+    baseline_suppressed: usize,
+}
+
+impl ReportTotals {
+    pub(crate) fn new(diags: &[Diag], baseline_suppressed: usize) -> Self {
+        let mut totals = Self {
+            baseline_suppressed,
+            ..Self::default()
+        };
+        for d in diags {
+            match d.severity {
+                ErrorSeverity::Error => totals.errors += 1,
+                ErrorSeverity::Warning => totals.warnings += 1,
+                ErrorSeverity::Information | ErrorSeverity::Hint => {}
+            }
+        }
+        totals
     }
 }
 
@@ -32,7 +57,7 @@ impl ReportType {
 pub(crate) fn render(
     report_type: ReportType,
     diags: &[Diag],
-    totals: (usize, usize),
+    totals: &ReportTotals,
     summary: &str,
     color: bool,
     notice: Option<&str>,
@@ -52,6 +77,9 @@ pub(crate) fn render(
                 out.push_str(&json_row(d, i + 1 >= diags.len()));
             }
             out.push_str("]\n");
+        }
+        ReportType::JsonDetailed => {
+            return detailed_json_report(diags, &root(), totals.baseline_suppressed);
         }
         ReportType::Github => {
             let root = root();
@@ -77,7 +105,7 @@ pub(crate) fn render(
             }
             out.push_str(&format!(
                 "\n{summary}: {} errors, {} warnings\n",
-                totals.0, totals.1
+                totals.errors, totals.warnings
             ));
         }
     }
@@ -92,15 +120,16 @@ pub(crate) fn parse_report_type(s: &str) -> Result<ReportType, String> {
         "cli" => Ok(ReportType::Cli),
         "csv" => Ok(ReportType::Csv),
         "json" => Ok(ReportType::Json),
+        "json-detailed" => Ok(ReportType::JsonDetailed),
         "github" => Ok(ReportType::Github),
         "sarif" => Ok(ReportType::Sarif),
         _ => Err(format!(
-            "invalid report type '{s}': valid values are cli, csv, json, github, sarif"
+            "invalid report type '{s}': valid values are cli, csv, json, github, sarif, json-detailed"
         )),
     }
 }
 
-/// The directory CI paths are reported relative to. Both formats are resolved
+/// The directory used for relative paths. CI annotations are resolved
 /// against the checkout root by the service consuming them, and a step with a
 /// `working-directory:` doesn't move that root — so prefer `GITHUB_WORKSPACE`
 /// when the runner set it, and fall back to the process CWD.
@@ -122,10 +151,79 @@ fn locate(file: &str, base: &Path) -> (String, bool) {
     }
 }
 
-/// Forward slashes regardless of host: both formats are consumed by services
+/// Forward slashes regardless of host: CI reports are consumed by services
 /// that treat `\` as a literal character, not a separator.
 fn slashed(p: &Path) -> String {
     p.to_string_lossy().replace('\\', "/")
+}
+
+// ── Detailed JSON ────────────────────────────────────────────────────────────
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DetailedReport<'a> {
+    schema_version: u32,
+    root: String,
+    reported: usize,
+    baseline_suppressed: usize,
+    diagnostics: Vec<DetailedDiagnostic<'a>>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DetailedDiagnostic<'a> {
+    file: String,
+    severity: String,
+    code: &'a str,
+    message: &'a str,
+    hash: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    start_line: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    start_column: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    end_line: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    end_column: Option<u32>,
+}
+
+pub(crate) fn detailed_json_report<'a>(
+    diags: impl IntoIterator<Item = &'a Diag>,
+    base: &Path,
+    baseline_suppressed: usize,
+) -> String {
+    let diagnostics: Vec<_> = diags
+        .into_iter()
+        .map(|d| {
+            // A whole-file diagnostic has no start, even if its producer set col to 1.
+            let start_line = (d.line != 0).then_some(d.line);
+            let start_column = (d.line != 0 && d.col != 0).then_some(d.col);
+            let end = d.end.filter(|&(line, col)| {
+                start_column.is_some() && col != 0 && (line, col) >= (d.line, d.col)
+            });
+            DetailedDiagnostic {
+                file: locate(&d.file, base).0,
+                severity: format!("{:?}", d.severity),
+                code: d.code,
+                message: &d.message,
+                hash: &d.hash,
+                start_line,
+                start_column,
+                end_line: end.map(|(line, _)| line),
+                end_column: end.map(|(_, col)| col),
+            }
+        })
+        .collect();
+    let report = DetailedReport {
+        schema_version: 1,
+        root: slashed(base),
+        reported: diagnostics.len(),
+        baseline_suppressed,
+        diagnostics,
+    };
+    let mut out = serde_json::to_string_pretty(&report).unwrap();
+    out.push('\n');
+    out
 }
 
 // ── GitHub Actions ───────────────────────────────────────────────────────────
@@ -594,7 +692,7 @@ mod tests {
             render(
                 kind,
                 &[],
-                (0, 0),
+                &ReportTotals::default(),
                 "Rules check complete",
                 false,
                 notice,
@@ -624,8 +722,27 @@ mod tests {
     }
 
     #[test]
+    fn detailed_json_omits_unavailable_positions_and_keeps_external_paths_absolute() {
+        let outside = abs("elsewhere/bad.yml");
+        let rows = [
+            diag(&outside, 0, 1, "", "bad file"),
+            diag(&abs("repo/x.yml"), 4, 0, "CW001", "bad line"),
+        ];
+        let out = detailed_json_report(&rows, &repo(), 0);
+        let report: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let rows = &report["diagnostics"];
+        assert_eq!(rows[0]["file"], outside);
+        assert!(rows[0].get("startLine").is_none());
+        assert_eq!(rows[1]["startLine"], 4);
+        for row in rows.as_array().unwrap() {
+            assert!(row.get("startColumn").is_none());
+            assert!(row.get("endLine").is_none() && row.get("endColumn").is_none());
+        }
+    }
+
+    #[test]
     fn report_type_round_trips_its_spelling() {
-        for name in ["cli", "csv", "json", "github", "sarif"] {
+        for name in ["cli", "csv", "json", "json-detailed", "github", "sarif"] {
             assert_eq!(parse_report_type(name).unwrap().as_str(), name);
         }
     }
