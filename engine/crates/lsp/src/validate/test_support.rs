@@ -136,9 +136,7 @@ pub(super) fn installed_use_names(backend: &Backend, uri: &str) -> Vec<String> {
     names
 }
 
-pub(super) fn drain_publication_versions(
-    socket: &mut tower_lsp::ClientSocket,
-) -> Vec<Option<i32>> {
+pub(super) fn drain_publication_versions(socket: &mut tower_lsp::ClientSocket) -> Vec<Option<i32>> {
     let mut versions = Vec::new();
     while let Some(Some(message)) = socket.next().now_or_never() {
         if message.method() == "textDocument/publishDiagnostics" {
