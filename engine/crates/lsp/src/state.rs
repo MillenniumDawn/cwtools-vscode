@@ -218,6 +218,9 @@ impl Config {
     }
 }
 
+/// Expanded modifier keys share one immutable scope list per category.
+pub(crate) type ModifierScopes = HashMap<String, Arc<[String]>>;
+
 pub(crate) struct RuleData {
     pub(crate) ruleset: Option<Arc<RuleSet>>,
     pub(crate) scope_registry: Option<Arc<cwtools_game::scope_registry::ScopeRegistry>>,
@@ -225,7 +228,7 @@ pub(crate) struct RuleData {
     /// scan when the type index is complete. `Arc` so the workspace scan snapshots it with a
     /// cheap refcount bump instead of deep-copying the whole set (#78).
     pub(crate) modifier_keys: Arc<HashSet<String>>,
-    pub(crate) modifier_scopes: Arc<HashMap<String, Vec<String>>>,
+    pub(crate) modifier_scopes: Arc<ModifierScopes>,
 }
 
 impl RuleData {
@@ -243,7 +246,7 @@ impl RuleData {
         &mut self,
         snapshot: Option<&Arc<RuleSet>>,
         keys: HashSet<String>,
-        scopes: HashMap<String, Vec<String>>,
+        scopes: ModifierScopes,
     ) {
         if self.ruleset.as_ref().map(Arc::as_ptr) == snapshot.map(Arc::as_ptr) {
             self.modifier_keys = Arc::new(keys);
