@@ -33,3 +33,16 @@ no_sides = {
     left_side = peer_only
 }
 no_selectors = { }
+comparisons_only = {
+    left_side != peer_only
+    side = { id = local_side }
+}
+uncertain_id = {
+    left_side = not_proven
+    side = { id != ambiguous }
+}
+multiline_number = {
+    initial_value = # cwtools-ignore CW240
+        # This explanation is deliberately more than one line from the number.
+        2.5
+}

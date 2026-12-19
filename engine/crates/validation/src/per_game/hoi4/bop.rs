@@ -1,4 +1,6 @@
-use crate::per_game::common::{as_block, child_key_eq, literal_script_id, under_common_txt};
+use crate::per_game::common::{
+    as_block, assigned_leaf, child_key_eq, literal_script_id, under_common_txt,
+};
 use crate::{FilePath, ValidationError, error_codes};
 use cwtools_parser::ast::{Child, ParsedFile};
 use cwtools_string_table::string_table::StringTable;
@@ -21,6 +23,7 @@ fn local_sides(children: &[Child], ast: &ParsedFile, table: &StringTable) -> Opt
         .iter()
         .filter(|c| child_key_eq(c, ast, table, "side"))
     {
+        assigned_leaf(child, ast)?;
         let side = as_block(child, ast)?;
         if has_expansion(side.children, ast, table) {
             return None;
@@ -29,13 +32,11 @@ fn local_sides(children: &[Child], ast: &ParsedFile, table: &StringTable) -> Opt
             .children
             .iter()
             .filter(|c| child_key_eq(c, ast, table, "id"));
-        let Child::Leaf(idx) = ids.next()? else {
-            return None;
-        };
+        let declaration = assigned_leaf(ids.next()?, ast)?;
         if ids.next().is_some() {
             return None;
         }
-        sides.push(literal_script_id(&ast.arena.leaves[*idx as usize].value, table)?);
+        sides.push(literal_script_id(&declaration.value, table)?);
     }
     Some(sides)
 }
@@ -50,6 +51,9 @@ pub(super) fn check(
         return;
     }
     for top in &ast.root_children {
+        if assigned_leaf(top, ast).is_none() {
+            continue;
+        }
         let Some(bop) = as_block(top, ast) else {
             continue;
         };
@@ -62,8 +66,9 @@ pub(super) fn check(
             {
                 continue;
             }
-            let Child::Leaf(idx) = child else { continue };
-            let leaf = &ast.arena.leaves[*idx as usize];
+            let Some(leaf) = assigned_leaf(child, ast) else {
+                continue;
+            };
             let Some(id) = literal_script_id(&leaf.value, table) else {
                 continue;
             };
