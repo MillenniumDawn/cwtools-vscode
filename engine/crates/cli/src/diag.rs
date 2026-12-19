@@ -99,9 +99,7 @@ fn csv_escape(s: &str) -> Cow<'_, str> {
     }
 }
 
-/// One rendered diagnostic row for the `validate` report. Reads only
-/// file/severity/code/message/line/hash — never a diagnostic's `fix`, so a
-/// `SuggestedFix` payload is inert here (locked in by `fix_payload_is_inert_in_report`).
+/// One diagnostic row. A diagnostic's `fix` is never part of a report.
 pub(crate) struct Diag {
     pub(crate) file: cwtools_validation::FilePath,
     pub(crate) severity: cwtools_validation::ErrorSeverity,
@@ -111,8 +109,7 @@ pub(crate) struct Diag {
     pub(crate) message: String,
     pub(crate) line: u32,
     /// 1-based column, normalised from the emitting subsystem's convention.
-    /// Only the `github` and `sarif` reports read it, so it stays out of the
-    /// hash and the cli/csv/json rows.
+    /// Zero means unavailable; GitHub and SARIF clamp it at render time.
     pub(crate) col: u32,
     pub(crate) hash: String,
     /// The previous line-number digest, for matching older baselines only.
@@ -121,11 +118,11 @@ pub(crate) struct Diag {
     /// diagnostic.
     pub(crate) legacy_hash: String,
     /// Exclusive end of the diagnostic's span, 1-based line and column, when
-    /// the emit site had a range to give. Only the `sarif` report reads it, so
-    /// it stays out of the hash and the cli/csv/json rows.
+    /// the emit site had a range to give. Used by `sarif` and `json-detailed`,
+    /// never by the hash or the original cli/csv/json rows.
     pub(crate) end: Option<(u32, u32)>,
     /// Secondary spans the message refers to, always inside this row's own
-    /// file. Same contract as `end`: `sarif` only.
+    /// file. Only used by `sarif`.
     pub(crate) related: Vec<Related>,
 }
 
@@ -243,7 +240,7 @@ pub(crate) fn loc_diagnostic_to_diag(
         message: d.message,
         line,
         // Loc diagnostics already count columns from 1.
-        col: (d.col as u32).max(1),
+        col: d.col as u32,
         hash,
         legacy_hash,
         // A loc diagnostic carries a point, not a range.
@@ -860,10 +857,8 @@ mod tests {
     }
 
     // Inertness guard: a fix payload, an end position and a related span must not
-    // change the digest or any of the three text rows. `sarif` reads the end and
-    // the related spans on purpose (see `report`); nothing else may, or an
-    // existing `--ignore-hashes` baseline would stop matching the moment an emit
-    // site started recording a range.
+    // change the digest or any of the three original text rows. Otherwise an
+    // existing baseline would stop matching when an emit site records a range.
     #[test]
     fn fix_payload_is_inert_in_report() {
         let base = err_base();
@@ -896,7 +891,7 @@ mod tests {
             cli_row(&d1, false),
             "cli row must ignore the extras"
         );
-        // The sarif report is the one that does read them.
+        // Keep the normalized ranges for the reports that use them.
         assert_eq!(
             d1.end,
             Some((12, 31)),

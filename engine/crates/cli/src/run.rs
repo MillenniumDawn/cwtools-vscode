@@ -152,12 +152,14 @@ pub(crate) fn color_enabled(to_stdout: bool) -> bool {
         && std::io::stdout().is_terminal()
 }
 
-/// Whether stdout is carrying one of the CI report formats, in which case status
-/// lines have to go to stderr instead: `cwtools loc . --report-type sarif >
-/// out.sarif` must not have a progress banner in the middle of the JSON. Only
-/// the two new formats divert — cli, csv and json keep every line where it was.
+/// Divert status lines to stderr so they don't break machine-readable reports.
+/// The original cli, csv and json formats keep every line where it was.
 pub(crate) fn report_owns_stdout(report_type: ReportType, output_file: Option<&PathBuf>) -> bool {
-    output_file.is_none() && matches!(report_type, ReportType::Github | ReportType::Sarif)
+    output_file.is_none()
+        && matches!(
+            report_type,
+            ReportType::JsonDetailed | ReportType::Github | ReportType::Sarif
+        )
 }
 
 /// A progress/status line, diverted to stderr when the report owns stdout.

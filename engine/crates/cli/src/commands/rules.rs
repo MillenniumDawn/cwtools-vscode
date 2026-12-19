@@ -6,7 +6,6 @@ use cwtools_driver::RulesInput;
 use cwtools_rules::rules_types::RuleSet;
 use cwtools_rules::ruleset_loader::RuleParseError;
 use cwtools_string_table::string_table::StringTable;
-use cwtools_validation::ErrorSeverity;
 use std::path::{Path, PathBuf};
 
 use crate::diag::{Diag, SourceLines, rule_error_to_diag};
@@ -40,21 +39,13 @@ pub(super) fn run(file: PathBuf, report_type: Option<ReportType>, fail_on: Optio
             rule_error_to_diag(&file, err, &line_text, false)
         })
         .collect();
-    let total_errors = diags
-        .iter()
-        .filter(|d| d.severity == ErrorSeverity::Error)
-        .count();
-    let total_warnings = diags
-        .iter()
-        .filter(|d| d.severity == ErrorSeverity::Warning)
-        .count();
 
     print!(
         "{}",
         report::render(
             report_type,
             &diags,
-            (total_errors, total_warnings),
+            &report::ReportTotals::new(&diags, 0),
             "Rules check complete",
             color_enabled(true),
             None,
