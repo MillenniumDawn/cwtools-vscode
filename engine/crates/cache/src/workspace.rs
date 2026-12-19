@@ -648,6 +648,9 @@ fn load_keyed(
     table: &StringTable,
     load_errors: bool,
 ) -> Option<(ParsedFile, Option<SourceMeta>)> {
+    if !PATH_METADATA_CACHE_SUPPORTED {
+        return None;
+    }
     let loaded = load_hash(cache_dir, fingerprint, key.hash, table, load_errors)?;
     (source_cache_key(source_path).as_ref() == Some(key)).then_some(loaded)
 }
@@ -662,11 +665,21 @@ pub fn load_path_with_key(
     key: &SourceCacheKey,
     table: &StringTable,
 ) -> Option<(ParsedFile, SourceMeta)> {
-    if !PATH_METADATA_CACHE_SUPPORTED {
-        return None;
-    }
     let (parsed, source) = load_keyed(cache_dir, fingerprint, source_path, key, table, true)?;
     Some((parsed, source?))
+}
+
+/// Like [`load_path_with_key`], but skip the error and source metadata sidecar
+/// when only the tree is needed for indexing.
+pub fn load_path_for_index_with_key(
+    cache_dir: &Path,
+    fingerprint: u64,
+    source_path: &Path,
+    key: &SourceCacheKey,
+    table: &StringTable,
+) -> Option<ParsedFile> {
+    let (parsed, _) = load_keyed(cache_dir, fingerprint, source_path, key, table, false)?;
+    Some(parsed)
 }
 
 /// Load a source's parse and stored [`SourceMeta`] by its metadata key, without
@@ -1241,11 +1254,17 @@ mod tests {
             &table,
         );
         assert!(load_path_with_key(tmp.path(), fp, &source, &source_key, &table).is_some());
+        assert!(
+            load_path_for_index_with_key(tmp.path(), fp, &source, &source_key, &table).is_some()
+        );
 
         fs::write(&source, "a = 200\n").unwrap();
         assert!(
             load_path_with_key(tmp.path(), fp, &source, &source_key, &table).is_none(),
             "the entry is still on disk under the old key, but the source no longer matches it"
+        );
+        assert!(
+            load_path_for_index_with_key(tmp.path(), fp, &source, &source_key, &table).is_none()
         );
     }
 
@@ -1264,6 +1283,10 @@ mod tests {
 
         assert!(load_path(tmp.path(), fp, &source, &table).is_none());
         assert!(load_path_for_index(tmp.path(), fp, &source, &table).is_some());
+        assert!(load_path_with_key(tmp.path(), fp, &source, &source_key, &table).is_none());
+        assert!(
+            load_path_for_index_with_key(tmp.path(), fp, &source, &source_key, &table).is_some()
+        );
     }
 
     #[cfg(unix)]
@@ -1296,6 +1319,9 @@ mod tests {
 
         assert!(load_path(tmp.path(), fp, &source, &table).is_none());
         assert!(load_path_for_index(tmp.path(), fp, &source, &table).is_some());
+        assert!(
+            load_path_for_index_with_key(tmp.path(), fp, &source, &source_key, &table).is_some()
+        );
     }
 
     #[cfg(not(unix))]
@@ -1320,6 +1346,20 @@ mod tests {
             &table,
         );
         assert!(load_path(tmp.path(), fp, &source, &table).is_none());
+
+        // Seed a readable entry even though store_path is disabled here.
+        store_hash(
+            tmp.path(),
+            fp,
+            source_key.hash,
+            &parsed,
+            Some(&meta("a = 1\n")),
+            &table,
+        );
+        assert!(load_path_with_key(tmp.path(), fp, &source, &source_key, &table).is_none());
+        assert!(
+            load_path_for_index_with_key(tmp.path(), fp, &source, &source_key, &table).is_none()
+        );
     }
 
     #[cfg(unix)]
@@ -1359,6 +1399,10 @@ mod tests {
         }
         assert!(advanced, "ctime did not advance within 300 ms");
         assert!(load_path(tmp.path(), fp, &source, &table).is_none());
+        assert!(load_path_with_key(tmp.path(), fp, &source, &source_key, &table).is_none());
+        assert!(
+            load_path_for_index_with_key(tmp.path(), fp, &source, &source_key, &table).is_none()
+        );
     }
 
     #[test]
