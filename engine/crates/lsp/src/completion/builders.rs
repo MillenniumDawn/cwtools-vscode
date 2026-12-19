@@ -906,12 +906,12 @@ fn scope_candidates<'a>(
     registry: Option<&'a ScopeRegistry>,
 ) -> impl Iterator<Item = &'a String> {
     let group = match field {
-        NewField::ScopeGroupField(name) => Some(ruleset.scope_groups.get(name)),
+        NewField::ScopeGroupField(name) => Some(ruleset.scope_group_members(name)),
         _ => None,
     };
     names.iter().filter(move |name| match group {
         None => true,
-        Some(Some(required)) if !required.is_empty() => registry.is_none_or(|reg| {
+        Some(Some(required)) => registry.is_none_or(|reg| {
             let target = reg
                 .links
                 .get(name.as_str())
@@ -2250,7 +2250,7 @@ mod resolve_data_tests {
                 to_planet = { output_scope = planet input_scopes = country }
                 to_country = { output_scope = country input_scopes = country }
             }
-            scope_groups = { objects = { planet ship } }"#,
+            scope_groups = { objects = { planet ship } malformed = { planet typo } }"#,
             &table,
         );
         let rs = ast_to_ruleset(&ast, &table);
@@ -2259,6 +2259,7 @@ mod resolve_data_tests {
         for (field, known_group, unrestricted) in [
             (NewField::ScopeGroupField("objects".into()), true, false),
             (NewField::ScopeGroupField("missing".into()), false, false),
+            (NewField::ScopeGroupField("malformed".into()), false, false),
             (NewField::ScopeField(vec!["any".into()]), false, true),
         ] {
             let rules = [(

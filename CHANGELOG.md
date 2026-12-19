@@ -1,6 +1,6 @@
 ### Unreleased
 
-* Resolve named CWT scope groups across config files. Validation checks target membership and completion filters known incompatible targets. Unknown or empty groups report CW601 at the reference without cascading into game scripts. (#1713)
+* Resolve named CWT scope groups across config files. Validation checks target membership and completion filters known incompatible targets. Missing groups, empty groups, and groups with unknown members report CW601 at the reference without cascading into game scripts. (#1713)
 * Release the compressed vanilla cache as soon as decoding finishes, before rebuilding the index. (#1684)
 * Use one FNV-1a implementation for parse and vanilla cache keys, replacement paths and diagnostic hashes. Existing caches and hash baselines still match. (#1693)
 * Reserve space for each file's parse cache string pool and use `FxHashMap` for lookups. The cache format is unchanged. (#1682)

@@ -353,8 +353,17 @@ fn scope_group_resolves_across_files_and_preserves_explicit_any() {
             free = scope[any]
             broken = scope_group[typo]
             empty = scope_group[nothing]
+            malformed = scope_group[damaged]
             list = { scope_group[objects] }
             mixed = { scope_group[objects] scope_group[countries] }
+            group_first = { scope_group[objects] scope[country] }
+            scope_first = { scope[country] scope_group[objects] }
+            counted = {
+                ## cardinality = 0..1
+                scope_group[objects]
+                ## cardinality = 0..1
+                scope[country]
+            }
         }"#,
     )
     .unwrap();
@@ -362,21 +371,32 @@ fn scope_group_resolves_across_files_and_preserves_explicit_any() {
         dir.path().join("99-groups.cwt"),
         r#"scopes = {
             country = { aliases = { country } }
-            planet = { aliases = { planet } }
+            planet = { aliases = { planet world } }
             ship = { aliases = { ship } }
+            state = { aliases = { state } }
         }
         links = {
+            to_state = { output_scope = state input_scopes = country }
             to_planet = { output_scope = planet input_scopes = country }
             to_ship = { output_scope = ship input_scopes = country }
             to_country = { output_scope = country input_scopes = country }
         }
-        scope_groups = { objects = { planet ship } countries = { country } nothing = { } }"#,
+        scope_groups = {
+            "Objects" = { world ship }
+            countries = { country }
+            nothing = { }
+            damaged = { world nonexistent }
+        }"#,
     )
     .unwrap();
     let table = StringTable::new();
     let (rs, diagnostics) = load_ruleset_from_dir(dir.path(), &table, Default::default());
-    assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
-    for message in ["undefined scope_group `typo`", "empty scope_group `nothing`"] {
+    assert_eq!(diagnostics.len(), 3, "{diagnostics:?}");
+    for message in [
+        "undefined scope_group `typo`",
+        "empty scope_group `nothing`",
+        "scope_group `damaged` contains undefined scope `nonexistent`",
+    ] {
         assert!(
             diagnostics.iter().any(|d| {
                 d.file == rules && d.code == "CW601" && d.message.contains(message)
@@ -391,8 +411,13 @@ fn scope_group_resolves_across_files_and_preserves_explicit_any() {
         ("free = to_country", false),
         ("broken = to_country", false),
         ("empty = to_country", false),
+        ("malformed = to_country", false),
         ("list = { to_country }", true),
         ("mixed = { to_country }", false),
+        ("group_first = { to_country }", false),
+        ("group_first = { to_state }", true),
+        ("scope_first = { to_country }", false),
+        ("scope_first = { to_state }", true),
     ] {
         let script = format!("foo = {{ {body} }}");
         let errors = super::common::validate_with(&table, &rs, &script, &HOI4);
@@ -404,6 +429,18 @@ fn scope_group_resolves_across_files_and_preserves_explicit_any() {
         assert!(
             !errors.iter().any(|e| matches!(e.code, Some("CW244" | "CW245"))),
             "{body}: {errors:?}"
+        );
+    }
+    for (values, over_limit) in [
+        ("to_planet to_country", false),
+        ("to_planet to_ship", true),
+    ] {
+        let script = format!("foo = {{ counted = {{ {values} }} }}");
+        let errors = super::common::validate_with(&table, &rs, &script, &HOI4);
+        assert_eq!(
+            errors.iter().any(|e| e.code == Some("CW242")),
+            over_limit,
+            "{values}: {errors:?}"
         );
     }
 }

@@ -40,18 +40,26 @@ pub fn resolve_reference_candidates(
         .collect();
     let mut errors = Vec::new();
     for c in candidates {
-        let empty_group = matches!(c.kind, RefKind::ScopeGroup)
-            && ruleset.scope_groups.get(&c.name).is_some_and(Vec::is_empty);
-        if empty_group || !is_defined(ruleset, &single_alias_names, c.kind, &c.name) {
-            let reason = if empty_group { "empty" } else { "undefined" };
-            errors.push(RuleParseError::new(
-                &CW601_RULES_UNDEFINED_REFERENCE,
-                c.file.clone(),
-                c.line,
-                c.col,
-                format!("rule references {reason} {} `{}`", c.kind.label(), c.name),
-            ));
-        }
+        let message = if !is_defined(ruleset, &single_alias_names, c.kind, &c.name) {
+            format!("rule references undefined {} `{}`", c.kind.label(), c.name)
+        } else if matches!(c.kind, RefKind::ScopeGroup) {
+            if let Some(bad) = ruleset.invalid_scope_group_members.get(&c.name) {
+                format!("scope_group `{}` contains undefined scope `{bad}`", c.name)
+            } else if ruleset.scope_group_members(&c.name).is_none() {
+                format!("rule references empty scope_group `{}`", c.name)
+            } else {
+                continue;
+            }
+        } else {
+            continue;
+        };
+        errors.push(RuleParseError::new(
+            &CW601_RULES_UNDEFINED_REFERENCE,
+            c.file.clone(),
+            c.line,
+            c.col,
+            message,
+        ));
     }
     errors
 }

@@ -515,6 +515,16 @@ fn count_and_validate_children<'r>(
     let any_keyed = !block.counts.is_empty();
     let any_leafvalue = block.leafvalue;
     let any_valueclause = block.valueclause;
+    let grouped_bare = LazyCell::new(|| {
+        rules.iter().any(|(rt, _)| {
+            matches!(
+                rt,
+                RuleType::LeafValueRule {
+                    right: NewField::ScopeGroupField(_)
+                }
+            )
+        })
+    });
 
     let mut leafvalue_counts: Vec<usize> = if any_leafvalue {
         vec![0usize; rules.len()]
@@ -671,7 +681,7 @@ fn count_and_validate_children<'r>(
             }
             Child::LeafValue(lvidx) => {
                 let lv = &ast.arena.leaf_values[*lvidx as usize];
-                if matches!(lv.value, Value::Clause(_)) {
+                if let Value::Clause(clause_children) = &lv.value {
                     if any_valueclause {
                         for (rule_idx, (rule_type, _)) in rules.iter().enumerate() {
                             if matches!(rule_type, RuleType::ValueClauseRule { .. }) {
@@ -679,16 +689,6 @@ fn count_and_validate_children<'r>(
                             }
                         }
                     }
-                } else if any_leafvalue {
-                    for (rule_idx, (rule_type, _)) in rules.iter().enumerate() {
-                        if let RuleType::LeafValueRule { right } = rule_type
-                            && field_matches_value(right, &lv.value, table, ruleset)
-                        {
-                            leafvalue_counts[rule_idx] += 1;
-                        }
-                    }
-                }
-                if let Value::Clause(clause_children) = &lv.value {
                     let mut matched = false;
                     for (rule_type, _) in rules {
                         if let RuleType::ValueClauseRule { rules: vc_rules } = rule_type {
@@ -719,17 +719,23 @@ fn count_and_validate_children<'r>(
                 } else {
                     let mut matched = false;
                     let mut rejected_group = None;
-                    for (rule_type, _opts) in rules {
+                    for (rule_idx, (rule_type, _)) in rules.iter().enumerate() {
                         if let RuleType::LeafValueRule { right } = rule_type
                             && field_matches_value(right, &lv.value, table, ruleset)
                         {
-                            // A later alternative may accept this target. Report the group's
-                            // first rejection only if no matching alternative accepts it.
-                            if matches!(right, NewField::ScopeGroupField(_))
+                            // With a group in the alternatives, a plain typed scope must also
+                            // accept the target, not just its lexical shape. Count only actual
+                            // matches, while preserving historical behavior for unrelated lists.
+                            if matches!(right, NewField::ScopeGroupField(_) | NewField::ScopeField(_))
+                                && *grouped_bare
                                 && let Some(error) =
                                     field_scope_error(ctx, right, &lv.value, lv.pos, scope_context)
                             {
                                 rejected_group.get_or_insert(error);
+                                continue;
+                            }
+                            leafvalue_counts[rule_idx] += 1;
+                            if matched {
                                 continue;
                             }
                             if let NewField::VariableGetField(ns) = right {
@@ -751,7 +757,6 @@ fn count_and_validate_children<'r>(
                                 });
                             }
                             matched = true;
-                            break;
                         }
                     }
                     if let Some(error) = rejected_group.filter(|_| !matched) {

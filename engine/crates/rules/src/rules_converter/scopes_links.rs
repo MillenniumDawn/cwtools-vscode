@@ -131,7 +131,9 @@ pub(crate) fn extract_scope_groups(
     for child in children {
         if let Some((name, body)) = entry_body(child, ast, table) {
             let members = collect_leaf_values_from_children(body, ast, table);
-            ruleset.scope_groups.insert(name.to_ascii_lowercase(), members);
+            ruleset
+                .scope_groups
+                .insert(unquote(&name).to_ascii_lowercase(), members);
         }
     }
 }
