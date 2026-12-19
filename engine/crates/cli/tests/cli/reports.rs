@@ -1,4 +1,4 @@
-use crate::common::{cwtools, fix_mod, fixtures_dir, validate_dir, write_tree};
+use crate::common::{cwtools, fix_mod, fixture_text, fixtures_dir, validate_dir, write_tree};
 use predicates::prelude::*;
 
 // ── Report formats: github / sarif ───────────────────────────────────────────
@@ -447,4 +447,249 @@ fn test_validate_output_hashes_status_leaves_a_sarif_stdout_clean() {
     .clone();
     serde_json::from_slice::<serde_json::Value>(&out).expect("stdout is only the SARIF");
     assert!(hashes.is_file());
+}
+
+// ── Hash baselines: --ignore-hashes / --output-hashes / --refresh-hashes ────
+
+/// The hashes an `--output-hashes` run wrote (one per line, sorted).
+fn read_hashes(path: &std::path::Path) -> Vec<String> {
+    std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+fn refresh_run(
+    mod_dir: &std::path::Path,
+    ignore: &std::path::Path,
+    out: &std::path::Path,
+    extra: &[&str],
+) -> assert_cmd::assert::Assert {
+    let mut args = vec![
+        "--ignore-hashes",
+        ignore.to_str().unwrap(),
+        "--output-hashes",
+        out.to_str().unwrap(),
+        "--refresh-hashes",
+    ];
+    args.extend_from_slice(extra);
+    validate_dir(mod_dir, &args)
+}
+
+/// A is still present, B is new, C went stale and D falls below the severity cutoff.
+#[test]
+fn test_validate_refresh_hashes_rewrites_the_baseline_file_it_reads() {
+    let tmp = write_tree(&[
+        (
+            "mod/events/test.txt",
+            &fixture_text("discover/mod_a/events/test.txt"),
+        ),
+        ("mod/common/hint.txt", "x = { if = { } }\n"),
+        ("mod/common/old.txt", "z = { if = { } }\n"),
+    ]);
+    let mod_dir = tmp.path().join("mod");
+    let baseline = tmp.path().join("baseline.hashes");
+    let validate = |extra: &[&str]| validate_dir(&mod_dir, extra);
+
+    // The starting baseline: A (CW121), C (CW121) and D (the only CW107).
+    validate(&["--output-hashes", baseline.to_str().unwrap()]).success();
+    let start = read_hashes(&baseline);
+    assert_eq!(start.len(), 3, "{start:?}");
+
+    std::fs::remove_file(mod_dir.join("common/old.txt")).unwrap();
+    std::fs::write(mod_dir.join("common/hint2.txt"), "y = { if = { } }\n").unwrap();
+    // A fresh export without suppression gives the expected A+B independently.
+    let full = tmp.path().join("full.hashes");
+    validate(&[
+        "--min-severity",
+        "warning",
+        "--output-hashes",
+        full.to_str().unwrap(),
+    ])
+    .success();
+    let expected = read_hashes(&full);
+    assert_eq!(expected.len(), 2);
+
+    // Default export: the delta only. A and D are known and dropped, C stale.
+    let delta = tmp.path().join("delta.hashes");
+    validate(&[
+        "--ignore-hashes",
+        baseline.to_str().unwrap(),
+        "--output-hashes",
+        delta.to_str().unwrap(),
+    ])
+    .success()
+    .stdout(predicate::str::contains(
+        "Validation complete: 0 errors, 1 warnings",
+    ))
+    .stdout(predicate::str::contains("CW107").not());
+    let delta_hashes = read_hashes(&delta);
+    assert_eq!(delta_hashes.len(), 1, "{delta_hashes:?}");
+    let b = delta_hashes[0].clone();
+    assert!(!start.contains(&b), "B is new: {b:?}");
+
+    // The rewrite reads and overwrites the same baseline file. D is known and
+    // present but dropped by the severity filter.
+    refresh_run(
+        &mod_dir,
+        &baseline,
+        &baseline,
+        &["--min-severity", "warning"],
+    )
+    .success()
+    .stdout(predicate::str::contains(
+        "Validation complete: 0 errors, 1 warnings",
+    ));
+    assert_eq!(read_hashes(&baseline), expected);
+    assert!(expected.contains(&b));
+    let a = expected.iter().find(|h| **h != b).unwrap();
+    assert!(start.contains(a));
+
+    // The rewritten baseline gates a --fail-on run; without it the same run
+    // fails.
+    validate(&[
+        "--ignore-hashes",
+        baseline.to_str().unwrap(),
+        "--min-severity",
+        "warning",
+        "--fail-on",
+        "warning",
+    ])
+    .success()
+    .stdout(predicate::str::contains("CW121").not());
+    validate(&["--min-severity", "warning", "--fail-on", "warning"])
+        .failure()
+        .code(1)
+        .stdout(predicate::str::contains("CW121"));
+
+    // Editing A changes its digest. B should stay suppressed.
+    std::fs::write(
+        mod_dir.join("common/hint.txt"),
+        "x = { if = { } } # edited\n",
+    )
+    .unwrap();
+    refresh_run(
+        &mod_dir,
+        &baseline,
+        &baseline,
+        &["--min-severity", "warning"],
+    )
+    .success()
+    .stdout(predicate::str::contains(
+        "Validation complete: 0 errors, 1 warnings",
+    ));
+    let replaced = read_hashes(&baseline);
+    assert_eq!(replaced.len(), 2, "{replaced:?}");
+    assert!(replaced.contains(&b), "B known by now: {replaced:?}");
+    assert!(
+        !replaced.contains(a),
+        "the replaced digest is stale: {replaced:?}"
+    );
+    let replacement = replaced.iter().find(|h| **h != b).unwrap();
+    assert!(!start.contains(replacement), "{replaced:?}");
+}
+
+/// The code, severity, scope and inline filters gate a rewritten baseline the
+/// same way they gate the report: a known digest they exclude is not exported.
+#[test]
+fn test_validate_refresh_hashes_respects_the_report_filters() {
+    let tmp = write_tree(&[
+        (
+            "mod/events/test.txt",
+            &fixture_text("discover/mod_a/events/test.txt"),
+        ),
+        ("mod/common/hint.txt", "x = { if = { } }\n"),
+    ]);
+    let mod_dir = tmp.path().join("mod");
+    let baseline = tmp.path().join("baseline.hashes");
+    validate_dir(&mod_dir, &["--output-hashes", baseline.to_str().unwrap()]).success();
+
+    // The remaining filters should all leave just the CW121 warning.
+    let code = tmp.path().join("code.hashes");
+    refresh_run(&mod_dir, &baseline, &code, &["--only-code", "CW107"]).success();
+    let code_hashes = read_hashes(&code);
+    assert_eq!(code_hashes.len(), 1, "{code_hashes:?}");
+    let mut warning = read_hashes(&baseline);
+    warning.retain(|hash| hash != &code_hashes[0]);
+    assert_eq!(warning.len(), 1);
+
+    let severity = tmp.path().join("severity.hashes");
+    refresh_run(
+        &mod_dir,
+        &baseline,
+        &severity,
+        &["--min-severity", "warning"],
+    )
+    .success();
+    assert_eq!(read_hashes(&severity), warning);
+
+    let scope = tmp.path().join("scope.hashes");
+    refresh_run(
+        &mod_dir,
+        &baseline,
+        &scope,
+        &["--file", mod_dir.join("common/hint.txt").to_str().unwrap()],
+    )
+    .success();
+    assert_eq!(read_hashes(&scope), warning);
+
+    let directed = fixture_text("discover/mod_a/events/test.txt").replace(
+        "country_event = {",
+        "country_event = {\n# cwtools-ignore CW107",
+    );
+    std::fs::write(mod_dir.join("events/test.txt"), directed).unwrap();
+    let inline = tmp.path().join("inline.hashes");
+    refresh_run(&mod_dir, &baseline, &inline, &[]).success();
+    assert_eq!(read_hashes(&inline), warning);
+}
+
+/// Empty: rewriting a baseline whose entries all went stale writes an empty
+/// file rather than resurrecting them.
+#[test]
+fn test_validate_refresh_hashes_writes_an_empty_file_when_nothing_survives() {
+    let tmp = write_tree(&[("mod/events/test.txt", "namespace = test_events\n")]);
+    let mod_dir = tmp.path().join("mod");
+    let baseline = tmp.path().join("baseline.hashes");
+    std::fs::write(&baseline, "staleone\nstaletwo").unwrap();
+    refresh_run(&mod_dir, &baseline, &baseline, &[])
+        .success()
+        .stdout(predicate::str::contains(
+            "Validation complete: 0 errors, 0 warnings",
+        ));
+    assert!(std::fs::read_to_string(&baseline).unwrap().is_empty());
+}
+
+/// --refresh-hashes needs --output-hashes, stays out of --watch, and is
+/// validate-only.
+#[test]
+fn test_validate_refresh_hashes_flag_behavior() {
+    let mod_dir = fixtures_dir().join("discover").join("mod_a");
+    validate_dir(&mod_dir, &["--refresh-hashes"])
+        .failure()
+        .code(2)
+        .stderr(predicate::str::contains("--output-hashes"));
+    validate_dir(
+        &mod_dir,
+        &[
+            "--watch",
+            "--refresh-hashes",
+            "--output-hashes",
+            "baseline.hashes",
+        ],
+    )
+    .failure()
+    .code(2)
+    .stderr(predicate::str::contains("--watch"))
+    .stderr(predicate::str::contains("cannot be used with"));
+    cwtools()
+        .args([
+            "loc",
+            fixtures_dir().join("loc_error").to_str().unwrap(),
+            "--refresh-hashes",
+        ])
+        .assert()
+        .failure()
+        .code(2)
+        .stderr(predicate::str::contains("--refresh-hashes"));
 }

@@ -41,6 +41,7 @@ pub(super) fn run(args: ValidateArgs) {
         output_file,
         ignore_hashes,
         output_hashes,
+        refresh_hashes,
         ignore_files,
         ignore_dirs,
         loc_language,
@@ -166,6 +167,7 @@ pub(super) fn run(args: ValidateArgs) {
         no_vanilla_cache,
         refresh_vanilla_cache,
         ignored,
+        refresh_hashes,
         ignore_files,
         ignore_dirs,
         loc_language,
@@ -179,6 +181,7 @@ pub(super) fn run(args: ValidateArgs) {
     };
     let Analysis {
         diags,
+        known_hashes,
         vanilla_notice,
         discovery_failed,
         discovery_incomplete,
@@ -238,7 +241,10 @@ pub(super) fn run(args: ValidateArgs) {
     if let Some(p) = &output_hashes {
         write_failed |= crate::run::write_hashes(
             p,
-            diags.iter().map(|d| d.hash.as_str()),
+            diags
+                .iter()
+                .map(|d| d.hash.as_str())
+                .chain(known_hashes.iter().map(String::as_str)),
             report_owns_stdout(report_type, output_file.as_ref()),
         );
     }
@@ -335,6 +341,7 @@ struct Job {
     no_vanilla_cache: bool,
     refresh_vanilla_cache: bool,
     ignored: HashSet<String>,
+    refresh_hashes: bool,
     ignore_files: Vec<String>,
     ignore_dirs: Vec<String>,
     loc_language: Vec<Lang>,
@@ -351,6 +358,7 @@ struct Job {
 /// What a pass found.
 struct Analysis {
     diags: Vec<Diag>,
+    known_hashes: Vec<String>,
     vanilla_notice: Option<String>,
     discovery_failed: bool,
     discovery_incomplete: bool,
@@ -375,6 +383,7 @@ fn analyze(job: &Job, first_run: bool) -> Analysis {
         no_vanilla_cache,
         refresh_vanilla_cache,
         ignored,
+        refresh_hashes,
         ignore_files,
         ignore_dirs,
         loc_language,
@@ -569,6 +578,21 @@ fn analyze(job: &Job, first_run: bool) -> Analysis {
     let want_legacy_hash = !ignored.is_empty();
     let mut sources = SourceLines::default();
     let mut diags: Vec<Diag> = Vec::new();
+    let mut known_hashes: Vec<String> = Vec::new();
+    let mut place_row = |d: Diag| {
+        if let Some(min_sev) = min_severity
+            && severity_rank(d.severity) < severity_rank(*min_sev)
+        {
+            return;
+        }
+        if is_ignored(ignored, &d) {
+            if *refresh_hashes {
+                known_hashes.push(d.hash);
+            }
+        } else {
+            diags.push(d);
+        }
+    };
 
     let rules_unreadable = rule_errors.iter().any(|e| e.retryable_io);
 
@@ -587,10 +611,7 @@ fn analyze(job: &Job, first_run: bool) -> Analysis {
             .trimmed(&err.file.to_string_lossy(), err.line)
             .to_string();
         let d = rule_error_to_diag(rules, err, &line_text, want_legacy_hash);
-        if is_ignored(ignored, &d) {
-            continue;
-        }
-        diags.push(d);
+        place_row(d);
     }
 
     let indexed_sources: HashMap<_, _> = session
@@ -635,10 +656,7 @@ fn analyze(job: &Job, first_run: bool) -> Analysis {
                 line_text,
                 want_legacy_hash,
             );
-            if is_ignored(ignored, &d) {
-                continue;
-            }
-            diags.push(d);
+            place_row(d);
         }
     }
     tlog!("validate-config");
@@ -668,19 +686,9 @@ fn analyze(job: &Job, first_run: bool) -> Analysis {
         }
         let line_text = sources.trimmed(&d.file, d.line as u32).to_string();
         let d = loc_diagnostic_to_diag(directory, d, &line_text, want_legacy_hash);
-        if is_ignored(ignored, &d) {
-            continue;
-        }
-        diags.push(d);
+        place_row(d);
     }
     tlog!("validate-loc");
-
-    // Same placement as the ignore_hashes filter above: strip diags
-    // before they reach the error/warning counts, the report, and the
-    // hash output. No-op unless --min-severity was passed.
-    if let Some(min_sev) = min_severity {
-        diags.retain(|d| severity_rank(d.severity) >= severity_rank(*min_sev));
-    }
 
     // Memory report (CWTOOLS_PROFILE=1): RSS at the end of a single
     // validate pass (a good proxy for peak) plus a per-component
@@ -723,6 +731,7 @@ fn analyze(job: &Job, first_run: bool) -> Analysis {
 
     Analysis {
         diags,
+        known_hashes,
         vanilla_notice,
         discovery_failed: session.discovery_failed,
         discovery_incomplete: session.is_incomplete() || rebuild_incomplete,
@@ -796,6 +805,7 @@ mod tests {
             refresh_vanilla_cache: false,
             // Never matches a row, but turns the legacy hash on.
             ignored: HashSet::from(["unused".to_string()]),
+            refresh_hashes: false,
             ignore_files: vec![],
             ignore_dirs: vec![],
             loc_language: vec![],
