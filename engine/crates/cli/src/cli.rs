@@ -273,7 +273,7 @@ pub(crate) struct ValidateArgs {
 // See the note on `ValidateArgs`.
 #[derive(Args)]
 pub(crate) struct LocArgs {
-    /// Directory containing localisation .yml files
+    /// Directory containing localisation .yml or .csv files
     pub(crate) directory: Option<PathBuf>,
     /// Read settings from this cwtools.toml instead of searching for one.
     /// `loc` reads game, directory, rules, report-type, min-severity,
@@ -282,8 +282,8 @@ pub(crate) struct LocArgs {
     #[arg(long, value_name = "FILE")]
     pub(crate) config: Option<PathBuf>,
     /// Game identifier (hoi4, stellaris, eu4, ck2, ck3, vic2, vic3, ir, eu5, custom).
-    /// Together with --rules it turns on the scope-aware loc command checks
-    /// (CW226/CW260/CW266); on its own it does nothing.
+    /// Chooses the localisation CSV dialect. Together with --rules it
+    /// also enables scope-aware loc command checks (CW226/CW260/CW266).
     #[arg(long, short)]
     pub(crate) game: Option<String>,
     /// Path to a .cwt rules file OR a directory containing .cwt rule files.

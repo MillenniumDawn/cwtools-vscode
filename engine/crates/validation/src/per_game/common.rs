@@ -1,6 +1,6 @@
 use crate::ctx::ValidationCtx;
 use crate::{ValidationError, error_codes};
-use cwtools_parser::ast::{Child, ParsedFile, SourcePos, SourceRange, Value};
+use cwtools_parser::ast::{Child, Leaf, Operator, ParsedFile, SourcePos, SourceRange, Value};
 use cwtools_rules::rules_types::{RuleSet, TypeDefinition};
 use cwtools_string_table::string_table::{StringId, StringTable};
 
@@ -8,6 +8,53 @@ pub(crate) fn under_dir_segment(file_path: &str, segment: &str) -> bool {
     let norm = file_path.replace('\\', "/");
     norm.rsplit_once('/')
         .is_some_and(|(dir, _)| dir.split('/').any(|s| s.eq_ignore_ascii_case(segment)))
+}
+
+/// Match an engine's common/<directory> text paths without allocating or relying
+/// on the host platform's path separators. A DLC prefix and subfolders are valid.
+pub(crate) fn under_common_txt(path: &str, directory: &str) -> bool {
+    let mut parts = path.rsplit(['/', '\\']);
+    let Some(file) = parts.next() else {
+        return false;
+    };
+    if !file
+        .rsplit_once('.')
+        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("txt"))
+    {
+        return false;
+    }
+    let mut below_directory = false;
+    for part in parts {
+        if below_directory && part.eq_ignore_ascii_case("common") {
+            return true;
+        }
+        below_directory = part.eq_ignore_ascii_case(directory);
+    }
+    false
+}
+
+/// A literal script identifier. Do not turn an unresolved expression into a
+/// missing name or an edge. Preserve case for the calling game's comparison.
+pub(crate) fn literal_script_id(value: &Value, table: &StringTable) -> Option<String> {
+    let (Value::String(tokens) | Value::QString(tokens)) = value else {
+        return None;
+    };
+    table.with_string(tokens.normal, |raw| {
+        let id = cwtools_parser::unquote(raw);
+        (!id.is_empty()
+            && id
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')))
+        .then(|| id.to_owned())
+    })?
+}
+
+/// Only `=` defines a static value; comparison/conditional operators cannot
+/// establish an identifier or an edge in an engine-owned data definition.
+pub(crate) fn assigned_leaf<'a>(child: &Child, ast: &'a ParsedFile) -> Option<&'a Leaf> {
+    let Child::Leaf(idx) = child else { return None };
+    let leaf = &ast.arena.leaves[*idx as usize];
+    (leaf.op == Operator::Equals).then_some(leaf)
 }
 
 pub(crate) fn child_key_eq(

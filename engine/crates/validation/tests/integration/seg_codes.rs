@@ -339,6 +339,122 @@ alias[trigger:country_only] = bool
 "#;
 
 #[test]
+fn scope_group_resolves_across_files_and_preserves_explicit_any() {
+    use cwtools_rules::ruleset_loader::load_ruleset_from_dir;
+    use cwtools_string_table::string_table::StringTable;
+
+    let dir = tempfile::tempdir().unwrap();
+    let rules = dir.path().join("00-rules.cwt");
+    std::fs::write(
+        &rules,
+        r#"types = { type[foo] = { path = "game/common/foo" } }
+        foo = {
+            ## cardinality = 0..1
+            target = scope_group[objects]
+            ## cardinality = 0..1
+            free = scope[any]
+            ## cardinality = 0..1
+            broken = scope_group[typo]
+            ## cardinality = 0..1
+            empty = scope_group[nothing]
+            ## cardinality = 0..1
+            malformed = scope_group[damaged]
+            ## cardinality = 0..1
+            list = { scope_group[objects] }
+            ## cardinality = 0..1
+            mixed = { scope_group[objects] scope_group[countries] }
+            ## cardinality = 0..1
+            group_first = { scope_group[objects] scope[country] }
+            ## cardinality = 0..1
+            scope_first = { scope[country] scope_group[objects] }
+            ## cardinality = 0..1
+            counted = {
+                ## cardinality = 0..1
+                scope_group[objects]
+                ## cardinality = 0..1
+                scope[country]
+            }
+        }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("99-groups.cwt"),
+        r#"scopes = {
+            country = { aliases = { country } }
+            planet = { aliases = { planet world } }
+            ship = { aliases = { ship } }
+            state = { aliases = { state } }
+        }
+        links = {
+            to_state = { output_scope = state input_scopes = country }
+            to_planet = { output_scope = planet input_scopes = country }
+            to_ship = { output_scope = ship input_scopes = country }
+            to_country = { output_scope = country input_scopes = country }
+        }
+        scope_groups = {
+            "Objects" = { world ship }
+            countries = { country }
+            nothing = { }
+            damaged = { world nonexistent }
+        }"#,
+    )
+    .unwrap();
+    let table = StringTable::new();
+    let (rs, diagnostics) = load_ruleset_from_dir(dir.path(), &table, Default::default());
+    assert_eq!(diagnostics.len(), 3, "{diagnostics:?}");
+    for message in [
+        "undefined scope_group `typo`",
+        "empty scope_group `nothing`",
+        "scope_group `damaged` contains undefined scope `nonexistent`",
+    ] {
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| { d.file == rules && d.code == "CW601" && d.message.contains(message) }),
+            "{diagnostics:?}"
+        );
+    }
+    for (body, wrong_scope) in [
+        ("target = to_planet", false),
+        ("target = to_ship", false),
+        ("target = to_country", true),
+        ("free = to_country", false),
+        ("broken = to_country", false),
+        ("empty = to_country", false),
+        ("malformed = to_country", false),
+        ("list = { to_country }", true),
+        ("mixed = { to_country }", false),
+        ("group_first = { to_country }", false),
+        ("group_first = { to_state }", true),
+        ("scope_first = { to_country }", false),
+        ("scope_first = { to_state }", true),
+    ] {
+        let script = format!("foo = {{ {body} }}");
+        let errors = super::common::validate_with(&table, &rs, &script, &HOI4);
+        assert_eq!(
+            errors.iter().filter(|e| e.code == Some("CW243")).count(),
+            usize::from(wrong_scope),
+            "{body}: {errors:?}"
+        );
+        assert!(
+            !errors
+                .iter()
+                .any(|e| matches!(e.code, Some("CW244" | "CW245"))),
+            "{body}: {errors:?}"
+        );
+    }
+    for (values, over_limit) in [("to_planet to_country", false), ("to_planet to_ship", true)] {
+        let script = format!("foo = {{ counted = {{ {values} }} }}");
+        let errors = super::common::validate_with(&table, &rs, &script, &HOI4);
+        assert_eq!(
+            errors.iter().filter(|e| e.code == Some("CW242")).count(),
+            usize::from(over_limit),
+            "{values}: {errors:?}"
+        );
+    }
+}
+
+#[test]
 fn target_resolves_to_wrong_scope_is_cw243() {
     // capital_scope: country -> state, but the field wants country.
     let c = codes(TARGET_RULES, "foo = { tgt = capital_scope }", &HOI4);

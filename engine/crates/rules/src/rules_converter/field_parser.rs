@@ -185,8 +185,8 @@ fn parse_scope_alias_bracket(trimmed: &str) -> Option<NewField> {
     if let Some(scope) = strip_bracket(trimmed, "event_target") {
         return Some(NewField::ScopeField(vec![scope.to_string()]));
     }
-    if strip_bracket(trimmed, "scope_group").is_some() {
-        return Some(NewField::ScopeField(vec!["any".to_string()]));
+    if let Some(name) = strip_bracket(trimmed, "scope_group") {
+        return Some(NewField::ScopeGroupField(name.to_ascii_lowercase()));
     }
     if let Some(alias) = strip_bracket(trimmed, "alias_keys_field") {
         return Some(NewField::AliasValueKeysField(alias.to_string()));

@@ -330,15 +330,18 @@ pub fn completions_from_rules(
                 &mut enum_cache,
             ),
             RuleType::LeafRule {
-                right: NewField::ScopeField(_),
+                right: field @ (NewField::ScopeField(_) | NewField::ScopeGroupField(_)),
                 ..
             }
             | RuleType::LeafValueRule {
-                right: NewField::ScopeField(_),
+                right: field @ (NewField::ScopeField(_) | NewField::ScopeGroupField(_)),
             } => {
                 let names =
                     scope_names.get_or_insert_with(|| scope_completion_names(language, registry));
-                push_scope_names(&mut items, names);
+                push_scope_names(
+                    &mut items,
+                    scope_candidates(names, field, ruleset, registry),
+                );
             }
             RuleType::LeafValueRule {
                 right: NewField::ValueField(ValueType::Bool),
@@ -895,7 +898,32 @@ fn alias_has_description(ruleset: &RuleSet, cat: &str, name: &str) -> bool {
         })
 }
 
-fn push_scope_names(items: &mut Vec<CompletionItem>, names: &[String]) {
+/// Keep context-sensitive links such as ROOT when the cursor cannot determine their output.
+fn scope_candidates<'a>(
+    names: &'a [String],
+    field: &NewField,
+    ruleset: &'a RuleSet,
+    registry: Option<&'a ScopeRegistry>,
+) -> impl Iterator<Item = &'a String> {
+    let group = match field {
+        NewField::ScopeGroupField(name) => Some(ruleset.scope_group_members(name)),
+        _ => None,
+    };
+    names.iter().filter(move |name| match group {
+        None => true,
+        Some(Some(required)) => registry.is_none_or(|reg| {
+            let target = reg
+                .links
+                .get(name.as_str())
+                .and_then(|link| link.target)
+                .or_else(|| reg.id_of(name));
+            target.is_none_or(|id| scope_matches_required(id, reg, required))
+        }),
+        Some(_) => false,
+    })
+}
+
+fn push_scope_names<'a>(items: &mut Vec<CompletionItem>, names: impl Iterator<Item = &'a String>) {
     for name in names {
         items.push(CompletionItem {
             label: name.clone(),
@@ -1271,11 +1299,12 @@ pub fn value_completions(
                 }
             }
             NewField::ScopeField(_)
+            | NewField::ScopeGroupField(_)
             | NewField::ValueScopeField { .. }
             | NewField::ValueScopeMarkerField { .. } => {
                 let names =
                     scope_names.get_or_insert_with(|| scope_completion_names(language, registry));
-                for name in names.iter() {
+                for name in scope_candidates(names, right, ruleset, registry) {
                     push(
                         name.clone(),
                         CompletionItemKind::VALUE,
@@ -2218,6 +2247,78 @@ mod resolve_data_tests {
         );
         assert!(items.iter().all(|item| item.insert_text_format.is_none()));
         assert_eq!(dropped, 0);
+    }
+
+    #[test]
+    fn named_groups_filter_value_and_bare_completions_but_not_explicit_any() {
+        use cwtools_game::constants::Game;
+        use cwtools_parser::parser::parse_string;
+        use cwtools_rules::rules_converter::ast_to_ruleset;
+        use cwtools_string_table::string_table::StringTable;
+
+        let table = StringTable::new();
+        let ast = parse_string(
+            r#"scopes = {
+                planet = { aliases = { planet } }
+                ship = { aliases = { ship } }
+                country = { aliases = { country } }
+            }
+            links = {
+                to_planet = { output_scope = planet input_scopes = country }
+                to_country = { output_scope = country input_scopes = country }
+            }
+            scope_groups = { objects = { planet ship } malformed = { planet typo } }"#,
+            &table,
+        );
+        let rs = ast_to_ruleset(&ast, &table);
+        let reg = ScopeRegistry::from_config(&rs.scope_inputs, &rs.link_inputs, Game::Stellaris);
+        let info = InfoService::new();
+        for (field, known_group, unrestricted) in [
+            (NewField::ScopeGroupField("objects".into()), true, false),
+            (NewField::ScopeGroupField("missing".into()), false, false),
+            (NewField::ScopeGroupField("malformed".into()), false, false),
+            (NewField::ScopeField(vec!["any".into()]), false, true),
+        ] {
+            let rules = [(RuleType::LeafValueRule { right: field }, Options::default())];
+            let (at_value, _) = value_completions(
+                &rules,
+                &rs,
+                &info,
+                Some(&reg),
+                "stellaris",
+                ValueCompletionSets {
+                    modifier_keys: &HashSet::new(),
+                    modifier_scopes: &HashMap::new(),
+                    loc_keys: &HashSet::new(),
+                },
+                None,
+                "",
+            );
+            let (at_key, _) = completions_from_rules(
+                &rules,
+                &rs,
+                &info,
+                "stellaris",
+                &HashSet::new(),
+                &HashMap::new(),
+                Some(&reg),
+                None,
+                "",
+            );
+            for items in [at_value, at_key] {
+                let has = |label: &str| items.iter().any(|item| item.label == label);
+                for label in ["planet", "ship", "to_planet", "root"] {
+                    assert_eq!(
+                        has(label),
+                        known_group || unrestricted,
+                        "{label}: {items:?}"
+                    );
+                }
+                for label in ["country", "to_country"] {
+                    assert_eq!(has(label), unrestricted, "{label}: {items:?}");
+                }
+            }
+        }
     }
 
     fn field_value_items(

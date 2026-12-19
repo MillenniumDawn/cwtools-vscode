@@ -18,7 +18,8 @@ const INLINE_SCRIPT: &str = "inline_script";
 
 use super::alias::validate_alias_usage;
 use super::leaf::{
-    check_variable_get, field_matches_value, missing_value_quotes, validate_leaf, value_quote_error,
+    check_variable_get, field_matches_value, field_scope_error, missing_value_quotes,
+    validate_leaf, value_quote_error,
 };
 use super::matching::{MatchingCandidatesIndex, get_rule_key, matching_candidates};
 use super::subtype_merge::flatten_nested_subtype_rules;
@@ -188,17 +189,42 @@ fn pick_best_candidate<F, G>(
     mut validate_one: F,
     mut only_match_error: G,
     errors: &mut Vec<ValidationError>,
-    n: usize,
+    candidates: &[&(RuleType, Options)],
+    clause: bool,
 ) where
     F: FnMut(usize, &mut Vec<ValidationError>),
     G: FnMut(usize) -> Option<ValidationError>,
 {
-    let mut best: Option<Vec<ValidationError>> = None;
+    // Prefer errors inside a declared block over an inapplicable scalar's
+    // shape mismatch. CK3 character history permits death = yes/date/{ ... }.
+    let named_block = clause
+        && candidates.len() > 1
+        && candidates.iter().any(|(rule, _)| {
+            matches!(
+                rule,
+                RuleType::NodeRule {
+                    left: NewField::SpecificField(_),
+                    ..
+                }
+            )
+        });
+    let mut best: Option<(bool, Vec<ValidationError>)> = None;
     let mut only_match: Option<ValidationError> = None;
-    let mut temp: Vec<ValidationError> = Vec::new();
-    for i in 0..n {
+    let mut temp = Vec::new();
+    for (i, (rule, _)) in candidates.iter().enumerate() {
         if ctx.stop_traversal() {
             return;
+        }
+        if named_block
+            && matches!(
+                rule,
+                RuleType::LeafRule {
+                    right: NewField::SpecificField(_),
+                    ..
+                }
+            )
+        {
+            continue;
         }
         temp.clear();
         validate_one(i, &mut temp);
@@ -215,15 +241,18 @@ fn pick_best_candidate<F, G>(
                 None => return, // directive-free clean match — accept
             }
         } else {
-            match &best {
-                Some(b) if b.len() <= temp.len() => {}
-                _ => best = Some(std::mem::take(&mut temp)),
+            let shape_mismatch = named_block && !matches!(rule, RuleType::NodeRule { .. });
+            if best
+                .as_ref()
+                .is_none_or(|(prev, rows)| (shape_mismatch, temp.len()) < (*prev, rows.len()))
+            {
+                best = Some((shape_mismatch, std::mem::take(&mut temp)));
             }
         }
     }
     if let Some(custom) = only_match {
         errors.push(custom);
-    } else if let Some(b) = best {
+    } else if let Some((_, b)) = best {
         errors.extend(b);
     }
 }
@@ -521,6 +550,16 @@ fn count_and_validate_children<'r>(
     let any_keyed = !block.counts.is_empty();
     let any_leafvalue = block.leafvalue;
     let any_valueclause = block.valueclause;
+    let grouped_bare = LazyCell::new(|| {
+        rules.iter().any(|(rt, _)| {
+            matches!(
+                rt,
+                RuleType::LeafValueRule {
+                    right: NewField::ScopeGroupField(_)
+                }
+            )
+        })
+    });
 
     let mut leafvalue_counts: Vec<usize> = if any_leafvalue {
         vec![0usize; rules.len()]
@@ -638,7 +677,6 @@ fn count_and_validate_children<'r>(
                     {
                         push_zero_modifier(file_path, leaf, key, errors);
                     }
-                    let n = candidates.len();
                     pick_best_candidate(
                         ctx,
                         |i, out| {
@@ -673,7 +711,8 @@ fn count_and_validate_children<'r>(
                             })
                         },
                         errors,
-                        n,
+                        &candidates,
+                        matches!(leaf.value, Value::Clause(_)),
                     );
                 }
             }
@@ -716,6 +755,7 @@ fn count_and_validate_children<'r>(
                     }
                 } else {
                     let mut first_match = None;
+                    let mut rejected_group = None;
                     let mut needs_quotes = false;
                     for (rule_idx, (rule_type, opts)) in rules.iter().enumerate() {
                         let RuleType::LeafValueRule { right } = rule_type else {
@@ -726,6 +766,17 @@ fn count_and_validate_children<'r>(
                         }
                         if missing_value_quotes(opts, &lv.value) {
                             needs_quotes = true;
+                            continue;
+                        }
+                        // With grouped alternatives, a plain scope must also accept the target.
+                        if matches!(
+                            right,
+                            NewField::ScopeGroupField(_) | NewField::ScopeField(_)
+                        ) && *grouped_bare
+                            && let Some(error) =
+                                field_scope_error(ctx, right, &lv.value, lv.pos, scope_context)
+                        {
+                            rejected_group.get_or_insert(error);
                             continue;
                         }
                         // Count every eligible rule, but use the first one for value checks.
@@ -757,6 +808,8 @@ fn count_and_validate_children<'r>(
                         }
                     } else if needs_quotes {
                         errors.push(value_quote_error(ctx, lv.pos));
+                    } else if let Some(error) = rejected_group {
+                        errors.push(error);
                     } else {
                         let val_str = leaf_value_to_string(&lv.value, table);
                         errors.push(
@@ -1002,6 +1055,48 @@ mod tests {
     use cwtools_rules::rules_converter::ast_to_ruleset;
     use cwtools_rules::rules_types::{NewField, Options, RuleSet, RuleType};
     use cwtools_string_table::string_table::StringTable;
+
+    // The pinned CK3 character-history rule has all three overloads. The
+    // accepted-block fallback on a lone literal is a compatibility constraint.
+    #[test]
+    fn plain_key_selects_its_block_without_masking_nested_findings() {
+        let date = "death = date_field";
+        let yes = "death = yes";
+        let block = "death = { known = scalar }";
+        let check = |rules: &str, value: &str| {
+            let table = StringTable::new();
+            let rules = format!(
+                "types = {{ type[thing] = {{ path = \"game/common/things\" }} }}\nthing = {{\n{rules}\n}}"
+            );
+            let ruleset = ast_to_ruleset(&parse_string(&rules, &table), &table);
+            let input = format!("entry = {{ death = {value} }}");
+            crate::validate_ast(
+                &parse_string(&input, &table),
+                &ruleset,
+                &table,
+                "game/common/things/test.txt",
+                None,
+                None,
+                None,
+            )
+            .into_iter()
+            .map(|e| e.code)
+            .collect::<Vec<_>>()
+        };
+        for rules in [
+            format!("{yes}\n{date}\n{block}"),
+            format!("{block}\n{date}\n{yes}"),
+        ] {
+            assert_eq!(
+                check(&rules, "{ known = x typo = yes another_typo = no }"),
+                [Some("CW263"), Some("CW263")]
+            );
+            for input in ["yes", "1066.10.14", "{ known = x }"] {
+                assert!(check(&rules, input).is_empty(), "{input}");
+            }
+        }
+        assert!(check(yes, "{ old_content = yes }").is_empty());
+    }
 
     fn builds_for_blocks(fields: usize, blocks: usize) -> usize {
         let table = StringTable::new();
