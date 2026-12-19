@@ -22,6 +22,8 @@
 * A graph request now takes one snapshot of open files instead of taking a new one for each node. (#1549)
 * The fix-all and format-workspace commands share one handler, and the palette context keys come from one table that reads the server's command list once. The messages and the key states are unchanged. The comment that called the graph panel lazily imported now says it loads at every activation. (#1694, #1695)
 
+* Benchmarks find the corpus and rule checkouts from nested linked worktrees. Explicit checkout paths still take precedence. (#1736)
+
 ### 4.0.18
 
 * Run ELK in a web worker so the panel can stop a layout after 60 seconds. Only graph data goes to the worker. The panel applies the returned positions by node ID. (#1324)
