@@ -210,6 +210,7 @@ suite("Live settings", function () {
 		root: string;
 		file: string;
 		loads: (types?: number) => string[];
+		loadsFrom: (root: string, types?: number) => string[];
 		sawEvent: (file: string) => boolean;
 		notifications: () => Array<Array<{ uri: string; type: 1 | 2 | 3 }>>;
 		sawWatcher: (root: string) => boolean;
@@ -238,12 +239,14 @@ suite("Live settings", function () {
 				Reflect.apply(target, thisArg, args);
 			},
 		});
-		const matchingLoads = (types?: number) =>
+		const matchingLoadsFrom = (root: string, types?: number) =>
 			messages.filter(
 				(message) =>
-					message.includes(`Loaded rules from ${rulesRoot}`) &&
+					message.includes(`Loaded rules from ${root}`) &&
 					(types === undefined || message.includes(`(${types} types`)),
 			);
+		const matchingLoads = (types?: number) =>
+			matchingLoadsFrom(rulesRoot, types);
 		const watcherReadyMessage = `Watching rules in ${rulesRoot}`;
 		const delivered = new Set<string>();
 		const observer = vscode.workspace.createFileSystemWatcher(
@@ -280,6 +283,7 @@ suite("Live settings", function () {
 					root: rulesRoot,
 					file: rulesFile,
 					loads: matchingLoads,
+					loadsFrom: matchingLoadsFrom,
 					sawEvent: (file) => delivered.has(file),
 					notifications: rulesNotifications.notifications,
 					sawWatcher: (root) => messages.includes(`Watching rules in ${root}`),
@@ -525,6 +529,46 @@ safety_thing = { x = scalar }\n`);
 				"with autoReload back on, the watcher should reload again",
 			);
 			assert.strictEqual(loads(2).length, 0, "the edit made while off should never have reloaded");
+		});
+	});
+
+	test("reloads edits after switching from external to workspace rules", async function () {
+		this.timeout(90_000);
+		await withExternalRules(async ({ loadsFrom, sawWatcher }) => {
+			const workspaceRules = await fs.mkdtemp(
+				path.join(SAMPLE_ROOT, ".cwtools-workspace-rules-"),
+			);
+			const rulesFile = path.join(workspaceRules, "live.cwt");
+			try {
+				await fs.writeFile(
+					rulesFile,
+					rulesText("inWorkspace", "inWorkspaceSecond"),
+				);
+				process.env.CWTOOLS_TEST_RULES_FOLDER = workspaceRules;
+				await cwtoolsConfig().update(
+					"rules_folder",
+					workspaceRules,
+					vscode.ConfigurationTarget.Global,
+				);
+				assert.ok(
+					await waitUntil(
+						() =>
+							sawWatcher(workspaceRules) &&
+							loadsFrom(workspaceRules, 2).length > 0,
+						15_000,
+					),
+					"the in-workspace rules folder should load and install its watcher",
+				);
+				assert.ok(
+					await writeUntilDelivered(
+						rulesFile,
+						() => loadsFrom(workspaceRules, 1).length > 0,
+					),
+					"an edit under the in-workspace rules folder should reload rules",
+				);
+			} finally {
+				await fs.rm(workspaceRules, { recursive: true, force: true });
+			}
 		});
 	});
 
