@@ -108,9 +108,16 @@ pub(super) fn run(args: LocArgs) {
     // every scope rather than what is wrong where the key is used.
     let want_legacy_hash = !ignored.is_empty();
     let mut sources = SourceLines::default();
-    let keep = |d: &Diag| {
-        !is_ignored(&ignored, d)
-            && min_severity.is_none_or(|m| severity_rank(d.severity) >= severity_rank(m))
+    let mut baseline_suppressed = 0;
+    let mut keep = |d: &Diag| {
+        if min_severity.is_some_and(|m| severity_rank(d.severity) < severity_rank(m)) {
+            return false;
+        }
+        if is_ignored(&ignored, d) {
+            baseline_suppressed += 1;
+            return false;
+        }
+        true
     };
     let mut loc_diags = cwtools_localization::validate_loc_project_scoped(
         &service,
@@ -136,7 +143,7 @@ pub(super) fn run(args: LocArgs) {
                 want_legacy_hash,
             ))
         })
-        .filter(keep)
+        .filter(&mut keep)
         .collect();
 
     // Surface parse failures too (files that couldn't even be
@@ -174,6 +181,13 @@ pub(super) fn run(args: LocArgs) {
                 out.push_str(&json_row(d, i + 1 >= all.len()));
             }
             out.push_str("]\n");
+        }
+        ReportType::JsonDetailed => {
+            out = report::detailed_json_report(
+                diags.iter().chain(&parse_errors),
+                &report::report_root(),
+                baseline_suppressed,
+            );
         }
         ReportType::Github => {
             let root = report::report_root();

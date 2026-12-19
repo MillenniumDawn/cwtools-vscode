@@ -12,6 +12,7 @@
 * The client build no longer copies the Stellaris test workspace into `dist/extension/bin/client/test/workspaces`. Nothing read that copy, and the vsix already excluded it. (#1700)
 * Modifier completions now share one scope list per category instead of copying it for every expanded key. (#1686)
 * Modifier completion now ranks `enum[...]` modifiers such as `enum[project_tag]_speed_factor` by their category's scopes. Before, the expanded keys were offered but had no scope entry, so they always ranked as neutral and never sank in a scope they do not support. (#1685)
+* Use `--report-type json-detailed` with `validate`, `loc` or `rules` for versioned JSON with source positions, a report root and baseline suppression counts. The original `json` output is unchanged. (#1711)
 * Add `cwtools validate --refresh-hashes` to keep known findings that still apply when writing `--output-hashes`. The report still hides them, and the default export still includes only new findings. (#1710)
 * When an alias key has both a `= yes` overload and a block overload, a block value is now checked against the block overload. The `= yes` overload used to accept any block, so mistakes inside scripted effect calls like `my_effect = { ... }`, and inside scope blocks whose name matches a scripted effect, went unreported. Values written as `= yes` are unchanged. (#1202)
 * Reuse one tooltip as you move between graph nodes instead of keeping a tooltip for every node you hovered over. Hold the pointer still for a second to see the details. (#1698)
