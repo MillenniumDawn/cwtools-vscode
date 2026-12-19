@@ -136,26 +136,29 @@ fn process_root_leaf(
         if let Some((category, _alias_name)) = get_alias_settings(&key, "alias") {
             let full_name = format!("{}:{}", category, _alias_name);
             let rule = leaf_to_rule(leaf, ast, table);
-            let opts = options_from_comments(comments, leaf_is_eqeq(leaf));
+            let opts = options_for_leaf(comments, leaf);
             ruleset.aliases.push((full_name, (rule, opts)));
         }
     } else if is_reserved_alias_key(&key, "single_alias") {
         if let Some(alias_name) = get_setting_from_string(&key, "single_alias") {
             let rule = leaf_to_rule(leaf, ast, table);
-            let opts = options_from_comments(comments, leaf_is_eqeq(leaf));
+            let opts = options_for_leaf(comments, leaf);
             ruleset.single_aliases.push((alias_name, (rule, opts)));
         }
     } else {
         let rule = leaf_to_rule(leaf, ast, table);
-        let opts = options_from_comments(comments, leaf_is_eqeq(leaf));
+        let opts = options_for_leaf(comments, leaf);
         ruleset
             .root_rules
             .push(RootRule::TypeRule(key, (rule, opts)));
     }
 }
 
-fn leaf_is_eqeq(leaf: &cwtools_parser::ast::Leaf) -> bool {
-    leaf.op == cwtools_parser::ast::Operator::EqualEqual
+fn options_for_leaf(comments: &[String], leaf: &cwtools_parser::ast::Leaf) -> Options {
+    let is_eqeq = leaf.op == cwtools_parser::ast::Operator::EqualEqual;
+    let mut opts = options_from_comments(comments, is_eqeq);
+    opts.value_required_quotes = matches!(leaf.value, Value::QString(_));
+    opts
 }
 
 fn leaf_to_rule(
@@ -220,8 +223,7 @@ pub(crate) fn children_to_rules(
                     continue;
                 }
 
-                let is_eqeq = leaf.op == cwtools_parser::ast::Operator::EqualEqual;
-                let opts = options_from_comments(comments, is_eqeq);
+                let opts = options_for_leaf(comments, leaf);
                 let rule = match &leaf.value {
                     Value::Clause(ch) => {
                         let inner = children_to_rules(ch, ast, table);
@@ -276,6 +278,7 @@ pub(crate) fn children_to_rules(
                     let field = field_from_string(&val_str);
                     let mut opts = options_from_comments(comments, false);
                     opts.leafvalue = true;
+                    opts.value_required_quotes = matches!(lv.value, Value::QString(_));
                     rules.push((RuleType::LeafValueRule { right: field }, opts));
                 }
             }

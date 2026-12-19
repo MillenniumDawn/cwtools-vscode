@@ -83,6 +83,14 @@ The `.cwt` rules are a separate repo, not bundled. HOI4 uses
 [cwtools-hoi4-config](https://github.com/MillenniumDawn/cwtools-hoi4-config); point
 `--rules` at its `Config` directory.
 
+## Quote-required values in CWT rules
+
+Write `description = "scalar"` to require a quoted script value (for example,
+`description = "Ready"`). Use `description = scalar` to permit either spelling.
+This also works on list values: `names = { "scalar" }` requires a quoted name.
+A matching overload with no quote requirement can still accept an unquoted value.
+The rule applies to **values**, not field keys or text in comment directives.
+
 ## CLI JSON reports
 
 `--report-type json` keeps the original flat array. For source positions and

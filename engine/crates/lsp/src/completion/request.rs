@@ -22,6 +22,25 @@ use super::{
     root_type_snippets, scope_names, sort_for_kind, value_completions, value_rules_need_loc_keys,
 };
 
+// The identifier replacement range excludes any quotes already typed.
+fn reuse_value_quotes(items: &mut [CompletionItem], line: &str, end: usize, token: &str) {
+    if !line[..end - token.len()].ends_with('"') {
+        return;
+    }
+    let closed = line[end..].starts_with('"');
+    for item in items {
+        if let Some(text) = &mut item.insert_text
+            && text.starts_with('"')
+            && text.ends_with('"')
+        {
+            text.remove(0);
+            if closed {
+                text.pop();
+            }
+        }
+    }
+}
+
 fn completion_request_is_current(
     generations: &HashMap<String, u64>,
     uri: &str,
@@ -494,6 +513,14 @@ impl Backend {
                     CONTEXT_COMPLETE_THRESHOLD,
                     CONTEXT_CAP,
                 );
+                if resolved_value_pos {
+                    let end = crate::paths::position_byte_index(
+                        cursor_line,
+                        pos.character,
+                        &position_encoding,
+                    );
+                    reuse_value_quotes(&mut items, cursor_line, end, &token);
+                }
                 anchor_items(&mut items, replace_range);
                 timings.log(items.len(), strategy, "context", ast_source.as_str());
                 return Ok(Some(CompletionResponse::List(CompletionList {
