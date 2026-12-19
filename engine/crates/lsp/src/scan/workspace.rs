@@ -238,32 +238,28 @@ impl Backend {
         Some(IndexCollector { ruleset, collector })
     }
 
-    /// Merge one scanned file's collected entry, returning whether open-buffer
-    /// reference sites need a refresh. Pass 1 collected against the ruleset the
-    /// scan began with, so a file is indexed again against the current one when
-    /// `set_ruleset` ran since, or when none was loaded then.
+    /// Merge one scanned file's collected entry. Pass 1 collected against the
+    /// ruleset the scan began with, so a file is indexed again against the
+    /// current one when `set_ruleset` ran since, or when none was loaded then.
+    /// Open-buffer reference sites refresh only in the scan's final rebuild (#1671).
     fn merge_scanned_file(
         &self,
         file: &ScannedFile,
         workspace_prefix: &Option<Arc<str>>,
         parsed: &cwtools_parser::ast::ParsedFile,
         collected: Option<cwtools_info::CollectedFile>,
-    ) -> bool {
+    ) {
         let base_game = file.parent_logical_path.is_some();
         let mut merged = false;
-        let mut refresh = false;
         if let Some(collected) = collected {
-            refresh = self.replace_indexed_file(&file.uri, None, |info| {
+            self.replace_indexed_file(&file.uri, None, |info| {
                 merged = info.merge_collected_file(collected, base_game);
             });
         }
         if !merged {
             let logical_path = scan_logical_path(file, workspace_prefix);
-            refresh |= self
-                .index_parsed_file_as(&file.uri, parsed, None, &logical_path, base_game)
-                .0;
+            self.index_parsed_file_as(&file.uri, parsed, None, &logical_path, base_game);
         }
-        refresh
     }
 
     pub(crate) async fn validate_entire_workspace(&self, quiet: bool) -> bool {
@@ -921,14 +917,10 @@ impl Backend {
                     ignored,
                     collected,
                 }) => {
-                    let refresh_open_refs = if ignored {
+                    if ignored {
                         self.clear_ignored_file_state(&file.uri);
-                        false
                     } else {
-                        self.merge_scanned_file(file, &workspace_prefix, &parsed, collected)
-                    };
-                    if refresh_open_refs && file.parent_logical_path.is_none() {
-                        self.refresh_open_reference_sites();
+                        self.merge_scanned_file(file, &workspace_prefix, &parsed, collected);
                     }
                     if cache_hit {
                         cache_hits += 1;
@@ -3701,6 +3693,74 @@ user = {
         assert!(
             !info.type_index.contains("thing", "thing_0"),
             "the entry collected under the old rules must not be merged"
+        );
+    }
+
+    /// #1671: the scan's final rebuild refreshes open reference sites from the unsaved AST, not disk.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn post_scan_refresh_reclassifies_open_reference_sites_from_unsaved_content() {
+        use cwtools_parser::parser::parse_string;
+
+        use crate::navigation::test_rules::type_ref_ruleset;
+        use crate::testing::open_document;
+
+        const DISK_TEXT: &str = "use_type = { base = \"my_instance\" }\n";
+        const UNSAVED_TEXT: &str = "use_type = { base = \"unsaved_instance\" }\n";
+
+        let tmp = tempfile::TempDir::new().expect("tmpdir");
+        let events = tmp.path().join("events");
+        std::fs::create_dir_all(&events).unwrap();
+        std::fs::write(events.join("use.txt"), DISK_TEXT).unwrap();
+        let ws_uri = Url::from_file_path(tmp.path()).unwrap();
+        let backend = test_backend();
+        {
+            let mut cfg = backend.state.config.write();
+            cfg.workspace_uri = Some(ws_uri.as_str().into());
+            cfg.workspace_prefix = Some(crate::paths::workspace_prefix_of(ws_uri.as_str()));
+        }
+        backend.state.rules.write().ruleset = Some(Arc::new(type_ref_ruleset()));
+
+        // The index holds the disk classification before the buffer opens, so a
+        // refresh from the index rather than the AST would report my_instance.
+        let use_uri = path_to_uri(&events.join("use.txt"));
+        let disk_ast = parse_string(DISK_TEXT, &backend.state.string_table);
+        backend.index_parsed_file(&use_uri, &disk_ast, None);
+        let disk_sites = backend
+            .state
+            .info_service
+            .read()
+            .file_reference_sites(&use_uri);
+        assert!(disk_sites.iter().any(|site| site.name == "my_instance"));
+
+        open_document(&backend, &use_uri, UNSAVED_TEXT);
+        let unsaved = Arc::new(parse_string(UNSAVED_TEXT, &backend.state.string_table));
+        assert!(backend.state.documents.lock().set_ast_with_use_sites(
+            &use_uri,
+            1,
+            unsaved,
+            Vec::new()
+        ));
+        assert!(
+            backend
+                .state
+                .documents
+                .lock()
+                .reference_sites("my_type", "unsaved_instance")
+                .is_empty(),
+            "the buffer starts with no recorded sites"
+        );
+
+        assert!(backend.validate_entire_workspace(false).await);
+
+        let docs = backend.state.documents.lock();
+        assert_eq!(
+            docs.reference_sites("my_type", "unsaved_instance").len(),
+            1,
+            "the scan must refresh open reference sites from the unsaved AST"
+        );
+        assert!(
+            docs.reference_sites("my_type", "my_instance").is_empty(),
+            "the refresh must not fall back to the on-disk index"
         );
     }
 
