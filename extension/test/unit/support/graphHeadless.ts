@@ -139,13 +139,20 @@ vi.mock("../../../src/webview/elkWorker", () => ({ terminateElkWorkers: state.te
 vi.mock("cytoscape-popper", () => ({ default: () => {} }));
 vi.mock("merge-images", () => ({ default: state.mergeImages }));
 vi.mock("tippy.js", () => ({
+	// Like the real instance: setProps merges and drops undefined values, and
+	// every render evaluates the current content function.
 	default: (_element: unknown, props: Record<string, unknown>) => {
 		(props.content as () => unknown)();
 		const tip = {
 			props, show: vi.fn(), hide: vi.fn(), destroy: vi.fn(),
 			setProps(next: Record<string, unknown>) {
-				(next.content as () => unknown)();
-				this.props = next;
+				const merged: Record<string, unknown> = { ...this.props };
+				for (const key of Object.keys(next)) {
+					const value = next[key];
+					if (value !== undefined) merged[key] = value;
+				}
+				(merged.content as () => unknown)();
+				this.props = merged;
 			},
 		};
 		state.tips.push(tip);

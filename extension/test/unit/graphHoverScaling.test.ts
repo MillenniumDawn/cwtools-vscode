@@ -72,6 +72,40 @@ test("mouseout before first hover creates no tooltip state", () => {
 	expect(cy.$id("a").scratch("_tooltip")).toBeUndefined();
 });
 
+test("traversing every node keeps one tooltip instance and no per-node tooltip state", () => {
+	const cy = render(Array.from({ length: 100 }, (_, i) => node(`n${i}`, [`n${(i + 1) % 100}`])));
+	traverseHovers(cy);
+	expect(state.tips).toHaveLength(1);
+	expect(cy.$id("n0").scratch("_tooltip")).toBeUndefined();
+	expect(cy.$id("n99").scratch("_tooltip")).toBeUndefined();
+	cy.$id("n0").emit("mouseover");
+	cy.$id("n99").emit("mouseover");
+	expect(state.tips).toHaveLength(1);
+});
+
+test("a stale expanded onHidden cannot cancel or reset a retargeted hover", () => {
+	const cy = render([node("a"), { ...node("b"), details: [{ key: "hp", values: ["7"] }] }]);
+	cy.$id("a").emit("mouseover");
+	vi.advanceTimersByTime(1000);
+	const tip = state.tips[0];
+	const staleOnHidden = tip.props.onHidden as (instance: unknown) => void;
+	expect(typeof staleOnHidden).toBe("function");
+	const setProps = vi.spyOn(tip, "setProps");
+	cy.$id("b").emit("mouseover");
+	expect(setProps).toHaveBeenCalledTimes(1);
+	setProps.mockClear();
+	// A late hide callback from the previous hover must not reset the
+	// retargeted instance or cancel its pending expansion.
+	staleOnHidden(tip);
+	cy.$id("a").emit("mouseout");
+	expect(setProps).not.toHaveBeenCalled();
+	expect(tip.hide).not.toHaveBeenCalled();
+	vi.advanceTimersByTime(1000);
+	expect(setProps).toHaveBeenCalledTimes(1);
+	const detail = (tip.props.content as () => HTMLElement)();
+	expect(detail.children[0].children[2].children[0].children[1].textContent).toBe("7");
+});
+
 test("repeated hover schedules one expansion and preserves simple/expanded behavior", () => {
 	const cy = render([node("a")]);
 	cy.$id("a").emit("mouseover");
@@ -82,9 +116,36 @@ test("repeated hover schedules one expansion and preserves simple/expanded behav
 	expect(typeof tip.props.onHidden).toBe("function");
 	cy.$id("a").emit("mouseout");
 	expect(tip.hide).not.toHaveBeenCalled();
-	(tip.props.onHidden as (instance: unknown) => void)(tip);
-	expect(tip.props.onHidden).toBeUndefined();
+	const expandedOnHidden = tip.props.onHidden as (instance: unknown) => void;
+	expandedOnHidden(tip);
+	// Back to simple: the expanded reset is replaced (tippy merges setProps
+	// and cannot clear a function prop with undefined) and interactivity off.
+	expect(tip.props.onHidden).not.toBe(expandedOnHidden);
+	expect(tip.props.interactive).toBe(false);
 	cy.$id("a").emit("mouseover");
+	cy.$id("a").emit("mouseout");
+	// The simple mouseout hides exactly once and cancels its own scheduled
+	// expansion, so nothing expands after the reset.
+	vi.advanceTimersByTime(1000);
+	expect(tip.props.interactive).toBe(false);
+	expect(tip.hide).toHaveBeenCalledTimes(1);
+});
+
+test("same-node reentry still resets to simple when hidden before the next expansion", () => {
+	const cy = render([node("a")]);
+	cy.$id("a").emit("mouseover");
+	vi.advanceTimersByTime(1000);
+	const tip = state.tips[0];
+	cy.$id("a").emit("mouseout");
+	expect(tip.hide).not.toHaveBeenCalled();
+	cy.$id("a").emit("mouseover");
+	// Hidden before the re-entered hover's own expansion fires: the expanded
+	// reset must still run instead of leaving stale expanded content armed.
+	(tip.props.onHidden as (instance: unknown) => void)(tip);
+	expect(tip.props.interactive).toBe(false);
+	expect((tip.props.content as () => HTMLElement)().children[0].children).toHaveLength(2);
+	vi.advanceTimersByTime(1000);
+	expect(tip.props.interactive).toBe(false);
 	cy.$id("a").emit("mouseout");
 	expect(tip.hide).toHaveBeenCalledTimes(1);
 });
