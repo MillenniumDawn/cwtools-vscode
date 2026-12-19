@@ -388,12 +388,6 @@ export function createLanguageClient(
 		},
 	};
 
-	// The server registers its own **/* watcher, which also carries .cwt edits
-	// to it. This one only drives the rules reload below for a rules cache
-	// inside the workspace.
-	const cwtWatcher = workspace.createFileSystemWatcher(CWT_WATCH_GLOB);
-	context.subscriptions.push(cwtWatcher);
-
 	let currentRulesCache = cfg.rulesCache;
 	let rulesWatcher: FileSystemWatcher | undefined;
 	let rulesWatcherSubscriptions: Disposable[] = [];
@@ -463,6 +457,9 @@ export function createLanguageClient(
 		)
 			return false;
 		if (workspace.getWorkspaceFolder(Uri.file(currentRulesCache))) {
+			// The server's own watcher forwards .cwt edits; this one only reloads rules for a workspace cache.
+			const watcher = workspace.createFileSystemWatcher(CWT_WATCH_GLOB);
+			rulesWatcher = watcher;
 			const reloadSelectedRules = (uri: Uri) => {
 				const relative = path.relative(currentRulesCache, uri.fsPath);
 				if (
@@ -474,9 +471,9 @@ export function createLanguageClient(
 				scheduleRulesReload();
 			};
 			rulesWatcherSubscriptions = [
-				cwtWatcher.onDidCreate(reloadSelectedRules),
-				cwtWatcher.onDidChange(reloadSelectedRules),
-				cwtWatcher.onDidDelete(reloadSelectedRules),
+				watcher.onDidCreate(reloadSelectedRules),
+				watcher.onDidChange(reloadSelectedRules),
+				watcher.onDidDelete(reloadSelectedRules),
 			];
 			return true;
 		}
