@@ -459,6 +459,7 @@ pub fn load(path: &Path) -> std::io::Result<(String, String, VanillaCacheData)> 
         MAX_CACHE_DECODED_BYTES,
         &mut bytes,
     )?;
+    drop(data);
     let archived = rkyv::access::<ArchivedVanillaCacheFile, rkyv::rancor::Error>(&bytes)
         .map_err(std::io::Error::other)?;
 

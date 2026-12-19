@@ -1131,11 +1131,58 @@ modifiers = {
         );
 
         let scopes = expanded_modifier_scopes(&ruleset, &type_index);
-        assert_eq!(scopes.get("job_farmer_add"), Some(&Vec::new()));
-        assert_eq!(
-            scopes.get("job_farmer_cost"),
-            Some(&vec!["country".to_string()])
+        assert!(scopes["job_farmer_add"].is_empty());
+        assert_eq!(scopes["job_farmer_cost"].as_ref(), ["country"]);
+    }
+
+    #[test]
+    fn expanded_modifier_scopes_share_one_list_across_templates_per_category() {
+        let table = cwtools_string_table::string_table::StringTable::new();
+        let mut ruleset = cwtools_rules::rules_converter::ast_to_ruleset(
+            &cwtools_parser::parser::parse_string(
+                r#"
+types = { type[job] = {
+    path = "game/common/jobs"
+    modifiers = { "job_$_add" = Planets }
+} }
+enums = { enum[resource] = { food minerals } }
+modifier_categories = {
+    Planets = { supported_scopes = { planet country } }
+}
+modifiers = {
+    population = Planets
+    enum[resource]_output = Planets
+}
+"#,
+                &table,
+            ),
+            &table,
         );
+        ruleset
+            .modifiers
+            .push(("<job>_cost".to_string(), "Planets".to_string()));
+        let jobs = cwtools_parser::parser::parse_string("farmer = { } miner = { }", &table);
+        let mut index = cwtools_info::TypeIndex::new();
+        index.merge(
+            "file:///game/common/jobs/jobs.txt",
+            cwtools_info::collect_type_instances(&ruleset, &jobs, "common/jobs/jobs.txt", &table),
+        );
+        let scopes = expanded_modifier_scopes(&ruleset, &index);
+        let planets = &scopes["population"];
+        assert_eq!(planets.as_ref(), ["planet", "country"]);
+        for key in [
+            "food_output",
+            "minerals_output",
+            "farmer_cost",
+            "miner_cost",
+            "job_farmer_add",
+            "job_miner_add",
+        ] {
+            assert!(
+                Arc::ptr_eq(planets, &scopes[key]),
+                "separate list for {key}"
+            );
+        }
     }
 
     #[test]
@@ -1151,6 +1198,7 @@ modifier_categories = {
 modifiers = {
     enum[branch]_cost_factor = Countries
     enum[project_tag]_speed_factor = Countries
+    unscoped = UnknownCategory
 }
 "#,
                 &table,
@@ -1175,7 +1223,8 @@ modifiers = {
             [
                 "army_cost_factor",
                 "navy_cost_factor",
-                "sp_tag_radar_speed_factor"
+                "sp_tag_radar_speed_factor",
+                "unscoped"
             ],
             "the templates themselves get no scope entry"
         );
@@ -1224,9 +1273,17 @@ modifiers = {
         };
 
         for label in ["army_cost_factor", "sp_tag_radar_speed_factor"] {
+            assert!(Arc::ptr_eq(
+                &modifier_scopes["navy_cost_factor"],
+                &modifier_scopes[label]
+            ));
             assert_eq!(sort_text_in("country", label), Some(format!("0_{label}")));
             assert_eq!(sort_text_in("state", label), Some(format!("z_{label}")));
         }
+        assert_eq!(
+            sort_text_in("state", "unscoped").as_deref(),
+            Some("1_unscoped")
+        );
     }
 
     // ── #66: duplicate labels are removed from the completion list ───────────

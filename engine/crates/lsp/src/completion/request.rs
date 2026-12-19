@@ -13,7 +13,7 @@ use crate::paths::{
     current_token_range_in_line, current_token_text_in_line, current_token_text_with_encoding,
     line_at, logical_path_from_uri, lsp_pos_to_source_in_line, value_key_in_line,
 };
-use crate::state::LineIndex;
+use crate::state::{LineIndex, ModifierScopes};
 use crate::{AstSource, Backend, CompletionCacheEntry};
 
 use super::{
@@ -66,7 +66,7 @@ fn fallback_scripted_loc_items() -> Vec<CompletionItem> {
 type RulesSnapshot = (
     Option<Arc<RuleSet>>,
     Arc<HashSet<String>>,
-    Arc<HashMap<String, Vec<String>>>,
+    Arc<ModifierScopes>,
     Option<Arc<cwtools_game::scope_registry::ScopeRegistry>>,
 );
 

@@ -17,6 +17,7 @@ cwtools_parser = { workspace = true }
 cwtools_string_table = { workspace = true }
 cwtools_i18n = { workspace = true }
 rkyv = { workspace = true }
+rustc-hash = { workspace = true }
 zstd = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }

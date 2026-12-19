@@ -21,6 +21,8 @@
 //! cardinality bookkeeping shows up in the number. `validate_prepared/subtype_entities`
 //! repeats one subtype-bearing type across 300 entities with 24 subtype-specific
 //! fields, covering the merge memo even when the optional corpus is unavailable.
+//! `validate_prepared/modifier_keys` mixes specific fields and modifiers in
+//! doctrines where an unindexed unit type also matches each modifier key.
 
 use std::hint::black_box;
 use std::path::Path;
@@ -34,7 +36,9 @@ use cwtools_rules::rules_converter::ast_to_ruleset;
 use cwtools_rules::rules_types::{RootRule, RuleSet, RuleType};
 use cwtools_string_table::string_table::StringTable;
 use cwtools_test_support::{checkout, rules_dir};
-use cwtools_validation::{Prepared, build_scope_registry_arc, validate_prepared};
+use cwtools_validation::{
+    Prepared, build_modifier_keys, build_scope_registry_arc, validate_prepared,
+};
 
 /// Alias-heavy scripted-effects file from the pinned Kaiserreich corpus.
 /// Large enough for the inner loop to show up, small enough to iterate.
@@ -63,6 +67,26 @@ alias[effect:every_owned_state] = {
 alias[trigger:is_core_of] = scope[country]
 "#;
 const FIXTURE_LEAVES: usize = 200;
+const MODIFIER_PATH: &str = "common/doctrines/bench.txt";
+const MODIFIER_DOCTRINES: usize = 200;
+const MODIFIER_RULES: &str = r#"
+types = {
+    type[doctrine] = { path = "common/doctrines" }
+    type[unit] = { path = "common/units" }
+}
+modifiers = {
+    army_attack_factor = country
+    army_defence_factor = country
+}
+doctrine = {
+    cost = int
+    icon = scalar
+    start_year = int
+    <unit> = { soft_attack = float defense = float }
+    alias_name[modifier] = alias_match_left[modifier]
+}
+alias[modifier:army_attack_factor] = float
+"#;
 
 fn read_corpus_file(root: &Path) -> Option<(String, String)> {
     let path = root.join(CORPUS_FILE);
@@ -88,6 +112,24 @@ fn fixture_script() -> String {
              add_political_power = 1\n\
              }}\n\
              }}\n"
+        ));
+    }
+    body
+}
+
+fn modifier_script() -> String {
+    let mut body = String::new();
+    for i in 0..MODIFIER_DOCTRINES {
+        let attack = if i == 0 { "0" } else { "0.05" };
+        body.push_str(&format!(
+            "doctrine_{i} = {{
+                cost = 100
+                icon = GFX_doctrine_{i}
+                start_year = 1936
+                infantry = {{ soft_attack = 0.1 defense = 0.05 }}
+                army_attack_factor = {attack}
+                army_defence_factor = 0.05
+            }}\n"
         ));
     }
     body
@@ -227,6 +269,29 @@ fn bench_validate_hot(c: &mut Criterion) {
         &fixture_ast,
         FIXTURE_PATH,
         &fixture_prepared,
+    );
+
+    let modifier_ruleset = ast_to_ruleset(&parse_string(MODIFIER_RULES, &table), &table);
+    let modifier_ast = parse_string(&modifier_script(), &table);
+    let modifier_index = index_file(&modifier_ruleset, &modifier_ast, MODIFIER_PATH, &table);
+    let modifier_keys = build_modifier_keys(&modifier_ruleset, &modifier_index);
+    let modifier_prepared = Prepared {
+        ruleset: &modifier_ruleset,
+        type_index: Some(&modifier_index),
+        modifier_keys: Some(&modifier_keys),
+        ..fixture_prepared
+    };
+    let errors = validate_prepared(&modifier_ast, MODIFIER_PATH, &modifier_prepared);
+    assert!(
+        errors.len() == 1 && errors[0].code == Some("CW235"),
+        "validate_hot: expected only the first doctrine's zero modifier, got {errors:?}"
+    );
+    bench_one(
+        c,
+        "validate_prepared/modifier_keys",
+        &modifier_ast,
+        MODIFIER_PATH,
+        &modifier_prepared,
     );
 
     let keyed_ruleset = ast_to_ruleset(&parse_string(&keyed_rules(), &table), &table);
