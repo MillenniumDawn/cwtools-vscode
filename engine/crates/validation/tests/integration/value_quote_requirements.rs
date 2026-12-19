@@ -21,7 +21,10 @@ foo = {
     overloaded = "scalar"
     ## cardinality = 0..1
     overloaded = scalar
-    items = { "scalar" }
+    items = {
+        ## cardinality = 0..1
+        "scalar"
+    }
     ## cardinality = 0..1
     mixed_items = {
         ## cardinality = 0..inf
@@ -58,6 +61,37 @@ fn unquoted_field_and_list_overloads_remain_usable() {
         );
         let errors = validate(RULES, &source, &FILE);
         assert!(errors.is_empty(), "{errors:?}");
+    }
+}
+
+#[test]
+fn bare_list_cardinality_counts_only_quote_eligible_matches() {
+    let strict = "## cardinality = 1..1\n\"scalar\"";
+    let permissive = "## cardinality = 0..inf\nint";
+    for (first, second) in [(strict, permissive), (permissive, strict)] {
+        let rules = format!(
+            "types = {{ type[foo] = {{ path = \"game/common/foo\" }} }}\n\
+             foo = {{ items = {{\n{first}\n{second}\n}} }}"
+        );
+        for source in [
+            r#"foo = { items = { 1 2 "label" } }"#,
+            r#"foo = { items = { 1 2 "3" } }"#,
+        ] {
+            let errors = validate(&rules, source, &FILE);
+            assert!(errors.is_empty(), "{source}: {errors:?}");
+        }
+        for (source, count) in [
+            ("foo = { items = { 1 2 } }", "expected at least 1"),
+            (
+                r#"foo = { items = { 1 2 "label" "extra" } }"#,
+                "expected at most 1",
+            ),
+        ] {
+            let errors = validate(&rules, source, &FILE);
+            assert_eq!(errors.len(), 1, "{source}: {errors:?}");
+            assert_eq!(errors[0].code, Some("CW242"));
+            assert!(errors[0].message.contains(count), "{source}: {errors:?}");
+        }
     }
 }
 

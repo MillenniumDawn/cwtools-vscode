@@ -679,7 +679,7 @@ fn count_and_validate_children<'r>(
             }
             Child::LeafValue(lvidx) => {
                 let lv = &ast.arena.leaf_values[*lvidx as usize];
-                if matches!(lv.value, Value::Clause(_)) {
+                if let Value::Clause(clause_children) = &lv.value {
                     if any_valueclause {
                         for (rule_idx, (rule_type, _)) in rules.iter().enumerate() {
                             if matches!(rule_type, RuleType::ValueClauseRule { .. }) {
@@ -687,16 +687,6 @@ fn count_and_validate_children<'r>(
                             }
                         }
                     }
-                } else if any_leafvalue {
-                    for (rule_idx, (rule_type, _)) in rules.iter().enumerate() {
-                        if let RuleType::LeafValueRule { right } = rule_type
-                            && field_matches_value(right, &lv.value, table, ruleset)
-                        {
-                            leafvalue_counts[rule_idx] += 1;
-                        }
-                    }
-                }
-                if let Value::Clause(clause_children) = &lv.value {
                     let mut matched = false;
                     for (rule_type, _) in rules {
                         if let RuleType::ValueClauseRule { rules: vc_rules } = rule_type {
@@ -725,41 +715,49 @@ fn count_and_validate_children<'r>(
                         );
                     }
                 } else {
-                    let mut matched = false;
+                    let mut first_match = None;
                     let mut needs_quotes = false;
-                    for (rule_type, opts) in rules {
-                        if let RuleType::LeafValueRule { right } = rule_type
-                            && field_matches_value(right, &lv.value, table, ruleset)
-                        {
-                            if missing_value_quotes(opts, &lv.value) {
-                                needs_quotes = true;
-                                continue;
-                            }
-                            if let NewField::VariableGetField(ns) = right {
-                                with_leaf_value_str(&lv.value, table, |raw| {
-                                    check_variable_get(
-                                        ctx,
-                                        ns,
-                                        raw,
-                                        lv.pos.start.line,
-                                        lv.pos.start.col,
-                                        lv.pos.end,
-                                        errors,
-                                    );
-                                });
-                            }
-                            if let NewField::TypeField(type_type) = right {
-                                with_leaf_value_str(&lv.value, table, |raw| {
-                                    crate::references::mark_type_field_use(ctx, type_type, raw);
-                                });
-                            }
-                            matched = true;
-                            break;
+                    for (rule_idx, (rule_type, opts)) in rules.iter().enumerate() {
+                        let RuleType::LeafValueRule { right } = rule_type else {
+                            continue;
+                        };
+                        if !field_matches_value(right, &lv.value, table, ruleset) {
+                            continue;
+                        }
+                        if missing_value_quotes(opts, &lv.value) {
+                            needs_quotes = true;
+                            continue;
+                        }
+                        // Count every eligible rule, but use the first one for value checks.
+                        if any_leafvalue {
+                            leafvalue_counts[rule_idx] += 1;
+                        }
+                        if first_match.is_none() {
+                            first_match = Some(right);
                         }
                     }
-                    if !matched && needs_quotes {
+                    if let Some(right) = first_match {
+                        if let NewField::VariableGetField(ns) = right {
+                            with_leaf_value_str(&lv.value, table, |raw| {
+                                check_variable_get(
+                                    ctx,
+                                    ns,
+                                    raw,
+                                    lv.pos.start.line,
+                                    lv.pos.start.col,
+                                    lv.pos.end,
+                                    errors,
+                                );
+                            });
+                        }
+                        if let NewField::TypeField(type_type) = right {
+                            with_leaf_value_str(&lv.value, table, |raw| {
+                                crate::references::mark_type_field_use(ctx, type_type, raw);
+                            });
+                        }
+                    } else if needs_quotes {
                         errors.push(value_quote_error(ctx, lv.pos));
-                    } else if !matched {
+                    } else {
                         let val_str = leaf_value_to_string(&lv.value, table);
                         errors.push(
                             ValidationError::from_code(
