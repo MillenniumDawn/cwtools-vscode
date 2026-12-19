@@ -1581,6 +1581,7 @@ impl TypeType {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Marker {
+    ClauseSingleAlias,
     ColourField,
     IrCountryTag,
 }
