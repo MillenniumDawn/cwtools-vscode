@@ -19,7 +19,7 @@ const state = vi.hoisted(() => ({
 	ctx: {
 		save: vi.fn(), restore: vi.fn(), setTransform: vi.fn(),
 		clearRect: vi.fn(), translate: vi.fn(), scale: vi.fn(),
-		beginPath: vi.fn(), arc: vi.fn(), fill: vi.fn(), stroke: vi.fn(),
+		beginPath: vi.fn(), rect: vi.fn(), clip: vi.fn(), drawImage: vi.fn(), arc: vi.fn(), fill: vi.fn(), stroke: vi.fn(),
 		fillText: vi.fn(), shadowBlur: 0, globalAlpha: 1,
 	},
 	container: {
@@ -30,7 +30,7 @@ const state = vi.hoisted(() => ({
 	dom: new Map<string, FakeElement>(),
 	activeElement: null as FakeElement | null,
 	tips: [] as { show: ReturnType<typeof vi.fn>; hide: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn>; setProps: (next: Record<string, unknown>) => void; props: Record<string, unknown> }[],
-	mergeImages: vi.fn(),
+	encodeImage: vi.fn<() => Promise<Blob>>(),
 	fileReaderFailure: undefined as Error | undefined,
 }));
 
@@ -137,7 +137,6 @@ vi.mock("cytoscape-elk", () => ({
 }));
 vi.mock("../../../src/webview/elkWorker", () => ({ terminateElkWorkers: state.terminateElkWorkers }));
 vi.mock("cytoscape-popper", () => ({ default: () => {} }));
-vi.mock("merge-images", () => ({ default: state.mergeImages }));
 vi.mock("tippy.js", () => ({
 	// Like the real instance: setProps merges and drops undefined values, and
 	// every render evaluates the current content function.
@@ -185,7 +184,7 @@ export async function installGraph() {
 	// exportImage composites through OffscreenCanvas. This runtime has no renderer.
 	vi.stubGlobal("OffscreenCanvas", class {
 		getContext() { return state.ctx; }
-		convertToBlob() { return Promise.resolve(new Blob(["png"], { type: "image/png" })); }
+		convertToBlob() { return state.encodeImage(); }
 	});
 	vi.stubGlobal("FileReader", class {
 		result = "";
@@ -241,7 +240,7 @@ export function resetGraphState() {
 	state.observerFailure = undefined;
 	state.layoutEvents.length = 0;
 	state.postMessage.mockClear();
-	state.mergeImages.mockReset();
+	state.encodeImage.mockReset().mockResolvedValue(new Blob(["png"], { type: "image/png" }));
 	state.fileReaderFailure = undefined;
 	state.tips.length = 0;
 	state.graphNotice.textContent = "";

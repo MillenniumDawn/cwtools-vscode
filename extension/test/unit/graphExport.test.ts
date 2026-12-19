@@ -10,13 +10,17 @@ async function flushExport() {
 }
 
 test.each([
-	["image merge", "merge failed", () => { state.mergeImages.mockRejectedValueOnce(new Error("merge failed")); }],
+	["PNG encoding", "encode failed", () => { state.encodeImage.mockRejectedValueOnce(new Error("encode failed")); }],
 	["blob read", "read failed", () => { state.fileReaderFailure = new Error("read failed"); }],
 ])("reports %s export failures through the message dispatcher and allows retry", async (_kind, errorMessage, fail) => {
 	resetGraphState();
 	const cy = render([node("a")]);
-	// base64uri returns a string. spyOn picks the blob-promise overload.
-	vi.spyOn(cy, "png").mockReturnValue("data:image/png;base64,cG5n" as never);
+	// A headless core has no canvas renderer. Mock just the unencoded layer,
+	// leaving the actual export command, composition, and error handling intact.
+	const graph = { width: 100, height: 80 };
+	const bufferCanvasImage = vi.fn(() => graph);
+	vi.spyOn(cy as typeof cy & { renderer(): { bufferCanvasImage: typeof bufferCanvasImage } }, "renderer")
+		.mockReturnValue({ bufferCanvasImage });
 	fail();
 
 	const unhandled: unknown[] = [];
@@ -34,12 +38,14 @@ test.each([
 		expect(state.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ command: "saveImage" }));
 
 		state.fileReaderFailure = undefined;
-		state.mergeImages.mockResolvedValueOnce("data:image/png;base64,QUJD");
 		send({ command: "exportImage" });
 		await flushExport();
 
 		expect(unhandled).toEqual([]);
-		expect(state.postMessage).toHaveBeenLastCalledWith({ command: "saveImage", image: "QUJD" });
+		expect(bufferCanvasImage).toHaveBeenLastCalledWith({ full: true, scale: 1 });
+		expect(state.ctx.drawImage).toHaveBeenLastCalledWith(graph, 0, 0);
+		expect(state.encodeImage).toHaveBeenCalledTimes(2); // Once for each attempt.
+		expect(state.postMessage).toHaveBeenLastCalledWith({ command: "saveImage", image: "b3ZlcmxheQ==" });
 	} finally {
 		process.off("unhandledRejection", onUnhandled);
 	}
