@@ -9,6 +9,7 @@
 * Batch and single-string interning now use the same code. On a miss, the string table prepares both spellings before taking the shard's write lock. (#1678)
 * Update `semver` from 7.8.5 to 7.8.6 to fix excessive CPU use when parsing long version ranges (GHSA-rfgr-cjwv-66j6).
 * Semantic highlighting reads lines directly from the document instead of copying each line into a character buffer. (#1680)
+* Split the LSP validation tests by the behavior they exercise; watched-file tests now live beside the scanner. No validation behavior changes. (#1689)
 * Watch `**/*.cwt` only when the selected rules folder is in the workspace. External rules folders keep their own watcher. (#1696)
 * The client build no longer copies the Stellaris test workspace into `dist/extension/bin/client/test/workspaces`. Nothing read that copy, and the vsix already excluded it. (#1700)
 * Modifier completions now share one scope list per category instead of copying it for every expanded key. (#1686)

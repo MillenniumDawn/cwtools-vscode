@@ -2599,7 +2599,30 @@ mod truncation_tests;
 mod whole_line_range_tests;
 
 #[cfg(test)]
+mod cancellation_tests;
+
+#[cfg(test)]
+mod dependent_tests;
+
+#[cfg(test)]
 mod ignored_tests;
+
+#[cfg(test)]
+mod loc_rebuild_tests;
+
+#[cfg(test)]
+mod publication_tests;
+
+#[cfg(test)]
+mod save_tests;
+
+#[cfg(test)]
+mod test_support;
+
+// Keep the watched-file tests beside the scanner without exposing validation internals.
+#[cfg(test)]
+#[path = "scan/watched_tests.rs"]
+mod watched_tests;
 
 #[cfg(test)]
 mod inline_ignore_tests;
