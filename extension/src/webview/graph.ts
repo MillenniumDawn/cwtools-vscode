@@ -173,7 +173,10 @@ const style: StylesheetJsonBlock[] = [
 ];
 let _cy: cytoscape.Core | undefined;
 let _accessibleSelection = "";
-let _tips: Instance[] = [];
+// The graph's single lazy tooltip (#1698), created on the first hover and
+// destroyed with the graph: hovering many nodes must not allocate a tooltip,
+// popper ref and handler set per node.
+let _tooltip: Instance | undefined;
 const _hoverTimers = new Set<NodeJS.Timeout>();
 let _themeObserver: MutationObserver | undefined;
 type TimingReporter = (outcome: GraphLayoutOutcome) => void;
@@ -243,12 +246,9 @@ function disposeCytoscape() {
 	_hoverHood = undefined;
 	_themeObserver?.disconnect();
 	_themeObserver = undefined;
-	_tips.forEach((t) => t.destroy());
-	_tips = [];
+	_tooltip?.destroy();
+	_tooltip = undefined;
 	if (_cy) {
-		_cy.nodes().forEach((node) => {
-			node.removeScratch("_tooltip");
-		});
 		_cy.destroy();
 		_cy = undefined;
 		document.getElementById("cy")!.replaceChildren();
@@ -318,142 +318,147 @@ function populateGraph(
 	cy.add(elements);
 }
 
+// One lazy tippy instance per graph (#1698): retargeted at each hovered node,
+// whose content DOM and popper ref are the only ones built. A hover held a
+// second expands to the detail table; hiding it restores the simple form.
 function setupTooltips(cy: cytoscape.Core) {
-	interface TooltipHandlers {
-		mouseover(): void;
-		mouseout(): void;
-	}
-	const tooltipOf = (node: cytoscape.NodeSingular): TooltipHandlers => {
-		const cached = node.scratch("_tooltip") as TooltipHandlers | undefined;
-		if (cached) {
-			return cached;
+	type HoverTarget = {
+		node: cytoscape.NodeSingular;
+		isSimple: boolean;
+		simple: Partial<Props>;
+		expanded: Partial<Props>;
+	};
+	let target: HoverTarget | undefined;
+	let hoverTimeout: NodeJS.Timeout | undefined;
+
+	const cancelExpansion = () => {
+		if (hoverTimeout !== undefined) {
+			clearTimeout(hoverTimeout);
+			_hoverTimers.delete(hoverTimeout);
+			hoverTimeout = undefined;
 		}
-		const buildTip = () => {
-			const tip = document.createElement("div");
-			const strong = document.createElement("strong");
-			const displayName: unknown = node.data("entityTypeDisplayName");
-			strong.textContent = typeof displayName === "string" ? displayName : "";
-			tip.appendChild(strong);
-			tip.appendChild(document.createTextNode(`: ${String(node.data("id"))}`));
-			return tip;
-		};
-		const buildDetailTip = () => {
-			const tip = buildTip();
-			const table = document.createElement("table");
-			table.className = "cwtools-table";
-			const details: unknown = node.data("details");
-			const detailsArr = Array.isArray(details) ? details.filter(isGraphNodeDetail) : [];
-			if (detailsArr.length > 0) {
-				for (const d of detailsArr) {
-					const tr = document.createElement("tr");
-					const tdKey = document.createElement("td");
-					tdKey.textContent = d.key;
-					const tdVals = document.createElement("td");
-					tdVals.textContent = d.values.join(", ");
-					tr.appendChild(tdKey);
-					tr.appendChild(tdVals);
-					table.appendChild(tr);
-				}
-			} else {
+	};
+	const buildTip = (node: cytoscape.NodeSingular) => {
+		const root = document.createElement("div");
+		const strong = document.createElement("strong");
+		const displayName: unknown = node.data("entityTypeDisplayName");
+		strong.textContent = typeof displayName === "string" ? displayName : "";
+		root.appendChild(strong);
+		root.appendChild(document.createTextNode(`: ${String(node.data("id"))}`));
+		return root;
+	};
+	const buildDetailTip = (node: cytoscape.NodeSingular) => {
+		const root = buildTip(node);
+		const table = document.createElement("table");
+		table.className = "cwtools-table";
+		const details: unknown = node.data("details");
+		const detailsArr = Array.isArray(details) ? details.filter(isGraphNodeDetail) : [];
+		if (detailsArr.length > 0) {
+			for (const d of detailsArr) {
 				const tr = document.createElement("tr");
-				const td = document.createElement("td");
-				td.className = "cwtools-text-center";
-				td.textContent = "-";
-				tr.appendChild(td);
+				const tdKey = document.createElement("td");
+				tdKey.textContent = d.key;
+				const tdVals = document.createElement("td");
+				tdVals.textContent = d.values.join(", ");
+				tr.appendChild(tdKey);
+				tr.appendChild(tdVals);
 				table.appendChild(tr);
 			}
-			tip.appendChild(table);
-			return tip;
-		};
-		// Built on demand for the same reason as getRef below, and the detail
-		// table only for a hover held long enough to expand the tooltip.
+		} else {
+			const tr = document.createElement("tr");
+			const td = document.createElement("td");
+			td.className = "cwtools-text-center";
+			td.textContent = "-";
+			tr.appendChild(td);
+			table.appendChild(tr);
+		}
+		root.appendChild(table);
+		return root;
+	};
+	// tippy merges setProps and drops undefined values, so returning to the
+	// simple form undoes the expanded props explicitly; `onHidden: undefined`
+	// would leave the stale reset armed on the real instance.
+	const noopOnHidden = () => undefined;
+	const restoreSimple = (simple: Partial<Props>): Partial<Props> => ({
+		...simple,
+		interactive: false,
+		onHidden: noopOnHidden,
+	});
+	// Per-node props capture the node and build its popper ref and content
+	// lazily; a stale expanded onHidden only resets while its own hover is
+	// current, so it cannot cancel or reset a retargeted hover.
+	const hoverTarget = (node: cytoscape.NodeSingular): HoverTarget => {
+		let ref: ReturnType<cytoscape.NodeSingular["popperRef"]> | undefined;
 		let simpleTip: HTMLElement | undefined;
-		const getSimpleTip = () => (simpleTip ??= buildTip());
 		let detailTip: HTMLElement | undefined;
-		const getDetailTip = () => (detailTip ??= buildDetailTip());
-		// Defer popperRef() (it allocates a DOM node) until the tooltip is first
-		// shown, so a graph with thousands of nodes does not create thousands of
-		// DOM elements up front.
-		let ref: ReturnType<typeof node.popperRef> | undefined;
-		const getRef = () => (ref ??= node.popperRef());
-		let isSimple = true;
-		const simpleOptions: Partial<Props> = {
-			getReferenceClientRect: () => getRef().getBoundingClientRect(),
-			content: () => {
-				const content = document.createElement("div");
-				content.appendChild(getSimpleTip().cloneNode(true));
-				return content;
+		const rect = () => (ref ??= node.popperRef()).getBoundingClientRect();
+		const self: HoverTarget = {
+			node,
+			isSimple: true,
+			simple: {
+				getReferenceClientRect: rect,
+				content: () => {
+					const content = document.createElement("div");
+					simpleTip ??= buildTip(node);
+					content.appendChild(simpleTip.cloneNode(true));
+					return content;
+				},
+				sticky: true,
+				trigger: "manual",
+				delay: [null, 200],
 			},
-			sticky: true,
-			trigger: "manual",
-			delay: [null, 200],
-		};
-		let hoverTimeout: NodeJS.Timeout | undefined;
-		const cancelExpansion = () => {
-			if (hoverTimeout !== undefined) {
-				clearTimeout(hoverTimeout);
-				_hoverTimers.delete(hoverTimeout);
-				hoverTimeout = undefined;
-			}
-		};
-		const complexOptions = {
-			getReferenceClientRect: () => getRef().getBoundingClientRect(),
-			content: () => {
-				const content = document.createElement("div");
-				content.appendChild(getDetailTip().cloneNode(true));
-				return content;
-			},
-			onHidden: (instance: Instance) => {
-				cancelExpansion();
-				instance.setProps(simpleOptions);
-				isSimple = true;
-			},
-			sticky: true,
-			flipOnUpdate: true,
-			interactive: true,
-			trigger: "manual",
-		};
-		let tip: Instance | undefined;
-		const getTip = () => {
-			if (!tip) {
-				tip = tippy(document.createElement("div"), simpleOptions);
-				_tips.push(tip);
-			}
-			return tip;
-		};
-		const expandTooltip = function (element: Instance) {
-			element.setProps(complexOptions);
-			isSimple = false;
-		};
-		const handlers: TooltipHandlers = {
-			mouseover() {
-				cancelExpansion();
-				const instance = getTip();
-				instance.show();
-				const timer = setTimeout(() => {
-					_hoverTimers.delete(timer);
-					hoverTimeout = undefined;
-					expandTooltip(instance);
-				}, 1000);
-				hoverTimeout = timer;
-				_hoverTimers.add(timer);
-			},
-			mouseout() {
-				cancelExpansion();
-				if (isSimple && tip) {
-					tip.hide();
-				}
+			expanded: {
+				getReferenceClientRect: rect,
+				content: () => {
+					const content = document.createElement("div");
+					detailTip ??= buildDetailTip(node);
+					content.appendChild(detailTip.cloneNode(true));
+					return content;
+				},
+				onHidden: (instance: Instance) => {
+					if (self !== target) return;
+					cancelExpansion();
+					instance.setProps(restoreSimple(self.simple));
+					self.isSimple = true;
+				},
+				sticky: true,
+				interactive: true,
+				trigger: "manual",
 			},
 		};
-		node.scratch("_tooltip", handlers);
-		return handlers;
+		return self;
 	};
 	cy.on("mouseover", "node", (event) => {
-		tooltipOf(event.target as cytoscape.NodeSingular).mouseover();
+		const node = event.target as cytoscape.NodeSingular;
+		// A pending expansion now belongs to a previous hover and is stale.
+		cancelExpansion();
+		const hovered: HoverTarget =
+			target !== undefined && target.node === node ? target : hoverTarget(node);
+		const retargeted = hovered !== target;
+		target = hovered;
+		const created = _tooltip === undefined;
+		const instance = (_tooltip ??= tippy(document.createElement("div"), hovered.simple));
+		if (retargeted && !created) {
+			instance.setProps(restoreSimple(hovered.simple));
+		}
+		instance.show();
+		const timer = setTimeout(() => {
+			_hoverTimers.delete(timer);
+			hoverTimeout = undefined;
+			instance.setProps(hovered.expanded);
+			hovered.isSimple = false;
+		}, 1000);
+		hoverTimeout = timer;
+		_hoverTimers.add(timer);
 	});
 	cy.on("mouseout", "node", (event) => {
-		const node = event.target as cytoscape.NodeSingular;
-		(node.scratch("_tooltip") as TooltipHandlers | undefined)?.mouseout();
+		// A late mouseout for a node hovered before a retarget must not hide
+		// the tooltip that now targets the new node.
+		if (target === undefined || event.target !== target.node) return;
+		cancelExpansion();
+		if (target.isSimple && _tooltip) {
+			_tooltip.hide();
+		}
 	});
 }
 

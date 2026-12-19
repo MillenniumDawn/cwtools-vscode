@@ -295,6 +295,46 @@ test("mouseout before expansion hides the simple tooltip and cancels detail cont
 	expect(setProps).not.toHaveBeenCalled();
 });
 
+test("a hover on a second node retargets the one tooltip and a late mouseout cannot hide it", () => {
+	const cy = render([
+		{ ...node("a"), details: [{ key: "cost", values: ["1"] }] },
+		{ ...node("b"), details: [{ key: "cost", values: ["2"] }] },
+	]);
+	const prototype = Object.getPrototypeOf(cy.$id("a")) as Record<string, unknown>;
+	const refs: string[] = [];
+	prototype.popperRef = function (this: cytoscape.NodeSingular) {
+		const owner = this.id();
+		refs.push(owner);
+		return { getBoundingClientRect: () => ({ owner }) };
+	};
+	try {
+		cy.$id("a").emit("mouseover");
+		const tip = state.tips[0];
+		expect((tip.props.getReferenceClientRect as () => { owner: string })().owner).toBe("a");
+		const setProps = vi.spyOn(tip, "setProps");
+		cy.$id("b").emit("mouseover");
+		expect(state.tips).toHaveLength(1);
+		// Position and content follow the new target, and the previous popper
+		// ref is replaced rather than retained.
+		expect((tip.props.getReferenceClientRect as () => { owner: string })().owner).toBe("b");
+		expect(refs).toEqual(["a", "b"]);
+		const simple = (tip.props.content as () => HTMLElement)();
+		expect(simple.children[0].children[1].textContent).toBe(": b");
+		cy.$id("a").emit("mouseout");
+		expect(tip.hide).not.toHaveBeenCalled();
+		// Exactly one retarget and one expansion: the first hover's pending
+		// expansion is cancelled, not merely overridden.
+		vi.advanceTimersByTime(1000);
+		expect(setProps).toHaveBeenCalledTimes(2);
+		const detail = (tip.props.content as () => HTMLElement)();
+		expect(detail.children[0].children[2].children[0].children[1].textContent).toBe("2");
+		cy.$id("b").emit("mouseout");
+		expect(tip.hide).not.toHaveBeenCalled();
+	} finally {
+		delete prototype.popperRef;
+	}
+});
+
 test("hover class updates touch only the neighborhood of a fixed-degree node", () => {
 	const cy = render(Array.from({ length: 100 }, (_, i) => node(`n${i}`, [`n${(i + 1) % 100}`])));
 	const prototype = Object.getPrototypeOf(cy.nodes()[0]) as { addClass: cytoscape.CollectionReturnValue["addClass"] };
