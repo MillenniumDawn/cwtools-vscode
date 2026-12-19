@@ -13,6 +13,7 @@
 * Watch `**/*.cwt` only when the selected rules folder is in the workspace. External rules folders keep their own watcher. (#1696)
 * The client build no longer copies the Stellaris test workspace into `dist/extension/bin/client/test/workspaces`. Nothing read that copy, and the vsix already excluded it. (#1700)
 * Modifier completions now share one scope list per category instead of copying it for every expanded key. (#1686)
+* Warn when an explicit balance-of-power selector names another balance's side instead of one of its own. Dynamic and omitted selectors stay quiet. Out-of-range numeric literals are underlined at the value rather than the whole assignment. (#1719)
 * Modifier completion now ranks `enum[...]` modifiers such as `enum[project_tag]_speed_factor` by their category's scopes. Before, the expanded keys were offered but had no scope entry, so they always ranked as neutral and never sank in a scope they do not support. (#1685)
 * Use `--report-type json-detailed` with `validate`, `loc` or `rules` for versioned JSON with source positions, a report root and baseline suppression counts. The original `json` output is unchanged. (#1711)
 * Add `cwtools validate --refresh-hashes` to keep known findings that still apply when writing `--output-hashes`. The report still hides them, and the default export still includes only new findings. (#1710)

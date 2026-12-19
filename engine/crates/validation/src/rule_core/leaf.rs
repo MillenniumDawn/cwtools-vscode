@@ -381,17 +381,30 @@ fn report_unexpected_value(
     let key = table
         .with_string(leaf.key.normal, |s| s.to_string())
         .unwrap_or_default();
+    // A numeric literal that violates a numeric rule has a precise value span.
+    // Preserve the key as the suppression anchor for split-line assignments;
+    // moving across comments would invalidate an existing key-line ignore.
+    let span = if matches!(
+        right,
+        NewField::ValueField(ValueType::Float { .. } | ValueType::Int { .. })
+    ) && matches!(leaf.value, Value::Int(_) | Value::Float(_))
+        && leaf.value_pos.start.line == leaf.pos.start.line
+    {
+        leaf.value_pos
+    } else {
+        leaf.pos
+    };
     let mut err = ValidationError::from_code(
         &error_codes::CW240_UNEXPECTED_VALUE,
         ctx.file_path,
-        leaf.pos.start.line,
-        leaf.pos.start.col,
+        span.start.line,
+        span.start.col,
         &[&format!(
             "Field '{}' has value '{}', expected {}",
             key, actual, expected
         )],
     )
-    .with_end(leaf.pos.end);
+    .with_end(span.end);
     if let NewField::ValueField(ValueType::Enum(enum_name)) = right
         && let Some(&idx) = ctx.ruleset.enum_by_name().get(enum_name)
         && let Some(cand) = best_suggestion(

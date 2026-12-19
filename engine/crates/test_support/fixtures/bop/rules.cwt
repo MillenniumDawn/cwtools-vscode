@@ -1,0 +1,19 @@
+types = {
+    type[balance_of_power] = { path = "game/common/bop" }
+}
+balance_of_power = {
+    ## cardinality = 0..1
+    left_side = value[bop_side]
+    ## cardinality = 0..1
+    right_side = value[bop_side]
+    ## cardinality = 0..1
+    initial_value = float[-1..1]
+    ## cardinality = 0..inf
+    side = {
+        id = value_set[bop_side]
+        ## cardinality = 0..inf
+        range = { min = float[-1..1] max = float[-1..1] }
+    }
+    ## cardinality = 0..inf
+    inline_script = scalar
+}
