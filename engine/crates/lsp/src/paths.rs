@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use tower_lsp::lsp_types::Url;
 
 use crate::state::LineIndex;
@@ -494,6 +496,18 @@ pub(crate) fn loc_display_text(desc: &str) -> &str {
         return strip_loc_comment(rest).trim_end();
     }
     strip_loc_comment(desc).trim_end()
+}
+
+pub(crate) fn loc_entry_display<'a>(
+    file: &cwtools_localization::LocFile,
+    entry: &'a cwtools_localization::LocEntry,
+) -> Cow<'a, str> {
+    match file.csv_dialect {
+        Some(dialect) if dialect != cwtools_localization::CsvDialect::Plain => {
+            dialect.value(&entry.desc)
+        }
+        _ => Cow::Borrowed(loc_display_text(&entry.desc)),
+    }
 }
 
 pub(crate) fn lang_display_name(lang: cwtools_localization::Lang) -> &'static str {

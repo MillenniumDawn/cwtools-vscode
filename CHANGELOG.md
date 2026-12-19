@@ -1,6 +1,8 @@
 ### Unreleased
 
+* Export graph images with one PNG encode instead of three, keeping full graph bounds and the node overlay. (#1697)
 * Release the compressed vanilla cache as soon as decoding finishes, before rebuilding the index. (#1684)
+* Read quoted semicolons in Crusader Kings II and Victoria II localisation without shifting translations into the wrong languages. CSV reference diagnostics point to the original value column. Vanilla caches now use the same quoting rules as a live scan. Rebuild explicit `.cwv` files with `cache-vanilla`. (#1715)
 * Use one FNV-1a implementation for parse and vanilla cache keys, replacement paths and diagnostic hashes. Existing caches and hash baselines still match. (#1693)
 * Reserve space for each file's parse cache string pool and use `FxHashMap` for lookups. The cache format is unchanged. (#1682)
 * Drop the unused `cwtools_lsp` and `cwtools_cli` entries from the engine's workspace dependencies. No crate inherited them, and newer cargo warned about them on every build. (#1666)
@@ -10,18 +12,24 @@
 * The CLI and editor flag proven circular `relative_position_id` chains in self-contained HOI4 focus trees. Prerequisites and conditional offsets are not layout anchors. (#1720)
 * Update `semver` from 7.8.5 to 7.8.6 to fix excessive CPU use when parsing long version ranges (GHSA-rfgr-cjwv-66j6).
 * Semantic highlighting reads lines directly from the document instead of copying each line into a character buffer. (#1680)
+* Split the LSP validation tests by the behavior they exercise; watched-file tests now live beside the scanner. No validation behavior changes. (#1689)
 * Watch `**/*.cwt` only when the selected rules folder is in the workspace. External rules folders keep their own watcher. (#1696)
+* Resolve named CWT scope groups across config files. Validation checks target membership and completion filters known incompatible targets. Missing groups, empty groups, and groups with unknown members report CW601 at the reference without cascading into game scripts. (#1713)
 * The client build no longer copies the Stellaris test workspace into `dist/extension/bin/client/test/workspaces`. Nothing read that copy, and the vsix already excluded it. (#1700)
 * Modifier completions now share one scope list per category instead of copying it for every expanded key. (#1686)
+* Warn when an explicit balance-of-power selector names another balance's side instead of one of its own. Dynamic and omitted selectors stay quiet. Out-of-range numeric literals are underlined at the value rather than the whole assignment. (#1719)
 * Modifier completion now ranks `enum[...]` modifiers such as `enum[project_tag]_speed_factor` by their category's scopes. Before, the expanded keys were offered but had no scope entry, so they always ranked as neutral and never sank in a scope they do not support. (#1685)
 * Use `--report-type json-detailed` with `validate`, `loc` or `rules` for versioned JSON with source positions, a report root and baseline suppression counts. The original `json` output is unchanged. (#1711)
 * Add `cwtools validate --refresh-hashes` to keep known findings that still apply when writing `--output-hashes`. The report still hides them, and the default export still includes only new findings. (#1710)
 * `clause_single_alias` now checks anonymous blocks against the referenced alias, even when another `.cwt` file defines it. (#1717)
 * When an alias key has both a `= yes` overload and a block overload, a block value is now checked against the block overload. The `= yes` overload used to accept any block, so mistakes inside scripted effect calls like `my_effect = { ... }`, and inside scope blocks whose name matches a scripted effect, went unreported. Values written as `= yes` are unchanged. (#1202)
+* A literal scalar overload no longer masks typos in a named block. Block alias scope and branch-budget checks also ignore inapplicable literal overloads. (#1728)
 * Skip modifier lookups for scalar fields where the result cannot affect validation. Zero modifiers still report CW235. (#1670)
 * Reuse one tooltip as you move between graph nodes instead of keeping a tooltip for every node you hovered over. Hold the pointer still for a second to see the details. (#1698)
 * A graph request now takes one snapshot of open files instead of taking a new one for each node. (#1549)
 * The fix-all and format-workspace commands share one handler, and the palette context keys come from one table that reads the server's command list once. The messages and the key states are unchanged. The comment that called the graph panel lazily imported now says it loads at every activation. (#1694, #1695)
+
+* Benchmarks find the corpus and rule checkouts from nested linked worktrees. Explicit checkout paths still take precedence. (#1736)
 
 ### 4.0.18
 

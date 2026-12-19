@@ -97,7 +97,7 @@ fn lang_fsharp_name(lang: Lang) -> &'static str {
 }
 
 fn lang_header_diagnostic(file: &LocFile) -> Option<LocDiagnostic> {
-    if file.is_csv {
+    if file.csv_dialect.is_some() {
         return None;
     }
     let (code, severity, message): (&'static str, ErrorSeverity, String) = match check_loc_file_lang(
@@ -411,16 +411,15 @@ pub fn validate_parsed_loc_files(
     )
 }
 
-pub fn validate_parsed_loc_files_with_additional_keys(
-    files: &[LocFile],
+pub fn validate_parsed_loc_files_with_additional_keys<'a>(
+    files: impl IntoIterator<Item = &'a LocFile>,
     path: &str,
     union: &LocKeySet,
     additional_loc_keys: &HashSet<String>,
     extra_valid_refs: &HashSet<String>,
 ) -> Vec<LocDiagnostic> {
     files
-        .iter()
-        .filter(|file| !file.is_csv)
+        .into_iter()
         .flat_map(|file| {
             build_diagnostics(
                 file,

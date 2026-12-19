@@ -9,6 +9,7 @@ fn loc_keys_of_extracts_lowercased_keys() {
     let keys = loc_keys_of(
         "l_english:\n MY_Key: \"hi\"\n other_key: \"x\"\n",
         "a_l_english.yml",
+        None,
     );
     assert!(keys.contains("my_key"), "got: {:?}", keys);
     assert!(keys.contains("other_key"), "got: {:?}", keys);
@@ -18,7 +19,7 @@ fn loc_keys_of_extracts_lowercased_keys() {
 #[test]
 fn loc_cache_scopes_mixed_case_refs_and_falls_back_safely() {
     let text = "l_english:\n malformed line\n KEY:0 \"$MiXeD_Key$\"\n";
-    let files = try_parse_loc_buffer(text, "a_l_english.yml").unwrap();
+    let files = try_parse_loc_buffer(text, "a_l_english.yml", None).unwrap();
     assert!(!files[0].parse_errors.is_empty());
     let cache = loc_cache(7, text.len(), files);
     assert!(cache.references.contains("mixed_key"));
@@ -29,7 +30,7 @@ fn loc_cache_scopes_mixed_case_refs_and_falls_back_safely() {
     assert!(!loc_cache_needs_revalidation(Some(&cache), 7, &unrelated));
     assert!(loc_cache_needs_revalidation(Some(&cache), 8, &unrelated));
     assert!(loc_cache_needs_revalidation(None, 7, &unrelated));
-    assert!(try_parse_loc_buffer("l_english", "a_l_english.yml").is_err());
+    assert!(try_parse_loc_buffer("l_english", "a_l_english.yml", None).is_err());
 }
 
 #[test]

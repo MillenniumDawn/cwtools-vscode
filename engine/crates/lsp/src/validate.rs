@@ -4,6 +4,8 @@ use std::sync::Arc;
 use tower_lsp::lsp_types::*;
 use tracing::Instrument;
 
+use cwtools_game::constants::Game;
+use cwtools_localization::CsvDialect;
 use cwtools_parser::ast::{ParseError, ParsedFile};
 use cwtools_parser::parser::{parse_string, parse_string_without_comments};
 use cwtools_rules::rules_types::RuleSet;
@@ -196,7 +198,7 @@ pub(crate) fn loc_diag_to_validation_error(
         message: d.message.clone(),
         severity: d.severity,
         line: d.line as u32,
-        col: d.col.saturating_sub(1) as u16,
+        col: d.col.saturating_sub(1).min(u16::MAX as usize) as u16,
         file: d.file.as_str().into(),
         code: Some(d.code),
         fix: d.fix.clone(),
@@ -208,18 +210,19 @@ pub(crate) fn loc_diag_to_validation_error(
 fn try_parse_loc_buffer(
     text: &str,
     path: &str,
+    game: Option<Game>,
 ) -> Result<Vec<cwtools_localization::LocFile>, cwtools_localization::LocFileParseError> {
-    cwtools_localization::parse_loc_files(path, text, None)
+    cwtools_localization::parse_loc_files_for_game(path, text, None, game)
 }
 
 pub fn parse_loc_buffer(text: &str, path: &str) -> Vec<cwtools_localization::LocFile> {
-    try_parse_loc_buffer(text, path).unwrap_or_default()
+    try_parse_loc_buffer(text, path, None).unwrap_or_default()
 }
 
 /// Lowercased loc keys defined in a single loc file's text. A cheap single-file
 /// parse used to keep the live overlay current on edit (#36).
-pub(crate) fn loc_keys_of(text: &str, path: &str) -> HashSet<String> {
-    loc_keys_from(&parse_loc_buffer(text, path))
+pub(crate) fn loc_keys_of(text: &str, path: &str, game: Option<Game>) -> HashSet<String> {
+    loc_keys_from(&try_parse_loc_buffer(text, path, game).unwrap_or_default())
 }
 
 fn loc_keys_from(files: &[cwtools_localization::LocFile]) -> HashSet<String> {
@@ -1880,13 +1883,13 @@ impl Backend {
                 continue;
             }
             for entry in &file.entries {
-                let display = crate::paths::loc_display_text(&entry.desc);
+                let display = crate::paths::loc_entry_display(file, entry);
                 if !display.is_empty() {
                     let key = loc_index
                         .as_deref()
                         .and_then(|index| index.key(&entry.key))
                         .unwrap_or_else(|| Arc::from(entry.key.to_lowercase()));
-                    entries.push((key, lang, display.to_string()));
+                    entries.push((key, lang, display.into_owned()));
                 }
             }
         }
@@ -1996,6 +1999,20 @@ impl Backend {
         additional_loc_keys: &HashSet<String>,
         extra: &HashSet<String>,
     ) -> Vec<Diagnostic> {
+        let loc_languages = if files.first().is_some_and(|file| file.csv_dialect.is_some()) {
+            self.state.config.read().loc_languages.clone()
+        } else {
+            None
+        };
+        let files = files.iter().filter(|file| match file.csv_dialect {
+            Some(CsvDialect::Ck2 | CsvDialect::Vic2) => file.lang.is_none_or(|lang| {
+                loc_languages
+                    .as_ref()
+                    .is_none_or(|langs| langs.contains(&lang))
+            }),
+            Some(_) => false,
+            None => true,
+        });
         let loc_guard = self.state.loc_index.read();
         let empty_union = cwtools_localization::LocKeySet::default();
         let union: &cwtools_localization::LocKeySet = loc_guard
@@ -2044,13 +2061,16 @@ impl Backend {
                 .collect()
         };
         targets.retain(|target| !self.is_ignored_uri(&target.uri));
-        let encoding = self.state.config.read().position_encoding.clone();
+        let (encoding, game) = {
+            let config = self.state.config.read();
+            (config.position_encoding.clone(), config.game())
+        };
         for target in targets {
             let path = uri_to_path_str(&target.uri);
             let cache = match target.cache {
                 Some(cache) => cache,
                 None => {
-                    let (cache, cacheable) = match try_parse_loc_buffer(&target.text, &path) {
+                    let (cache, cacheable) = match try_parse_loc_buffer(&target.text, &path, game) {
                         Ok(files) => (loc_cache(target.version, target.text.len(), files), true),
                         Err(_) => (
                             loc_cache(target.version, target.text.len(), Vec::new()),
@@ -2113,7 +2133,8 @@ impl Backend {
         path: &str,
         text: &str,
     ) -> HashSet<String> {
-        let keys = loc_keys_of(text, path);
+        let game = self.state.config.read().game();
+        let keys = loc_keys_of(text, path, game);
         match loc_key_update(&self.state.loc_watched_overlay, uri, keys) {
             Some(LocKeyUpdate { keys, changed }) => {
                 self.loc_watched_overlay_mut().insert(uri.to_string(), keys);
@@ -2255,6 +2276,7 @@ impl Backend {
 
         if crate::paths::is_loc_file(uri) {
             let path = uri_to_path_str(uri);
+            let game = self.state.config.read().game();
             // Open docs only: a watched closed file in the live overlay left a stale entry and
             // fired a whole-file first-sight sweep (#90); those use `loc_watched_overlay`.
             // Parsing and linting are sync CPU work, so keep them off the runtime worker (#87).
@@ -2263,7 +2285,7 @@ impl Backend {
                     let source_hash = cwtools_cache::workspace::content_hash(text);
                     // One parse of the edited buffer, shared by the key set, the diagnostics and
                     // the hover text below (#87).
-                    let parsed_loc = try_parse_loc_buffer(text, &path);
+                    let parsed_loc = try_parse_loc_buffer(text, &path, game);
                     let cache_version = parsed_version.filter(|_| parsed_loc.is_ok());
                     let parsed_loc = parsed_loc.unwrap_or_default();
                     // Build every per-entry piece before the document lock, which did_change,
@@ -2599,7 +2621,30 @@ mod truncation_tests;
 mod whole_line_range_tests;
 
 #[cfg(test)]
+mod cancellation_tests;
+
+#[cfg(test)]
+mod dependent_tests;
+
+#[cfg(test)]
 mod ignored_tests;
+
+#[cfg(test)]
+mod loc_rebuild_tests;
+
+#[cfg(test)]
+mod publication_tests;
+
+#[cfg(test)]
+mod save_tests;
+
+#[cfg(test)]
+mod test_support;
+
+// Keep the watched-file tests beside the scanner without exposing validation internals.
+#[cfg(test)]
+#[path = "scan/watched_tests.rs"]
+mod watched_tests;
 
 #[cfg(test)]
 mod inline_ignore_tests;

@@ -942,7 +942,8 @@ impl Backend {
 
         let disk_loc_keys = disk_loc_text.as_ref().map(|text| {
             let path = crate::paths::uri_to_path_str(&uri);
-            tokio::task::block_in_place(|| crate::validate::loc_keys_of(text, &path))
+            let game = self.state.config.read().game();
+            tokio::task::block_in_place(|| crate::validate::loc_keys_of(text, &path, game))
         });
 
         let (exports_before, names_before) = {

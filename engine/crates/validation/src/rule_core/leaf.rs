@@ -9,7 +9,7 @@ use cwtools_string_table::string_table::StringTable;
 use crate::common::*;
 use crate::ctx::ValidationCtx;
 use crate::loc_field::validate_localisation_field;
-use crate::scope::validate_scope_target;
+use crate::scope::scope_target_error;
 use cwtools_error_codes as error_codes;
 
 use super::children::validate_math_clause;
@@ -341,30 +341,42 @@ pub(super) fn validate_leaf(
             return;
         }
 
-        if let NewField::ScopeField(expected) = right
-            && ctx.scope_checks
-            && let Some(sc) = scope_context.as_mut()
-        {
-            with_leaf_value_str(&leaf.value, table, |raw| {
-                let value = match leaf.value {
-                    Value::QString(_) => raw
-                        .strip_prefix('"')
-                        .and_then(|s| s.strip_suffix('"'))
-                        .unwrap_or(raw),
-                    _ => raw,
-                };
-                let is_variable = |name: &str| {
-                    ctx.is_loop_var(name)
-                        || type_index.is_some_and(|idx| idx.var_index.contains(name))
-                };
-                validate_scope_target(sc, value, expected, is_variable, leaf, file_path, errors);
-            });
+        if let Some(error) = field_scope_error(ctx, right, &leaf.value, leaf.pos, scope_context) {
+            errors.push(error);
         }
 
         if !field_matches_value(right, &leaf.value, table, ctx.ruleset) {
             report_unexpected_value(ctx, leaf, right, errors);
         }
     }
+}
+
+pub(super) fn field_scope_error(
+    ctx: &ValidationCtx,
+    field: &NewField,
+    value: &Value,
+    pos: cwtools_parser::ast::SourceRange,
+    scope_context: &mut Option<ScopeContext>,
+) -> Option<ValidationError> {
+    if !ctx.scope_checks {
+        return None;
+    }
+    let expected = ctx.ruleset.expected_scopes(field)?;
+    let sc = scope_context.as_mut()?;
+    with_leaf_value_str(value, ctx.table, |raw| {
+        let target = if matches!(value, Value::QString(_)) {
+            unquote(raw)
+        } else {
+            raw
+        };
+        let is_variable = |name: &str| {
+            ctx.is_loop_var(name)
+                || ctx
+                    .type_index
+                    .is_some_and(|idx| idx.var_index.contains(name))
+        };
+        scope_target_error(sc, target, expected, is_variable, pos, ctx.file_path)
+    })
 }
 
 /// The single CW240 unexpected-value emitter, shared by every keyed rule arm
@@ -381,17 +393,30 @@ fn report_unexpected_value(
     let key = table
         .with_string(leaf.key.normal, |s| s.to_string())
         .unwrap_or_default();
+    // A numeric literal that violates a numeric rule has a precise value span.
+    // Preserve the key as the suppression anchor for split-line assignments;
+    // moving across comments would invalidate an existing key-line ignore.
+    let span = if matches!(
+        right,
+        NewField::ValueField(ValueType::Float { .. } | ValueType::Int { .. })
+    ) && matches!(leaf.value, Value::Int(_) | Value::Float(_))
+        && leaf.value_pos.start.line == leaf.pos.start.line
+    {
+        leaf.value_pos
+    } else {
+        leaf.pos
+    };
     let mut err = ValidationError::from_code(
         &error_codes::CW240_UNEXPECTED_VALUE,
         ctx.file_path,
-        leaf.pos.start.line,
-        leaf.pos.start.col,
+        span.start.line,
+        span.start.col,
         &[&format!(
             "Field '{}' has value '{}', expected {}",
             key, actual, expected
         )],
     )
-    .with_end(leaf.pos.end);
+    .with_end(span.end);
     if let NewField::ValueField(ValueType::Enum(enum_name)) = right
         && let Some(&idx) = ctx.ruleset.enum_by_name().get(enum_name)
         && let Some(cand) = best_suggestion(
@@ -542,13 +567,16 @@ pub(crate) fn field_matches_value(
             .unwrap_or(false),
         (NewField::TypeField(_), Value::Int(_) | Value::Float(_)) => true,
 
-        (NewField::ScopeField(_), Value::String(t))
-        | (NewField::ScopeField(_), Value::QString(t)) => table
+        (
+            NewField::ScopeField(_) | NewField::ScopeGroupField(_),
+            Value::String(t) | Value::QString(t),
+        ) => table
             .with_string(t.normal, |s| !s.is_empty())
             .unwrap_or(false),
-        (NewField::ScopeField(_), Value::Int(_)) | (NewField::ScopeField(_), Value::Float(_)) => {
-            true
-        }
+        (
+            NewField::ScopeField(_) | NewField::ScopeGroupField(_),
+            Value::Int(_) | Value::Float(_),
+        ) => true,
 
         (NewField::VariableField { min, max, .. }, Value::Float(v)) => *v >= *min && *v <= *max,
         (NewField::VariableField { min, max, .. }, Value::Int(v)) => {
@@ -611,6 +639,7 @@ pub(crate) fn field_matches_value(
         (
             NewField::TypeField(_)
             | NewField::ScopeField(_)
+            | NewField::ScopeGroupField(_)
             | NewField::VariableField { .. }
             | NewField::LocalisationField { .. }
             | NewField::FilepathField { .. }
@@ -635,6 +664,7 @@ fn field_to_description(field: &NewField) -> String {
             format!("a number between {} and {}", min, max)
         }
         NewField::ScopeField(scopes) => format!("scope {:?}", scopes),
+        NewField::ScopeGroupField(name) => format!("scope group `{name}`"),
         NewField::LocalisationField { synced, .. } => format!("localisation (synced={})", synced),
         _ => "unknown field type".to_string(),
     }

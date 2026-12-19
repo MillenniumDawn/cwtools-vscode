@@ -897,3 +897,49 @@ fn test_validate_refresh_hashes_flag_behavior() {
         .code(2)
         .stderr(predicate::str::contains("--refresh-hashes"));
 }
+
+#[test]
+fn bop_selectors_and_bounds_have_one_value_span_in_sarif() {
+    let tmp = write_tree(&[
+        (
+            "rules/bop.cwt",
+            include_str!("../../../test_support/fixtures/bop/rules.cwt"),
+        ),
+        (
+            "mod/common/bop/sides.txt",
+            include_str!("../../../test_support/fixtures/bop/sides.txt"),
+        ),
+    ]);
+    let out = cwtools()
+        .args(["validate", "--game", "hoi4", "--directory"])
+        .arg(tmp.path().join("mod"))
+        .arg("--rules")
+        .arg(tmp.path().join("rules"))
+        .args(["--report-type", "sarif"])
+        .output()
+        .unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let results = report["runs"][0]["results"].as_array().unwrap();
+    let mut spans = Vec::new();
+    for row in results {
+        let Some(code @ ("CW240" | "CW285")) = row["ruleId"].as_str() else {
+            continue;
+        };
+        let at = &row["locations"][0]["physicalLocation"]["region"];
+        spans.push((
+            code,
+            at["startLine"].as_u64().unwrap(),
+            at["startColumn"].as_u64().unwrap(),
+            at["endColumn"].as_u64().unwrap(),
+        ));
+    }
+    spans.sort_unstable();
+    assert_eq!(
+        spans,
+        [
+            ("CW240", 4, 21, 25),
+            ("CW285", 2, 17, 26),
+            ("CW285", 33, 17, 26),
+        ]
+    );
+}

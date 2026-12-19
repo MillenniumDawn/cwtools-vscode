@@ -835,7 +835,7 @@ impl Session {
                                 vanilla_loc_paths(&report, vanilla_dir, Some(&vanilla_shadow));
                             base_game_loc = Some(if cache_write_target.is_some() {
                                 // The cache keeps every language; the session narrows its copy.
-                                let mut loc = read_vanilla_loc(loc_paths, None);
+                                let mut loc = read_vanilla_loc(loc_paths, None, Some(game));
                                 write_cache(Ok(vanilla_cache_aux(
                                     &report,
                                     &loc,
@@ -847,7 +847,7 @@ impl Session {
                                 }
                                 loc
                             } else {
-                                read_vanilla_loc(loc_paths, loc_languages.as_deref())
+                                read_vanilla_loc(loc_paths, loc_languages.as_deref(), Some(game))
                             });
                             walked_paths = Some(
                                 report
@@ -937,13 +937,18 @@ impl Session {
 
         let modifier_keys = build_modifier_keys(&ruleset, &type_index);
 
-        let mut loc_service =
-            LocService::from_paths(loc_paths, ScanBudget::default(), loc_languages.as_deref());
+        let mut loc_service = LocService::from_paths_for_game(
+            loc_paths,
+            ScanBudget::default(),
+            loc_languages.as_deref(),
+            Some(game),
+        );
         let mut loc_index = LocIndex::build_scoped(&loc_service, loc_languages.as_deref());
-        let parent_loc_service = LocService::from_paths(
+        let parent_loc_service = LocService::from_paths_for_game(
             parent_loc_paths.into_iter().map(|file| file.path).collect(),
             ScanBudget::default(),
             loc_languages.as_deref(),
+            Some(game),
         );
         let parent_loc_index =
             LocIndex::build_scoped(&parent_loc_service, loc_languages.as_deref());
@@ -972,7 +977,7 @@ impl Session {
                             Vec::new()
                         }
                     };
-                    read_vanilla_loc(vanilla_paths, loc_languages.as_deref())
+                    read_vanilla_loc(vanilla_paths, loc_languages.as_deref(), Some(game))
                 }
             };
             let vanilla_index = LocIndex::build_scoped(&vanilla_loc, None);
@@ -1504,10 +1509,10 @@ fn localisation_paths(
     )
 }
 
-fn read_vanilla_loc(paths: Vec<PathBuf>, langs: Option<&[Lang]>) -> LocService {
+fn read_vanilla_loc(paths: Vec<PathBuf>, langs: Option<&[Lang]>, game: Option<Game>) -> LocService {
     #[cfg(test)]
     probe::LOC_READS.with_borrow_mut(|reads| reads.extend(paths.iter().cloned()));
-    LocService::from_paths(paths, ScanBudget::default(), langs)
+    LocService::from_paths_for_game(paths, ScanBudget::default(), langs, game)
 }
 
 pub fn load_loc_service(
@@ -1515,6 +1520,7 @@ pub fn load_loc_service(
     langs: Option<&[Lang]>,
     ignore_files: &[String],
     ignore_dirs: &[String],
+    game: Option<Game>,
 ) -> Result<LocService, FileError> {
     let roots: Vec<PathBuf> = dirs.iter().map(|dir| (*dir).to_path_buf()).collect();
     let paths = localisation_paths(
@@ -1523,7 +1529,12 @@ pub fn load_loc_service(
         ignore_dirs,
         DiscoveryPolicy::Workspace,
     )?;
-    Ok(LocService::from_paths(paths, ScanBudget::default(), langs))
+    Ok(LocService::from_paths_for_game(
+        paths,
+        ScanBudget::default(),
+        langs,
+        game,
+    ))
 }
 
 /// Cache file for `game` at `fingerprint` under `dir`. The name comes from the cache
@@ -1816,34 +1827,21 @@ fn discover_file_index_paths(
 pub fn build_vanilla_cache_aux(
     vanilla_dir: &Path,
     index: &TypeIndex,
-) -> Result<cwtools_index::vanilla_cache::VanillaCacheAux, FileError> {
-    build_vanilla_cache_aux_with_optional_shadow(vanilla_dir, index, None)
-}
-
-pub fn build_vanilla_cache_aux_with_shadow(
-    vanilla_dir: &Path,
-    index: &TypeIndex,
-    shadow: &LayerShadow,
-) -> Result<cwtools_index::vanilla_cache::VanillaCacheAux, FileError> {
-    build_vanilla_cache_aux_with_optional_shadow(vanilla_dir, index, Some(shadow))
-}
-
-fn build_vanilla_cache_aux_with_optional_shadow(
-    vanilla_dir: &Path,
-    index: &TypeIndex,
+    game: Option<Game>,
     shadow: Option<&LayerShadow>,
 ) -> Result<cwtools_index::vanilla_cache::VanillaCacheAux, FileError> {
-    build_vanilla_cache_aux_with_budget(vanilla_dir, index, shadow, ScanBudget::default())
+    build_vanilla_cache_aux_with_budget(vanilla_dir, index, game, shadow, ScanBudget::default())
 }
 
 fn build_vanilla_cache_aux_with_budget(
     vanilla_dir: &Path,
     index: &TypeIndex,
+    game: Option<Game>,
     shadow: Option<&LayerShadow>,
     budget: ScanBudget,
 ) -> Result<cwtools_index::vanilla_cache::VanillaCacheAux, FileError> {
     let report = vanilla_walk(vanilla_dir, budget)?;
-    let loc = read_vanilla_loc(vanilla_loc_paths(&report, vanilla_dir, shadow), None);
+    let loc = read_vanilla_loc(vanilla_loc_paths(&report, vanilla_dir, shadow), None, game);
     Ok(vanilla_cache_aux(&report, &loc, index, shadow))
 }
 
@@ -2505,7 +2503,7 @@ mod tests {
                 max_files,
                 ..ScanBudget::default()
             };
-            build_vanilla_cache_aux_with_budget(&root, &TypeIndex::new(), None, budget)
+            build_vanilla_cache_aux_with_budget(&root, &TypeIndex::new(), None, None, budget)
         };
         std::fs::create_dir_all(root.join("gfx")).unwrap();
         for name in ["a.dds", "b.dds", "c.dds"] {
@@ -3011,15 +3009,21 @@ mod tests {
             "l_french:\n k2:0 \"bonjour\"\n",
         )
         .unwrap();
-        let all = load_loc_service(&[tmp.path()], None, &[], &[]).unwrap();
+        let all = load_loc_service(&[tmp.path()], None, &[], &[], None).unwrap();
         assert_eq!(all.files().len(), 2);
-        let scoped = load_loc_service(&[tmp.path()], Some(&[Lang::English]), &[], &[]).unwrap();
+        let scoped =
+            load_loc_service(&[tmp.path()], Some(&[Lang::English]), &[], &[], None).unwrap();
         assert_eq!(scoped.files().len(), 1);
         assert_eq!(scoped.files()[0].lang, Some(Lang::English));
         std::fs::write(loc.join("names.csv"), "key;english;french\nfoo;Foo;Bar\n").unwrap();
         let scoped_with_csv =
-            load_loc_service(&[tmp.path()], Some(&[Lang::English]), &[], &[]).unwrap();
-        assert!(scoped_with_csv.files().iter().any(|f| f.is_csv));
+            load_loc_service(&[tmp.path()], Some(&[Lang::English]), &[], &[], None).unwrap();
+        assert!(
+            scoped_with_csv
+                .files()
+                .iter()
+                .any(|f| f.csv_dialect.is_some())
+        );
     }
 
     #[test]
@@ -3033,7 +3037,8 @@ mod tests {
             "l_english:\n k2:0 \"hi\"\n",
         )
         .unwrap();
-        let filtered = load_loc_service(&[tmp.path()], None, &["skip_*".to_string()], &[]).unwrap();
+        let filtered =
+            load_loc_service(&[tmp.path()], None, &["skip_*".to_string()], &[], None).unwrap();
         assert_eq!(filtered.files().len(), 1);
         assert!(filtered.files()[0].path.contains("keep"));
     }

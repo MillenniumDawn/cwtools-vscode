@@ -1,3 +1,5 @@
+mod bop;
+
 use super::common::{Block, as_block, child_key_eq, walk_blocks};
 use crate::{ValidationError, error_codes};
 use cwtools_parser::ast::{Child, ParsedFile, Value};
@@ -65,6 +67,7 @@ pub fn validate_hoi4(
         warn_redundant_default(block, &defaults, ast, table, file_path, &mut redundant);
     });
     errors.append(&mut redundant);
+    bop::check(ast, table, file_path, errors);
 }
 
 fn is_designer_file(file_path: &str) -> bool {

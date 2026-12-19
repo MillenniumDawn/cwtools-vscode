@@ -447,6 +447,7 @@ pub(crate) fn field_matches_key(
         NewField::ValueField(ValueType::DateTime) => is_datetime_shape(key),
         NewField::TypeField(tt) => type_field_matches_key(tt, key, type_index),
         NewField::ScopeField(_)
+        | NewField::ScopeGroupField(_)
         | NewField::VariableField { .. }
         | NewField::VariableGetField(_)
         | NewField::VariableSetField(_)
