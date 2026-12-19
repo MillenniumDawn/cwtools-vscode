@@ -9,6 +9,7 @@ mod alias_value_set_case;
 mod basics;
 mod cardinality_keys;
 mod cardinality_position;
+mod clause_single_alias;
 mod default_bool;
 mod derived_equipment;
 mod dispatch_resolution;

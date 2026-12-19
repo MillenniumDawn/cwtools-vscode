@@ -240,8 +240,16 @@ pub(crate) fn children_to_rules(
                             }
                             continue;
                         }
-                        let left = field_from_string(&key);
                         let right = field_from_string(&right_str);
+                        // The label is not a script key. Keep the alias reference until all
+                        // config files have been merged and the bounded resolver can expand it.
+                        let left = if matches!(right, NewField::SingleAliasField(_))
+                            && get_setting_from_string(&key, "clause_single_alias").is_some()
+                        {
+                            NewField::MarkerField(Marker::ClauseSingleAlias)
+                        } else {
+                            field_from_string(&key)
+                        };
                         RuleType::LeafRule { left, right }
                     }
                 };
