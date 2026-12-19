@@ -1,42 +1,7 @@
-use crate::per_game::common::{as_block, child_key_eq};
+use crate::per_game::common::{as_block, child_key_eq, literal_script_id, under_common_txt};
 use crate::{FilePath, ValidationError, error_codes};
-use cwtools_parser::ast::{Child, ParsedFile, Value};
+use cwtools_parser::ast::{Child, ParsedFile};
 use cwtools_string_table::string_table::StringTable;
-
-fn is_bop_path(path: &str) -> bool {
-    let mut parts = path.rsplit(['/', '\\']);
-    let Some(file) = parts.next() else {
-        return false;
-    };
-    if !file
-        .rsplit_once('.')
-        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("txt"))
-    {
-        return false;
-    }
-    let mut below_bop = false;
-    for part in parts {
-        if below_bop && part.eq_ignore_ascii_case("common") {
-            return true;
-        }
-        below_bop = part.eq_ignore_ascii_case("bop");
-    }
-    false
-}
-
-fn literal_id(value: &Value, table: &StringTable) -> Option<String> {
-    let (Value::String(tokens) | Value::QString(tokens)) = value else {
-        return None;
-    };
-    table.with_string(tokens.normal, |raw| {
-        let id = cwtools_parser::unquote(raw);
-        (!id.is_empty()
-            && id
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')))
-        .then(|| id.to_string())
-    })?
-}
 
 fn has_expansion(children: &[Child], ast: &ParsedFile, table: &StringTable) -> bool {
     children.iter().any(|child| {
@@ -70,9 +35,9 @@ fn local_sides(children: &[Child], ast: &ParsedFile, table: &StringTable) -> Opt
         if ids.next().is_some() {
             return None;
         }
-        sides.push(literal_id(&ast.arena.leaves[*idx as usize].value, table)?);
+        sides.push(literal_script_id(&ast.arena.leaves[*idx as usize].value, table)?);
     }
-    (!sides.is_empty()).then_some(sides)
+    Some(sides)
 }
 
 pub(super) fn check(
@@ -81,7 +46,7 @@ pub(super) fn check(
     path: &FilePath,
     errors: &mut Vec<ValidationError>,
 ) {
-    if !is_bop_path(path) || !ast.errors.is_empty() {
+    if !under_common_txt(path, "bop") || !ast.errors.is_empty() {
         return;
     }
     for top in &ast.root_children {
@@ -99,7 +64,7 @@ pub(super) fn check(
             }
             let Child::Leaf(idx) = child else { continue };
             let leaf = &ast.arena.leaves[*idx as usize];
-            let Some(id) = literal_id(&leaf.value, table) else {
+            let Some(id) = literal_script_id(&leaf.value, table) else {
                 continue;
             };
             if !sides.iter().any(|side| side.eq_ignore_ascii_case(&id)) {
@@ -130,10 +95,14 @@ mod tests {
             "common/bop/nested/test.txt",
             "C:\\mods\\Example\\COMMON\\BOP\\sides.TXT",
         ] {
-            assert!(is_bop_path(path), "{path}");
+            assert!(under_common_txt(path, "bop"), "{path}");
         }
-        for path in ["events/bop/a.txt", "common/bop_old/a.txt", "common/bop/a.gfx"] {
-            assert!(!is_bop_path(path), "{path}");
+        for path in [
+            "events/bop/a.txt",
+            "common/bop_old/a.txt",
+            "common/bop/a.gfx",
+        ] {
+            assert!(!under_common_txt(path, "bop"), "{path}");
         }
     }
 }

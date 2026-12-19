@@ -173,7 +173,7 @@ These are the core rules-engine codes. Severity and message text are computed pe
 | <a id="cw247"></a>CW247 | Error | Trigger/Effect/Modifier {} used in wrong scope. In {} but expect {} | A trigger, effect, or modifier rule was used in the wrong scope. | Emitted |
 | <a id="cw248"></a>CW248 | Error | Invalid scope command {} | A scope command is not valid here. | Emitted (escape hatch `CWTOOLS_NO_SCOPE_CHECKS=1`) |
 
-### CW250-CW253, CW280-CW285 -- Game-specific and cleanup hints
+### CW250-CW253, CW280 and later -- Game-specific and cleanup hints
 
 | ID | Severity | Message | Meaning | Status |
 |---|---|---|---|---|

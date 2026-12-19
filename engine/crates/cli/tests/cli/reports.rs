@@ -886,12 +886,26 @@ fn bop_selectors_and_bounds_have_one_value_span_in_sarif() {
         .unwrap();
     let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     let results = report["runs"][0]["results"].as_array().unwrap();
-    for (code, line, start, end) in [("CW285", 2, 17, 26), ("CW240", 4, 21, 25)] {
-        let hits: Vec<_> = results.iter().filter(|row| row["ruleId"] == code).collect();
-        assert_eq!(hits.len(), 1, "{code}: {results:?}");
-        let region = &hits[0]["locations"][0]["physicalLocation"]["region"];
-        assert_eq!(region["startLine"], line);
-        assert_eq!(region["startColumn"], start);
-        assert_eq!(region["endColumn"], end);
+    let mut spans = Vec::new();
+    for row in results {
+        let Some(code @ ("CW240" | "CW285")) = row["ruleId"].as_str() else {
+            continue;
+        };
+        let at = &row["locations"][0]["physicalLocation"]["region"];
+        spans.push((
+            code,
+            at["startLine"].as_u64().unwrap(),
+            at["startColumn"].as_u64().unwrap(),
+            at["endColumn"].as_u64().unwrap(),
+        ));
     }
+    spans.sort_unstable();
+    assert_eq!(
+        spans,
+        [
+            ("CW240", 4, 21, 25),
+            ("CW285", 2, 17, 26),
+            ("CW285", 33, 17, 26),
+        ]
+    );
 }

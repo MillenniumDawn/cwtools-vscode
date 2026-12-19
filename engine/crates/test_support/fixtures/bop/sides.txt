@@ -29,3 +29,7 @@ inlined = {
     inline_script = add_sides
     side = { id = known }
 }
+no_sides = {
+    left_side = peer_only
+}
+no_selectors = { }

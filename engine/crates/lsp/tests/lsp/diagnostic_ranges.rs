@@ -149,18 +149,34 @@ fn bop_selectors_and_bounds_have_one_value_span_in_the_editor() {
     let frame = server.read_until("the open BoP document's diagnostics", |frame| {
         frame["method"] == "textDocument/publishDiagnostics"
             && frame["params"]["version"].as_i64().is_some()
-            && frame["params"]["uri"].as_str().is_some_and(|u| u.ends_with("sides.txt"))
+            && frame["params"]["uri"]
+                .as_str()
+                .is_some_and(|u| u.ends_with("sides.txt"))
             && diagnostics_of(frame).iter().any(|d| d["code"] == "CW285")
     });
     server.stop();
     let diagnostics = diagnostics_of(&frame);
-    for (code, line, start, end) in [("CW285", 1, 16, 25), ("CW240", 3, 20, 24)] {
-        let hits: Vec<_> = diagnostics.iter().filter(|d| d["code"] == code).collect();
-        assert_eq!(hits.len(), 1, "{code}: {diagnostics:?}");
-        let range = &hits[0]["range"];
-        assert_eq!(range["start"]["line"], line);
-        assert_eq!(range["start"]["character"], start);
-        assert_eq!(range["end"]["line"], line);
-        assert_eq!(range["end"]["character"], end);
+    let mut spans = Vec::new();
+    for row in diagnostics {
+        let Some(code @ ("CW240" | "CW285")) = row["code"].as_str() else {
+            continue;
+        };
+        let at = &row["range"];
+        assert_eq!(at["start"]["line"], at["end"]["line"]);
+        spans.push((
+            code,
+            at["start"]["line"].as_u64().unwrap(),
+            at["start"]["character"].as_u64().unwrap(),
+            at["end"]["character"].as_u64().unwrap(),
+        ));
     }
+    spans.sort_unstable();
+    assert_eq!(
+        spans,
+        [
+            ("CW240", 3, 20, 24),
+            ("CW285", 1, 16, 25),
+            ("CW285", 32, 16, 25),
+        ]
+    );
 }
