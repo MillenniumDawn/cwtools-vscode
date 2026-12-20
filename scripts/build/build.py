@@ -15,6 +15,7 @@ from typing import Any
 from zipfile import BadZipFile, ZipFile
 
 from changelog import release_notes, top_changelog_version
+from cli_release import verified_assets
 from paths import (
     ARTIFACTS_ROOT,
     ENGINE_ROOT,
@@ -497,6 +498,7 @@ def publish_github_release(
         "create",
         tag,
         *vsixes,
+        *verified_assets(ARTIFACTS_ROOT / "cli"),
         "--title",
         tag,
         "--notes-file",

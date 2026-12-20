@@ -9,6 +9,7 @@ from zipfile import ZipFile
 import pytest
 
 import build
+import cli_release
 
 Command = list[str]
 cmd_publish_marketplace = cast(
@@ -119,8 +120,20 @@ def test_an_existing_release_is_skipped_never_deleted(
     assert not marketplace_calls
 
 
+@pytest.fixture(name="cli_assets")
+def _cli_assets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    monkeypatch.setattr(build, "ARTIFACTS_ROOT", tmp_path)
+    binary = tmp_path / "cwtools"
+    binary.write_bytes(b"cli")
+    directory = tmp_path / "cli"
+    for platform in cli_release.ARCHIVES:
+        cli_release.package(platform, binary, directory)
+    names = [*sorted(cli_release.ARCHIVES.values()), "SHA256SUMS"]
+    return [str(directory / name) for name in names]
+
+
 def test_creates_release_when_non_tag_run_does_not_find_existing_release(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cli_assets: list[str]
 ) -> None:
     vsix_root = tmp_path / "vsix"
     vsix_root.mkdir()
@@ -162,6 +175,7 @@ def test_creates_release_when_non_tag_run_does_not_find_existing_release(
             "create",
             "v2.5.0",
             vsix,
+            *cli_assets,
             "--title",
             "v2.5.0",
             "--notes-file",
@@ -514,7 +528,7 @@ def test_prerelease_notes_use_a_trimmed_sha_or_fallback(
 
 
 def test_prerelease_notes_replace_the_missing_changelog_section(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cli_assets: list[str]
 ) -> None:
     vsix_root = tmp_path / "vsix"
     vsix_root.mkdir()
@@ -540,4 +554,5 @@ def test_prerelease_notes_replace_the_missing_changelog_section(
     notes = (vsix_root / "release-notes.md").read_text(encoding="utf-8")
     assert "3.5.42" in notes
     assert "cafef00d" in notes
+    assert commands[-1][4 : 5 + len(cli_assets)] == [vsix, *cli_assets]
     assert commands[-1][-3:] == ["--target", "cafef00d", "--prerelease"]

@@ -272,10 +272,9 @@ jobs:
           GITHUB_SHA="$SOURCE_SHA" python3 scripts/build/release_decisions.py \
             < "$RUNNER_TEMP/ci-runs.json"
 
-  # Build the Rust server natively on each platform. To add or remove a
-  # platform, edit the matrix below -- the staging step is platform-agnostic.
+  # The server and standalone CLI come from the same tested commit.
   build-server:
-    name: Build server (${{ matrix.platform }})
+    name: Build server and CLI (${{ matrix.platform }})
     needs: [check, verify]
     strategy:
       fail-fast: false
@@ -309,7 +308,7 @@ jobs:
             platform: osx-x64
             target: x86_64-apple-darwin
             bin: cwtools-server
-            # No runner here executes an Intel binary, so it gets the header check.
+            # Intel binaries only get the header check.
             execute: false
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -333,13 +332,37 @@ jobs:
           CWTOOLS_BUILD_COMMIT: ${{ needs.check.outputs.sha }}
         run: |
           test "$(git rev-parse HEAD)" = "$CWTOOLS_BUILD_COMMIT"
-          cargo build --locked --release -p cwtools_lsp --target ${{ matrix.target }}
-      # Test the exact file the next step uploads. Binaries this runner can run
-      # complete an LSP initialize, shutdown, exit exchange and leave a sha256
-      # record; the package job requires the VSIX member to match it.
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+          cargo build --locked --release -p cwtools_lsp -p cwtools_cli \
+            --target ${{ matrix.target }}
+      # v7.1.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: "3.12"
+      - name: Smoke test and package the CLI
+        shell: bash
+        env:
+          DIR: ${{ env.ROOT }}/${{ matrix.target }}/release
+          CLI: ${{ runner.os == 'Windows' && 'cwtools.exe' || 'cwtools' }}
+          PLATFORM: ${{ matrix.platform }}
+          EXECUTE: ${{ matrix.execute }}
+        run: |
+          BINARY="$DIR/$CLI"
+          python scripts/smoke_test_vsix.py --binary "$BINARY" \
+            --platform "$PLATFORM"
+          if [ "$EXECUTE" = true ]; then
+            "$BINARY" validate --help
+          fi
+          python scripts/build/cli_release.py "$PLATFORM" "$BINARY"
+      - name: Upload CLI archive and checksum
+        # v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: cli-${{ matrix.platform }}
+          path: artifacts/cli/*
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+      # The VSIX must contain the exact binary that passed the LSP handshake.
       - name: Smoke test server binary
         shell: bash
         env:
@@ -352,11 +375,13 @@ jobs:
             python scripts/smoke_test_vsix.py --binary "$BINARY" \
               --platform "$PLATFORM" --execute --record tested/sha256
           else
-            python scripts/smoke_test_vsix.py --binary "$BINARY" --platform "$PLATFORM"
+            python scripts/smoke_test_vsix.py --binary "$BINARY" \
+              --platform "$PLATFORM"
           fi
       - name: Upload tested hash
         if: matrix.execute
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        # v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: tested-${{ matrix.platform }}
           path: tested/sha256
@@ -364,7 +389,8 @@ jobs:
           retention-days: 1
           overwrite: true
       - name: Upload binary
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        # v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: server-${{ matrix.platform }}
           path: >-
@@ -388,12 +414,14 @@ jobs:
       - *checkout-main
       - *checkout-source
       - name: Download server binaries
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        # v8.0.2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           pattern: server-*
           path: artifacts/server
       - name: Download tested hashes
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        # v8.0.2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           pattern: tested-*
           path: artifacts/tested
@@ -407,7 +435,7 @@ jobs:
       # Checks every packaged vsix. The per-platform ones carry exactly their
       # own binary, while the universal fallback carries all of them. The
       # platform list is passed explicitly so a silently shrunken build matrix
-      # fails here, before anything is published. Every server binary also gets a
+      # fails before publication. Every server binary also gets a
       # header check against its platform. --tested requires each natively built
       # binary to hash to what its build job executed, and fails when a record
       # is missing; osx-x64 is cross-built and gets the header check only.
@@ -430,7 +458,8 @@ jobs:
       # bytes, so a failed target can be re-run from the artifact rather than
       # rebuilt -- and every target ships identical files.
       - name: Upload the packaged VSIX files
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        # v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           # A rerun of the package job can retain the same version and tag.
           overwrite: true
@@ -472,7 +501,8 @@ jobs:
           npx --no-install vsce --version
           npx --no-install ovsx --version
       - name: Download the packaged VSIX files
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        # v8.0.2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: vsix-${{ needs.check.outputs.tag }}
           path: artifacts/vsix
@@ -526,7 +556,8 @@ jobs:
           npx --no-install vsce --version
           npx --no-install ovsx --version
       - name: Download the packaged VSIX files
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        # v8.0.2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: vsix-${{ needs.check.outputs.tag }}
           path: artifacts/vsix
@@ -560,11 +591,19 @@ jobs:
       - *checkout-main
       - *checkout-source
       - name: Download the packaged VSIX files
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        # v8.0.2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: vsix-${{ needs.check.outputs.tag }}
           path: artifacts/vsix
       - *verify-downloaded-vsix
+      - name: Download standalone CLI archives and checksums
+        # v8.0.2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: cli-*
+          merge-multiple: true
+          path: artifacts/cli
       # Notes come from the changelog for a release and from a generated blurb
       # for a pre-release; --prerelease and --target are derived the same way,
       # so one command covers both channels. A release that already exists is
@@ -617,7 +656,9 @@ jobs:
       # where GITHUB_TOKEN does not, so the fix PR gets real checks.
       - name: Mint a GitHub App token
         id: app-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        # v3.4.0
+        uses: >-
+          actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
         with:
           # `app-id` is deprecated; GitHub accepts the App ID as a client id
           # too, so the old secret stays as the fallback.

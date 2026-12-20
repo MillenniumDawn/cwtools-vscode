@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Download the standalone `cwtools` CLI and SHA256 checksums from GitHub releases for Linux, macOS and Windows. Run **Validate Millennium Dawn** manually in GitHub Actions to get a full mod report without gating pull requests.
+
 ### 4.0.19
 
 * Export graph images with one PNG encode instead of three, keeping full graph bounds and the node overlay. (#1697)
