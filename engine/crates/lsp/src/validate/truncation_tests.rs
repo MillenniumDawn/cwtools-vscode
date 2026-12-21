@@ -172,6 +172,23 @@ fn truncate_diagnostics_over_the_cap_adds_the_marker() {
 }
 
 #[test]
+fn truncate_diagnostics_over_the_cap_keeps_the_most_severe() {
+    let ranked = |severity, message: &str| Diagnostic {
+        severity: Some(severity),
+        ..diag(message.into())
+    };
+    let mut diags: Vec<_> = (0..MAX_FILE_ERRORS)
+        .map(|_| ranked(DiagnosticSeverity::HINT, "hint"))
+        .collect();
+    diags.push(ranked(DiagnosticSeverity::INFORMATION, "info"));
+    diags.push(ranked(DiagnosticSeverity::WARNING, "warning"));
+    diags.push(ranked(DiagnosticSeverity::ERROR, "error"));
+    truncate_diagnostics(&mut diags, &DocLines::none());
+    let first: Vec<_> = diags.iter().take(3).map(|d| d.message.as_str()).collect();
+    assert_eq!(first, ["error", "warning", "info"]);
+}
+
+#[test]
 fn truncate_diagnostics_under_the_cap_is_unchanged() {
     let mut diags: Vec<_> = (0..MAX_FILE_ERRORS)
         .map(|i| diag(format!("e{i}")))

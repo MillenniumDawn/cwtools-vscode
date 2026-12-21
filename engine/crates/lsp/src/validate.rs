@@ -541,6 +541,13 @@ pub(crate) fn truncate_diagnostics(diagnostics: &mut Vec<Diagnostic>, lines: &Do
         return;
     }
     let dropped = diagnostics.len() - MAX_FILE_ERRORS;
+    // Stable, so discovery order holds within a severity.
+    diagnostics.sort_by_key(|d| match d.severity {
+        Some(DiagnosticSeverity::ERROR) => 0,
+        Some(DiagnosticSeverity::WARNING) => 1,
+        Some(DiagnosticSeverity::INFORMATION) => 2,
+        _ => 3,
+    });
     diagnostics.truncate(MAX_FILE_ERRORS);
     diagnostics.push(diagnostic_at(
         0,
