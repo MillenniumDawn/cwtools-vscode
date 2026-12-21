@@ -2,6 +2,7 @@
 
 * The editor now checks decisions, characters, game rules, dynamic modifiers and every other type whose rule sets `path_strict`. It used to skip them without a message, so expect new diagnostics in those files. (#1764)
 * `cwtools validate` gives the same report whether `--directory` is relative or absolute. A relative path used to skip the same types. (#1764)
+* When a file has more diagnostics than the per-file cap, keep errors and warnings and drop hints and information first, so real errors are no longer cut off behind hints.
 
 ### 4.0.19
 
