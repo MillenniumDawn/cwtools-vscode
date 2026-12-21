@@ -599,6 +599,10 @@ struct OpenUseSite {
     site: UseSite,
 }
 
+/// One file's use sites grouped by `(type, lowercased name)`, so each name is
+/// lowercased once and the key is moved into the index.
+type GroupedSites = HashMap<(String, String), Vec<OpenUseSite>>;
+
 impl OpenUseSiteIndex {
     fn string_arc_bytes(len: usize) -> usize {
         let alignment = std::mem::align_of::<usize>();
@@ -630,25 +634,41 @@ impl OpenUseSiteIndex {
         }
     }
 
-    fn retained_bytes_for_sites(uri: &str, sites: &[IndexedUseSite]) -> usize {
+    fn group(sites: Vec<IndexedUseSite>) -> GroupedSites {
+        let mut grouped = GroupedSites::new();
+        for IndexedUseSite {
+            type_name,
+            name,
+            case_insensitive,
+            site,
+        } in sites
+        {
+            let key = (type_name, name.to_ascii_lowercase());
+            grouped.entry(key).or_default().push(OpenUseSite {
+                name,
+                case_insensitive,
+                site,
+            });
+        }
+        grouped
+    }
+
+    fn retained_bytes_for_sites(uri: &str, sites: &GroupedSites) -> usize {
         if sites.is_empty() {
             return 0;
         }
         let mut bytes = uri.len().saturating_mul(2);
-        let mut keys = HashSet::new();
-        for site in sites {
+        for ((type_name, lower), group) in sites {
             bytes = bytes
-                .saturating_add(site.name.capacity())
-                .saturating_add(Self::string_arc_bytes(uri.len()));
-            let lower = site.name.to_ascii_lowercase();
-            let key = (site.type_name.clone(), lower.clone());
-            if keys.insert(key) {
+                .saturating_add(type_name.capacity())
+                .saturating_add(type_name.len())
+                .saturating_add(lower.capacity())
+                .saturating_add(lower.len())
+                .saturating_add(uri.len());
+            for site in group {
                 bytes = bytes
-                    .saturating_add(site.type_name.capacity())
-                    .saturating_add(site.type_name.len())
-                    .saturating_add(lower.capacity())
-                    .saturating_add(lower.len())
-                    .saturating_add(uri.len());
+                    .saturating_add(site.name.capacity())
+                    .saturating_add(Self::string_arc_bytes(uri.len()));
             }
         }
         bytes
@@ -668,12 +688,8 @@ impl OpenUseSiteIndex {
             .saturating_add(Self::vec_bytes::<OpenUseSite>(sites))
     }
 
-    fn capacity_bound_for_sites(sites: &[IndexedUseSite]) -> usize {
-        let mut keys = HashSet::new();
-        for site in sites {
-            keys.insert((site.type_name.as_str(), site.name.to_ascii_lowercase()));
-        }
-        Self::capacity_bound(keys.len(), sites.len())
+    fn capacity_bound_for_sites(sites: &GroupedSites) -> usize {
+        Self::capacity_bound(sites.len(), sites.values().map(Vec::len).sum())
     }
 
     fn capacity_bound_for_file(&self, uri: &str) -> usize {
@@ -688,7 +704,7 @@ impl OpenUseSiteIndex {
         Self::capacity_bound(keys.len(), site_count)
     }
 
-    fn replacement_capacity_bound(&self, uri: &str, sites: &[IndexedUseSite]) -> usize {
+    fn replacement_capacity_bound(&self, uri: &str, sites: &GroupedSites) -> usize {
         self.capacity_bytes.saturating_add(
             Self::capacity_bound_for_sites(sites).saturating_sub(self.capacity_bound_for_file(uri)),
         )
@@ -753,37 +769,21 @@ impl OpenUseSiteIndex {
         Self::shrink_hash(&mut self.file_bytes);
     }
 
-    fn replace_file(&mut self, uri: &str, sites: Vec<IndexedUseSite>) {
+    fn replace_file(&mut self, uri: &str, sites: GroupedSites) {
         self.remove_file(uri);
-        let keys = sites
-            .iter()
-            .map(|site| (site.type_name.clone(), site.name.to_ascii_lowercase()))
-            .collect();
+        let keys = sites.keys().cloned().collect();
         let before = self.touched_capacity(uri, &keys);
         let retained_bytes = Self::retained_bytes_for_sites(uri, &sites);
-        let mut seen = HashSet::new();
-        for IndexedUseSite {
-            type_name,
-            name,
-            case_insensitive,
-            site,
-        } in sites
-        {
-            let key = (type_name, name.to_ascii_lowercase());
-            let file_keys = self.file_keys.entry(uri.to_string()).or_default();
-            if seen.insert(key.clone()) {
-                file_keys.push(key.clone());
-            }
+        let mut file_keys = Vec::new();
+        for (key, group) in sites {
+            file_keys.push(key.clone());
             self.by_key
                 .entry(key)
                 .or_default()
-                .entry(uri.to_string())
-                .or_default()
-                .push(OpenUseSite {
-                    name,
-                    case_insensitive,
-                    site,
-                });
+                .insert(uri.to_string(), group);
+        }
+        if !file_keys.is_empty() {
+            self.file_keys.insert(uri.to_string(), file_keys);
         }
         if retained_bytes > 0 {
             self.file_bytes.insert(uri.to_string(), retained_bytes);
@@ -895,6 +895,20 @@ impl LineIndex {
     }
 }
 
+/// A document, or its new text, with the [`LineIndex`] built from it. Build one
+/// before taking the `documents` lock, so the walk over the text stays outside it.
+pub(crate) struct Indexed<T> {
+    source: T,
+    line_index: Arc<LineIndex>,
+}
+
+impl<T: AsRef<str>> Indexed<T> {
+    pub(crate) fn new(source: T) -> Self {
+        let line_index = Arc::new(LineIndex::new(source.as_ref()));
+        Self { source, line_index }
+    }
+}
+
 impl DocumentStore {
     pub(crate) fn new() -> Self {
         Self {
@@ -936,7 +950,7 @@ impl DocumentStore {
 
     /// The open buffer shared by reference with its stored hash, so a reader
     /// neither copies nor rehashes the text. Text and hash are only ever
-    /// written together (`open_with_hash`, `change_with_hash`).
+    /// written together (`open_indexed`, `change_indexed`).
     pub(crate) fn text_snapshot(&self, uri: &str) -> Option<FileTextSnapshot> {
         let document = self.documents.get(uri)?;
         Some(FileTextSnapshot {
@@ -978,12 +992,27 @@ impl DocumentStore {
         self.open_with_hash(uri, document, content_hash)
     }
 
+    /// Builds the line index under the lock. A `didOpen` goes through
+    /// [`DocumentState::open_workspace_document`], which builds it first.
     pub(crate) fn open_with_hash(
         &mut self,
         uri: String,
         document: ParsedDoc,
         content_hash: u64,
     ) -> std::result::Result<(), DocumentRejection> {
+        self.open_indexed(uri, Indexed::new(document), content_hash)
+    }
+
+    fn open_indexed(
+        &mut self,
+        uri: String,
+        document: Indexed<ParsedDoc>,
+        content_hash: u64,
+    ) -> std::result::Result<(), DocumentRejection> {
+        let Indexed {
+            source: document,
+            line_index,
+        } = document;
         let old_document_bytes = self
             .documents
             .get(&uri)
@@ -996,7 +1025,6 @@ impl DocumentStore {
         if !self.documents.contains_key(&uri) && self.documents.len() >= MAX_OPEN_DOCUMENTS {
             return Err(DocumentRejection::TooManyOpen);
         }
-        let line_index = Arc::new(LineIndex::new(&document.text));
         let new_document_bytes = document
             .retained_bytes()
             .saturating_add(line_index.retained_bytes());
@@ -1028,6 +1056,7 @@ impl DocumentStore {
         self.change_with_hash(uri, version, text, content_hash)
     }
 
+    #[cfg(test)]
     pub(crate) fn change_with_hash(
         &mut self,
         uri: &str,
@@ -1035,6 +1064,20 @@ impl DocumentStore {
         text: Arc<str>,
         content_hash: u64,
     ) -> std::result::Result<(), DocumentRejection> {
+        self.change_indexed(uri, version, Indexed::new(text), content_hash)
+    }
+
+    pub(crate) fn change_indexed(
+        &mut self,
+        uri: &str,
+        version: i32,
+        text: Indexed<Arc<str>>,
+        content_hash: u64,
+    ) -> std::result::Result<(), DocumentRejection> {
+        let Indexed {
+            source: text,
+            line_index,
+        } = text;
         let Some(document) = self.documents.get(uri) else {
             return Err(DocumentRejection::NotOpen);
         };
@@ -1046,7 +1089,6 @@ impl DocumentStore {
             .retained_bytes()
             .saturating_add(self.line_index_bytes(uri))
             .saturating_add(index_bytes);
-        let line_index = Arc::new(LineIndex::new(&text));
         let new_len = text
             .len()
             .max(document.ast_source_bytes)
@@ -1101,6 +1143,7 @@ impl DocumentStore {
                     .map_or(0, |cache| cache.retained_bytes),
             )
             .saturating_add(line_index_bytes);
+        let use_sites = OpenUseSiteIndex::group(use_sites);
         let new_file_bytes = OpenUseSiteIndex::retained_bytes_for_sites(uri, &use_sites);
         let new_capacity_bytes = self
             .open_use_sites
@@ -1152,6 +1195,7 @@ impl DocumentStore {
             .saturating_add(self.line_index_bytes(uri));
         let old_file_bytes = self.open_use_sites.file_bytes(uri);
         let old_index_bytes = old_file_bytes.saturating_add(self.open_use_sites.capacity_bytes());
+        let use_sites = OpenUseSiteIndex::group(use_sites);
         let new_file_bytes = OpenUseSiteIndex::retained_bytes_for_sites(uri, &use_sites);
         let new_capacity_bytes = self
             .open_use_sites
@@ -1750,6 +1794,12 @@ impl ParsedDoc {
     }
 }
 
+impl AsRef<str> for ParsedDoc {
+    fn as_ref(&self) -> &str {
+        &self.text
+    }
+}
+
 pub(crate) struct FileTextSnapshot {
     pub(crate) text: Arc<str>,
     pub(crate) version: Option<i32>,
@@ -2308,6 +2358,7 @@ impl DocumentState {
         content_hash: u64,
         mut is_workspace_document: impl FnMut() -> bool,
     ) -> std::result::Result<(), DocumentRejection> {
+        let document = Indexed::new(document);
         loop {
             let roots_generation = self.workspace_roots_generation.load(Ordering::Acquire);
             if !is_workspace_document() {
@@ -2317,7 +2368,7 @@ impl DocumentState {
             if roots_generation != self.workspace_roots_generation.load(Ordering::Acquire) {
                 continue;
             }
-            return documents.open_with_hash(uri, document, content_hash);
+            return documents.open_indexed(uri, document, content_hash);
         }
     }
 
