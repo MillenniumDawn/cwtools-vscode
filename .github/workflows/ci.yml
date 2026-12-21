@@ -197,7 +197,7 @@ jobs:
           persist-credentials: false
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
-          fail-on-severity: high
+          fail-on-severity: moderate
           fail-on-scopes: runtime, development
           comment-summary-in-pr: on-failure
 
@@ -230,7 +230,7 @@ jobs:
         with:
           node-version: "26"
       - name: npm audit
-        run: npm audit --audit-level=high
+        run: npm audit --audit-level=moderate
 
   # Full client build: compile the engine and client, run rules-sync plus the
   # live-settings, multi-root and watched-file suites, collect host and node

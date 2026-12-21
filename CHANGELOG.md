@@ -12,6 +12,7 @@
 * Validation reuses the rule lookup tables for types whose rules depend on subtypes, such as HOI4 events and their options, instead of rebuilding them for every entity. The `subtype_entities` validation benchmark runs about 45% faster. (#1669)
 * An edit that adds or renames a definition no alias-key reference names no longer re-collects reference sites from every open buffer. (#1674)
 * A file opened with unsaved edits while a workspace scan is running is now indexed from those edits, not from the version on disk. (#1674)
+* The weekly npm audit and the pull request dependency review now fail on moderate advisories, development tools included. Update `parse5` past a high-severity advisory that affected packaging only. (#1470)
 
 ### 4.0.19
 
