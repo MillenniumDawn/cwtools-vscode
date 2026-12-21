@@ -38,6 +38,24 @@ struct RequeueChangedNames<'a> {
     armed: bool,
 }
 
+/// Text to validate, with its content hash when the caller already has it.
+#[derive(Clone, Copy)]
+pub(crate) struct SourceText<'a> {
+    pub(crate) text: &'a str,
+    pub(crate) hash: Option<u64>,
+}
+
+impl<'a> SourceText<'a> {
+    pub(crate) fn new(text: &'a str) -> Self {
+        Self { text, hash: None }
+    }
+
+    fn hash(self) -> u64 {
+        self.hash
+            .unwrap_or_else(|| cwtools_cache::workspace::content_hash(self.text))
+    }
+}
+
 impl Drop for RequeueChangedNames<'_> {
     fn drop(&mut self) {
         if self.armed {
@@ -1104,11 +1122,12 @@ impl Backend {
         self.refresh_inline_script_checked(uri, text, None)
     }
 
+    /// `source` is the open document version `text` belongs to and its hash.
     fn refresh_inline_script_checked(
         &self,
         uri: &str,
         text: &str,
-        parsed_version: Option<i32>,
+        source: Option<(i32, u64)>,
     ) -> Option<String> {
         if self.is_ignored_uri(uri) {
             return None;
@@ -1124,7 +1143,7 @@ impl Backend {
         ));
         let (mut registry, documents) = loop {
             let registry = self.state.inline_scripts.write();
-            if parsed_version.is_none() {
+            if source.is_none() {
                 break (registry, None);
             }
             if let Some(docs) = self.state.documents.try_lock() {
@@ -1133,9 +1152,9 @@ impl Backend {
             drop(registry);
             std::thread::yield_now();
         };
-        if let (Some(version), Some(docs)) = (parsed_version, documents.as_ref())
+        if let (Some((version, hash)), Some(docs)) = (source, documents.as_ref())
             && (!docs.get(uri).is_some_and(|doc| doc.version == version)
-                || docs.content_hash(uri) != Some(cwtools_cache::workspace::content_hash(text)))
+                || docs.content_hash(uri) != Some(hash))
         {
             return None;
         }
@@ -1520,10 +1539,12 @@ impl Backend {
         let Some(_permit) = self.validation_permit().await else {
             return;
         };
-        let text = {
+        // The hash `did_change` stored with this text, so neither validation nor
+        // publication hashes the buffer again (#1675).
+        let (text, text_hash) = {
             let docs = self.state.documents.lock();
-            match docs.get(&uri) {
-                Some(d) if d.version == expected_version => d.text.clone(),
+            match (docs.get(&uri), docs.content_hash(&uri)) {
+                (Some(d), Some(hash)) if d.version == expected_version => (d.text.clone(), hash),
                 _ => return,
             }
         };
@@ -1537,7 +1558,14 @@ impl Backend {
         };
 
         let (diagnostics, parsed) = match self
-            .parse_and_validate_cancellable(&uri, &text, trigger, Some(expected_version), cancel)
+            .parse_and_validate_cancellable(
+                &uri,
+                &text,
+                trigger,
+                Some(expected_version),
+                Some(text_hash),
+                cancel,
+            )
             .await
         {
             Some(outcome) => outcome,
@@ -1600,7 +1628,7 @@ impl Backend {
                 uri_obj,
                 diagnostics,
                 Some(expected_version),
-                Some(cwtools_cache::workspace::content_hash(&text)),
+                Some(text_hash),
             )
             .await;
         }
@@ -2177,9 +2205,16 @@ impl Backend {
         parsed_version: Option<i32>,
     ) -> (Vec<Diagnostic>, Option<ValidatedScript>) {
         // No cancel signal: the traversal always reaches the end of its blocks.
-        self.parse_and_validate_inner(uri, text, trigger, parsed_version, None, None)
-            .await
-            .unwrap_or_default()
+        self.parse_and_validate_inner(
+            uri,
+            SourceText::new(text),
+            trigger,
+            parsed_version,
+            None,
+            None,
+        )
+        .await
+        .unwrap_or_default()
     }
 
     /// Debounced keystroke entry point (#1196): `None` means cancelled mid-run,
@@ -2190,10 +2225,21 @@ impl Backend {
         text: &str,
         trigger: crate::ValidateTrigger,
         parsed_version: Option<i32>,
+        text_hash: Option<u64>,
         cancel: &CancelFlag,
     ) -> Option<(Vec<Diagnostic>, Option<ValidatedScript>)> {
         let outcome = self
-            .parse_and_validate_inner(uri, text, trigger, parsed_version, Some(cancel), None)
+            .parse_and_validate_inner(
+                uri,
+                SourceText {
+                    text,
+                    hash: text_hash,
+                },
+                trigger,
+                parsed_version,
+                Some(cancel),
+                None,
+            )
             .await?;
         (!cancel.is_cancelled()).then_some(outcome)
     }
@@ -2209,7 +2255,7 @@ impl Backend {
         let (diagnostics, _) = self
             .parse_and_validate_inner(
                 uri,
-                text,
+                SourceText::new(text),
                 crate::ValidateTrigger::Watched,
                 None,
                 None,
@@ -2224,7 +2270,7 @@ impl Backend {
     async fn parse_and_validate_inner(
         &self,
         uri: &str,
-        text: &str,
+        source: SourceText<'_>,
         trigger: crate::ValidateTrigger,
         parsed_version: Option<i32>,
         cancel: Option<&CancelFlag>,
@@ -2233,12 +2279,19 @@ impl Backend {
         let span = tracing::info_span!(
             "parse_and_validate",
             uri = %uri,
-            bytes = text.len(),
+            bytes = source.text.len(),
             trigger = trigger.as_str(),
             outcome = tracing::field::Empty
         );
         let validated = self
-            .parse_and_validate_body(uri, text, trigger, parsed_version, cancel, watched_changed)
+            .parse_and_validate_body(
+                uri,
+                source,
+                trigger,
+                parsed_version,
+                cancel,
+                watched_changed,
+            )
             .instrument(span.clone())
             .await;
         if span.is_disabled() {
@@ -2257,12 +2310,16 @@ impl Backend {
     async fn parse_and_validate_body(
         &self,
         uri: &str,
-        text: &str,
+        source: SourceText<'_>,
         trigger: crate::ValidateTrigger,
         parsed_version: Option<i32>,
         cancel: Option<&CancelFlag>,
         watched_changed: Option<&mut HashSet<String>>,
     ) -> Option<(Vec<Diagnostic>, Option<ValidatedScript>)> {
+        // A keystroke's caller passes the hash `did_change` stored, so the
+        // buffer is hashed once per edit.
+        let text = source.text;
+        let text_hash = || source.hash();
         if self.is_ignored_uri(uri) {
             self.clear_ignored_file_state(uri);
             self.update_doc_tokens(uri, None);
@@ -2282,7 +2339,7 @@ impl Backend {
             // Parsing and linting are sync CPU work, so keep them off the runtime worker (#87).
             let (changed_keys, diagnostics, cache, source_hash) =
                 tokio::task::block_in_place(|| {
-                    let source_hash = cwtools_cache::workspace::content_hash(text);
+                    let source_hash = text_hash();
                     // One parse of the edited buffer, shared by the key set, the diagnostics and
                     // the hover text below (#87).
                     let parsed_loc = try_parse_loc_buffer(text, &path, game);
@@ -2438,6 +2495,8 @@ impl Backend {
         // block_in_place: everything from here down is sync CPU work (parse, index, validate)
         // with no await in it. Without the fence a 1 MB script holds a tokio worker for the
         // whole validate, while the scan paths that do the same work already fence theirs (#87).
+        // The document version this text belongs to, with its hash.
+        let source = parsed_version.map(|version| (version, text_hash()));
         tokio::task::block_in_place(|| {
             // Mid-edit text: intern its novel strings into a reclaimable region so
             // half-typed identifiers do not accumulate in the base table (#475).
@@ -2468,13 +2527,13 @@ impl Backend {
                 uri,
                 parsed,
                 parsed_version,
-                parsed_version.map(|_| cwtools_cache::workspace::content_hash(text)),
+                source.map(|(_, hash)| hash),
             );
 
             // Keep the inline-script registry current: re-register a `common/inline_scripts`
             // body under its call name so the NEXT validate of any caller sees the new
             // content. Queued for the dependent sweep so open callers see it on THIS pass (#259).
-            let inline_change = self.refresh_inline_script_checked(uri, text, parsed_version);
+            let inline_change = self.refresh_inline_script_checked(uri, text, source);
             if let Some(name) = inline_change {
                 if cancel.is_some() {
                     let mut pending = self.state.pending_export_sweep.lock();

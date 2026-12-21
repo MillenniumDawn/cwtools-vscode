@@ -1,5 +1,7 @@
 ### Unreleased
 
+* A keystroke now hashes the edited buffer once, when the server receives it. Validation and diagnostic publication reuse that stored hash instead of hashing the whole file twice more. (#1675)
+
 ### 4.0.19
 
 * Export graph images with one PNG encode instead of three, keeping full graph bounds and the node overlay. (#1697)
