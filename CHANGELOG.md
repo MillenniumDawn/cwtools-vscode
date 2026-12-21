@@ -1,5 +1,7 @@
 ### Unreleased
 
+* When a file has more diagnostics than the per-file cap, keep errors and warnings and drop hints and information first, so real errors are no longer cut off behind hints.
+
 ### 4.0.19
 
 * Export graph images with one PNG encode instead of three, keeping full graph bounds and the node overlay. (#1697)

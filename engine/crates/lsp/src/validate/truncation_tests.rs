@@ -59,6 +59,37 @@ fn over_the_cap_truncates_and_counts_the_remainder() {
 }
 
 #[test]
+fn over_the_cap_keeps_errors_over_hints() {
+    let hint = |code| ValidationError {
+        severity: ErrorSeverity::Hint,
+        ..error(code)
+    };
+    // Hints come first in discovery order, the real errors sit behind them.
+    let mut errs: Vec<_> = (0..MAX_FILE_ERRORS + 5)
+        .map(|_| hint(Some("CW272")))
+        .collect();
+    errs.extend((0..3).map(|_| error(Some("CW242"))));
+    truncate_validation_errors(&mut errs, "f");
+    let kept_errors = errs
+        .iter()
+        .filter(|e| e.severity == ErrorSeverity::Error)
+        .count();
+    assert_eq!(kept_errors, 3, "all errors must survive the cap");
+    assert!(
+        errs.iter()
+            .filter(|e| e.code == Some("CW242"))
+            .all(|e| e.severity == ErrorSeverity::Error)
+    );
+    let marker = errs.last().expect("summary marker");
+    assert_eq!(marker.code, None);
+    assert!(
+        marker.message.contains("8 additional"),
+        "dropped hints are counted in the marker, got: {}",
+        marker.message
+    );
+}
+
+#[test]
 fn the_branch_limit_survives_a_flood() {
     let mut errs: Vec<_> = (0..MAX_FILE_ERRORS + 5)
         .map(|_| error(Some("CW240")))

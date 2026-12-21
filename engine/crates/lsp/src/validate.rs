@@ -341,6 +341,16 @@ fn loc_change_candidate_names(
     names
 }
 
+/// Ordering used when a file is over the cap: lower rank is kept first.
+fn severity_rank(severity: &cwtools_validation::ErrorSeverity) -> u8 {
+    match severity {
+        cwtools_validation::ErrorSeverity::Error => 0,
+        cwtools_validation::ErrorSeverity::Warning => 1,
+        cwtools_validation::ErrorSeverity::Information => 2,
+        cwtools_validation::ErrorSeverity::Hint => 3,
+    }
+}
+
 pub(crate) fn truncate_validation_errors(
     errs: &mut Vec<cwtools_validation::ValidationError>,
     uri: &str,
@@ -355,6 +365,9 @@ pub(crate) fn truncate_validation_errors(
         .map(|i| errs.remove(i));
     if errs.len() > MAX_FILE_ERRORS {
         let dropped = errs.len() - MAX_FILE_ERRORS;
+        // Stable sort: the most severe diagnostics survive the cap, and
+        // discovery order is kept within each severity.
+        errs.sort_by_key(|e| severity_rank(&e.severity));
         errs.truncate(MAX_FILE_ERRORS);
         errs.push(cwtools_validation::ValidationError {
             message: format!("... {dropped} additional errors truncated"),
