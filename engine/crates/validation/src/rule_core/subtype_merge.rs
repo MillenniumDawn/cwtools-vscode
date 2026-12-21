@@ -243,11 +243,15 @@ fn memoized_merge(
         return Arc::clone(cached);
     }
 
-    let merged = Arc::from(build());
-    ctx.subtype_merge_memo
-        .borrow_mut()
-        .entries
-        .insert(key, Arc::clone(&merged));
+    let merged: Arc<[(RuleType, Options)]> = Arc::from(build());
+    let mut memo = ctx.subtype_merge_memo.borrow_mut();
+    if merged.len() > RULE_BODY_INDEX_MIN_RULES {
+        memo.indexes.insert(
+            (merged.as_ptr() as usize, merged.len()),
+            Arc::new(RuleBodyCandidateIndex::from_rules(&merged)),
+        );
+    }
+    memo.entries.insert(key, Arc::clone(&merged));
     merged
 }
 
@@ -289,21 +293,24 @@ fn zero_min((rt, opts): &(RuleType, Options)) -> (RuleType, Options) {
     (rt.clone(), o)
 }
 
-pub(crate) fn flatten_nested_subtype_rules(
-    rules: &[(RuleType, Options)],
-) -> Vec<(RuleType, Options)> {
-    let mut out: Vec<(RuleType, Options)> = Vec::with_capacity(rules.len());
-    for (rt, opts) in rules {
-        if let RuleType::SubtypeRule {
-            rules: st_rules, ..
-        } = rt
-        {
-            out.extend(flatten_nested_subtype_rules(st_rules));
-        } else {
-            out.push((rt.clone(), opts.clone()));
-        }
+pub(crate) use cwtools_rules::rules_types::flatten_nested_subtype_rules;
+
+/// `rules` with nested `SubtypeRule`s flattened: the ruleset's precomputed
+/// copy when `rules` is a ruleset body, a fresh one otherwise.
+pub(crate) fn flattened_subtype_rules<'a>(
+    rules: &'a [(RuleType, Options)],
+    ruleset: &'a RuleSet,
+) -> std::borrow::Cow<'a, [(RuleType, Options)]> {
+    if !rules
+        .iter()
+        .any(|(rule, _)| matches!(rule, RuleType::SubtypeRule { .. }))
+    {
+        return std::borrow::Cow::Borrowed(rules);
     }
-    out
+    match ruleset.flattened_subtype_body(rules) {
+        Some(flat) => std::borrow::Cow::Borrowed(flat),
+        None => std::borrow::Cow::Owned(flatten_nested_subtype_rules(rules)),
+    }
 }
 
 #[cfg(test)]

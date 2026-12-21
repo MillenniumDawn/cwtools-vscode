@@ -378,7 +378,7 @@ async fn superseded_loc_validation_cannot_replace_current_overlay() {
         worker
             .parse_and_validate_inner(
                 &old_uri,
-                &old,
+                crate::validate::SourceText::new(&old),
                 crate::ValidateTrigger::DidChange,
                 Some(1),
                 None,
@@ -776,7 +776,7 @@ async fn cancelled_loc_validation_installs_no_state() {
         worker
             .parse_and_validate_inner(
                 &parked_uri,
-                disk,
+                crate::validate::SourceText::new(disk),
                 crate::ValidateTrigger::Watched,
                 None,
                 Some(parked_cancel.as_ref()),
@@ -844,7 +844,7 @@ async fn same_version_reopen_with_new_text_rejects_the_older_loc_validation() {
         worker
             .parse_and_validate_inner(
                 &old_uri,
-                &old,
+                crate::validate::SourceText::new(&old),
                 crate::ValidateTrigger::DidChange,
                 Some(1),
                 None,
@@ -1573,7 +1573,7 @@ async fn profile_edit(
     match cancel {
         Some(flag) => {
             backend
-                .parse_and_validate_cancellable(uri, text, trigger, Some(1), flag)
+                .parse_and_validate_cancellable(uri, text, trigger, Some(1), None, flag)
                 .await;
         }
         None => {
@@ -1690,7 +1690,14 @@ async fn watched_loc_validation_is_profiled_once_and_only_as_a_loc_stage() {
     let cancel = CancelFlag::default();
     cancel.cancel();
     let cancelled = backend
-        .parse_and_validate_cancellable(&uri, disk, crate::ValidateTrigger::Watched, None, &cancel)
+        .parse_and_validate_cancellable(
+            &uri,
+            disk,
+            crate::ValidateTrigger::Watched,
+            None,
+            None,
+            &cancel,
+        )
         .await;
 
     assert!(read.is_some());

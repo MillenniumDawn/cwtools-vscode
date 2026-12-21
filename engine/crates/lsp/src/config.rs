@@ -285,7 +285,7 @@ impl Backend {
             .settings_generation
             .fetch_add(1, Ordering::SeqCst);
         drop(vanilla);
-        self.reindex_open_scripts();
+        self.reindex_open_scripts(&std::collections::HashSet::new());
         self.refresh_open_reference_sites();
         self.bump_info_revision();
     }

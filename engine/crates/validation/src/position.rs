@@ -14,7 +14,7 @@ use crate::resolve::{
 };
 use crate::rule_core::{
     MatchingCandidatesIndex, alias_overloads, alias_overloads_with_confidence,
-    flatten_nested_subtype_rules, matching_candidates, matching_candidates_from_refs,
+    flattened_subtype_rules, matching_candidates, matching_candidates_from_refs,
     merged_rules_for_type,
 };
 use crate::scope::{enter_block_scope, seed_root_scope};
@@ -661,16 +661,8 @@ fn collect_scope_children(
     max_transitions: usize,
     out: &mut Vec<ScopeTransition>,
 ) {
-    let flattened;
-    let rules = if rules
-        .iter()
-        .any(|(rule, _)| matches!(rule, RuleType::SubtypeRule { .. }))
-    {
-        flattened = flatten_nested_subtype_rules(rules);
-        flattened.as_slice()
-    } else {
-        rules
-    };
+    let flattened = flattened_subtype_rules(rules, ctx.ruleset);
+    let rules: &[(RuleType, Options)] = &flattened;
     let matcher = RuleBodyMatcher::new(rules, ctx.ruleset);
     for child in children {
         if out.len() >= max_transitions {
@@ -945,16 +937,8 @@ fn descend(
     line: u32,
     col: u16,
 ) -> RuleContext {
-    let flattened;
-    let rules: &[(RuleType, Options)] = if rules
-        .iter()
-        .any(|(rt, _)| matches!(rt, RuleType::SubtypeRule { .. }))
-    {
-        flattened = flatten_nested_subtype_rules(rules);
-        &flattened
-    } else {
-        rules
-    };
+    let flattened = flattened_subtype_rules(rules, ctx.ruleset);
+    let rules: &[(RuleType, Options)] = &flattened;
     let matcher = RuleBodyMatcher::new(rules, ctx.ruleset);
 
     for child in children {

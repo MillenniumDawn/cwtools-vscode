@@ -35,6 +35,7 @@ async fn candidate_uses_replace_previous_uses_for_unused_diagnostics() {
             "t1 = { uses = t1 }\nt2 = {}",
             crate::ValidateTrigger::DidChange,
             None,
+            None,
             &cancel,
         )
         .await

@@ -6,7 +6,7 @@ use cwtools_parser::{
 use cwtools_rules::rules_types::*;
 use smallvec::SmallVec;
 use std::cell::LazyCell;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use crate::common::*;
 use crate::ctx::ValidationCtx;
@@ -22,7 +22,7 @@ use super::leaf::{
     validate_leaf, value_quote_error,
 };
 use super::matching::{MatchingCandidatesIndex, get_rule_key, matching_candidates};
-use super::subtype_merge::flatten_nested_subtype_rules;
+use super::subtype_merge::flattened_subtype_rules;
 use super::suggest::best_suggestion;
 
 fn rule_left_is_ignore(rule_type: &RuleType) -> bool {
@@ -268,18 +268,10 @@ pub(crate) fn validate_children(
     if ctx.stop_traversal() {
         return;
     }
-    let flattened;
-    let rules: &[(RuleType, Options)] = if rules
-        .iter()
-        .any(|(rt, _)| matches!(rt, RuleType::SubtypeRule { .. }))
-    {
-        flattened = flatten_nested_subtype_rules(rules);
-        &flattened
-    } else {
-        rules
-    };
+    let flattened = flattened_subtype_rules(rules, ctx.ruleset);
+    let rules: &[(RuleType, Options)] = &flattened;
 
-    let mut block = BlockRules::of(rules, ctx.ruleset);
+    let mut block = BlockRules::of(rules, ctx.ruleset, ctx.merged_body_index(rules));
 
     let (leafvalue_counts, valueclause_counts) =
         count_and_validate_children(ctx, children, rules, &mut block, scope_context, errors);
@@ -323,9 +315,18 @@ struct BlockRules<'a> {
 const KEY_MAP_MIN_RULES: usize = RULE_BODY_INDEX_MIN_RULES;
 
 impl<'a> BlockRules<'a> {
-    fn of(rules: &'a [(RuleType, Options)], ruleset: &RuleSet) -> Self {
+    /// `prebuilt` is an index the caller already holds for `rules`, such as a
+    /// memoized subtype merge's.
+    fn of(
+        rules: &'a [(RuleType, Options)],
+        ruleset: &RuleSet,
+        prebuilt: Option<Arc<RuleBodyCandidateIndex>>,
+    ) -> Self {
         if rules.len() > KEY_MAP_MIN_RULES {
-            let shared = MatchingCandidatesIndex::new(rules, ruleset);
+            let shared = match prebuilt {
+                Some(index) => MatchingCandidatesIndex::from_index(index),
+                None => MatchingCandidatesIndex::new(rules, ruleset),
+            };
             let index = shared.index();
             return BlockRules {
                 counts: smallvec::smallvec![0; index.cardinalities().len()],
@@ -1137,6 +1138,49 @@ mod tests {
         assert_eq!(builds_for_blocks(KEY_MAP_MIN_RULES + 12, 50), 0);
     }
 
+    /// Blocks of a type whose body merges a subtype and nests the same subtype
+    /// in a wide `option`, the shape of HOI4 events (#1669).
+    fn builds_for_subtyped_blocks(blocks: usize) -> usize {
+        let table = StringTable::new();
+        let fields: String = (0..KEY_MAP_MIN_RULES + 4)
+            .map(|i| format!("    field_{i} = int\n"))
+            .collect();
+        let cwt = format!(
+            "types = {{ type[thing] = {{ path = \"game/common/things\" subtype[a] = {{ kind = a }} }} }}\n\
+             thing = {{\n    kind = scalar\n{fields}    subtype[a] = {{ extra = int }}\n\
+             ## cardinality = 0..inf\n    option = {{\n{fields}        subtype[a] = {{ extra = int }}\n    }}\n}}\n"
+        );
+        let ruleset = ast_to_ruleset(&parse_string(&cwt, &table), &table);
+        let values: String = (0..KEY_MAP_MIN_RULES + 4)
+            .map(|i| format!(" field_{i} = 1"))
+            .collect();
+        let script: String = (0..blocks)
+            .map(|b| {
+                format!(
+                    "ent_{b} = {{ kind = a extra = 1{values} option = {{ extra = 1{values} }} }}\n"
+                )
+            })
+            .collect();
+        let ast = parse_string(&script, &table);
+        FRESH_INDEX_BUILDS.with(|n| n.set(0));
+        let errors = crate::validate_ast(
+            &ast,
+            &ruleset,
+            &table,
+            "game/common/things/test.txt",
+            None,
+            None,
+            None,
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        FRESH_INDEX_BUILDS.with(Cell::get)
+    }
+
+    #[test]
+    fn merged_and_nested_subtype_bodies_reuse_their_indexes() {
+        assert_eq!(builds_for_subtyped_blocks(20), 0);
+    }
+
     #[test]
     fn compact_rule_list_never_builds_a_map() {
         assert_eq!(builds_for_blocks(KEY_MAP_MIN_RULES, 50), 0);
@@ -1157,7 +1201,7 @@ mod tests {
         let rules: Vec<_> = (0..KEY_MAP_MIN_RULES + 1)
             .map(|i| specific(&format!("field_{i}")))
             .collect();
-        let block = BlockRules::of(&rules, &RuleSet::default());
+        let block = BlockRules::of(&rules, &RuleSet::default(), None);
         assert!(block.shared.is_some());
         assert_eq!(block.card_index(&rules, "FIELD_0"), Some(0));
         assert_eq!(block.card_index(&rules, "no_such_field"), None);
@@ -1177,7 +1221,7 @@ mod tests {
             Options::default(),
         );
         rules.insert(0, fallback.clone());
-        let block = BlockRules::of(&rules, &RuleSet::default());
+        let block = BlockRules::of(&rules, &RuleSet::default(), None);
         let candidates = block.matching_candidates(&rules, "Field_0", &RuleSet::default(), None);
 
         assert_eq!(candidates.len(), 2);
@@ -1192,7 +1236,7 @@ mod tests {
     #[test]
     fn short_rule_list_keeps_the_linear_scan() {
         let rules = vec![specific("icon")];
-        let block = BlockRules::of(&rules, &RuleSet::default());
+        let block = BlockRules::of(&rules, &RuleSet::default(), None);
         assert!(block.shared.is_none());
         assert_eq!(block.card_index(&rules, "ICON"), Some(0));
     }
