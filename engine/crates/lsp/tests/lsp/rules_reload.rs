@@ -51,22 +51,29 @@ fn first_rules_checkout_supplies_the_initial_scan() {
 
     std::fs::write(server.rules_dir().join(RULES_FILE), stats_rules("alpha")).unwrap();
     server.send_request(2, "workspace/executeCommand", json!({ "command": RELOAD }));
+    let is_scan_done =
+        |frame: &Value| frame["method"] == "loadingBar" && frame["params"]["enable"] == false;
+    // The response can arrive before the notifications sent ahead of it.
+    let mut response = None;
     let mut scans = 0;
     let mut published = false;
-    let response = server.read_until("the initial rules reload", |frame| {
-        if frame["method"] == "loadingBar" && frame["params"]["enable"] == false {
-            scans += 1;
-        }
+    server.read_until("the reload's response, scan and diagnostics", |frame| {
+        scans += usize::from(is_scan_done(frame));
         published |= frame["method"] == "textDocument/publishDiagnostics"
             && frame["params"]["uri"]
                 .as_str()
                 .is_some_and(|u| u.ends_with(THING_REL));
-        frame["id"] == 2 && frame.get("method").is_none()
+        if frame["id"] == 2 && frame.get("method").is_none() {
+            response = Some(frame.clone());
+        }
+        response.is_some() && scans > 0 && published
     });
+    let after = server.drain_until_quiet(Duration::from_millis(250), Duration::from_secs(2));
     server.stop();
+    let response = response.unwrap();
     assert!(response.get("error").is_none(), "{response}");
+    scans += after.iter().filter(|frame| is_scan_done(frame)).count();
     assert_eq!(scans, 1);
-    assert!(published);
 }
 
 #[test]
