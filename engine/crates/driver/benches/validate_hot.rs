@@ -37,7 +37,7 @@ use cwtools_rules::rules_types::{RootRule, RuleSet, RuleType};
 use cwtools_string_table::string_table::StringTable;
 use cwtools_test_support::{checkout, rules_dir};
 use cwtools_validation::{
-    Prepared, build_modifier_keys, build_scope_registry_arc, validate_prepared,
+    FilePaths, Prepared, build_modifier_keys, build_scope_registry_arc, validate_prepared,
 };
 
 /// Alias-heavy scripted-effects file from the pinned Kaiserreich corpus.
@@ -221,12 +221,12 @@ fn bench_one(
     file_path: &str,
     prepared: &Prepared,
 ) {
-    black_box(validate_prepared(ast, file_path, prepared));
+    black_box(validate_prepared(ast, FilePaths::same(file_path), prepared));
     c.bench_function(name, |b| {
         b.iter(|| {
             black_box(validate_prepared(
                 black_box(ast),
-                black_box(file_path),
+                black_box(FilePaths::same(file_path)),
                 black_box(prepared),
             ))
         })
@@ -281,7 +281,11 @@ fn bench_validate_hot(c: &mut Criterion) {
         modifier_keys: Some(&modifier_keys),
         ..fixture_prepared
     };
-    let errors = validate_prepared(&modifier_ast, MODIFIER_PATH, &modifier_prepared);
+    let errors = validate_prepared(
+        &modifier_ast,
+        FilePaths::same(MODIFIER_PATH),
+        &modifier_prepared,
+    );
     assert!(
         errors.len() == 1 && errors[0].code == Some("CW235"),
         "validate_hot: expected only the first doctrine's zero modifier, got {errors:?}"

@@ -24,7 +24,7 @@ mod tests {
     use tracing::subscriber::Interest;
     use tracing::{Event, Level, Metadata, Subscriber};
 
-    use crate::{Prepared, validate_prepared};
+    use crate::{FilePaths, Prepared, validate_prepared};
     use cwtools_parser::parser::parse_string;
     use cwtools_rules::rules_converter::ast_to_ruleset;
     use cwtools_string_table::string_table::StringTable;
@@ -140,7 +140,11 @@ alias[effect:add_pp] = int
         };
         tracing::subscriber::with_default(log, || {
             tracing::callsite::rebuild_interest_cache();
-            let _ = validate_prepared(&parsed, "game/common/foo/test.txt", &prepared);
+            let _ = validate_prepared(
+                &parsed,
+                FilePaths::same("game/common/foo/test.txt"),
+                &prepared,
+            );
         });
         let spans = spans.lock().expect("span log").clone();
 

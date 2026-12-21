@@ -496,7 +496,7 @@ fn alias_mismatch_error(
 #[cfg(test)]
 mod tests {
     use crate::{
-        CancelFlag, Prepared, ValidationError, build_scope_registry_arc,
+        CancelFlag, FilePaths, Prepared, ValidationError, build_scope_registry_arc,
         validate_prepared_cancellable, validate_prepared_inner,
     };
     use cwtools_parser::parser::parse_string;
@@ -546,7 +546,13 @@ alias[effect:recurse] = { alias_name[effect] = alias_match_left[effect] }
             scope_checks: false,
             var_checks: false,
         };
-        validate_prepared_inner(&parsed, "game/common/foo/test.txt", &prepared, None, None)
+        validate_prepared_inner(
+            &parsed,
+            FilePaths::same("game/common/foo/test.txt"),
+            &prepared,
+            None,
+            None,
+        )
     }
 
     fn clause_overload_errors(rules: &str) -> Vec<ValidationError> {
@@ -576,7 +582,14 @@ alias[effect:recurse] = { alias_name[effect] = alias_match_left[effect] }
             scope_checks: false,
             var_checks: false,
         };
-        validate_prepared_inner(&parsed, "game/common/foo/test.txt", &prepared, None, None).0
+        validate_prepared_inner(
+            &parsed,
+            FilePaths::same("game/common/foo/test.txt"),
+            &prepared,
+            None,
+            None,
+        )
+        .0
     }
 
     #[test]
@@ -691,7 +704,13 @@ alias[effect:pick] = { known = scalar }
         };
         let validate = |text| {
             let parsed = parse_string(text, &table);
-            validate_prepared_inner(&parsed, "game/common/foo/test.txt", &prepared, None, None)
+            validate_prepared_inner(
+                &parsed,
+                FilePaths::same("game/common/foo/test.txt"),
+                &prepared,
+                None,
+                None,
+            )
         };
 
         let (errors, block_branches) = validate("foo = { pick = { known = 1 } }");
@@ -754,8 +773,13 @@ alias[effect:pick] = { known = scalar }
         let path = "game/common/foo/test.txt";
 
         let control = CancelFlag::default();
-        let (full_errors, full_branches) =
-            validate_prepared_inner(&parsed, path, &prepared, None, Some(&control));
+        let (full_errors, full_branches) = validate_prepared_inner(
+            &parsed,
+            FilePaths::same(path),
+            &prepared,
+            None,
+            Some(&control),
+        );
         assert!(
             full_errors.iter().any(|error| error.code == Some("CW263")),
             "the control must reach the deepest invalid field: {full_errors:?}"
@@ -770,8 +794,13 @@ alias[effect:pick] = { known = scalar }
         let trip = control.polls() / 2;
         let tripped = CancelFlag::default();
         tripped.cancel_at_poll(trip);
-        let (partial_errors, partial_branches) =
-            validate_prepared_inner(&parsed, path, &prepared, None, Some(&tripped));
+        let (partial_errors, partial_branches) = validate_prepared_inner(
+            &parsed,
+            FilePaths::same(path),
+            &prepared,
+            None,
+            Some(&tripped),
+        );
         assert!(
             tripped.polls() < control.polls(),
             "the cancelled traversal must exit early: {} vs {}",
@@ -792,7 +821,8 @@ alias[effect:pick] = { known = scalar }
         let tripped = CancelFlag::default();
         tripped.cancel_at_poll(trip);
         assert!(
-            validate_prepared_cancellable(&parsed, path, &prepared, &tripped).is_none(),
+            validate_prepared_cancellable(&parsed, FilePaths::same(path), &prepared, &tripped)
+                .is_none(),
             "a cancelled nested-alias traversal must not return partial success"
         );
     }

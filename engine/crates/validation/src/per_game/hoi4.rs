@@ -50,11 +50,12 @@ pub fn validate_hoi4(
     _ruleset: &cwtools_rules::rules_types::RuleSet,
     table: &StringTable,
     file_path: &crate::FilePath,
+    logical_path: &str,
     errors: &mut Vec<ValidationError>,
 ) {
     let [variant, pool] = equipment_icon_keys(table);
     let defaults = redundant_block_defaults(table);
-    let designer_file = LazyCell::new(|| is_designer_file(file_path));
+    let designer_file = LazyCell::new(|| is_designer_file(logical_path));
     // Held back so every CW284 still precedes every CW280.
     let mut redundant = Vec::new();
 
@@ -203,7 +204,14 @@ mod tests {
         let ast = parse_string(src, &table);
         let ruleset = cwtools_rules::rules_types::RuleSet::new();
         let mut errors = Vec::new();
-        validate_hoi4(&ast, &ruleset, &table, &"test.txt".into(), &mut errors);
+        validate_hoi4(
+            &ast,
+            &ruleset,
+            &table,
+            &"test.txt".into(),
+            "test.txt",
+            &mut errors,
+        );
         errors
     }
 
@@ -247,7 +255,14 @@ mod tests {
         let ast = parse_string(src, &table);
         let ruleset = cwtools_rules::rules_types::RuleSet::new();
         let mut errors = Vec::new();
-        validate_hoi4(&ast, &ruleset, &table, &"test.txt".into(), &mut errors);
+        validate_hoi4(
+            &ast,
+            &ruleset,
+            &table,
+            &"test.txt".into(),
+            "test.txt",
+            &mut errors,
+        );
 
         let err = errors
             .iter()
@@ -259,7 +274,14 @@ mod tests {
 
         let ast2 = parse_string(&fixed, &table);
         let mut errors2 = Vec::new();
-        validate_hoi4(&ast2, &ruleset, &table, &"test.txt".into(), &mut errors2);
+        validate_hoi4(
+            &ast2,
+            &ruleset,
+            &table,
+            &"test.txt".into(),
+            "test.txt",
+            &mut errors2,
+        );
         assert!(
             !errors2.iter().any(|e| e.code == Some("CW280")),
             "CW280 must be gone after applying the fix"
@@ -286,7 +308,7 @@ mod tests {
         let ast = parse_string(MIXED_SOURCE, &table);
         let ruleset = cwtools_rules::rules_types::RuleSet::new();
         let mut errors = Vec::new();
-        validate_hoi4(&ast, &ruleset, &table, &path.into(), &mut errors);
+        validate_hoi4(&ast, &ruleset, &table, &path.into(), path, &mut errors);
         errors
             .iter()
             .map(|e| {
@@ -356,6 +378,7 @@ mod raw_icon_tests {
                 &cwtools_rules::rules_types::RuleSet::new(),
                 &table,
                 &path.into(),
+                path,
                 &mut errors,
             );
             assert_eq!(
@@ -378,6 +401,7 @@ mod raw_icon_tests {
             &cwtools_rules::rules_types::RuleSet::new(),
             &table,
             &path.into(),
+            path,
             &mut errors,
         );
         errors

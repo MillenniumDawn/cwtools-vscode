@@ -400,6 +400,7 @@ mod tests {
             ruleset: &ruleset,
             table: &table,
             file_path: &file_path,
+            logical_path: &file_path,
             game: None,
             type_index: None,
             modifier_keys: None,

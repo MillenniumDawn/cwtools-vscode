@@ -1,5 +1,8 @@
 ### Unreleased
 
+* The editor now checks decisions, characters, game rules, dynamic modifiers and every other type whose rule sets `path_strict`. It used to skip them without a message, so expect new diagnostics in those files. (#1764)
+* `cwtools validate` gives the same report whether `--directory` is relative or absolute. A relative path used to skip the same types. (#1764)
+
 ### 4.0.19
 
 * Export graph images with one PNG encode instead of three, keeping full graph bounds and the node overlay. (#1697)

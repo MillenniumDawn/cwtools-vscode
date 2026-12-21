@@ -43,13 +43,14 @@ pub fn validate_stellaris(
     ruleset: &RuleSet,
     table: &StringTable,
     file_path: &crate::FilePath,
+    logical_path: &str,
     type_index: Option<&TypeIndex>,
     errors: &mut Vec<ValidationError>,
 ) {
-    let in_events = under_dir_segment(file_path, "events");
-    let in_technology = parent_dir_is(file_path, "common/technology");
-    let in_pop_jobs = parent_dir_is(file_path, "common/pop_jobs");
-    let in_component_templates = parent_dir_is(file_path, "common/component_templates");
+    let in_events = under_dir_segment(logical_path, "events");
+    let in_technology = parent_dir_is(logical_path, "common/technology");
+    let in_pop_jobs = parent_dir_is(logical_path, "common/pop_jobs");
+    let in_component_templates = parent_dir_is(logical_path, "common/component_templates");
     let kw = Keys::new(table);
     // An incomplete index would flag templates it has not seen yet, so it checks nothing.
     let ship_index = type_index.filter(|idx| idx.complete);
@@ -493,7 +494,7 @@ fn validate_planet_killer(
 
 pub(super) fn mark_exempt_technologies(ctx: &ValidationCtx) {
     if !ctx.tracks_type_uses(crate::references::TECHNOLOGY)
-        || !parent_dir_is(ctx.file_path, "common/technology")
+        || !parent_dir_is(ctx.logical_path, "common/technology")
     {
         return;
     }
@@ -722,7 +723,15 @@ mod tests {
         let table = StringTable::new();
         let ast = parse_string(script, &table);
         let mut errors = Vec::new();
-        validate_stellaris(&ast, ruleset, &table, &path.into(), type_index, &mut errors);
+        validate_stellaris(
+            &ast,
+            ruleset,
+            &table,
+            &path.into(),
+            path,
+            type_index,
+            &mut errors,
+        );
         errors
             .into_iter()
             .filter_map(|e| e.code.map(|c| (c.to_string(), e.line, e.col)))
@@ -746,6 +755,7 @@ mod tests {
             &ruleset,
             &table,
             &"events/test.txt".into(),
+            "events/test.txt",
             None,
             &mut errors,
         );
@@ -765,6 +775,7 @@ mod tests {
             &ruleset,
             &table,
             &"events/test.txt".into(),
+            "events/test.txt",
             None,
             &mut errors2,
         );
@@ -981,6 +992,7 @@ mod tests {
             &RuleSet::new(),
             &table,
             &EVENTS.into(),
+            EVENTS,
             None,
             &mut errors,
         );
@@ -1229,6 +1241,7 @@ mod tests {
             &RuleSet::new(),
             &table,
             &EVENTS.into(),
+            EVENTS,
             Some(&idx),
             &mut errors,
         );

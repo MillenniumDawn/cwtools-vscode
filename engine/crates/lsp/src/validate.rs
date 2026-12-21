@@ -13,7 +13,7 @@ use cwtools_rules::ruleset_loader::RuleParseError;
 use cwtools_string_table::string_table::StringId;
 use cwtools_validation::references::{UsedInstances, check_unused_instances, needs_use_tracking};
 use cwtools_validation::{
-    CancelFlag, InlineScripts, Prepared, ValidationError, validate_prepared,
+    CancelFlag, FilePaths, InlineScripts, Prepared, ValidationError, validate_prepared,
     validate_prepared_cancellable, validate_prepared_tracking_uses,
     validate_prepared_tracking_uses_cancellable,
 };
@@ -382,7 +382,7 @@ pub fn loc_extra_valid_refs(
 }
 
 pub(crate) fn append_missing_loc_errors(
-    uri: &str,
+    paths: FilePaths,
     prepared: &Prepared,
     errs: &mut Vec<cwtools_validation::ValidationError>,
 ) {
@@ -390,11 +390,11 @@ pub(crate) fn append_missing_loc_errors(
         && !loc.union().is_empty()
     {
         let overlay = prepared.extra_loc_keys;
-        let instances = type_index.instances_in_file(uri);
+        let instances = type_index.instances_in_file(paths.identity);
         errs.extend(cwtools_validation::missing_loc::check_missing_localisation(
             &instances,
-            uri,
-            &uri.into(),
+            paths.logical,
+            &paths.identity.into(),
             prepared.ruleset,
             |k| loc.exists_any(k) || overlay.is_some_and(|o| o.contains(k)),
         ));
@@ -402,7 +402,7 @@ pub(crate) fn append_missing_loc_errors(
 }
 
 pub(crate) fn validate_parsed_with_indexes(
-    uri: &str,
+    paths: FilePaths,
     parsed: &ParsedFile,
     prepared: &Prepared,
     lines: &DocLines,
@@ -410,13 +410,13 @@ pub(crate) fn validate_parsed_with_indexes(
 ) -> (Vec<Diagnostic>, Option<UsedInstances>) {
     let mut diagnostics = parse_errors_to_diagnostics(&parsed.errors, lines);
     let (mut errs, used) = if track_uses {
-        let (errs, used) = validate_prepared_tracking_uses(parsed, uri, prepared);
+        let (errs, used) = validate_prepared_tracking_uses(parsed, paths, prepared);
         (errs, Some(used))
     } else {
-        (validate_prepared(parsed, uri, prepared), None)
+        (validate_prepared(parsed, paths, prepared), None)
     };
-    append_missing_loc_errors(uri, prepared, &mut errs);
-    truncate_validation_errors(&mut errs, uri);
+    append_missing_loc_errors(paths, prepared, &mut errs);
+    truncate_validation_errors(&mut errs, paths.identity);
     for err in &errs {
         diagnostics.push(validation_error_to_diagnostic(err, lines));
     }
@@ -1150,6 +1150,11 @@ impl Backend {
         registry.insert_shared(&logical_path, parsed)
     }
 
+    /// `uri`'s path relative to the workspace, which is what path rules match.
+    fn logical_path(&self, uri: &str) -> String {
+        logical_path_from_uri(uri, &self.state.config.read().workspace_prefix)
+    }
+
     pub(crate) fn remove_inline_script(&self, uri: &str) -> Option<String> {
         let ws_prefix = self.state.config.read().workspace_prefix.clone();
         let logical_path = logical_path_from_uri(uri, &ws_prefix);
@@ -1204,8 +1209,13 @@ impl Backend {
             var_checks,
         );
         let track = needs_use_tracking(ruleset, game);
+        let logical = self.logical_path(uri);
+        let paths = FilePaths {
+            identity: uri,
+            logical: &logical,
+        };
         let (mut diagnostics, used) =
-            validate_parsed_with_indexes(uri, parsed, &prepared, lines, track);
+            validate_parsed_with_indexes(paths, parsed, &prepared, lines, track);
         let mut candidate = None;
         if let Some(used) = used {
             #[cfg(test)]
@@ -1315,7 +1325,12 @@ impl Backend {
             scope_checks,
             var_checks,
         );
-        let (_, used) = validate_prepared_tracking_uses(parsed, uri, &prepared);
+        let logical = self.logical_path(uri);
+        let paths = FilePaths {
+            identity: uri,
+            logical: &logical,
+        };
+        let (_, used) = validate_prepared_tracking_uses(parsed, paths, &prepared);
         drop(inline_guard);
         drop(loc_guard);
         drop(info_guard);
@@ -2525,25 +2540,30 @@ impl Backend {
                     #[cfg(test)]
                     self.hold(crate::state::HoldPoint::ValidatePrepared);
                     let track = needs_use_tracking(ruleset, game);
+                    let logical = self.logical_path(uri);
+                    let paths = FilePaths {
+                        identity: uri,
+                        logical: &logical,
+                    };
                     let run = if track {
                         match cancel {
                             Some(flag) => validate_prepared_tracking_uses_cancellable(
-                                parsed, uri, &prepared, flag,
+                                parsed, paths, &prepared, flag,
                             )
                             .map(|(errs, used)| (errs, Some(used))),
                             None => {
                                 let (errs, used) =
-                                    validate_prepared_tracking_uses(parsed, uri, &prepared);
+                                    validate_prepared_tracking_uses(parsed, paths, &prepared);
                                 Some((errs, Some(used)))
                             }
                         }
                     } else {
                         match cancel {
                             Some(flag) => {
-                                validate_prepared_cancellable(parsed, uri, &prepared, flag)
+                                validate_prepared_cancellable(parsed, paths, &prepared, flag)
                                     .map(|errs| (errs, None))
                             }
-                            None => Some((validate_prepared(parsed, uri, &prepared), None)),
+                            None => Some((validate_prepared(parsed, paths, &prepared), None)),
                         }
                     };
                     let Some((mut errs, used)) = run else {
@@ -2562,7 +2582,7 @@ impl Backend {
                             );
                         }
                     }
-                    append_missing_loc_errors(uri, &prepared, &mut errs);
+                    append_missing_loc_errors(paths, &prepared, &mut errs);
                     // Use tracking can change independently of the export revision.
                     // Revisit tracked documents rather than excluding a stale CW239 result.
                     if !track {

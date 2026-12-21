@@ -48,7 +48,7 @@ use cwtools_string_table::string_table::StringTable;
 use cwtools_validation::inline_ignore::extract_inline_ignored_codes;
 use cwtools_validation::references::{UsedInstances, check_unused_instances, needs_use_tracking};
 use cwtools_validation::{
-    ErrorSeverity, InlineScripts, Prepared, ValidationError, build_modifier_keys,
+    ErrorSeverity, FilePaths, InlineScripts, Prepared, ValidationError, build_modifier_keys,
     build_scope_registry_arc, checks_from_env, validate_prepared, validate_prepared_tracking_uses,
 };
 
@@ -1278,13 +1278,16 @@ impl SessionWithFiles {
                     }
                 };
                 let mut errors = parse_errors_to_validation(&parsed.errors, &file_str);
+                let paths = FilePaths {
+                    identity: &file_str,
+                    logical: &src.logical_path,
+                };
                 let used = if track_uses {
-                    let (errs, used) =
-                        validate_prepared_tracking_uses(&parsed, &file_str, &prepared);
+                    let (errs, used) = validate_prepared_tracking_uses(&parsed, paths, &prepared);
                     errors.extend(errs);
                     used
                 } else {
-                    errors.extend(validate_prepared(&parsed, &file_str, &prepared));
+                    errors.extend(validate_prepared(&parsed, paths, &prepared));
                     UsedInstances::default()
                 };
                 // CW100: objects defined here whose `## required` loc keys no loc file

@@ -622,3 +622,32 @@ fn test_did_open_indexes_own_subtype_membership() {
         codes
     );
 }
+
+/// The server names files by URI, which no `path_strict` rule matches. Validating under
+/// that name skipped decisions, characters and every other strict type (#1764).
+#[test]
+fn a_strict_type_validates_in_the_scan_and_on_edit() {
+    let rel = "common/foo/a.txt";
+    let mut server = TestServer::builder()
+        .rules_file(
+            "r.cwt",
+            "types = { type[foo] = { path = \"game/common/foo\" path_strict = yes } }\n\
+             foo = { count = int }\n",
+        )
+        .file(rel, "x = { count = nope }\n")
+        .spawn();
+    server.initialized();
+    let scanned = server.diag_codes_for("a.txt", 1);
+    server.open(rel, "\nx = { count = still_nope }\n");
+    let edited = server.read_until("the edited file's diagnostics", |frame| {
+        frame["method"] == "textDocument/publishDiagnostics"
+            && frame["params"]["version"].as_i64().is_some()
+    });
+    server.stop();
+    assert_eq!(scanned, ["CW240"]);
+    let edited: Vec<_> = diagnostics_of(&edited)
+        .iter()
+        .map(|d| (d["code"].as_str().unwrap(), &d["range"]["start"]["line"]))
+        .collect();
+    assert_eq!(edited, [("CW240", &json!(1))]);
+}

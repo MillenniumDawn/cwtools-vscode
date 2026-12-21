@@ -10,7 +10,7 @@ use cwtools_parser::parser::parse_string_without_comments;
 use cwtools_rules::rules_types::RuleSet;
 use cwtools_validation::inline_ignore::{InlineIgnoreMap, extract_inline_ignored_codes};
 use cwtools_validation::references::{UsedInstances, check_unused_instances, needs_use_tracking};
-use cwtools_validation::validate_prepared_tracking_uses;
+use cwtools_validation::{FilePaths, validate_prepared_tracking_uses};
 
 use crate::Backend;
 use crate::command_progress::{
@@ -1223,7 +1223,14 @@ impl Backend {
                     let no_lines = DocLines::none();
                     let (diagnostics, used) = match &prepared {
                         Some(prepared) => validate_parsed_with_indexes(
-                            &file.uri, parsed, prepared, &no_lines, track_uses,
+                            FilePaths {
+                                identity: &file.uri,
+                                logical: &scan_logical_path(file, &workspace_prefix),
+                            },
+                            parsed,
+                            prepared,
+                            &no_lines,
+                            track_uses,
                         ),
                         None => (parse_errors_to_diagnostics(&parsed.errors, &no_lines), None),
                     };
@@ -1268,7 +1275,12 @@ impl Backend {
                     .map(|(u, ast)| {
                         #[cfg(test)]
                         self.hold(crate::state::HoldPoint::OpenUses);
-                        let (_, used) = validate_prepared_tracking_uses(ast, u, prepared);
+                        let logical = logical_path_from_uri(u, &workspace_prefix);
+                        let paths = FilePaths {
+                            identity: u,
+                            logical: &logical,
+                        };
+                        let (_, used) = validate_prepared_tracking_uses(ast, paths, prepared);
                         (u.clone(), used)
                     })
                     .collect()

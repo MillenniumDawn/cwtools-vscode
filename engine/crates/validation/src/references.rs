@@ -152,7 +152,7 @@ pub fn check_unused_instances(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Prepared, build_scope_registry_arc, validate_prepared_tracking_uses};
+    use crate::{FilePaths, Prepared, build_scope_registry_arc, validate_prepared_tracking_uses};
     use cwtools_index::{TypeIndex, collect_type_instances};
     use cwtools_parser::parser::parse_string;
     use cwtools_rules::rules_converter::ast_to_ruleset;
@@ -208,7 +208,8 @@ user = { uses = <thing> }
 
         let mut used = UsedInstances::default();
         for (path, ast) in &parsed {
-            let (_, file_used) = validate_prepared_tracking_uses(ast, path, &prepared);
+            let (_, file_used) =
+                validate_prepared_tracking_uses(ast, FilePaths::same(path), &prepared);
             used.absorb(file_used);
         }
 

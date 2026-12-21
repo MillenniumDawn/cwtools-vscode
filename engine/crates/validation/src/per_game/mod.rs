@@ -26,10 +26,11 @@ pub(crate) fn run_game_validators(ctx: &ValidationCtx, game: Game) -> Vec<Valida
     let ruleset = ctx.ruleset;
     let table = ctx.table;
     let file_path = ctx.file_path;
+    let logical_path = ctx.logical_path;
 
     common::validate_common(ctx, &mut errors);
 
-    structural::validate_structural(ast, table, file_path, game, &mut errors);
+    structural::validate_structural(ast, table, file_path, logical_path, game, &mut errors);
 
     match game {
         Game::Stellaris => {
@@ -38,13 +39,14 @@ pub(crate) fn run_game_validators(ctx: &ValidationCtx, game: Game) -> Vec<Valida
                 ruleset,
                 table,
                 file_path,
+                logical_path,
                 ctx.type_index,
                 &mut errors,
             );
             stellaris::mark_exempt_technologies(ctx);
         }
         Game::Hoi4 => {
-            hoi4::validate_hoi4(ast, ruleset, table, file_path, &mut errors);
+            hoi4::validate_hoi4(ast, ruleset, table, file_path, logical_path, &mut errors);
             focus_anchors::check(ast, table, file_path, &mut errors);
         }
         _ => {}

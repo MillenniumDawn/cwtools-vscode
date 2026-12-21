@@ -173,7 +173,7 @@ pub fn validate_ast_with_loc(
     let (scope_checks, var_checks) = checks_from_env();
     validate_prepared(
         ast,
-        file_path,
+        FilePaths::same(file_path),
         &Prepared {
             ruleset,
             table,
@@ -284,33 +284,56 @@ pub(crate) fn initial_scope_context(
     registry.map(|r| ScopeContext::from_registry(std::sync::Arc::clone(r), initial_scope))
 }
 
+/// The file a validation run is about, under the two names it goes by.
+///
+/// Rules match on `logical`. A `path_strict` type compares its whole directory, so handing
+/// it an identity (a `file://` URI, or a path relative to the working directory) skips every
+/// object of that type without a word (#1764).
+#[derive(Clone, Copy, Debug)]
+pub struct FilePaths<'a> {
+    /// What diagnostics and the type index call the file.
+    pub identity: &'a str,
+    /// Its path relative to the mod root, `/`-separated.
+    pub logical: &'a str,
+}
+
+impl<'a> FilePaths<'a> {
+    /// For a caller whose identity already is the logical path.
+    pub fn same(path: &'a str) -> Self {
+        Self {
+            identity: path,
+            logical: path,
+        }
+    }
+}
+
 pub fn validate_prepared(
     ast: &ParsedFile,
-    file_path: &str,
+    paths: FilePaths,
     prepared: &Prepared,
 ) -> Vec<ValidationError> {
-    validate_prepared_inner(ast, file_path, prepared, None, None).0
+    validate_prepared_inner(ast, paths, prepared, None, None).0
 }
 
 /// `validate_prepared` for a cancellable run (#1196). `None` means cancelled,
 /// which is distinct from a complete run with no errors.
 pub fn validate_prepared_cancellable(
     ast: &ParsedFile,
-    file_path: &str,
+    paths: FilePaths,
     prepared: &Prepared,
     cancel: &CancelFlag,
 ) -> Option<Vec<ValidationError>> {
-    let (errors, _) = validate_prepared_inner(ast, file_path, prepared, None, Some(cancel));
+    let (errors, _) = validate_prepared_inner(ast, paths, prepared, None, Some(cancel));
     (!cancel.is_cancelled()).then_some(errors)
 }
 
 pub fn validate_prepared_tracking_uses(
     ast: &ParsedFile,
-    file_path: &str,
+    paths: FilePaths,
     prepared: &Prepared,
 ) -> (Vec<ValidationError>, references::UsedInstances) {
     let used = std::cell::RefCell::new(references::UsedInstances::default());
-    let (errors, _) = validate_prepared_inner(ast, file_path, prepared, Some(&used), None);
+    let (errors, _) = validate_prepared_inner(ast, paths, prepared, Some(&used), None);
     (errors, used.into_inner())
 }
 
@@ -318,12 +341,12 @@ pub fn validate_prepared_tracking_uses(
 /// means cancelled: partial errors and tracked uses must not be used.
 pub fn validate_prepared_tracking_uses_cancellable(
     ast: &ParsedFile,
-    file_path: &str,
+    paths: FilePaths,
     prepared: &Prepared,
     cancel: &CancelFlag,
 ) -> Option<(Vec<ValidationError>, references::UsedInstances)> {
     let used = std::cell::RefCell::new(references::UsedInstances::default());
-    let (errors, _) = validate_prepared_inner(ast, file_path, prepared, Some(&used), Some(cancel));
+    let (errors, _) = validate_prepared_inner(ast, paths, prepared, Some(&used), Some(cancel));
     (!cancel.is_cancelled()).then_some((errors, used.into_inner()))
 }
 
@@ -386,7 +409,7 @@ fn record_outcome(span: &tracing::Span, ctx: &ValidationCtx) {
 
 fn validate_prepared_inner(
     ast: &ParsedFile,
-    file_path: &str,
+    paths: FilePaths,
     prepared: &Prepared,
     type_uses: Option<&std::cell::RefCell<references::UsedInstances>>,
     cancel: Option<&CancelFlag>,
@@ -413,9 +436,9 @@ fn validate_prepared_inner(
     } = *prepared;
     let mut errors = Vec::new();
 
-    let mut scope_context = initial_scope_context(file_path, registry);
+    let mut scope_context = initial_scope_context(paths.logical, registry);
 
-    let file_arc: common::FilePath = std::sync::Arc::from(file_path);
+    let file_arc: common::FilePath = std::sync::Arc::from(paths.identity);
 
     let alias_branch_budget = std::cell::RefCell::new(AliasBranchBudget::default());
     let inline_script_expansion_budget =
@@ -427,6 +450,7 @@ fn validate_prepared_inner(
         ruleset,
         table,
         file_path: &file_arc,
+        logical_path: paths.logical,
         game,
         type_index,
         modifier_keys,
@@ -445,8 +469,8 @@ fn validate_prepared_inner(
         cancel,
     };
 
-    let file_path_lower = file_path.to_lowercase();
-    let path_candidates = path_candidates_for_file(&file_path_lower, ruleset);
+    let logical_lower = paths.logical.to_lowercase();
+    let path_candidates = path_candidates_for_file(&logical_lower, ruleset);
     let path_type = find_type_from_candidates(&path_candidates, None);
 
     if let Some(td) = path_type
@@ -478,7 +502,7 @@ fn validate_prepared_inner(
 
     let dispatch = DispatchInput {
         ruleset,
-        file_path,
+        file_path: paths.logical,
         path_candidates: &path_candidates,
         allow_content_fallback: false,
     };
@@ -599,9 +623,13 @@ user = { uses = <thing> }
         let path = "common/users/test.txt";
 
         let control = CancelFlag::default();
-        let (_, control_uses) =
-            validate_prepared_tracking_uses_cancellable(&parsed, path, &prepared, &control)
-                .expect("an uncancelled run must complete");
+        let (_, control_uses) = validate_prepared_tracking_uses_cancellable(
+            &parsed,
+            FilePaths::same(path),
+            &prepared,
+            &control,
+        )
+        .expect("an uncancelled run must complete");
         let control_names = marked_names(&control_uses);
         assert_eq!(
             control_names.len(),
@@ -614,8 +642,13 @@ user = { uses = <thing> }
         let tripped = CancelFlag::default();
         tripped.cancel_at_poll(trip);
         assert!(
-            validate_prepared_tracking_uses_cancellable(&parsed, path, &prepared, &tripped)
-                .is_none(),
+            validate_prepared_tracking_uses_cancellable(
+                &parsed,
+                FilePaths::same(path),
+                &prepared,
+                &tripped
+            )
+            .is_none(),
             "a cancelled tracked-use traversal must not return partial success"
         );
         assert!(
@@ -629,7 +662,13 @@ user = { uses = <thing> }
         let sink = std::cell::RefCell::new(references::UsedInstances::default());
         let tripped = CancelFlag::default();
         tripped.cancel_at_poll(trip);
-        validate_prepared_inner(&parsed, path, &prepared, Some(&sink), Some(&tripped));
+        validate_prepared_inner(
+            &parsed,
+            FilePaths::same(path),
+            &prepared,
+            Some(&sink),
+            Some(&tripped),
+        );
         let partial = marked_names(&sink.borrow());
         assert!(
             !partial.is_empty(),
@@ -690,8 +729,9 @@ foo = { cost = int }
         let path = "common/foo/test.txt";
 
         let control = CancelFlag::default();
-        let full = validate_prepared_cancellable(&parsed, path, &prepared, &control)
-            .expect("an uncancelled run must complete");
+        let full =
+            validate_prepared_cancellable(&parsed, FilePaths::same(path), &prepared, &control)
+                .expect("an uncancelled run must complete");
         assert_eq!(
             full.len(),
             CALLS,
@@ -703,7 +743,8 @@ foo = { cost = int }
         let tripped = CancelFlag::default();
         tripped.cancel_at_poll(trip);
         assert!(
-            validate_prepared_cancellable(&parsed, path, &prepared, &tripped).is_none(),
+            validate_prepared_cancellable(&parsed, FilePaths::same(path), &prepared, &tripped)
+                .is_none(),
             "a cancelled inline-script traversal must not return partial success"
         );
         assert!(
@@ -737,7 +778,7 @@ foo = { cost = int }
 
         let complete = CancelFlag::default();
         assert_eq!(
-            validate_prepared_cancellable(&parsed, path, &prepared, &complete),
+            validate_prepared_cancellable(&parsed, FilePaths::same(path), &prepared, &complete),
             Some(Vec::new()),
             "a clean complete run is an empty success"
         );
@@ -745,7 +786,7 @@ foo = { cost = int }
         let cancelled = CancelFlag::default();
         cancelled.cancel();
         assert_eq!(
-            validate_prepared_cancellable(&parsed, path, &prepared, &cancelled),
+            validate_prepared_cancellable(&parsed, FilePaths::same(path), &prepared, &cancelled),
             None,
             "a cancelled run must not masquerade as an empty success"
         );

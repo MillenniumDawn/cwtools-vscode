@@ -12,7 +12,7 @@ use cwtools_index::TypeIndex;
 use cwtools_parser::parser::parse_string;
 use cwtools_rules::rules_converter::ast_to_ruleset;
 use cwtools_string_table::string_table::StringTable;
-use cwtools_validation::{Prepared, build_scope_registry_arc, validate_prepared};
+use cwtools_validation::{FilePaths, Prepared, build_scope_registry_arc, validate_prepared};
 
 struct AllocationCounter;
 
@@ -88,14 +88,22 @@ fn count_scope_sized_allocations(targets: usize) -> usize {
     };
 
     // Warm lazily initialized validation state outside the measurement.
-    let warm_errors = validate_prepared(&parsed, "game/common/foo/test.txt", &prepared);
+    let warm_errors = validate_prepared(
+        &parsed,
+        FilePaths::same("game/common/foo/test.txt"),
+        &prepared,
+    );
     assert!(
         warm_errors.is_empty(),
         "warm validation errors: {warm_errors:?}"
     );
     SCOPE_ID_SIZED_ALLOCS.store(0, Ordering::Relaxed);
     TRACKING.store(true, Ordering::SeqCst);
-    let errors = validate_prepared(&parsed, "game/common/foo/test.txt", &prepared);
+    let errors = validate_prepared(
+        &parsed,
+        FilePaths::same("game/common/foo/test.txt"),
+        &prepared,
+    );
     TRACKING.store(false, Ordering::SeqCst);
     assert!(errors.is_empty(), "got errors: {errors:?}");
     SCOPE_ID_SIZED_ALLOCS.load(Ordering::Relaxed)

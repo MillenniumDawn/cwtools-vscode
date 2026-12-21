@@ -12,7 +12,8 @@ use cwtools_rules::rules_converter::ast_to_ruleset;
 use cwtools_rules::rules_types::{NewField, Options, RuleSet, RuleType};
 use cwtools_string_table::string_table::StringTable;
 use cwtools_validation::{
-    InlineScripts, Prepared, ValidationError, build_scope_registry_arc, validate_prepared,
+    FilePaths, InlineScripts, Prepared, ValidationError, build_scope_registry_arc,
+    validate_prepared,
 };
 
 /// What a test varies about one validation run. `Opts::DEFAULT` is the run
@@ -106,7 +107,7 @@ pub fn validate_with(
     let parsed = parse_string(script, table);
     let registry = build_scope_registry_arc(ruleset, opts.game);
     let prepared = prepared(ruleset, table, registry.as_ref(), opts);
-    validate_prepared(&parsed, opts.path, &prepared)
+    validate_prepared(&parsed, FilePaths::same(opts.path), &prepared)
 }
 
 /// The codes `validate` reports for `script`, in order.

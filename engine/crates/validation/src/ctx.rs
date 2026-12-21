@@ -160,7 +160,9 @@ pub(crate) struct ValidationCtx<'a> {
     pub(crate) ast: &'a ParsedFile,
     pub(crate) ruleset: &'a RuleSet,
     pub(crate) table: &'a StringTable,
+    /// What diagnostics and the type index call the file. Match path rules on `logical_path`.
     pub(crate) file_path: &'a crate::common::FilePath,
+    pub(crate) logical_path: &'a str,
     pub(crate) game: Option<Game>,
     pub(crate) type_index: Option<&'a cwtools_index::TypeIndex>,
     pub(crate) modifier_keys: Option<&'a HashSet<String>>,
@@ -189,6 +191,7 @@ impl<'a> ValidationCtx<'a> {
             ruleset: self.ruleset,
             table: self.table,
             file_path: self.file_path,
+            logical_path: self.logical_path,
             game: self.game,
             type_index: self.type_index,
             modifier_keys: self.modifier_keys,

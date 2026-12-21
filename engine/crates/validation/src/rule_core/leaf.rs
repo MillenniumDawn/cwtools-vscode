@@ -234,8 +234,10 @@ pub(super) fn validate_leaf(
                             }
                             _ => &rel_value,
                         };
-                        let asset_relative = ends_with_ci(file_path, ".asset")
-                            && idx.file_index.resolve_relative(file_path, &rel_value);
+                        let asset_relative = ends_with_ci(ctx.logical_path, ".asset")
+                            && idx
+                                .file_index
+                                .resolve_relative(ctx.logical_path, &rel_value);
                         if !idx.file_index.contains(candidate)
                             && !texture_sibling_exists(candidate, &idx.file_index)
                             && !asset_relative

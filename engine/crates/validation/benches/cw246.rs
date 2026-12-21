@@ -17,7 +17,7 @@ use cwtools_index::TypeIndex;
 use cwtools_parser::parser::parse_string;
 use cwtools_rules::rules_converter::ast_to_ruleset;
 use cwtools_string_table::string_table::StringTable;
-use cwtools_validation::{Prepared, build_scope_registry_arc, validate_prepared};
+use cwtools_validation::{FilePaths, Prepared, build_scope_registry_arc, validate_prepared};
 
 const BUILTIN_COUNT: usize = 480;
 const DEFINED_COUNT: usize = 10;
@@ -98,7 +98,7 @@ fn bench_cw246(c: &mut Criterion) {
         b.iter(|| {
             let errors = validate_prepared(
                 black_box(&script_ast),
-                "game/common/foo/bench.txt",
+                FilePaths::same("game/common/foo/bench.txt"),
                 black_box(&prepared),
             );
             black_box(errors)
