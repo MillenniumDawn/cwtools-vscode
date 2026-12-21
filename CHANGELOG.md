@@ -1,5 +1,6 @@
 ### Unreleased
 
+* Download the standalone `cwtools` CLI and SHA256 checksums from GitHub releases for Linux, macOS and Windows. Run **Validate Millennium Dawn** manually in GitHub Actions to get a full mod report without gating pull requests.
 * A keystroke now hashes the edited buffer once, when the server receives it. Validation and diagnostic publication reuse that stored hash instead of hashing the whole file twice more. (#1675)
 * Parsed files no longer keep spare capacity in their node lists, and files loaded from the parse cache are sized exactly. On Millennium Dawn this lowers the editor's peak memory during the first workspace scan by about 130 MiB. (#1679)
 * When a file has more diagnostics than the per-file cap, keep errors and warnings and drop hints and information first, so real errors are no longer cut off behind hints.

@@ -200,7 +200,7 @@ def _decide(tmp_path: Path, **overrides: str) -> tuple[int, set[str] | None, str
     (tmp_path / "CHANGELOG.md").write_text("### 2.0.0\n", encoding="utf-8")
     scripts = tmp_path / "scripts/build"
     scripts.mkdir(parents=True)
-    for name in ("build.py", "changelog.py", "paths.py"):
+    for name in ("build.py", "changelog.py", "cli_release.py", "paths.py"):
         shutil.copyfile(root / "scripts/build" / name, scripts / name)
     git = tmp_path / "git"
     git.write_text(
