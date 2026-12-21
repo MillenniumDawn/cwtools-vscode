@@ -257,6 +257,36 @@ fn filtered_loc_diagnostics_are_the_full_report_filtered_by_path() {
 }
 
 #[test]
+fn base_game_loc_supplies_keys_but_is_not_linted() {
+    let ws = loc_filter_workspace();
+    let vanilla = ws.path().join("vanilla");
+    let mut config = workspace_config(ws.path());
+    config.vanilla = Some(vanilla.clone());
+    let session = Session::load(config);
+
+    assert!(session.loc_index().exists_any("vanilla_only"));
+    let diagnostics = session.loc_project_diagnostics();
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.message.contains("missing_key")),
+        "the mod's own files are still linted: {diagnostics:?}"
+    );
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|d| d.message.contains("vanilla_only")),
+        "a base-game key resolves: {diagnostics:?}"
+    );
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|d| std::path::Path::new(&d.file).starts_with(&vanilla)),
+        "base-game files are not linted: {diagnostics:?}"
+    );
+}
+
+#[test]
 fn filtered_loc_diagnostics_still_resolve_keys_from_excluded_files() {
     let ws = loc_filter_workspace();
     let vanilla = ws.path().join("vanilla");

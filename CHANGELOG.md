@@ -12,6 +12,7 @@
 * Validation reuses the rule lookup tables for types whose rules depend on subtypes, such as HOI4 events and their options, instead of rebuilding them for every entity. The `subtype_entities` validation benchmark runs about 45% faster. (#1669)
 * An edit that adds or renames a definition no alias-key reference names no longer re-collects reference sites from every open buffer. (#1674)
 * A file opened with unsaved edits while a workspace scan is running is now indexed from those edits, not from the version on disk. (#1674)
+* The CLI no longer keeps the base game's localisation files for the whole run when it reads them from the install. It indexes them, so references still resolve, then drops them, as it already did with a base-game cache. (#1683)
 
 ### 4.0.19
 
