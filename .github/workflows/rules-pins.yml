@@ -9,6 +9,11 @@ on:
   schedule:
     - cron: "0 6 * * 1"
   workflow_dispatch:
+    inputs:
+      game:
+        description: "Refresh only this game's pin, for example hoi4 (blank for all)"
+        type: string
+        default: ""
 
 name: Rules pins
 
@@ -32,9 +37,15 @@ jobs:
           persist-credentials: false
       - name: Bump the pins
         id: pins
+        env:
+          GAME: ${{ inputs.game }}
         run: |
           pins=(extension/src/host/games.ts rules-pins.json)
-          summary=$(python3 scripts/build/rules_pins.py)
+          only=()
+          if [ -n "$GAME" ]; then
+            only=(--game "$GAME")
+          fi
+          summary=$(python3 scripts/build/rules_pins.py "${only[@]}")
           echo "$summary"
           if git diff --quiet -- "${pins[@]}"; then
             echo "changed=false" >> "$GITHUB_OUTPUT"

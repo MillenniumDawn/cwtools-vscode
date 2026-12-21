@@ -45,7 +45,18 @@ each kept until its inputs change.
 Code extension in this repo bundles its own copy, so you only need the
 standalone binary to wire cwtools into a different editor.
 
-The extension release bundles `cwtools-server` for each supported platform.
+For `cwtools`, download the archive for your platform and `SHA256SUMS` from
+[GitHub Releases](https://github.com/MillenniumDawn/cwtools-vscode/releases).
+Linux and macOS have x64 and arm64 tarballs. Windows has an x64 zip. The
+release tag identifies the build. `cwtools --version` prints the Rust workspace
+version, which can differ from the release tag. For example, on Linux x64:
+
+```sh
+sha256sum --check --ignore-missing SHA256SUMS
+tar -xzf cwtools-linux-x64.tar.gz
+./cwtools validate --help
+```
+
 Build the standalone CLI and server from source with `cargo build --release`
 from `engine/`. [The build guide](BUILD.md) covers the details. For a complete
 standalone HOI4 LSP initialize/edit/shutdown example, real-server smoke test,
@@ -82,6 +93,20 @@ the config list is used. Supplying one or more flags replaces that list.
 The `.cwt` rules are a separate repo, not bundled. HOI4 uses
 [cwtools-hoi4-config](https://github.com/MillenniumDawn/cwtools-hoi4-config); point
 `--rules` at its `Config` directory.
+
+## Manual Millennium Dawn check
+
+In this repository, select **Actions > Validate Millennium Dawn > Run workflow**.
+Choose the engine branch and a Millennium Dawn branch, tag or commit (default
+`main`). The job builds and unpacks the Linux CLI, checks the mod against the
+engine revision's pinned HOI4 rules and ignores any mod `cwtools.toml`. It
+runs without a base game, so CW113, CW222 and CW500 do not run.
+
+Leave `fail_on` at `none` to report findings without failing, or choose `error`
+or `warning` to fail this run at that severity or higher. Setup and scan errors
+always fail the run. The summary lists the three revisions and severity counts.
+Download `cwtools-md-report` for the detailed JSON, even if the severity gate
+failed. Reports are kept for 14 days. This workflow never runs on a PR.
 
 ## Quote-required values in CWT rules
 

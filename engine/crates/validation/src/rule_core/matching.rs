@@ -28,6 +28,10 @@ impl MatchingCandidatesIndex {
         Self { index }
     }
 
+    pub(crate) fn from_index(index: Arc<RuleBodyCandidateIndex>) -> Self {
+        Self { index }
+    }
+
     pub(crate) fn index(&self) -> &RuleBodyCandidateIndex {
         &self.index
     }

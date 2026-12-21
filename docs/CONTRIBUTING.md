@@ -100,6 +100,13 @@ that moved. Read those diffs before merging: the commits in `rules-pins.json`
 are what installed extensions fetch on their next activation. Nothing
 auto-merges here.
 
+Pass `--game hoi4`, or fill in the workflow's **game** input, to refresh one game. Use
+it to ship a merged `cwtools-hoi4-config` change without waiting for the Monday run.
+
+The workflow opens no PR when the engine tests reject the new rules, and one game's bad
+commit holds back all of them. Add that commit to `REJECTED_HEADS` in `rules_pins.py`
+with the reason. The refresh then skips that game until its upstream moves on.
+
 ## Running and debugging
 
 Open the repo in VS Code and launch **Quick update, Build and Launch Extension** (or the Debug variant) from the Run panel. That builds and opens an Extension Development Host with the extension loaded. Point it at a mod folder under a game directory to see validation.

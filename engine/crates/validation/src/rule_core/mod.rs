@@ -12,7 +12,7 @@ pub(crate) use matching::{
     MatchingCandidatesIndex, matching_candidates, matching_candidates_from_refs,
 };
 pub(crate) use subtype_merge::{
-    flatten_nested_subtype_rules, merged_rules_for_type, validate_with_type,
+    flattened_subtype_rules, merged_rules_for_type, validate_with_type,
 };
 
 #[cfg(test)]
