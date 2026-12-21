@@ -3,6 +3,7 @@
 * Warn when `cwtools.rules_folder` points at a folder with no `.cwt` files. The extension used to load it as an empty rule set, check nothing and report no errors.
 * One game's broken upstream rules no longer hold back rules updates for the other games. A rejected Victoria 3 commit had blocked the weekly update for every game since November. Maintainers can also refresh one game at a time.
 * The engine tests now reject a pinned HOI4 rules commit that loads with any error.
+* When a file has more diagnostics than the per-file cap, keep errors and warnings and drop hints and information first, so real errors are no longer cut off behind hints.
 
 ### 4.0.19
 
