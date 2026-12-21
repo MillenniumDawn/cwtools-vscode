@@ -388,6 +388,23 @@ suite("rulesSetup", () => {
 		}
 	});
 
+	// Creating symlinks needs extra rights on Windows.
+	test.skipIf(process.platform === "win32")("a rules_folder holding only links warns", async () => {
+		const root = await fsPromises.mkdtemp(path.join(os.tmpdir(), "cwtools-linked-rules-"));
+		const rulesDirectory = path.join(root, "rules");
+		await fsPromises.mkdir(rulesDirectory);
+		await fsPromises.writeFile(path.join(root, "a.cwt"), "");
+		await fsPromises.symlink(path.join(root, "a.cwt"), path.join(rulesDirectory, "a.cwt"));
+		vi.stubEnv("CWTOOLS_TEST_RULES_FOLDER", rulesDirectory);
+		try {
+			await resolveRulesCache("hoi4", path.join(root, "cache"), root);
+			await vi.waitFor(() => assert.strictEqual(warnings().length, 1));
+		} finally {
+			vi.unstubAllEnvs();
+			await fsPromises.rm(root, { recursive: true, force: true });
+		}
+	});
+
 	test("only an empty managed checkout defers the scan, even after git init", async () => {
 		const cache = await fsPromises.mkdtemp(path.join(os.tmpdir(), "cwtools-cache-"));
 		try {

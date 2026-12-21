@@ -51,14 +51,14 @@ export function readRulesFolderSetting(workspaceRoot: string, managedDir: string
 	};
 }
 
-// Whether `dir` holds a .cwt file at any depth. A linked folder counts, since the
-// server may follow it.
+// Whether `dir` holds a .cwt file at any depth. Links don't count, since the
+// server skips them.
 async function mayHoldRules(dir: string): Promise<boolean> {
 	const pending = [dir];
 	for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
 		const entries = await fsPromises.readdir(next, { withFileTypes: true });
 		for (const entry of entries) {
-			if (entry.isSymbolicLink() || entry.name.toLowerCase().endsWith(".cwt")) {
+			if (entry.isFile() && entry.name.toLowerCase().endsWith(".cwt")) {
 				return true;
 			}
 			if (entry.isDirectory()) pending.push(path.join(next, entry.name));
