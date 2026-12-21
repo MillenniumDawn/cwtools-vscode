@@ -12,6 +12,7 @@
 * Validation reuses the rule lookup tables for types whose rules depend on subtypes, such as HOI4 events and their options, instead of rebuilding them for every entity. The `subtype_entities` validation benchmark runs about 45% faster. (#1669)
 * An edit that adds or renames a definition no alias-key reference names no longer re-collects reference sites from every open buffer. (#1674)
 * A file opened with unsaved edits while a workspace scan is running is now indexed from those edits, not from the version on disk. (#1674)
+* Warn when a HOI4 military industrial organization trait sets `num_parents_needed` higher than the number of traits its own `parent = { traits = { ... } }` block lists (CW287). (#1721)
 
 ### 4.0.19
 
