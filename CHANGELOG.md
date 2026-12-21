@@ -1,5 +1,7 @@
 ### Unreleased
 
+* The editor now checks decisions, characters, game rules, dynamic modifiers and every other type whose rule sets `path_strict`. It used to skip them without a message, so expect new diagnostics in those files. (#1764)
+* `cwtools validate` gives the same report whether `--directory` is relative or absolute. A relative path used to skip the same types. (#1764)
 * Warn when `cwtools.rules_folder` points at a folder with no `.cwt` files. The extension used to load it as an empty rule set, check nothing and report no errors.
 * One game's broken upstream rules no longer hold back rules updates for the other games. A rejected Victoria 3 commit had blocked the weekly update for every game since November. Maintainers can also refresh one game at a time.
 * The engine tests now reject a pinned HOI4 rules commit that loads with any error.

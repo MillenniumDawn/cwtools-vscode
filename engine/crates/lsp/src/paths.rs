@@ -73,6 +73,8 @@ pub fn logical_path_from_uri(uri: &str, workspace_prefix: &Option<std::sync::Arc
     let path = normalize_separators(uri_to_path_str(uri));
     if let Some(prefix) = workspace_prefix
         && let Some(rel) = path.strip_prefix(prefix.as_ref())
+        // `/mods/base` is not the parent of `/mods/base_extra/...`.
+        && (rel.is_empty() || rel.starts_with('/'))
     {
         return rel.trim_start_matches('/').to_string();
     }
@@ -877,6 +879,13 @@ mod tests {
         let ws = Some(workspace_prefix_of("file:///home/user/mod"));
         let lp = logical_path_from_uri("file:///home/user/mod/events/foo.txt", &ws);
         assert_eq!(lp, "events/foo.txt");
+    }
+
+    #[test]
+    fn a_folder_sharing_the_workspace_name_as_a_prefix_is_outside_it() {
+        let ws = Some(workspace_prefix_of("file:///home/user/mod"));
+        let lp = logical_path_from_uri("file:///home/user/mod_extra/events/foo.txt", &ws);
+        assert_eq!(lp, "/home/user/mod_extra/events/foo.txt");
     }
 
     #[test]

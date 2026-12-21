@@ -135,9 +135,10 @@ fn validate_event_every_tick(
     table: &StringTable,
     kw: &Keywords,
     file_path: &crate::FilePath,
+    logical_path: &str,
     errors: &mut Vec<ValidationError>,
 ) {
-    if !under_dir_segment(file_path, "events") {
+    if !under_dir_segment(logical_path, "events") {
         return;
     }
     for child in &ast.root_children {
@@ -349,6 +350,7 @@ pub fn validate_structural(
     ast: &ParsedFile,
     table: &StringTable,
     file_path: &crate::FilePath,
+    logical_path: &str,
     game: Game,
     errors: &mut Vec<ValidationError>,
 ) {
@@ -374,7 +376,7 @@ pub fn validate_structural(
         &mut if_else_errors,
     );
 
-    validate_event_every_tick(ast, table, &kw, file_path, errors);
+    validate_event_every_tick(ast, table, &kw, file_path, logical_path, errors);
     errors.extend(if_else_errors);
 }
 
@@ -392,7 +394,7 @@ mod tests {
         let table = StringTable::new();
         let ast = parse_string(src, &table);
         let mut errors = Vec::new();
-        validate_structural(&ast, &table, &path.into(), Game::Hoi4, &mut errors);
+        validate_structural(&ast, &table, &path.into(), path, Game::Hoi4, &mut errors);
         errors.iter().filter_map(|e| e.code).collect()
     }
 
@@ -400,7 +402,14 @@ mod tests {
         let table = StringTable::new();
         let ast = parse_string(src, &table);
         let mut errors = Vec::new();
-        validate_structural(&ast, &table, &"test.txt".into(), Game::Hoi4, &mut errors);
+        validate_structural(
+            &ast,
+            &table,
+            &"test.txt".into(),
+            "test.txt",
+            Game::Hoi4,
+            &mut errors,
+        );
 
         let err = errors
             .iter()
@@ -412,7 +421,14 @@ mod tests {
 
         let ast2 = parse_string(&fixed, &table);
         let mut errors2 = Vec::new();
-        validate_structural(&ast2, &table, &"test.txt".into(), Game::Hoi4, &mut errors2);
+        validate_structural(
+            &ast2,
+            &table,
+            &"test.txt".into(),
+            "test.txt",
+            Game::Hoi4,
+            &mut errors2,
+        );
         assert!(
             !errors2.iter().any(|e| e.code == Some(code)),
             "{code} must be gone after applying the fix"
@@ -425,7 +441,14 @@ mod tests {
         let table = StringTable::new();
         let ast = parse_string(src, &table);
         let mut errors = Vec::new();
-        validate_structural(&ast, &table, &"test.txt".into(), Game::Hoi4, &mut errors);
+        validate_structural(
+            &ast,
+            &table,
+            &"test.txt".into(),
+            "test.txt",
+            Game::Hoi4,
+            &mut errors,
+        );
 
         let err = errors
             .iter()
@@ -466,7 +489,14 @@ mod tests {
             let table = StringTable::new();
             let ast = parse_string(src, &table);
             let mut errors = Vec::new();
-            validate_structural(&ast, &table, &"test.txt".into(), Game::Hoi4, &mut errors);
+            validate_structural(
+                &ast,
+                &table,
+                &"test.txt".into(),
+                "test.txt",
+                Game::Hoi4,
+                &mut errors,
+            );
 
             let err = errors
                 .iter()
@@ -496,7 +526,14 @@ mod tests {
             let table = StringTable::new();
             let ast = parse_string(src, &table);
             let mut errors = Vec::new();
-            validate_structural(&ast, &table, &"test.txt".into(), Game::Hoi4, &mut errors);
+            validate_structural(
+                &ast,
+                &table,
+                &"test.txt".into(),
+                "test.txt",
+                Game::Hoi4,
+                &mut errors,
+            );
 
             let err = errors
                 .iter()
@@ -792,6 +829,7 @@ a_event = {
             &ast,
             &table,
             &"events/test.txt".into(),
+            "events/test.txt",
             Game::Hoi4,
             &mut errors,
         );
@@ -856,6 +894,7 @@ a_event = {
             &ast,
             &table,
             &"events/test.txt".into(),
+            "events/test.txt",
             Game::Hoi4,
             &mut errors,
         );
@@ -884,7 +923,14 @@ a_event = {
         let table = StringTable::new();
         let ast = parse_string("foo = {\n    else_if = { a = 1 }\n}\n", &table);
         let mut errors = Vec::new();
-        validate_structural(&ast, &table, &"test.txt".into(), Game::Hoi4, &mut errors);
+        validate_structural(
+            &ast,
+            &table,
+            &"test.txt".into(),
+            "test.txt",
+            Game::Hoi4,
+            &mut errors,
+        );
 
         let err = errors
             .iter()
@@ -971,7 +1017,14 @@ a_event = {
         let table = StringTable::new();
         let ast = parse_string("foo = {\n    else = { a = 1 }\n}\n", &table);
         let mut errors = Vec::new();
-        validate_structural(&ast, &table, &"test.txt".into(), Game::Hoi4, &mut errors);
+        validate_structural(
+            &ast,
+            &table,
+            &"test.txt".into(),
+            "test.txt",
+            Game::Hoi4,
+            &mut errors,
+        );
 
         let err = errors
             .iter()

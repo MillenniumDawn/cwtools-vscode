@@ -279,6 +279,7 @@ fn config_driven_cw120_fires_for_planet_event() {
             ruleset,
             &table,
             &"events/test.txt".into(),
+            "events/test.txt",
             None,
             &mut errors,
         );

@@ -12,7 +12,7 @@ use cwtools_rules::ruleset_loader::load_ruleset_from_dir;
 use cwtools_string_table::string_table::StringTable;
 use cwtools_test_support::stellaris_config;
 use cwtools_validation::{
-    Prepared, build_modifier_keys, build_scope_registry_arc, validate_prepared,
+    FilePaths, Prepared, build_modifier_keys, build_scope_registry_arc, validate_prepared,
 };
 
 fn stellaris_ruleset() -> &'static RuleSet {
@@ -113,7 +113,7 @@ fn pinned_stellaris_job_modifiers_are_indexed_and_validate() {
     let registry = build_scope_registry_arc(&ruleset, Some(Game::Stellaris));
     let errors = validate_prepared(
         &parsed,
-        "common/pop_categories/00_social_strata.txt",
+        FilePaths::same("common/pop_categories/00_social_strata.txt"),
         &Prepared {
             ruleset: &ruleset,
             table: &table,

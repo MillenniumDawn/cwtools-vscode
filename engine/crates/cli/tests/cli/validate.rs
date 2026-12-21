@@ -1069,3 +1069,36 @@ fn test_validate_watch_conflicts_with_ci_and_scope_flags() {
             .stderr(predicate::str::contains("cannot be used with"));
     }
 }
+
+/// A `path_strict` type compares its whole directory, so matching on the path as typed
+/// dropped every one of its diagnostics for a relative `--directory` (#1764).
+#[test]
+fn a_strict_type_validates_however_the_directory_is_spelled() {
+    let tmp = write_tree(&[
+        (
+            "rules/foo.cwt",
+            "types = { type[foo] = { path = \"game/common/foo\" path_strict = yes } }\n\
+             foo = { count = int }\n",
+        ),
+        ("mod/common/foo/a.txt", "x = { count = nope }\n"),
+    ]);
+    let absolute = tmp.path().join("mod");
+    let rules = tmp.path().join("rules");
+    for (cwd, directory) in [
+        ("", absolute.to_str().unwrap()),
+        ("", "mod"),
+        ("", "./mod"),
+        ("mod", "."),
+        ("rules", "../mod"),
+    ] {
+        cwtools()
+            .current_dir(tmp.path().join(cwd))
+            .args(["validate", "--game", "hoi4", "--directory", directory])
+            .arg("--rules")
+            .arg(&rules)
+            .args(["--only-code", "CW240"])
+            .assert()
+            .failure()
+            .stdout(predicate::str::contains("CW240"));
+    }
+}

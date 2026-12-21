@@ -21,6 +21,7 @@ fn raw_equipment_icon_warning_reaches_editor_and_suppression() {
             &RuleSet::new(),
             &table,
             &path.into(),
+            path,
             &mut errors,
         );
         let error = errors
