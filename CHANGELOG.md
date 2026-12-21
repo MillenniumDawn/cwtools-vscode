@@ -1,5 +1,8 @@
 ### Unreleased
 
+* Warn when `cwtools.rules_folder` points at a folder with no `.cwt` files. The extension used to load it as an empty rule set, check nothing and report no errors.
+* One game's broken upstream rules no longer hold back rules updates for the other games. A rejected Victoria 3 commit had blocked the weekly update for every game since November. Maintainers can also refresh one game at a time.
+* The engine tests now reject a pinned HOI4 rules commit that loads with any error.
 * Download the standalone `cwtools` CLI and SHA256 checksums from GitHub releases for Linux, macOS and Windows. Run **Validate Millennium Dawn** manually in GitHub Actions to get a full mod report without gating pull requests.
 * A keystroke now hashes the edited buffer once, when the server receives it. Validation and diagnostic publication reuse that stored hash instead of hashing the whole file twice more. (#1675)
 * Parsed files no longer keep spare capacity in their node lists, and files loaded from the parse cache are sized exactly. On Millennium Dawn this lowers the editor's peak memory during the first workspace scan by about 130 MiB. (#1679)

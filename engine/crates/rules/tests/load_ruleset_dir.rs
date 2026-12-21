@@ -199,24 +199,8 @@ fn load_hoi4_config_dir() {
         cwtools_file_manager::file_manager::ScanBudget::default(),
     );
 
-    // Report parse errors but don't fail on them — some .cwt files may use
-    // features the Rust loader doesn't implement yet.
-    for err in &errors {
-        eprintln!("warn: {}", err);
-    }
-
-    println!("  types:         {}", ruleset.types.len());
-    println!("  enums:         {}", ruleset.enums.len());
-    println!("  aliases:       {}", ruleset.aliases.len());
-    println!("  single_aliases:{}", ruleset.single_aliases.len());
-    println!("  complex_enums: {}", ruleset.complex_enums.len());
-    println!("  root_rules:    {}", ruleset.root_rules.len());
-    println!("  values:        {}", ruleset.values.len());
-
-    assert!(
-        !errors.iter().any(|e| e.message.contains("unexpanded")),
-        "the real config must resolve every single_alias within the expansion budget: {errors:?}"
-    );
+    // Every install shows these as an error toast at startup, so the pin has to be clean.
+    assert!(errors.is_empty(), "pinned HOI4 rules: {errors:#?}");
 
     assert!(
         ruleset.types.len() > 20,
