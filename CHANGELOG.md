@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Parsed files no longer keep spare capacity in their node lists, and files loaded from the parse cache are sized exactly. On Millennium Dawn this lowers the editor's peak memory during the first workspace scan by about 130 MiB. (#1679)
+* When a file has more diagnostics than the per-file cap, keep errors and warnings and drop hints and information first, so real errors are no longer cut off behind hints.
 * An edit that adds or renames a definition no alias-key reference names no longer re-collects reference sites from every open buffer. (#1674)
 * A file opened with unsaved edits while a workspace scan is running is now indexed from those edits, not from the version on disk. (#1674)
 
