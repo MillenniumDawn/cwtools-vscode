@@ -31,6 +31,7 @@ RELEASE_PATH_JOBS = (
     "verify",
     "build-server",
     "package",
+    "attest",
     "marketplace",
     "open-vsx",
     "github",
@@ -129,12 +130,29 @@ def test_only_the_github_job_writes() -> None:
     assert "contents: write" in github_job.split("release-failed:", maxsplit=1)[0]
 
 
+def test_nothing_publishes_before_its_files_are_attested() -> None:
+    workflow = PUBLISH.read_text(encoding="utf-8")
+    attest = job_scope(workflow, "attest")
+    assert "needs: package\n" in attest
+    for subject in ("*.vsix", "*.tar.gz", "*.zip"):
+        assert f"release/{subject}\n" in attest
+    for job in PUBLISH_JOBS:
+        header = job_scope(workflow, job).split("    steps:", maxsplit=1)[0]
+        assert "package, attest]" in header, job
+
+    # Anything that can mint the signing token can sign as this workflow, so
+    # the job runs no checkout, install or script.
+    assert workflow.count("id-token: write") == 1
+    assert "id-token: write" in attest
+    assert "checkout" not in attest and "run:" not in attest
+
+
 def test_each_registry_publishes_independently() -> None:
     workflow = PUBLISH.read_text(encoding="utf-8")
 
     # Both registries hang off `package`, not off each other: a Marketplace
     # timeout used to abort the job before Open VSX was ever reached.
-    assert workflow.count("needs: [check, verify, package]") == 2
+    assert workflow.count("needs: [check, verify, package, attest]") == 2
     # And re-running one of them must not trip over its own earlier upload.
     # The publish commands live in build.py, so the contract lives there too:
     # one --skip-duplicate per registry.
