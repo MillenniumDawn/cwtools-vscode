@@ -556,6 +556,7 @@ impl<'a> Parser<'a> {
         self.depth -= 1;
         self.open_conditional_params = outer_open_conditional_params;
 
+        children.shrink_to_fit();
         Some(Value::Clause(children))
     }
 
@@ -829,6 +830,10 @@ impl<'a> Parser<'a> {
         while self.peek().is_some() {
             self.parse_statement(&mut root_children);
         }
+        // Every file's AST can outlive the parse by a whole scan, so it keeps
+        // no growth slack (#1679).
+        root_children.shrink_to_fit();
+        self.arena.shrink_to_fit();
         // Empty pool (Discard mode or comment-free file) keeps no buffer.
         let comment_pool =
             (!self.comment_pool.is_empty()).then(|| Arc::new(mem::take(&mut self.comment_pool)));
@@ -1296,6 +1301,31 @@ ENG = {
             }
             v => panic!("expected QString, got {:?}", v),
         }
+    }
+
+    #[test]
+    fn parsed_ast_keeps_no_growth_slack() {
+        let table = StringTable::new();
+        let source =
+            "outer = { a = 1 b = 2 c = 3 inner = { d = 4 e = 5 f = 6 } g = 7 }\nx = 1\ny = 2\n";
+        let result = parse_string(source, &table);
+        assert_eq!(result.root_children.capacity(), result.root_children.len());
+        let arena = &result.arena;
+        assert_eq!(arena.leaves.capacity(), arena.leaves.len());
+        assert_eq!(arena.leaf_values.capacity(), arena.leaf_values.len());
+        assert_eq!(arena.comments.capacity(), arena.comments.len());
+        assert_eq!(
+            arena.conditional_params.capacity(),
+            arena.conditional_params.len()
+        );
+        let mut clauses = 0;
+        for leaf in &arena.leaves {
+            if let Value::Clause(children) = &leaf.value {
+                clauses += 1;
+                assert_eq!(children.capacity(), children.len());
+            }
+        }
+        assert_eq!(clauses, 2);
     }
 
     #[test]
