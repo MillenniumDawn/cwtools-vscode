@@ -986,6 +986,75 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_definition_no_alias_key_names_skips_the_open_buffer_refresh() {
+        let fixture = fixture();
+        let uri = fixture.reference_uri.clone();
+        let parsed = Arc::new(parse_string(REFERENCE, &fixture.backend.state.string_table));
+        fixture
+            .backend
+            .state
+            .documents
+            .lock()
+            .open(
+                uri.clone(),
+                ParsedDoc {
+                    version: 1,
+                    text: Arc::from(REFERENCE),
+                    ast: Some(Arc::clone(&parsed)),
+                    ast_version: Some(1),
+                    ast_source_bytes: REFERENCE.len(),
+                    loc_cache: None,
+                },
+            )
+            .expect("open reference document");
+        // Stored sites a refresh would replace with the one `my_instance` site.
+        fixture
+            .backend
+            .state
+            .documents
+            .lock()
+            .set_ast_with_use_sites(&uri, 1, parsed, Vec::new());
+
+        let definition = format!("{DEFINITION}foo = {{ id = unreferenced_instance }}\n");
+        let parsed = Arc::new(parse_string(
+            &definition,
+            &fixture.backend.state.string_table,
+        ));
+        {
+            let mut docs = fixture.backend.state.documents.lock();
+            docs.change(&fixture.definition_uri, 2, Arc::from(definition.as_str()))
+                .expect("change definition");
+            docs.set_ast(&fixture.definition_uri, 2, Arc::clone(&parsed));
+        }
+        fixture
+            .backend
+            .index_parsed_file(&fixture.definition_uri, &parsed, Some(2));
+
+        assert!(
+            fixture
+                .backend
+                .state
+                .documents
+                .lock()
+                .reference_sites("my_type", "my_instance")
+                .is_empty(),
+            "an unreferenced new name must not refresh open buffers"
+        );
+        fixture.backend.refresh_open_reference_sites();
+        assert_eq!(
+            fixture
+                .backend
+                .state
+                .documents
+                .lock()
+                .reference_sites("my_type", "my_instance")
+                .len(),
+            1,
+            "the stored sites are what a refresh replaces"
+        );
+    }
+
+    #[tokio::test]
     async fn resolving_a_lens_does_not_walk_unrelated_open_asts() {
         let fixture = fixture();
         for document in 0..32 {
