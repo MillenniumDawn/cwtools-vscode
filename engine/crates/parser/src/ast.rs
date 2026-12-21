@@ -160,6 +160,30 @@ impl Arena {
             .get(comment.text.start as usize..comment.text.end as usize)
     }
 
+    /// An empty arena with room for exactly these counts.
+    pub fn with_capacity(
+        leaves: usize,
+        leaf_values: usize,
+        comments: usize,
+        conditional_params: usize,
+    ) -> Self {
+        Self {
+            leaves: Vec::with_capacity(leaves),
+            leaf_values: Vec::with_capacity(leaf_values),
+            comments: Vec::with_capacity(comments),
+            conditional_params: Vec::with_capacity(conditional_params),
+            comment_pool: None,
+        }
+    }
+
+    /// Drop unused capacity from every node vector.
+    pub fn shrink_to_fit(&mut self) {
+        self.leaves.shrink_to_fit();
+        self.leaf_values.shrink_to_fit();
+        self.comments.shrink_to_fit();
+        self.conditional_params.shrink_to_fit();
+    }
+
     pub fn push_leaf(&mut self, leaf: Leaf) -> LeafIdx {
         let idx = self.leaves.len() as u32;
         self.leaves.push(leaf);

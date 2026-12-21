@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Parsed files no longer keep spare capacity in their node lists, and files loaded from the parse cache are sized exactly. On Millennium Dawn this lowers the editor's peak memory during the first workspace scan by about 130 MiB. (#1679)
+* When a file has more diagnostics than the per-file cap, keep errors and warnings and drop hints and information first, so real errors are no longer cut off behind hints.
 * Validation reuses the rule lookup tables for types whose rules depend on subtypes, such as HOI4 events and their options, instead of rebuilding them for every entity. The `subtype_entities` validation benchmark runs about 45% faster. (#1669)
 
 ### 4.0.19
