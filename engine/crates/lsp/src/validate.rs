@@ -805,13 +805,15 @@ impl Backend {
         }
     }
 
-    /// A workspace scan skips open files. Rebuild their exports under the new
-    /// rules before validating any closed files that may refer to them.
-    pub(crate) fn reindex_open_scripts(&self) {
+    /// Index every open script from its buffer, except the URIs in `skip`.
+    ///
+    /// A workspace scan skips open files, so after a rules change this rebuilds
+    /// their exports before validating any closed files that may refer to them.
+    pub(crate) fn reindex_open_scripts(&self, skip: &HashSet<String>) {
         let scripts: Vec<_> = {
             let docs = self.state.documents.lock();
             docs.iter()
-                .filter(|(uri, _)| crate::paths::is_script_file(uri))
+                .filter(|(uri, _)| crate::paths::is_script_file(uri) && !skip.contains(*uri))
                 .filter_map(|(uri, doc)| Some((uri.clone(), doc.version, docs.content_hash(uri)?)))
                 .collect()
         };
@@ -820,7 +822,7 @@ impl Backend {
             if !self.is_ignored_uri(&uri)
                 && let Some(ast) = self.ast_for(&uri)
             {
-                // set_ruleset refreshes all reference sites once after the batch.
+                // Callers refresh all reference sites once after the batch.
                 let path = logical_path_from_uri(&uri, &prefix);
                 self.index_parsed_file_as_checked(
                     &uri,

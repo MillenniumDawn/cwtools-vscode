@@ -1,6 +1,7 @@
 ### Unreleased
 
 * An edit that adds or renames a definition no alias-key reference names no longer re-collects reference sites from every open buffer. (#1674)
+* A file opened with unsaved edits while a workspace scan is running is now indexed from those edits, not from the version on disk. (#1674)
 
 ### 4.0.19
 
