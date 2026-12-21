@@ -167,9 +167,13 @@ pub struct KeyCardinality {
 }
 
 #[derive(Debug, Clone, Default)]
-struct RuleBodyCandidateIndexCache(
-    rustc_hash::FxHashMap<(usize, usize), (RuleBody, std::sync::Arc<RuleBodyCandidateIndex>)>,
-);
+struct RuleBodyCandidateIndexCache {
+    indexes:
+        rustc_hash::FxHashMap<(usize, usize), (RuleBody, std::sync::Arc<RuleBodyCandidateIndex>)>,
+    /// Each ruleset body that nests a `SubtypeRule`, flattened once, keyed by
+    /// the original body's identity (#1669).
+    flattened: rustc_hash::FxHashMap<(usize, usize), (RuleBody, RuleBody)>,
+}
 
 impl PartialEq for RuleBodyCandidateIndexCache {
     fn eq(&self, _other: &Self) -> bool {
@@ -868,9 +872,19 @@ impl RuleSet {
         body: &[NewRule],
     ) -> Option<&std::sync::Arc<RuleBodyCandidateIndex>> {
         self.rule_body_candidate_indexes
-            .0
+            .indexes
             .get(&(body.as_ptr() as usize, body.len()))
             .map(|(_, index)| index)
+    }
+
+    /// `body` with its nested `SubtypeRule`s flattened, when `body` is a
+    /// ruleset body that has any. The flattened body has its own candidate
+    /// index when it is wide enough. Bodies built during validation miss.
+    pub fn flattened_subtype_body(&self, body: &[NewRule]) -> Option<&RuleBody> {
+        self.rule_body_candidate_indexes
+            .flattened
+            .get(&(body.as_ptr() as usize, body.len()))
+            .map(|(_, flat)| flat)
     }
 
     pub fn type_by_name(&self) -> &rustc_hash::FxHashMap<String, usize> {
@@ -1442,53 +1456,80 @@ pub type RuleBody = std::sync::Arc<[NewRule]>;
 /// still walks them so any wide nested Arc body receives a reusable index.
 pub const RULE_BODY_INDEX_MIN_RULES: usize = 8;
 
+/// Replace each `SubtypeRule` in `rules` with its own rules, recursively.
+pub fn flatten_nested_subtype_rules(rules: &[NewRule]) -> Vec<NewRule> {
+    let mut out: Vec<NewRule> = Vec::with_capacity(rules.len());
+    for (rt, opts) in rules {
+        if let RuleType::SubtypeRule {
+            rules: st_rules, ..
+        } = rt
+        {
+            out.extend(flatten_nested_subtype_rules(st_rules));
+        } else {
+            out.push((rt.clone(), opts.clone()));
+        }
+    }
+    out
+}
+
 fn build_rule_body_candidate_indexes(ruleset: &RuleSet) -> RuleBodyCandidateIndexCache {
-    fn add_body(
-        body: &RuleBody,
-        indexes: &mut rustc_hash::FxHashMap<
-            (usize, usize),
-            (RuleBody, std::sync::Arc<RuleBodyCandidateIndex>),
-        >,
-        visited: &mut rustc_hash::FxHashSet<(usize, usize)>,
-    ) {
-        let identity = (
+    fn identity(body: &RuleBody) -> (usize, usize) {
+        (
             std::sync::Arc::as_ptr(body) as *const NewRule as usize,
             body.len(),
-        );
-        if !visited.insert(identity) {
-            return;
-        }
+        )
+    }
+
+    fn index_body(body: &RuleBody, cache: &mut RuleBodyCandidateIndexCache) {
         if body.len() > RULE_BODY_INDEX_MIN_RULES {
-            indexes.insert(
-                identity,
+            cache.indexes.insert(
+                identity(body),
                 (
                     std::sync::Arc::clone(body),
                     std::sync::Arc::new(RuleBodyCandidateIndex::from_rules(body)),
                 ),
             );
         }
+    }
+
+    fn add_body(
+        body: &RuleBody,
+        cache: &mut RuleBodyCandidateIndexCache,
+        visited: &mut rustc_hash::FxHashSet<(usize, usize)>,
+    ) {
+        if !visited.insert(identity(body)) {
+            return;
+        }
+        index_body(body, cache);
+        if body
+            .iter()
+            .any(|(rule, _)| matches!(rule, RuleType::SubtypeRule { .. }))
+        {
+            let flat: RuleBody = flatten_nested_subtype_rules(body).into();
+            index_body(&flat, cache);
+            cache
+                .flattened
+                .insert(identity(body), (std::sync::Arc::clone(body), flat));
+        }
         for (rule_type, _) in body.iter() {
-            add_rule(rule_type, indexes, visited);
+            add_rule(rule_type, cache, visited);
         }
     }
 
     fn add_rule(
         rule_type: &RuleType,
-        indexes: &mut rustc_hash::FxHashMap<
-            (usize, usize),
-            (RuleBody, std::sync::Arc<RuleBodyCandidateIndex>),
-        >,
+        cache: &mut RuleBodyCandidateIndexCache,
         visited: &mut rustc_hash::FxHashSet<(usize, usize)>,
     ) {
         match rule_type {
             RuleType::NodeRule { rules, .. }
             | RuleType::ValueClauseRule { rules }
-            | RuleType::SubtypeRule { rules, .. } => add_body(rules, indexes, visited),
+            | RuleType::SubtypeRule { rules, .. } => add_body(rules, cache, visited),
             RuleType::LeafRule { .. } | RuleType::LeafValueRule { .. } => {}
         }
     }
 
-    let mut indexes = rustc_hash::FxHashMap::default();
+    let mut indexes = RuleBodyCandidateIndexCache::default();
     let mut visited = rustc_hash::FxHashSet::default();
     for (_, (rule_type, _)) in ruleset.aliases.iter().chain(&ruleset.single_aliases) {
         add_rule(rule_type, &mut indexes, &mut visited);
@@ -1509,7 +1550,7 @@ fn build_rule_body_candidate_indexes(ruleset: &RuleSet) -> RuleBodyCandidateInde
             }
         }
     }
-    RuleBodyCandidateIndexCache(indexes)
+    indexes
 }
 
 fn rule_uses_enum(rule_type: &RuleType, name: &str) -> bool {

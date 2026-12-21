@@ -146,7 +146,12 @@ pub fn archived_to_arena(
 
     let pool = string_table.intern_batch(cached.strings.iter().map(|s| s.as_str()));
 
-    let mut arena = Arena::new();
+    let mut arena = Arena::with_capacity(
+        cached.leaves.len(),
+        cached.leaf_values.len(),
+        cached.comments.len(),
+        cached.conditional_params.len(),
+    );
     arena.comment_pool = (!cached.comment_text_pool.is_empty())
         .then(|| Arc::new(cached.comment_text_pool.as_str().to_owned()));
     for l in cached.leaves.iter() {

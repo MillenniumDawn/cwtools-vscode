@@ -901,6 +901,8 @@ impl Backend {
             return false;
         }
 
+        #[cfg(test)]
+        self.hold_from_async(crate::state::HoldPoint::ScanBeforeMerge);
         let mut parsed_files: Vec<Option<Arc<cwtools_parser::ast::ParsedFile>>> =
             Vec::with_capacity(scan_files.len());
         let mut source_hashes: Vec<Option<u64>> = Vec::with_capacity(scan_files.len());
@@ -947,6 +949,9 @@ impl Backend {
                 return false;
             }
         }
+        // A file opened since `open_uris` was read was merged from disk. Put its buffer
+        // back, so the alias-key cache knows its unsaved sites (#1674).
+        tokio::task::block_in_place(|| self.reindex_open_scripts(&open_uris));
         cwtools_profiling::log_rss("index_merge_done");
 
         self.client
@@ -3761,6 +3766,72 @@ user = {
         assert!(
             docs.reference_sites("my_type", "my_instance").is_empty(),
             "the refresh must not fall back to the on-disk index"
+        );
+    }
+
+    /// A buffer opened after the scan listed the open files is merged from disk. Its unsaved
+    /// alias-key sites must be indexed again, or a new name they use reclassifies nothing (#1674).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_buffer_opened_during_a_scan_keeps_its_unsaved_alias_key_sites() {
+        use cwtools_parser::parser::parse_string;
+        use cwtools_rules::rules_types::{NewField, Options, RuleType, ValueType};
+
+        use crate::navigation::test_rules::type_ref_ruleset;
+        use crate::testing::open_document;
+
+        const UNSAVED_TEXT: &str = "use_type = { use_late_instance_ref = yes }\n";
+
+        let gate = HoldGate::new(HoldPoint::ScanBeforeMerge);
+        let (backend, tmp) = setup_workspace(Some(gate.clone()));
+        let events = tmp.path().join("events");
+        std::fs::create_dir_all(&events).unwrap();
+        std::fs::write(events.join("use.txt"), "use_type = { }\n").unwrap();
+        let mut ruleset = type_ref_ruleset();
+        ruleset.aliases.push((
+            "effect:use_<my_type>_ref".into(),
+            (
+                RuleType::LeafRule {
+                    left: NewField::SpecificField("yes".into()),
+                    right: NewField::ValueField(ValueType::Bool),
+                },
+                Options::default(),
+            ),
+        ));
+        ruleset.reindex();
+        backend.set_ruleset(ruleset);
+
+        let scanning = clone_backend(&backend);
+        let scan = tokio::spawn(async move { scanning.validate_entire_workspace(false).await });
+        while !gate.has_arrived() {
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+        let use_uri = path_to_uri(&events.join("use.txt"));
+        open_document(&backend, &use_uri, UNSAVED_TEXT);
+        let unsaved = Arc::new(parse_string(UNSAVED_TEXT, &backend.state.string_table));
+        let sites = backend.index_parsed_file(&use_uri, &unsaved, Some(1));
+        assert!(
+            backend
+                .state
+                .documents
+                .lock()
+                .set_ast_with_use_sites(&use_uri, 1, unsaved, sites)
+        );
+        gate.release();
+        assert!(scan.await.unwrap());
+
+        let definition = "my_type = { id = late_instance }\n";
+        let parsed = parse_string(definition, &backend.state.string_table);
+        backend.index_parsed_file(&path_to_uri(&events.join("def.txt")), &parsed, None);
+
+        assert_eq!(
+            backend
+                .state
+                .documents
+                .lock()
+                .reference_sites("my_type", "late_instance")
+                .len(),
+            1,
+            "the unsaved alias key names the instance that was just defined"
         );
     }
 

@@ -27,13 +27,15 @@ pub(crate) use crate::loc_text::LocText;
 /// validation permit (#477). Validation has one inside its synchronous phase.
 /// The open-buffer uses of a scan have one inside their rayon region (#1152), and its
 /// type-uses merge has one before it takes the `type_uses` write guard (#1163).
-/// A scan has one right after it releases its type index snapshot (#1321).
+/// A scan has one before it merges parsed files into the index, and one right after it
+/// releases its type index snapshot (#1321).
 /// The base-game merge has one after its filesystem work, before its locks. Staging
 /// has one after its payload is in place and clearing one before its index cleanup,
 /// both inside the publication fence.
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HoldPoint {
+    ScanBeforeMerge,
     ScanAfterVanilla,
     VanillaMergeIo,
     VanillaStageAfterPayload,
