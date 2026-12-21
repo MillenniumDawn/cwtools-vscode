@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Validation reuses the rule lookup tables for types whose rules depend on subtypes, such as HOI4 events and their options, instead of rebuilding them for every entity. The `subtype_entities` validation benchmark runs about 45% faster. (#1669)
+
 ### 4.0.19
 
 * Export graph images with one PNG encode instead of three, keeping full graph bounds and the node overlay. (#1697)
