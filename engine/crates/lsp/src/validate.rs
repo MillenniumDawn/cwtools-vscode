@@ -2495,9 +2495,9 @@ impl Backend {
         // block_in_place: everything from here down is sync CPU work (parse, index, validate)
         // with no await in it. Without the fence a 1 MB script holds a tokio worker for the
         // whole validate, while the scan paths that do the same work already fence theirs (#87).
-        // The document version this text belongs to, with its hash.
-        let source = parsed_version.map(|version| (version, text_hash()));
         tokio::task::block_in_place(|| {
+            // The document version this text belongs to, with its hash.
+            let source = parsed_version.map(|version| (version, text_hash()));
             // Mid-edit text: intern its novel strings into a reclaimable region so
             // half-typed identifiers do not accumulate in the base table (#475).
             //
