@@ -2,7 +2,9 @@ use cwtools_game::constants::Game;
 use cwtools_game::scope_engine::{ScopeContext, ScopeId};
 use cwtools_localization::LocIndex;
 use cwtools_parser::ast::{Leaf, ParsedFile, SourcePos};
-use cwtools_rules::rules_types::{NewRule, RuleSet};
+use cwtools_rules::rules_types::{
+    NewRule, RULE_BODY_INDEX_MIN_RULES, RuleBodyCandidateIndex, RuleSet,
+};
 use cwtools_string_table::string_table::StringTable;
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
@@ -154,6 +156,10 @@ pub(crate) struct SubtypeMergeMemoKey {
 #[derive(Default)]
 pub(crate) struct SubtypeMergeMemo {
     pub(crate) entries: FxHashMap<SubtypeMergeMemoKey, Arc<[NewRule]>>,
+    /// Candidate indexes for the wide merged bodies in `entries`, keyed by the
+    /// merged body's identity. `entries` keeps each body alive, so the
+    /// identity cannot be reused while the memo lives (#1669).
+    pub(crate) indexes: FxHashMap<(usize, usize), Arc<RuleBodyCandidateIndex>>,
 }
 
 pub(crate) struct ValidationCtx<'a> {
@@ -180,6 +186,22 @@ pub(crate) struct ValidationCtx<'a> {
 }
 
 impl<'a> ValidationCtx<'a> {
+    /// The memoized candidate index for `rules` when it is a wide merged
+    /// subtype body from this run's memo.
+    pub(crate) fn merged_body_index(
+        &self,
+        rules: &[NewRule],
+    ) -> Option<Arc<RuleBodyCandidateIndex>> {
+        if rules.len() <= RULE_BODY_INDEX_MIN_RULES {
+            return None;
+        }
+        self.subtype_merge_memo
+            .borrow()
+            .indexes
+            .get(&(rules.as_ptr() as usize, rules.len()))
+            .cloned()
+    }
+
     pub(crate) fn for_inline_body<'b>(&'b self, ast: &'b ParsedFile) -> ValidationCtx<'b>
     where
         'a: 'b,
