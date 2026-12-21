@@ -1,5 +1,7 @@
 ### Unreleased
 
+* An edit that adds or renames a definition no alias-key reference names no longer re-collects reference sites from every open buffer. (#1674)
+
 ### 4.0.19
 
 * Export graph images with one PNG encode instead of three, keeping full graph bounds and the node overlay. (#1697)

@@ -1024,11 +1024,13 @@ impl Backend {
         {
             return false;
         }
+        // A name no cached alias-key site mentions leaves every open buffer's
+        // sites as they were, so only a visit is worth an open-buffer refresh.
         self.state
             .info_service
             .write()
             .refresh_alias_key_names(&ruleset)
-            .is_some()
+            .is_some_and(|visited| visited > 0)
     }
 
     pub(crate) fn rebuild_alias_key_index(&self) {
