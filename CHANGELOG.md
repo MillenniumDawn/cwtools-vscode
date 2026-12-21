@@ -1,5 +1,9 @@
 ### Unreleased
 
+* Warn when `cwtools.rules_folder` points at a folder with no `.cwt` files. The extension used to load it as an empty rule set, check nothing and report no errors.
+* One game's broken upstream rules no longer hold back rules updates for the other games. A rejected Victoria 3 commit had blocked the weekly update for every game since November. Maintainers can also refresh one game at a time.
+* The engine tests now reject a pinned HOI4 rules commit that loads with any error.
+
 ### 4.0.19
 
 * Export graph images with one PNG encode instead of three, keeping full graph bounds and the node overlay. (#1697)

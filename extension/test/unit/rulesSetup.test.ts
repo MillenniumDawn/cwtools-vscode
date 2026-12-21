@@ -347,6 +347,7 @@ suite("rulesSetup", () => {
 		const cacheDir = path.join(temporaryRoot, "cache");
 		const rulesDirectory = path.join(temporaryRoot, "rules");
 		await fsPromises.mkdir(rulesDirectory);
+		await fsPromises.writeFile(path.join(rulesDirectory, "a.cwt"), "");
 		vi.stubEnv("CWTOOLS_TEST_RULES_FOLDER", rulesDirectory);
 		try {
 			const setup = await resolveRulesCache("hoi4", cacheDir, temporaryRoot);
@@ -357,6 +358,33 @@ suite("rulesSetup", () => {
 		} finally {
 			vi.unstubAllEnvs();
 			await fsPromises.rm(temporaryRoot, { recursive: true, force: true });
+		}
+	});
+
+	test("a rules_folder without .cwt files warns, and one with nested rules does not", async () => {
+		const root = await fsPromises.mkdtemp(path.join(os.tmpdir(), "cwtools-no-rules-"));
+		const nested = path.join(root, "Config", "common");
+		await fsPromises.mkdir(nested, { recursive: true });
+		await fsPromises.writeFile(path.join(root, "readme.txt"), "not rules");
+		vi.stubEnv("CWTOOLS_TEST_RULES_FOLDER", root);
+		const checked = () =>
+			vi.waitFor(() => assert.ok(logger.logWarn.mock.calls.length > 0));
+		try {
+			await resolveRulesCache("hoi4", path.join(root, "cache"), root);
+			await checked();
+			assert.deepStrictEqual(warnings(), [
+				`CWTools: the rules_folder "${root}" contains no .cwt files, so nothing will be checked. Choose the folder that holds the rules, or clear the setting to use the default ones.`,
+			]);
+
+			vscode.showWarningMessage.mockClear();
+			logger.logWarn.mockClear();
+			await fsPromises.writeFile(path.join(nested, "a.CWT"), "");
+			await resolveRulesCache("hoi4", path.join(root, "cache"), root);
+			await new Promise((resolve) => setTimeout(resolve, 50));
+			assert.deepStrictEqual(warnings(), []);
+		} finally {
+			vi.unstubAllEnvs();
+			await fsPromises.rm(root, { recursive: true, force: true });
 		}
 	});
 

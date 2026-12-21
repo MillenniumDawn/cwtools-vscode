@@ -51,6 +51,42 @@ export function readRulesFolderSetting(workspaceRoot: string, managedDir: string
 	};
 }
 
+// Whether `dir` holds a .cwt file at any depth. A linked folder counts, since the
+// server may follow it.
+async function mayHoldRules(dir: string): Promise<boolean> {
+	const pending = [dir];
+	for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+		const entries = await fsPromises.readdir(next, { withFileTypes: true });
+		for (const entry of entries) {
+			if (entry.isSymbolicLink() || entry.name.toLowerCase().endsWith(".cwt")) {
+				return true;
+			}
+			if (entry.isDirectory()) pending.push(path.join(next, entry.name));
+		}
+	}
+	return false;
+}
+
+// Rules from a folder without any load as an empty set, which reports nothing
+// and looks like a mod with no mistakes.
+async function warnWithoutRules(dir: string): Promise<void> {
+	let found: boolean;
+	try {
+		found = await mayHoldRules(dir);
+	} catch (err) {
+		logWarn(`Could not look for .cwt files in ${dir}: ${errorMessage(err)}`);
+		return;
+	}
+	if (found) return;
+	logWarn(`rules_folder "${dir}" contains no .cwt files; nothing will be checked.`);
+	void window.showWarningMessage(
+		l10n.t(
+			'CWTools: the rules_folder "{0}" contains no .cwt files, so nothing will be checked. Choose the folder that holds the rules, or clear the setting to use the default ones.',
+			dir,
+		),
+	);
+}
+
 // Resolve the rules cache path (after creating the dir). No network access, so
 // activation and the LSP start are never blocked here.
 export async function resolveRulesCache(
@@ -82,6 +118,8 @@ export async function resolveRulesCache(
 	}
 	if (manualRules.existed) {
 		logInfo(`Using manual rules folder: ${manualRules.path}`);
+		// Not awaited: a wrong folder can be a large tree, and this only warns.
+		void warnWithoutRules(effectiveRulesCache);
 	} else if (rawManualRules !== undefined) {
 		// rules_folder is set but unusable. Warn loudly instead of silently
 		// cloning upstream, so the user knows their local rules were ignored.

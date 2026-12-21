@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import argparse
 import json
 import re
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -18,6 +19,16 @@ REVISION_RE = re.compile(r"export const RULES_MANIFEST_REVISION = (\d+);")
 REVISION_LINE_RE = re.compile(r"export const RULES_MANIFEST_REVISION = \d+;")
 ID_RE = re.compile(r'id:\s*"([^"]+)"')
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+
+
+# Upstream commits the engine tests reject, and why. A refresh skips a game while its
+# head is one of these, so one broken upstream does not stop every other game's rules
+# from shipping. The skip ends by itself once that upstream moves on.
+REJECTED_HEADS = {
+    "bec10017635de6dac01525210b4c932db0ce1c40": (
+        "buildings.cwt names `terrain_manipulator`, whose declaration is commented out"
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -151,8 +162,12 @@ def refresh_pins(
     manifest_raw: object,
     ls_remote: Callable[[str], str],
     today: str,
+    only: Collection[str] = (),
 ) -> tuple[str | None, dict[str, Any] | None, list[str]]:
     revision, games, manifest = load_and_check(games_source, manifest_raw)
+    unknown = sorted(set(only) - {game.game_id for game in games})
+    if unknown:
+        raise RuntimeError(f"unknown game: {', '.join(unknown)}")
     next_source = games_source
     pins: dict[str, str] = {
         str(key): str(value) for key, value in dict(manifest["pins"]).items()
@@ -163,7 +178,10 @@ def refresh_pins(
         "pins": pins,
     }
     bumped: list[str] = []
+    held: list[str] = []
     for game in games:
+        if only and game.game_id not in only:
+            continue
         raw_head = ls_remote(game.repo)
         head = raw_head.split()[0] if raw_head else ""
         if not SHA_RE.fullmatch(head):
@@ -172,6 +190,11 @@ def refresh_pins(
             )
         if head == game.repo_ref:
             continue
+        if head in REJECTED_HEADS:
+            held.append(
+                f"- `{game.game_id}` held at {game.repo_ref}: {REJECTED_HEADS[head]}"
+            )
+            continue
         next_source = replace_pin(next_source, game.repo_ref, head, today)
         pins[game.game_id] = head
         bumped.append(
@@ -179,7 +202,7 @@ def refresh_pins(
         )
 
     if not bumped:
-        return None, None, ["rules pins are already current"]
+        return None, None, ["rules pins are already current", *held]
 
     next_revision = revision + 1
     if REVISION_LINE_RE.search(next_source) is None:
@@ -190,7 +213,7 @@ def refresh_pins(
         count=1,
     )
     next_manifest["revision"] = next_revision
-    return next_source, next_manifest, bumped
+    return next_source, next_manifest, bumped + held
 
 
 def git_ls_remote(repo: str) -> str:
@@ -205,7 +228,15 @@ def git_ls_remote(repo: str) -> str:
     return result.stdout
 
 
-def main() -> int:
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Refresh the reviewed rules pins.")
+    parser.add_argument(
+        "--game",
+        action="append",
+        default=[],
+        help="refresh only this game's pin (repeatable; default: every game)",
+    )
+    args = parser.parse_args(argv)
     try:
         games_source = GAMES_FILE.read_text(encoding="utf-8")
         manifest_raw = json.loads(MANIFEST_FILE.read_text(encoding="utf-8"))
@@ -214,10 +245,10 @@ def main() -> int:
 
     today = datetime.now(UTC).date().isoformat()
     new_source, new_manifest, lines = refresh_pins(
-        games_source, manifest_raw, git_ls_remote, today
+        games_source, manifest_raw, git_ls_remote, today, args.game
     )
     if new_source is None or new_manifest is None:
-        print("rules pins are already current")
+        print("\n".join(lines))
         return 0
     GAMES_FILE.write_text(new_source, encoding="utf-8")
     MANIFEST_FILE.write_text(

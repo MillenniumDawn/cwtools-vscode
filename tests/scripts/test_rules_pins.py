@@ -7,6 +7,7 @@ import pytest
 
 from paths import REPO_ROOT
 from rules_pins import (
+    REJECTED_HEADS,
     parse_games_source,
     parse_manifest,
     refresh_pins,
@@ -186,3 +187,40 @@ def test_round_trips_manifest_json() -> None:
 
     assert parsed["schema"] == 1
     assert "hoi4" in parsed["pins"]
+
+
+def test_a_rejected_head_is_held_while_other_games_move() -> None:
+    rejected = next(iter(REJECTED_HEADS))
+    moved = {"hoi4": "9" * 40, "vic3": rejected}
+
+    _source, new_manifest, lines = refresh_pins(
+        games_source(),
+        manifest(),
+        lambda repo: moved.get(game_id_for(repo), PINS[game_id_for(repo)]),
+        TODAY,
+    )
+
+    assert new_manifest is not None
+    assert new_manifest["pins"] == PINS | {"hoi4": moved["hoi4"]}
+    assert lines[1].startswith(f"- `vic3` held at {PINS['vic3']}: ")
+
+
+def test_only_the_named_game_moves() -> None:
+    asked: list[str] = []
+
+    def ls_remote(repo: str) -> str:
+        asked.append(repo)
+        return "9" * 40
+
+    _source, new_manifest, _lines = refresh_pins(
+        games_source(), manifest(), ls_remote, TODAY, ["hoi4"]
+    )
+
+    assert asked == [REPOS["hoi4"]]
+    assert new_manifest is not None
+    assert new_manifest["pins"] == PINS | {"hoi4": "9" * 40}
+
+
+def test_an_unknown_game_is_refused() -> None:
+    with pytest.raises(RuntimeError, match="unknown game: hoi5"):
+        refresh_pins(games_source(), manifest(), lambda _repo: "", TODAY, ["hoi5"])
