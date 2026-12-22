@@ -141,8 +141,11 @@ pub(super) fn validate_leaf(
                 if value_str.is_empty() {
                     return;
                 }
-                // `var:name` reads the instance from a variable at run time.
-                if value_str.starts_with('[') || starts_with_ci(value_str, "var:") {
+                // `var:name` and `$PARAM$` name the instance only at run time.
+                if value_str.starts_with('[')
+                    || value_str.contains('$')
+                    || starts_with_ci(value_str, "var:")
+                {
                     return;
                 }
                 let type_name = match type_type {
@@ -501,7 +504,7 @@ pub(crate) fn field_matches_value(
     match value {
         Value::String(t) | Value::QString(t)
             if with_match_text(table, t, |text| {
-                text.starts_with('@') || text.contains("$$") || text.starts_with('[')
+                text.starts_with('@') || text.contains('$') || text.starts_with('[')
             }) =>
         {
             return true;
