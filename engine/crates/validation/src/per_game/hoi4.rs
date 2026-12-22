@@ -1,4 +1,5 @@
 mod bop;
+mod mio;
 
 use super::common::{Block, as_block, child_key_eq, walk_blocks};
 use crate::{ValidationError, error_codes};
@@ -69,6 +70,7 @@ pub fn validate_hoi4(
     });
     errors.append(&mut redundant);
     bop::check(ast, table, file_path, errors);
+    mio::check(ast, table, file_path, logical_path, errors);
 }
 
 fn is_designer_file(file_path: &str) -> bool {

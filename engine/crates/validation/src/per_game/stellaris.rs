@@ -1,4 +1,6 @@
-use super::common::{as_block, child_key_eq, key_len, under_dir_segment, walk_blocks};
+use super::common::{
+    as_block, child_key_eq, key_len, parent_dir_is, under_dir_segment, walk_blocks,
+};
 use crate::common::{leaf_value_to_string, value_is_zero};
 use crate::ctx::ValidationCtx;
 use crate::{ValidationError, error_codes};
@@ -108,16 +110,6 @@ pub fn validate_stellaris(
     }
 
     walk_if_else(&ast.root_children, ast, table, &kw, file_path, errors);
-}
-
-fn dir_of(file_path: &str) -> Option<String> {
-    let norm = file_path.replace('\\', "/");
-    norm.rsplit_once('/')
-        .map(|(dir, _)| dir.to_ascii_lowercase())
-}
-
-fn parent_dir_is(file_path: &str, suffix: &str) -> bool {
-    dir_of(file_path).is_some_and(|dir| dir == suffix || dir.ends_with(&format!("/{suffix}")))
 }
 
 fn walk_if_else(
