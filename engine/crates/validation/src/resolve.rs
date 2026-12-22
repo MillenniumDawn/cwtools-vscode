@@ -236,17 +236,13 @@ pub(crate) fn refine_grandchild_type<'a>(
     match find_grandchild_type(candidates, gc_key) {
         Some(t) => {
             let r = find_rules_by_name(&t.name, ruleset);
-            if !type_has_content(t, r) {
+            if r.is_empty() {
                 return None;
             }
             Some((t, r))
         }
         None => type_key_matches(type_def, gc_key).then_some((type_def, inner_rules)),
     }
-}
-
-pub(crate) fn type_has_content(td: &TypeDefinition, rules: &[(RuleType, Options)]) -> bool {
-    !rules.is_empty() || td.subtypes.iter().any(|st| !st.rules.is_empty())
 }
 
 pub(crate) fn best_content_type<'a>(
@@ -256,7 +252,7 @@ pub(crate) fn best_content_type<'a>(
 ) -> Option<&'a TypeDefinition> {
     let filtered: Vec<PathCandidate<'a>> = candidates
         .iter()
-        .filter(|c| type_has_content(c.type_def, find_rules_by_name(&c.type_def.name, ruleset)))
+        .filter(|c| !find_rules_by_name(&c.type_def.name, ruleset).is_empty())
         .map(|c| PathCandidate {
             type_def: c.type_def,
             base_weight: c.base_weight,
@@ -297,7 +293,7 @@ pub(crate) fn resolve_root_child<'a>(
         let skips = should_skip_root_key(root_key, td);
         let skip_gate_ok = td.skip_root_key.is_empty() || skips;
         let key_gate_ok = !td.skip_root_key.is_empty() || type_key_matches(td, root_key);
-        if type_has_content(td, inner_rules) && skip_gate_ok && key_gate_ok {
+        if !inner_rules.is_empty() && skip_gate_ok && key_gate_ok {
             return if skips {
                 ResolvedType::Wrapper {
                     type_def: td,
@@ -317,7 +313,7 @@ pub(crate) fn resolve_root_child<'a>(
         return ResolvedType::None;
     };
     let mut inner_rules = find_rules_by_name(&td.name, ruleset);
-    if !type_has_content(td, inner_rules) {
+    if inner_rules.is_empty() {
         if !input.allow_content_fallback {
             return ResolvedType::None;
         }

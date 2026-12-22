@@ -754,6 +754,38 @@ fn a_parameter_key_takes_a_plain_value() {
     assert_eq!(codes(DOLLAR_PARAMS_RULES, script, &HOI4), [""; 0]);
 }
 
+/// EU4 on_actions set their scope on the rule body's `subtype[...]` blocks.
+#[test]
+fn a_matched_subtype_block_sets_the_starting_scope() {
+    let rules = r#"
+scopes = {
+    Country = { aliases = { country } }
+    Province = { aliases = { province } }
+}
+types = {
+    type[foo] = {
+        path = "game/common/foo"
+        ## type_key_filter = on_siege
+        subtype[siege] = { }
+        ## type_key_filter = on_startup
+        subtype[startup] = { }
+    }
+}
+foo = {
+    ## replace_scope = { this = province root = province }
+    subtype[siege] = { alias_name[effect] = alias_match_left[effect] }
+    subtype[startup] = { alias_name[effect] = alias_match_left[effect] }
+}
+## scope = province
+alias[effect:add_tax] = int
+"#;
+    assert_eq!(codes(rules, "on_siege = { add_tax = 1 }", &HOI4), [""; 0]);
+    assert_eq!(
+        codes(rules, "on_startup = { add_tax = 1 }", &HOI4),
+        ["CW105"]
+    );
+}
+
 /// The EU4 rules leave `AND`, `OR` and `NOT` to the `scope_field` alias.
 #[test]
 fn a_logic_operator_is_a_scope_key_in_any_case() {

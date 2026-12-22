@@ -150,6 +150,23 @@ fn validator_skips_index_only_path_type() {
     );
 }
 
+/// The fields inside `subtype[...]` only tell subtypes apart. They are not the
+/// type's rules, so they must not make the other fields unexpected.
+#[test]
+fn validator_skips_a_type_with_subtypes_but_no_rule_body() {
+    let rules = r#"
+types = {
+    type[power] = {
+        path = "game/common/powers"
+        subtype[growing] = { base_growth = float }
+    }
+}
+"#;
+    let script = "my_power = {\n\tmax = 100\n\tbase_growth = 0.5\n}\n";
+    let errors = validate(rules, script, &at("game/common/powers/test.txt"));
+    assert!(errors.is_empty(), "got: {errors:?}");
+}
+
 // ── Entity vs Wrapper resolution
 //
 // A plain typed root (no skip_root_key) is an Entity: validate the node itself.
