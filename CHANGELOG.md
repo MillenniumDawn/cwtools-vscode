@@ -8,6 +8,7 @@
 * A `$PARAM$` in a Europa Universalis IV or Stellaris scripted effect is now accepted wherever the caller could pass a valid value: numbers, names, scopes, bare lines and block names. It was reported as a wrong value or an unknown name.
 * Europa Universalis IV on_actions that run on a province or a unit are checked in that scope. The scope set on a rule's `subtype[...]` block was ignored, so province effects there were reported as used on a country.
 * Types whose rules only tell their subtypes apart, such as Europa Universalis IV government mechanic powers, no longer report every other field as unexpected.
+* Quoted text may span several lines, as the effects passed to Europa Universalis IV and Stellaris scripted effects do. The editor used to report an unclosed quote and check the lines inside as if they were outside the text. A quote that only lost its closing `"` is still reported.
 
 ### 4.2.0
 

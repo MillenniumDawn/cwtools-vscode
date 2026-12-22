@@ -347,7 +347,15 @@ impl<'a> Parser<'a> {
         let mut unescaped: Option<String> = None;
         let mut seg_start = self.byte_pos();
         let mut closed = false;
-        while let Some(c) = self.next_if(|c| c != '\n') {
+        let mut spans_lines = false;
+        loop {
+            let Some(c) = self.next_if(|c| c != '\n' || spans_lines) else {
+                if spans_lines || !closes_on_a_later_line(self.chars.as_str()) {
+                    break;
+                }
+                spans_lines = true;
+                continue;
+            };
             if c == '\\' {
                 let esc_start = self.byte_pos() - c.len_utf8();
                 if let Some(e) = self.next_if(|e| matches!(e, '"' | '\\')) {
@@ -898,6 +906,23 @@ fn conditional_header_len(text: &str) -> Option<usize> {
     let name = rest.trim_start_matches(is_conditional_param_name_char);
     let name_len = rest.len() - name.len();
     (name_len > 0 && name.starts_with(']')).then_some(2 + negated_len + name_len + 1)
+}
+
+/// Whether a quote still open at the end of its line closes later in `rest`. When
+/// the next quote opens another string, this one only lost its closing quote.
+fn closes_on_a_later_line(rest: &str) -> bool {
+    let mut escaped = false;
+    let Some(quote) = rest.bytes().position(|b| {
+        let closes = b == b'"' && !escaped;
+        escaped = b == b'\\' && !escaped;
+        closes
+    }) else {
+        return false;
+    };
+    let before = rest[..quote].trim_end_matches([' ', '\t']);
+    let after = rest.as_bytes().get(quote + 1);
+    !before.ends_with(['=', '<', '>', '{'])
+        && after.is_none_or(|b| b.is_ascii_whitespace() || matches!(b, b'}' | b'#'))
 }
 
 pub fn is_bare_string_value(value: &str) -> bool {
@@ -1833,6 +1858,64 @@ shorthand { nested = value }
             2,
             "both statements must be present even after an unclosed quote"
         );
+    }
+
+    #[test]
+    fn a_quoted_value_may_span_lines() {
+        let table = StringTable::new();
+        for (input, text) in [
+            ("a = \"\n\tadd = 1\n\"\nb = 1", "\"\n\tadd = 1\n\""),
+            (
+                "a = \"owner? = {\n\tx = 1\n}\"\nb = 1",
+                "\"owner? = {\n\tx = 1\n}\"",
+            ),
+            (
+                "a = \"\r\n\tname = \\\"X\\\"\r\n}\"\r\nb = 1",
+                "\"\r\n\tname = \"X\"\r\n}\"",
+            ),
+        ] {
+            let result = parse_string(input, &table);
+            assert!(result.errors.is_empty(), "{input:?}: {:?}", result.errors);
+            assert_eq!(result.root_children.len(), 2, "{input:?}");
+            let Value::QString(value) = &result.arena.leaves[0].value else {
+                panic!("expected a quoted value in {input:?}");
+            };
+            assert_eq!(table.get_string(value.normal).unwrap_or_default(), text);
+            let last_line = input.matches('\n').count() as u32 + 1;
+            assert_eq!(result.arena.leaves[1].pos.start.line, last_line);
+        }
+    }
+
+    #[test]
+    fn a_bare_quoted_value_may_span_lines() {
+        let table = StringTable::new();
+        let result = parse_string("a = {\n\"\n\tx = 1\n\"\n\"\n\ty = 2\n\"\n}", &table);
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        assert_eq!(result.unclosed_leaf_value_quote_line, None);
+        assert_eq!(result.arena.leaf_values.len(), 2);
+    }
+
+    /// The next quote opens another string, so the first one lost its closing quote.
+    #[test]
+    fn a_missing_closing_quote_does_not_reach_the_next_string() {
+        let table = StringTable::new();
+        for input in [
+            "a = \"oops\nb = \"fine\"\n",
+            "a = \"oops\nb = \" fine\"\n",
+            "a = \"oops\nb = \"\"\n",
+            "a = \"oops\nc = { \"x\" }\nb = 1\n",
+        ] {
+            let result = parse_string(input, &table);
+            let messages: Vec<String> = result.errors.iter().map(|e| e.to_string()).collect();
+            assert_eq!(
+                messages,
+                ["1:4: unclosed quoted string starting at line 1"],
+                "{input:?}"
+            );
+        }
+        let names = parse_string("n = {\n\"Falke\n\"Adler\"\n}", &table);
+        assert_eq!(names.unclosed_leaf_value_quote_line, Some(2));
+        assert_eq!(names.arena.leaf_values.len(), 2);
     }
 
     #[test]
