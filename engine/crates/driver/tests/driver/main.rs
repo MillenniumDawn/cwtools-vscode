@@ -13,6 +13,7 @@ mod discovery;
 mod layered_deletes;
 mod loc;
 mod parse_cache;
+mod province_map;
 mod session;
 mod unused_cw239;
 mod vanilla_cache;

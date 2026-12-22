@@ -22,7 +22,7 @@ pub fn build_modifier_keys(
                 .enum_by_name()
                 .get(name)
                 .map_or(&[][..], |&idx| ruleset.enums[idx].values.as_slice());
-            let collected = type_index.complex_enum_values.values(name);
+            let collected = type_index.complex_enum_members(name);
             for value in listed.iter().map(String::as_str).chain(collected) {
                 mk.insert(format!("{pre}{value}{suf}").to_lowercase());
             }

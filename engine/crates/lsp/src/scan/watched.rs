@@ -6,7 +6,7 @@ use tower_lsp::lsp_types::*;
 
 use crate::Backend;
 use crate::command_progress::ScanOutcome;
-use crate::paths::{is_resource_file, is_stray_loc_file, uri_to_path_str};
+use crate::paths::{is_province_map, is_resource_file, is_stray_loc_file, uri_to_path_str};
 use crate::validate::{NameTokens, name_tokens};
 
 const WATCHED_FOLDER_EXPANSION_MAX_ENTRIES: usize = 10_000;
@@ -47,7 +47,7 @@ impl Backend {
                 }
             }
             let uri = event.uri.to_string();
-            if is_stray_loc_file(&uri) {
+            if is_stray_loc_file(&uri) && !is_province_map(&uri) {
                 tracing::debug!(%uri, "watched localisation file outside a localisation folder; skipping");
                 continue;
             }
@@ -207,11 +207,21 @@ impl Backend {
         let mut index_changed = self.remove_deleted_rels_from_file_index(resource_rels);
         let resources_changed = self.sync_watched_resources(&resource_changes);
         let mut lost_scan_cas = false;
-        if folder_expansion_over_budget || watched_batch_over_cap(changes.len(), deletes.len()) {
+        // Another province map changes which IDs are valid in every file. Comparing the file
+        // in effect also catches a `map` folder that was added or removed.
+        let new_province_map = self.province_map_moved();
+        let over_cap =
+            folder_expansion_over_budget || watched_batch_over_cap(changes.len(), deletes.len());
+        if over_cap || new_province_map {
+            let reason = if over_cap {
+                "watched batch over cap"
+            } else {
+                "province map changed"
+            };
             tracing::info!(
                 changes = changes.len(),
                 deletes = deletes.len(),
-                "watched batch over cap; full rescan"
+                "{reason}; full rescan"
             );
             // Only a scan that lost the scan flag is requeued. One that failed would fail
             // again, so requeueing it would re-arm this window forever.
@@ -232,6 +242,11 @@ impl Backend {
                 lost_scan_cas = true;
             }
         } else {
+            // The province map only got this far for the comparison above. It is no file to
+            // index or validate.
+            let (mut changes, mut deletes) = (changes, deletes);
+            changes.retain(|uri| !is_province_map(uri));
+            deletes.retain(|uri| !is_province_map(uri));
             // No batch-wide permit: each file below takes its own slot, so a
             // keystroke validation queued behind this batch waits for one file,
             // not the whole batch (#477).

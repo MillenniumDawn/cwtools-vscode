@@ -788,7 +788,7 @@ pub fn expanded_modifier_scopes(
                 .enum_by_name()
                 .get(enum_name)
                 .map_or(&[][..], |&idx| ruleset.enums[idx].values.as_slice());
-            let collected = type_index.complex_enum_values.values(enum_name);
+            let collected = type_index.complex_enum_members(enum_name);
             for value in listed.iter().map(String::as_str).chain(collected) {
                 map.insert(
                     format!("{pre}{value}{suf}").to_lowercase(),
@@ -971,7 +971,7 @@ fn all_enum_values_cached<'c, 'a>(
         for value in enum_values_for(ruleset, enum_name) {
             consider(value);
         }
-        for value in info.type_index.complex_enum_values.values(enum_name) {
+        for value in info.type_index.complex_enum_members(enum_name) {
             consider(value);
         }
         values.sort_unstable();
@@ -988,7 +988,10 @@ pub(crate) fn enum_member_detail(
     v: &str,
 ) -> Option<String> {
     let in_static = enum_values_for(ruleset, id).iter().any(|s| s == v);
-    let in_dynamic = info.type_index.complex_enum_values.contains(id, v);
+    let in_dynamic = info
+        .type_index
+        .complex_enum_members(id)
+        .any(|member| member == v);
     (in_static || in_dynamic).then(|| format!("enum {}", id))
 }
 
