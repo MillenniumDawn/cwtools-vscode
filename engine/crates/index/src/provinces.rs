@@ -17,6 +17,8 @@ struct Province {
     /// The ID as text, for completion to borrow.
     name: Box<str>,
     kind: ProvinceKind,
+    /// The file line of the row, from 1.
+    line: u32,
 }
 
 /// Every province on the map, by ID. Holds at least one.
@@ -32,11 +34,11 @@ impl ProvinceTable {
         let mut by_id = BTreeMap::new();
         let mut malformed = 0_usize;
         let mut parsed = 0_usize;
-        for line in text.trim_start_matches('\u{feff}').lines() {
+        for (number, line) in (1..).zip(text.trim_start_matches('\u{feff}').lines()) {
             if line.trim().is_empty() {
                 continue;
             }
-            match parse_row(line) {
+            match parse_row(line, number) {
                 Some((id, province)) => {
                     by_id.insert(id, province);
                     parsed += 1;
@@ -60,14 +62,24 @@ impl ProvinceTable {
         self.by_id.iter().map(|(&id, province)| (id, province.kind))
     }
 
+    /// The kind of province `id`, `None` when the map has no such province.
+    pub fn kind(&self, id: u32) -> Option<ProvinceKind> {
+        self.by_id.get(&id).map(|province| province.kind)
+    }
+
+    /// The line of the row for province `id`, from 1.
+    pub fn line(&self, id: u32) -> Option<u32> {
+        self.by_id.get(&id).map(|province| province.line)
+    }
+
     /// Each province's ID as text.
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.by_id.values().map(|province| &*province.name)
     }
 }
 
-fn parse_row(line: &str) -> Option<(u32, Province)> {
-    let mut fields = line.split(';').map(str::trim);
+fn parse_row(row: &str, line: u32) -> Option<(u32, Province)> {
+    let mut fields = row.split(';').map(str::trim);
     let id: u32 = fields.next()?.parse().ok()?;
     let kind = match fields.nth(3)? {
         kind if kind.eq_ignore_ascii_case("land") => ProvinceKind::Land,
@@ -76,7 +88,7 @@ fn parse_row(line: &str) -> Option<(u32, Province)> {
         _ => return None,
     };
     let name = id.to_string().into_boxed_str();
-    Some((id, Province { name, kind }))
+    Some((id, Province { name, kind, line }))
 }
 
 #[cfg(test)]

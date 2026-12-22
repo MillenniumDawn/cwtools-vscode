@@ -7,7 +7,9 @@ mod parent_discovery;
 pub mod parent_mods;
 mod province_map;
 
-pub use province_map::{province_map_file, read_province_map, uses_province_map};
+pub use province_map::{
+    province_map_file, province_snapshot, read_province_map, uses_province_map,
+};
 
 pub use parent_discovery::{
     ContinuedScan, discover_parent_localisation_files_with_budget,
@@ -49,6 +51,7 @@ use cwtools_rules::ruleset_loader::{
 };
 use cwtools_string_table::string_table::StringTable;
 use cwtools_validation::inline_ignore::extract_inline_ignored_codes;
+use cwtools_validation::per_game::hoi4::check_province_coverage;
 use cwtools_validation::references::{UsedInstances, check_unused_instances, needs_use_tracking};
 use cwtools_validation::{
     ErrorSeverity, FilePaths, InlineScripts, Prepared, ValidationError, build_modifier_keys,
@@ -600,6 +603,7 @@ impl Session {
             HashMap<String, Vec<String>>,
             Vec<String>,
             Vec<String>,
+            Option<cwtools_index::ProvinceList>,
         );
         let var_effects = variable_defining_effects(&ruleset);
         let per_file: Vec<PerFileResult> = parsed
@@ -638,6 +642,11 @@ impl Session {
                     &src.logical_path,
                     &rules_table,
                 );
+                let provinces = cwtools_validation::per_game::hoi4::collect_province_list(
+                    &src.parsed,
+                    &rules_table,
+                    &src.logical_path,
+                );
                 (
                     collected.instances,
                     collected.subtype_instances,
@@ -647,6 +656,7 @@ impl Session {
                     complex,
                     scripted_locs,
                     scripted_guis,
+                    provinces,
                 )
             })
             .collect();
@@ -663,6 +673,7 @@ impl Session {
                 complex,
                 scripted_locs,
                 scripted_guis,
+                provinces,
             ),
         ) in parsed.iter().enumerate().zip(per_file)
         {
@@ -672,6 +683,9 @@ impl Session {
                 type_index.merge_base_game(&file_uri, instances);
             } else {
                 type_index.merge(&file_uri, instances);
+                if let Some(provinces) = provinces {
+                    type_index.province_lists.merge_file(&file_uri, provinces);
+                }
             }
             if !subtype_instances.is_empty() {
                 if is_parent {
@@ -938,15 +952,25 @@ impl Session {
             }
         }
 
-        if uses_province_map(game, &ruleset) {
-            type_index.provinces = province_map_file(
+        if uses_province_map(game, &ruleset)
+            && let Some(map_file) = province_map_file(
                 &directory,
                 &parent_roots,
                 vanilla.as_deref(),
                 ignore_files,
                 ignore_dirs,
             )
-            .and_then(|file| read_province_map(&file));
+        {
+            type_index.provinces = read_province_map(&map_file);
+            if type_index.provinces.is_some() {
+                type_index.province_lists.set_snapshot(province_snapshot(
+                    &directory,
+                    &parent_roots,
+                    vanilla.as_deref(),
+                    &map_file,
+                    &rules_table,
+                ));
+            }
         }
 
         let modifier_keys = build_modifier_keys(&ruleset, &type_index);
@@ -1220,6 +1244,21 @@ impl SessionWithFiles {
 
     pub fn validate_all(&self) -> Vec<(PathBuf, Vec<ValidationError>)> {
         self.validate_selected(None)
+    }
+
+    /// Provinces the map in effect has that no strategic region or state takes, reported on
+    /// the workspace's `definition.csv`. That file is not a source file, so these are not
+    /// in [`Self::validate_all`].
+    pub fn province_diagnostics(&self) -> Option<(PathBuf, Vec<ValidationError>)> {
+        let type_index = &self.session.type_index;
+        let map_file = type_index
+            .province_lists
+            .snapshot()?
+            .workspace_map
+            .clone()?;
+        let name = cwtools_file_manager::path_identity(&map_file).into();
+        let errors = check_province_coverage(type_index, &name);
+        (!errors.is_empty()).then_some((map_file, errors))
     }
 
     pub fn validate_selected(

@@ -8,6 +8,7 @@ pub mod vanilla_cache;
 mod collect;
 mod derived;
 mod path_match;
+mod province_lists;
 mod provinces;
 mod type_index;
 mod variables;
@@ -23,6 +24,10 @@ pub use derived::{DerivedNames, DuplicateArchetype, InheritedSubtype};
 pub use path_match::{
     NormalizedPath, check_path_dir, check_path_dir_norm, dir_matches_pattern,
     path_contains_segment, path_matcher,
+};
+pub use province_lists::{
+    LowerList, ProvinceCoverage, ProvinceEntry, ProvinceGroup, ProvinceList, ProvinceLists,
+    ProvinceSnapshot,
 };
 pub use provinces::{PROVINCES_ENUM, ProvinceKind, ProvinceTable};
 pub use type_index::{FileIndex, ScriptedNameIndex, TypeIndex, TypeInstance, VarIndex};

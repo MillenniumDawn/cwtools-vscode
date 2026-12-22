@@ -6,7 +6,10 @@ use std::sync::Arc;
 
 use crate::derived::DerivedIndex;
 use crate::dynamic_values;
-use crate::{DerivedNames, PROVINCES_ENUM, ProvinceTable, SourceLocation, dec_ref, is_subtype_key};
+use crate::{
+    DerivedNames, PROVINCES_ENUM, ProvinceLists, ProvinceTable, SourceLocation, dec_ref,
+    is_subtype_key,
+};
 
 /// How many derivations one lookup follows: a renamed copy of a variant that
 /// inherits its subtype is two.
@@ -626,6 +629,8 @@ pub struct TypeIndex {
     /// From the effective `map/definition.csv`. Replaces the collected members of
     /// `enum[provinces]`, so read those through [`TypeIndex::complex_enum_members`].
     pub provinces: Option<Arc<ProvinceTable>>,
+    /// The provinces each strategic region and state file takes.
+    pub province_lists: ProvinceLists,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -818,6 +823,7 @@ impl TypeIndex {
     /// changes are diffed at the end so unchanged exports coalesce locally.
     pub fn begin_file_replacement(&mut self, file_uri: &str) {
         debug_assert!(self.file_replacement.is_none());
+        self.province_lists.begin_replacement(file_uri);
         self.file_replacement = Some(FileReplacementChanges {
             file_uri: file_uri.to_string(),
             touched: FxHashMap::default(),
@@ -827,6 +833,7 @@ impl TypeIndex {
     /// End the current atomic file replacement and journal only names whose
     /// global membership differs from its starting state.
     pub fn finish_file_replacement(&mut self, file_uri: &str) {
+        self.province_lists.finish_replacement();
         let Some(replacement) = self.file_replacement.take() else {
             return;
         };
@@ -1168,6 +1175,7 @@ impl TypeIndex {
         self.value_set_values.remove_file(file_uri);
         self.scripted_loc_index.remove_file(file_uri);
         self.scripted_gui_index.remove_file(file_uri);
+        self.province_lists.remove_file(file_uri);
         self.derived.remove_files(|uri| uri == file_uri);
         let Some(type_positions) = self.file_positions.remove(file_uri) else {
             return;

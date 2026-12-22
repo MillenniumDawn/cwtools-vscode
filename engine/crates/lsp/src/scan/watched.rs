@@ -247,6 +247,11 @@ impl Backend {
             let (mut changes, mut deletes) = (changes, deletes);
             changes.retain(|uri| !is_province_map(uri));
             deletes.retain(|uri| !is_province_map(uri));
+            // A region or state file that came or went changes which files must be listed. A
+            // created folder is marked itself, not the files in it.
+            let province_files_moved = (!created.is_empty()
+                && changes.iter().any(|uri| self.is_province_list(uri)))
+                || deletes.iter().any(|uri| self.is_province_list(uri));
             // No batch-wide permit: each file below takes its own slot, so a
             // keystroke validation queued behind this batch waits for one file,
             // not the whole batch (#477).
@@ -350,9 +355,11 @@ impl Backend {
                     }
                     Ok(None) => {
                         tracing::warn!("could not read watched file {}", path);
+                        self.forget_province_list(&uri);
                     }
                     Err(e) => {
                         tracing::warn!("read task panicked for watched file {}: {}", path, e);
+                        self.forget_province_list(&uri);
                     }
                 }
             }
@@ -385,6 +392,10 @@ impl Backend {
                     self.sweep_pending_exports(generation).await;
                 }
             }
+            if province_files_moved {
+                tokio::task::block_in_place(|| self.reload_province_snapshot());
+            }
+            self.refresh_province_report("").await;
             if refresh_features {
                 self.invalidate_all_semantic_tokens();
                 self.request_semantic_refresh().await;

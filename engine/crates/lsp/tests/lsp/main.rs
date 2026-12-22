@@ -20,6 +20,7 @@ mod navigation;
 mod parent_mods;
 mod profile_spans;
 mod progress_and_cancel;
+mod province_coverage;
 mod province_map;
 mod reindex_and_caches;
 mod rules_reload;

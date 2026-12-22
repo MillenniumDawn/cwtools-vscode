@@ -657,6 +657,31 @@ fn analyze(job: &Job, first_run: bool) -> Analysis {
     }
     tlog!("validate-config");
 
+    // Provinces no region or state takes, reported on the map itself.
+    if let Some((path, errors)) = session.province_diagnostics() {
+        let display_file = path.display().to_string();
+        if scope::wanted(scope.as_ref(), &display_file) {
+            for err in errors {
+                let code = err.code.unwrap_or_default();
+                if !codes::wanted(code, only_codes, ignore_codes)
+                    || sources.inline_suppressed(&display_file, err.line, code)
+                {
+                    continue;
+                }
+                let line_text = sources.trimmed(&display_file, err.line).to_string();
+                let d = validation_to_diag_with_path(
+                    directory,
+                    err,
+                    &path,
+                    display_file.clone(),
+                    &line_text,
+                    want_legacy_hash,
+                );
+                place_row(d);
+            }
+        }
+    }
+
     // Loc-file checks (CW225/CW234/CW259/CW268/CW275). Resolve refs
     // against the full mod+vanilla union but only report mod-path files.
     // Ensure the prefix has a trailing separator so `/mods/MD` doesn't
