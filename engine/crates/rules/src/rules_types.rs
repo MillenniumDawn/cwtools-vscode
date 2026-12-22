@@ -50,6 +50,7 @@ pub struct RuleSet {
     type_reference_rules: rustc_hash::FxHashMap<String, Vec<TypeReferenceRule>>,
     value_set_effects: rustc_hash::FxHashMap<String, String>,
     value_set_effect_fields: rustc_hash::FxHashMap<String, Vec<(String, String)>>,
+    type_value_set_fields: Vec<(usize, Vec<(String, String)>)>,
     enum_values_lower: Vec<rustc_hash::FxHashSet<String>>,
     enum_has_at: Vec<bool>,
     value_sets: rustc_hash::FxHashMap<String, rustc_hash::FxHashSet<String>>,
@@ -519,6 +520,7 @@ impl RuleSet {
             type_reference_rules: rustc_hash::FxHashMap::default(),
             value_set_effects: rustc_hash::FxHashMap::default(),
             value_set_effect_fields: rustc_hash::FxHashMap::default(),
+            type_value_set_fields: Vec::new(),
             enum_values_lower: Vec::new(),
             enum_has_at: Vec::new(),
             value_sets: rustc_hash::FxHashMap::default(),
@@ -659,6 +661,7 @@ impl RuleSet {
                     .push(i);
             }
         }
+        self.type_value_set_fields = self.type_value_set_field_definitions();
         let reference_roots = self
             .root_rules
             .iter()
@@ -987,6 +990,60 @@ impl RuleSet {
             }
         }
         (effects, fields)
+    }
+
+    /// `key = value_set[ns]` fields at the top of a type's body or of one of its
+    /// subtype blocks, such as `slot = value_set[idea_slot]` in HOI4's `idea_category`.
+    /// Keyed by index into `types`, with lowercase keys. `variable` is left out, because
+    /// variables are collected by the effects that set them.
+    pub fn type_value_set_fields(&self) -> &[(usize, Vec<(String, String)>)] {
+        self.assert_reindexed();
+        &self.type_value_set_fields
+    }
+
+    fn type_value_set_field_definitions(&self) -> Vec<(usize, Vec<(String, String)>)> {
+        fn collect(rules: &[NewRule], out: &mut Vec<(String, String)>) {
+            for (rule, _) in rules {
+                match rule {
+                    RuleType::LeafRule {
+                        left: NewField::SpecificField(key),
+                        right: NewField::VariableSetField(ns),
+                    } if ns != "variable" => {
+                        let field = (key.to_ascii_lowercase(), ns.clone());
+                        if !out.contains(&field) {
+                            out.push(field);
+                        }
+                    }
+                    RuleType::SubtypeRule { rules, .. } => collect(rules, out),
+                    _ => {}
+                }
+            }
+        }
+        let mut by_type: Vec<(usize, Vec<(String, String)>)> = Vec::new();
+        for root in &self.root_rules {
+            let RootRule::TypeRule(name, (RuleType::NodeRule { rules, .. }, _)) = root else {
+                continue;
+            };
+            let Some(&type_idx) = self.type_by_name.get(name) else {
+                continue;
+            };
+            let mut fields = Vec::new();
+            collect(rules, &mut fields);
+            if fields.is_empty() {
+                continue;
+            }
+            match by_type.iter_mut().find(|(idx, _)| *idx == type_idx) {
+                Some((_, existing)) => {
+                    for field in fields {
+                        if !existing.contains(&field) {
+                            existing.push(field);
+                        }
+                    }
+                }
+                None => by_type.push((type_idx, fields)),
+            }
+        }
+        by_type
     }
 
     pub fn value_set_effects(&self) -> &rustc_hash::FxHashMap<String, String> {

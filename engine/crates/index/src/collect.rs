@@ -488,6 +488,62 @@ fn collect_type_instances_inner(
     result
 }
 
+/// Add the members of value sets that a type's own fields declare, such as
+/// `slot = value_set[idea_slot]` in HOI4 idea categories. Only the file's instances of
+/// that type count, so the same key elsewhere adds nothing.
+pub fn collect_type_value_sets(
+    ruleset: &RuleSet,
+    file: &ParsedFile,
+    logical_path: &str,
+    table: &StringTable,
+    out: &mut HashMap<String, Vec<String>>,
+) {
+    let fields = ruleset.type_value_set_fields();
+    if fields.is_empty() {
+        return;
+    }
+    let np = NormalizedPath::new(logical_path);
+    let arena = &file.arena;
+    let mut read_body = |fields: &[(String, String)], children: &[Child]| {
+        for child in children {
+            let Child::Leaf(idx) = child else { continue };
+            let leaf = &arena.leaves[*idx as usize];
+            let (Value::String(t) | Value::QString(t)) = &leaf.value else {
+                continue;
+            };
+            let ns = table
+                .with_string(leaf.key.normal, |key| {
+                    fields
+                        .iter()
+                        .find(|(field, _)| key.eq_ignore_ascii_case(field))
+                        .map(|(_, ns)| ns)
+                })
+                .flatten();
+            if let Some(ns) = ns {
+                table.with_string(t.normal, |v| {
+                    dynamic_values::push_member(out, ns.clone(), v)
+                });
+            }
+        }
+    };
+    for (type_idx, fields) in fields {
+        let td = &ruleset.types[*type_idx];
+        if !check_path_dir_norm(&td.path_options, &np) {
+            continue;
+        }
+        if td.type_per_file {
+            read_body(fields, &file.root_children);
+            continue;
+        }
+        let mut visit = |_: &TypeDefinition, _: String, _: &str, children: &[Child], _| {
+            read_body(fields, children);
+        };
+        for child in &file.root_children {
+            walk_skip_root_child(td, &td.skip_root_key, child, arena, table, &mut visit);
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct CollectedVariablesAndValueSets {
     pub variables: Vec<DefinedVariable>,
@@ -641,8 +697,9 @@ pub fn index_discovered_files(
             };
             let CollectedVariablesAndValueSets {
                 variables,
-                value_sets,
+                mut value_sets,
             } = collect_variables_and_value_sets(&pf, ruleset, table, var_effects);
+            collect_type_value_sets(ruleset, &pf, &file.logical_path, table, &mut value_sets);
             let var_names = variables.into_iter().map(|d| d.name).collect();
             let complex = dynamic_values::collect_complex_enum_values(
                 ruleset,
@@ -1212,5 +1269,61 @@ third = {
             ],
             "hidden_flag sits inside a variable-namespace block"
         );
+    }
+
+    #[test]
+    fn type_value_sets_come_from_the_types_own_files() {
+        // #1798: `slot = value_set[idea_slot]` sits in a subtype of a type body, which the
+        // effect-keyed value-set walk never reads.
+        let table = StringTable::new();
+        let mut rs = cwtools_rules::rules_converter::ast_to_ruleset(
+            &parse_string(
+                r#"
+types = {
+	type[idea_category] = {
+		path = "game/common/idea_tags"
+		skip_root_key = idea_categories
+		subtype[slot] = {
+			slot = scalar
+		}
+	}
+}
+idea_category = {
+	cost = int
+	subtype[slot] = {
+		slot = value_set[idea_slot]
+	}
+	tracker = value_set[variable]
+}
+"#,
+                &table,
+            ),
+            &table,
+        );
+        rs.reindex();
+        let tags = parse_string(
+            "idea_categories = {\n\tpolitical = {\n\t\tslot = corruption\n\t\tslot = \"education_budget\"\n\t\tcost = 150\n\t\ttracker = x\n\t}\n}\n",
+            &table,
+        );
+        let mut got = HashMap::new();
+        collect_type_value_sets(&rs, &tags, "common/idea_tags/00_idea.txt", &table, &mut got);
+        assert_eq!(
+            got,
+            HashMap::from([(
+                "idea_slot".to_string(),
+                vec!["corruption".to_string(), "education_budget".to_string()]
+            )])
+        );
+
+        // The same text outside the type's folder adds nothing.
+        let mut elsewhere = HashMap::new();
+        collect_type_value_sets(
+            &rs,
+            &tags,
+            "common/ideas/00_idea.txt",
+            &table,
+            &mut elsewhere,
+        );
+        assert!(elsewhere.is_empty(), "{elsewhere:?}");
     }
 }

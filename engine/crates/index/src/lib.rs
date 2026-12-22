@@ -16,9 +16,9 @@ mod variables;
 pub use collect::{
     CollectedTypeInstances, CollectedVariablesAndValueSets, InstanceNode, SubtypeCollector,
     collect_scripted_gui_callback_names, collect_scripted_loc_names, collect_type_instances,
-    collect_type_instances_with_subtypes, collect_variables_and_value_sets, for_each_instance_node,
-    hash_instance_exports, index_discovered_files, mix_export_symbol, skip_root_key_matches,
-    type_key_matches,
+    collect_type_instances_with_subtypes, collect_type_value_sets,
+    collect_variables_and_value_sets, for_each_instance_node, hash_instance_exports,
+    index_discovered_files, mix_export_symbol, skip_root_key_matches, type_key_matches,
 };
 pub use derived::{DerivedNames, DuplicateArchetype, InheritedSubtype};
 pub use path_match::{
