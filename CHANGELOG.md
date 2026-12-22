@@ -18,6 +18,7 @@
 * The weekly npm audit and the pull request dependency review now fail on moderate advisories, development tools included. Update `parse5` past a high-severity advisory that affected packaging only. (#1470)
 * Release VSIX files and CLI archives now carry signed GitHub attestations. `gh attestation verify` confirms that this repository's publish workflow made a download. (#1472)
 * Looking up a word the parser has already seen is faster: the string interner now hashes ASCII words eight bytes at a time instead of one. (#1677)
+* Completion builds fewer of the entries that the list's size limit would throw away, for values such as flags, variables and type names and for effect, trigger and modifier keys. The list you get is the same. (#1667)
 
 ### 4.0.19
 
