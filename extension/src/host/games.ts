@@ -29,7 +29,7 @@ export const GAMES: GameDef[] = [
 	{
 		id: "stellaris",
 		display: "Stellaris",
-		repo: "https://github.com/cwtools/cwtools-stellaris-config",
+		repo: "https://github.com/MillenniumDawn/cwtools-stellaris-config",
 		repoRef: "99147efe8072b331005b50536762dcc0b8573224", // 2026-08-05
 		exeName: "stellaris",
 		binariesPrefix: false,
@@ -69,7 +69,7 @@ export const GAMES: GameDef[] = [
 	{
 		id: "eu4",
 		display: "Europa Universalis IV",
-		repo: "https://github.com/cwtools/cwtools-eu4-config",
+		repo: "https://github.com/MillenniumDawn/cwtools-eu4-config",
 		repoRef: "a85622d368bbb7afca938ed70fdd5eda44aec769", // 2026-08-05
 		exeName: "eu4",
 		binariesPrefix: false,

@@ -5,7 +5,7 @@
 # corpus-license: GPL-3.0; scoped to ui-prescripted-countries/
 # corpus-commit: d28c9fd781c1fc297cd07950aa0cfa4e501105aa
 # corpus-excludes: README and repository/mod thumbnail images
-# rules-source: https://github.com/cwtools/cwtools-stellaris-config
+# rules-source: https://github.com/MillenniumDawn/cwtools-stellaris-config
 # rules-commit: 99147efe8072b331005b50536762dcc0b8573224
 file,line,severity,code,message
 effects.cwt,1124,Error,CW601,rule references undefined type `target`

@@ -27,9 +27,9 @@ PINS = {
 }
 
 REPOS = {
-    "stellaris": "https://github.com/cwtools/cwtools-stellaris-config",
+    "stellaris": "https://github.com/MillenniumDawn/cwtools-stellaris-config",
     "hoi4": "https://github.com/MillenniumDawn/cwtools-hoi4-config",
-    "eu4": "https://github.com/cwtools/cwtools-eu4-config",
+    "eu4": "https://github.com/MillenniumDawn/cwtools-eu4-config",
     "ck3": "https://github.com/cwtools/cwtools-ck3-config",
     "ck2": "https://github.com/cwtools/cwtools-ck2-config",
     "vic3": "https://github.com/cwtools/cwtools-vic3-config",

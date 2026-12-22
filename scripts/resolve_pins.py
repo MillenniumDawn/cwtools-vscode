@@ -23,7 +23,7 @@ MD_BASELINE = SCRIPT_DIR / "md-baseline.csv"
 VANILLA_BASELINE = SCRIPT_DIR / "vanilla-baseline.csv"
 STELLARIS_BASELINE = SCRIPT_DIR / "stellaris-baseline.csv"
 STELLARIS_CORPUS_REPO = "hmlendea/stellaris-ui-prescripted-countries"
-STELLARIS_RULES_REPO = "cwtools/cwtools-stellaris-config"
+STELLARIS_RULES_REPO = "MillenniumDawn/cwtools-stellaris-config"
 
 # Anchored on end-of-line so a `(dirty)` suffix does not match. A baseline
 # blessed against a modified checkout pins nothing CI can reproduce, and

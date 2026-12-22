@@ -855,7 +855,7 @@ def test_stellaris_baseline_records_sources_and_full_revisions(
     assert "# corpus-license: GPL-3.0; scoped to ui-prescripted-countries/" in baseline
     assert f"# corpus-commit: {'a' * 40}" in baseline
     assert (
-        "# rules-source: https://github.com/cwtools/cwtools-stellaris-config"
+        "# rules-source: https://github.com/MillenniumDawn/cwtools-stellaris-config"
         in baseline
     )
     assert f"# rules-commit: {'a' * 40}" in baseline

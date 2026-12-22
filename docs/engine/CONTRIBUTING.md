@@ -241,7 +241,7 @@ Set up the pinned sibling checkouts with:
 ```sh
 git clone https://github.com/hmlendea/stellaris-ui-prescripted-countries.git
 git -C stellaris-ui-prescripted-countries checkout --detach d28c9fd781c1fc297cd07950aa0cfa4e501105aa
-git clone https://github.com/cwtools/cwtools-stellaris-config.git
+git clone https://github.com/MillenniumDawn/cwtools-stellaris-config.git
 git -C cwtools-stellaris-config checkout --detach 99147efe8072b331005b50536762dcc0b8573224
 ```
 

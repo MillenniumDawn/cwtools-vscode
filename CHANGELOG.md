@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Stellaris and Europa Universalis IV rules now come from the Millennium Dawn team's forks, so mistakes in them can be fixed directly.
+
 ### 4.2.0
 
 * The editor now checks decisions, characters, game rules, dynamic modifiers and every other type whose rule sets `path_strict`. It used to skip them without a message, so expect new diagnostics in those files. (#1764)
