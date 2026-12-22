@@ -469,6 +469,13 @@ pub const CW285_UNKNOWN_BOP_SIDE: ErrorCode = ErrorCode {
     message_template: "Side '{}' is not defined in this balance of power",
 };
 
+/// A HOI4 MIO trait asks for more parents than its own `parent.traits` lists.
+pub const CW287_MIO_PARENT_COUNT: ErrorCode = ErrorCode {
+    id: "CW287",
+    severity: ErrorSeverity::Warning,
+    message_template: "num_parents_needed is {} but parent.traits lists only {}",
+};
+
 // ── Tier B — Stellaris-specific if/else + set_name (per_game::stellaris) ────
 
 /// Nested `if`/`else` in effects, deprecated with Stellaris 2.1. F# `DeprecatedElse`.
@@ -838,6 +845,7 @@ catalog![
     CW286_FOCUS_ANCHOR_CYCLE,
     CW284_RAW_EQUIPMENT_ICON,
     CW285_UNKNOWN_BOP_SIDE,
+    CW287_MIO_PARENT_COUNT,
     CW500_TYPE_NOT_FOUND,
     CW600_RULES_FILE_UNREADABLE,
     CW601_RULES_UNDEFINED_REFERENCE,

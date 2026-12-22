@@ -10,6 +10,18 @@ pub(crate) fn under_dir_segment(file_path: &str, segment: &str) -> bool {
         .is_some_and(|(dir, _)| dir.split('/').any(|s| s.eq_ignore_ascii_case(segment)))
 }
 
+fn dir_of(file_path: &str) -> Option<String> {
+    let norm = file_path.replace('\\', "/");
+    norm.rsplit_once('/')
+        .map(|(dir, _)| dir.to_ascii_lowercase())
+}
+
+/// Whether the file sits directly in the lowercase, `/`-separated `suffix`.
+/// A leading prefix such as a DLC folder is allowed.
+pub(crate) fn parent_dir_is(file_path: &str, suffix: &str) -> bool {
+    dir_of(file_path).is_some_and(|dir| dir == suffix || dir.ends_with(&format!("/{suffix}")))
+}
+
 /// Match an engine's common/<directory> text paths without allocating or relying
 /// on the host platform's path separators. A DLC prefix and subfolders are valid.
 pub(crate) fn under_common_txt(path: &str, directory: &str) -> bool {
@@ -72,6 +84,14 @@ pub(crate) fn child_key_eq(
         }
         _ => false,
     }
+}
+
+/// Whether a block can gain or lose fields that are not visible here.
+pub(crate) fn has_expansion(children: &[Child], ast: &ParsedFile, table: &StringTable) -> bool {
+    children.iter().any(|child| {
+        matches!(child, Child::ConditionalParam(_))
+            || child_key_eq(child, ast, table, "inline_script")
+    })
 }
 
 pub(crate) fn child_is_always_no(child: &Child, ast: &ParsedFile, table: &StringTable) -> bool {
