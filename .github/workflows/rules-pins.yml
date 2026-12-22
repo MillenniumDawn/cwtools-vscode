@@ -40,7 +40,7 @@ jobs:
         env:
           GAME: ${{ inputs.game }}
         run: |
-          pins=(extension/src/host/games.ts rules-pins.json)
+          pins=(extension/src/host/games.ts rules-pins-v2.json rules-pins.json)
           only=()
           if [ -n "$GAME" ]; then
             only=(--game "$GAME")
@@ -94,6 +94,7 @@ jobs:
           name: rules-pins
           path: |
             extension/src/host/games.ts
+            rules-pins-v2.json
             rules-pins.json
           if-no-files-found: error
           retention-days: 1
@@ -157,7 +158,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RULES_SUMMARY: ${{ needs.bump.outputs.summary }}
         run: |
-          pins=(extension/src/host/games.ts rules-pins.json)
+          pins=(extension/src/host/games.ts rules-pins-v2.json rules-pins.json)
           branch="rules-pins/$(date -u +%Y-%m-%d)"
           git config user.name 'github-actions[bot]'
           git config user.email \

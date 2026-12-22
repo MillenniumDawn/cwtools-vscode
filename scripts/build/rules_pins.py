@@ -8,12 +8,18 @@ import sys
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from paths import EXTENSION_HOST_ROOT, REPO_ROOT
 
 GAMES_FILE = EXTENSION_HOST_ROOT / "games.ts"
-MANIFEST_FILE = REPO_ROOT / "rules-pins.json"
+MANIFEST_FILE = REPO_ROOT / "rules-pins-v2.json"
+
+# Versions up to 4.2.0 read this file, and fetch the frozen games from their old repos,
+# which do not have the commits made in ours.
+LEGACY_MANIFEST_FILE = REPO_ROOT / "rules-pins.json"
+LEGACY_FROZEN = frozenset({"stellaris", "eu4"})
 
 REVISION_RE = re.compile(r"export const RULES_MANIFEST_REVISION = (\d+);")
 REVISION_LINE_RE = re.compile(r"export const RULES_MANIFEST_REVISION = \d+;")
@@ -216,6 +222,26 @@ def refresh_pins(
     return next_source, next_manifest, bumped + held
 
 
+def refresh_legacy(legacy_raw: object, pins: dict[str, str]) -> dict[str, Any] | None:
+    legacy = parse_manifest(legacy_raw)
+    moved = {
+        game_id: pins[game_id]
+        for game_id, ref in legacy["pins"].items()
+        if game_id not in LEGACY_FROZEN and pins.get(game_id, ref) != ref
+    }
+    if not moved:
+        return None
+    return {
+        "schema": 1,
+        "revision": legacy["revision"] + 1,
+        "pins": legacy["pins"] | moved,
+    }
+
+
+def _write_manifest(path: Path, manifest: dict[str, Any]) -> None:
+    path.write_text(json.dumps(manifest, indent="\t") + "\n", encoding="utf-8")
+
+
 def git_ls_remote(repo: str) -> str:
     result = subprocess.run(
         ["git", "ls-remote", repo, "HEAD"],
@@ -240,6 +266,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         games_source = GAMES_FILE.read_text(encoding="utf-8")
         manifest_raw = json.loads(MANIFEST_FILE.read_text(encoding="utf-8"))
+        legacy_raw = json.loads(LEGACY_MANIFEST_FILE.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
         raise RuntimeError(f"could not read pin inputs: {error}") from error
 
@@ -250,10 +277,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if new_source is None or new_manifest is None:
         print("\n".join(lines))
         return 0
+    new_legacy = refresh_legacy(legacy_raw, new_manifest["pins"])
     GAMES_FILE.write_text(new_source, encoding="utf-8")
-    MANIFEST_FILE.write_text(
-        json.dumps(new_manifest, indent="\t") + "\n", encoding="utf-8"
-    )
+    _write_manifest(MANIFEST_FILE, new_manifest)
+    if new_legacy is not None:
+        _write_manifest(LEGACY_MANIFEST_FILE, new_legacy)
     for line in lines:
         print(line)
     return 0

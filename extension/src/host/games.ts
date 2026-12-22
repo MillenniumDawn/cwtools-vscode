@@ -20,7 +20,7 @@ export interface GameDef {
 	contentHint?: string;
 }
 
-export const RULES_MANIFEST_REVISION = 3;
+export const RULES_MANIFEST_REVISION = 4;
 
 // Order matters: more-specific newer game hints sit before older prefixes
 // ("crusader kings iii" contains "crusader kings ii"; EU5 runs before EU4's
@@ -30,7 +30,7 @@ export const GAMES: GameDef[] = [
 		id: "stellaris",
 		display: "Stellaris",
 		repo: "https://github.com/MillenniumDawn/cwtools-stellaris-config",
-		repoRef: "99147efe8072b331005b50536762dcc0b8573224", // 2026-08-05
+		repoRef: "355458b9ca29f2eeacbee1b0dd5684d66178658a", // 2026-12-22
 		exeName: "stellaris",
 		binariesPrefix: false,
 		folderHint: /stellaris/,

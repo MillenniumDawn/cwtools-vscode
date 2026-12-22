@@ -130,7 +130,7 @@ that reads the sibling checkouts under `CWTOOLS_PROJECTS`.
 
 No real game rules are committed. A test that needs them calls
 `cwtools_test_support::stellaris_config()`, `hoi4_config()`, or `vic3_config()`, which return the
-upstream config repo at the commit `rules-pins.json` pins. The first call
+upstream config repo at the commit `rules-pins-v2.json` pins. The first call
 fetches that commit with git into `cwtools/test-rules/` under the user cache
 dir (`XDG_CACHE_HOME`, `LOCALAPPDATA`, else `~/.cache` on every OS), and later
 runs read the cached copy, so the suite needs git and network access once per
@@ -229,7 +229,7 @@ the sibling `cwtools-stellaris-config` checkout. The corpus is pinned to
 `hmlendea/stellaris-ui-prescripted-countries` commit
 `d28c9fd781c1fc297cd07950aa0cfa4e501105aa`; its repository declares GPL-3.0
 and its `LICENSE` is included in the checkout. The rules revision is the
-Stellaris commit in `rules-pins.json` (`99147efe8072b331005b50536762dcc0b8573224`).
+Stellaris commit in `rules-pins-v2.json` (`355458b9ca29f2eeacbee1b0dd5684d66178658a`).
 The guard reads only the mod's own tracked subtree, so it does not need a game
 installation or the three companion mods named by its README. It does not use
 the repository README image or the mod thumbnail. Both checkouts can be placed
@@ -242,14 +242,14 @@ Set up the pinned sibling checkouts with:
 git clone https://github.com/hmlendea/stellaris-ui-prescripted-countries.git
 git -C stellaris-ui-prescripted-countries checkout --detach d28c9fd781c1fc297cd07950aa0cfa4e501105aa
 git clone https://github.com/MillenniumDawn/cwtools-stellaris-config.git
-git -C cwtools-stellaris-config checkout --detach 99147efe8072b331005b50536762dcc0b8573224
+git -C cwtools-stellaris-config checkout --detach 355458b9ca29f2eeacbee1b0dd5684d66178658a
 ```
 
 `scripts/stellaris-baseline.csv` records the expected diagnostics for those
 input revisions. To deliberately update it after reviewing a change, run
 `python3 scripts/guard.py stellaris --bless` and explain the changed diagnostics
 in the commit message. This pinned report has 56 mod diagnostics across all 26
-prescripted-country scripts and 116 rule-config diagnostics; baseline rows keep
+prescripted-country scripts and no rule-config diagnostics; baseline rows keep
 diagnostic paths and messages, not source text. References provided by the
 companion mods can remain unresolved because those mods are not part of this
 corpus.
@@ -384,7 +384,7 @@ fuzz run finds something, in the same commit as the fix.
 
 `parse_rules` uses a temporary corpus generated from every `.cwt` file in the
 Stellaris and HOI4 checkouts returned by `cwtools_test_support`, so its inputs
-come from the exact commits in `rules-pins.json` and are never committed as
+come from the exact commits in `rules-pins-v2.json` and are never committed as
 copied config files. The staging destination must be empty (`mktemp -d` above
 provides one).
 

@@ -30,7 +30,7 @@ function manifest(
 
 suite("rules manifest", () => {
 	test("the checked-in manifest matches the bundled bootstrap pins", () => {
-		const raw = fs.readFileSync(path.join(repoRoot, "rules-pins.json"), "utf8");
+		const raw = fs.readFileSync(path.join(repoRoot, "rules-pins-v2.json"), "utf8");
 		const checkedIn = parseRulesManifestText(raw);
 		assert.strictEqual(checkedIn.revision, RULES_MANIFEST_REVISION);
 		assert.deepStrictEqual(checkedIn.pins, pins);

@@ -23,7 +23,7 @@ def test_validation_is_manual_and_uses_pinned_rules() -> None:
     assert "cargo build --locked --release -p cwtools_cli" in workflow
     assert "sha256sum --check cwtools-linux-x64.tar.gz.sha256" in workflow
     assert "tar -xzf cwtools-linux-x64.tar.gz" in workflow
-    assert ".pins.hoi4" in workflow and "rules-pins.json" in workflow
+    assert ".pins.hoi4" in workflow and "rules-pins-v2.json" in workflow
     assert "ref: ${{ steps.pin.outputs.sha }}" in workflow
     assert "ref: ${{ inputs.mod_ref }}" in workflow
     assert "!cancelled() && steps.validate.outputs.report == 'true'" in workflow

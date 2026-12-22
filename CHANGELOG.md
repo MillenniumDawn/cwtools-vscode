@@ -1,6 +1,7 @@
 ### Unreleased
 
-* Stellaris and Europa Universalis IV rules now come from the Millennium Dawn team's forks, so mistakes in them can be fixed directly.
+* Stellaris and Europa Universalis IV rules now come from the Millennium Dawn team's forks, so mistakes in them can be fixed directly. Versions up to 4.2.0 keep the Stellaris and Europa Universalis IV rules they have now, so update the extension to get newer ones.
+* The Stellaris rules load with no errors. 110 of them were malformed or named something that does not exist, so they matched nothing. `is_market_leader` is now a known trigger. (MillenniumDawn/cwtools-stellaris-config#2, MillenniumDawn/cwtools-stellaris-config#3)
 
 ### 4.2.0
 

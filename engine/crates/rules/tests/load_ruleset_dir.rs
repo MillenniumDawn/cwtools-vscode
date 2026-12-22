@@ -189,7 +189,7 @@ fn load_ruleset_dir_merges_cwt_files_in_sorted_order() {
 }
 
 /// End-to-end load of the real HOI4 config: `cwtools-hoi4-config` at the commit
-/// `rules-pins.json` pins, the one installed extensions fetch.
+/// `rules-pins-v2.json` pins, the one installed extensions fetch.
 #[test]
 fn load_hoi4_config_dir() {
     let table = StringTable::new();
