@@ -765,6 +765,8 @@ scopes = {
 types = {
     type[foo] = {
         path = "game/common/foo"
+        ## starts_with = on_harmonized_
+        subtype[harmonized] = { }
         ## type_key_filter = on_siege
         subtype[siege] = { }
         ## type_key_filter = on_startup
@@ -772,6 +774,8 @@ types = {
     }
 }
 foo = {
+    ## replace_scope = { this = country root = country }
+    subtype[harmonized] = { alias_name[effect] = alias_match_left[effect] }
     ## replace_scope = { this = province root = province }
     subtype[siege] = { alias_name[effect] = alias_match_left[effect] }
     subtype[startup] = { alias_name[effect] = alias_match_left[effect] }
