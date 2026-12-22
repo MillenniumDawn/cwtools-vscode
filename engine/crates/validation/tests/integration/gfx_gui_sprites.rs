@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use cwtools_index::{SourceLocation, TypeIndex, TypeInstance};
-use cwtools_validation::Game;
+use cwtools_validation::{ErrorSeverity, Game};
 
 use super::common::{Opts, validate};
 
@@ -162,6 +162,19 @@ guiTypes = {
         "Bogus sprite ref should produce CW500, got: {:?}",
         errs_bad
     );
+    assert_eq!(type_errs_bad[0].severity, ErrorSeverity::Error);
+
+    // The rule's own severity replaces the default.
+    let cwt_warning = cwt.replace(
+        "    spriteType = <spriteType>",
+        "    ## severity = warning\n    spriteType = <spriteType>",
+    );
+    let severities: Vec<_> = validate(&cwt_warning, gui_bad, &opts)
+        .iter()
+        .filter(|e| e.code == Some("CW500"))
+        .map(|e| e.severity)
+        .collect();
+    assert_eq!(severities, [ErrorSeverity::Warning]);
 }
 
 #[test]

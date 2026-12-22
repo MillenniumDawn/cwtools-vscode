@@ -160,7 +160,7 @@ sits on.
 
 ### CW240-CW248 -- Rules-engine dynamic codes
 
-These are the core rules-engine codes. Severity and message text are computed per-rule (the rule's `## severity` option overrides the defaults here).
+These are the core rules-engine codes. A `## severity` option on the rule overrides the default for CW240 and CW242, and for CW222 and CW500 on a `<type>` field. When the rule also has `## error_if_only_match`, the option sets the severity of that message (CW272) instead of CW240, CW222 and CW500. The other codes keep the severity listed here.
 
 | ID | Severity | Message | Meaning | Status |
 |---|---|---|---|---|

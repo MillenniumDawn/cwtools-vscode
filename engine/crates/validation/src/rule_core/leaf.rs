@@ -194,7 +194,7 @@ pub(super) fn validate_leaf(
                         errors.push(
                             ValidationError::from_code_with(
                                 code,
-                                code.severity,
+                                rule_severity(opts, code.severity),
                                 file_path,
                                 leaf.pos.start.line,
                                 leaf.pos.start.col,
@@ -343,7 +343,7 @@ pub(super) fn validate_leaf(
             if !matches!(leaf.value, Value::Clause(_))
                 && !field_matches_value(right, &leaf.value, table, ctx.ruleset)
             {
-                report_unexpected_value(ctx, leaf, right, errors);
+                report_unexpected_value(ctx, leaf, right, opts, errors);
             }
             return;
         }
@@ -370,7 +370,7 @@ pub(super) fn validate_leaf(
         if !field_matches_value(right, &leaf.value, table, ctx.ruleset)
             || is_off_map(right, &leaf.value, table, type_index)
         {
-            report_unexpected_value(ctx, leaf, right, errors);
+            report_unexpected_value(ctx, leaf, right, opts, errors);
         }
     }
 }
@@ -423,12 +423,22 @@ pub(super) fn field_scope_error(
     })
 }
 
+/// The severity of a value its rule rejects: the rule's `## severity`, or
+/// `default`. With `error_if_only_match`, the option belongs to that message.
+fn rule_severity(opts: &Options, default: ErrorSeverity) -> ErrorSeverity {
+    if opts.error_if_only_match.is_some() {
+        return default;
+    }
+    opts.severity.as_ref().map_or(default, severity_to_error)
+}
+
 /// The single CW240 unexpected-value emitter, shared by every keyed rule arm
 /// so the message and enum did-you-mean fix cannot drift between them.
 fn report_unexpected_value(
     ctx: &ValidationCtx,
     leaf: &cwtools_parser::ast::Leaf,
     right: &NewField,
+    opts: &Options,
     errors: &mut Vec<ValidationError>,
 ) {
     let table = ctx.table;
@@ -461,6 +471,7 @@ fn report_unexpected_value(
         )],
     )
     .with_end(span.end);
+    err.severity = rule_severity(opts, err.severity);
     if let NewField::ValueField(ValueType::Enum(enum_name)) = right
         && let Some(&idx) = ctx.ruleset.enum_by_name().get(enum_name)
         && let Some(cand) = best_suggestion(
