@@ -88,12 +88,15 @@ def test_npm_audit_runs_on_the_schedule_dependabot_cannot_cover() -> None:
         "    if: github.event_name == 'schedule' || "
         "github.event_name == 'workflow_dispatch'\n"
     ) in audit
-    assert "npm audit --audit-level=high" in audit
+    assert "npm audit --audit-level=moderate" in audit
+    assert "--omit" not in audit
 
-    # The PR path keeps its own gate; the npm sweep is for the schedule and
-    # manual dispatch only.
+    # The PR path keeps its own gate at the same floor; the npm sweep is for
+    # the schedule and manual dispatch only.
     review = job_scope(workflow, "dependency-review")
     assert "if: github.event_name == 'pull_request'" in review
+    assert "fail-on-severity: moderate" in review
+    assert "fail-on-scopes: runtime, development" in review
 
 
 def test_fuzz_smoke_pins_the_committed_lockfile_and_never_libfuzzer_args() -> None:
