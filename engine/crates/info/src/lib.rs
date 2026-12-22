@@ -1605,6 +1605,31 @@ alias[effect:resize_array] = {
         assert!(!names.contains(&"array".to_string()), "got: {:?}", names);
     }
 
+    /// EU4 `export_to_variable` names its variable with `which` or `variable_name`.
+    #[test]
+    fn a_variable_named_through_an_enum_key_is_collected() {
+        const RULES: &str = r#"
+types = { type[foo] = { path = "game/common/foo" } }
+foo = { alias_name[effect] = alias_match_left[effect] }
+enums = { enum[which_varname] = { which variable_name } }
+alias[effect:export_to_variable] = {
+    enum[which_varname] = value_set[variable]
+    value = scalar
+}
+"#;
+        use cwtools_rules::rules_converter::ast_to_ruleset;
+        let table = StringTable::new();
+        let ruleset = ast_to_ruleset(&parse_string(RULES, &table), &table);
+        let effects = variable_defining_effects(&ruleset);
+
+        let script = "foo = { export_to_variable = { which = a value = adm } export_to_variable = { variable_name = b value = dip } }";
+        let parsed = parse_string(script, &table);
+        let names = set_variable_names(&ruleset, &parsed, &table, &effects);
+        for name in ["a", "b"] {
+            assert!(names.contains(&name.to_string()), "got: {names:?}");
+        }
+    }
+
     #[test]
     fn test_collect_set_variable_defs_values() {
         use cwtools_rules::rules_converter::ast_to_ruleset;
