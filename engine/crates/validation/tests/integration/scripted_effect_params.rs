@@ -6,6 +6,7 @@
 //! the block. The effect rule has only the block, unlike the config's
 //! `alias[effect:<scripted_effect>] = yes`, which accepts any block first.
 
+use cwtools_game::constants::Game;
 use cwtools_index::{TypeIndex, collect_type_instances, dynamic_values};
 use cwtools_parser::parser::parse_string;
 use cwtools_rules::rules_types::RuleSet;
@@ -171,6 +172,70 @@ fn calls_are_not_checked_without_the_base_game() {
     ] {
         let errors = call_errors_with(TYPES, block, call, false);
         assert!(errors.is_empty(), "{call}: got {errors:?}");
+    }
+}
+
+const VALUES: &str = r#"
+scopes = { Country = { aliases = { country } } }
+links = { capital = { output_scope = country input_scopes = country } }
+enums = { enum[kinds] = { first second } }
+types = {
+    type[evt] = { path = "game/events" }
+    type[scripted_effect] = { path = "game/common/scripted_effects" }
+}
+evt = {
+    ## cardinality = 0..inf
+    whole = int
+    ## cardinality = 0..inf
+    decimal = float
+    ## cardinality = 0..inf
+    kind = enum[kinds]
+    ## cardinality = 0..inf
+    reference = <scripted_effect>
+    ## cardinality = 0..inf
+    target = scope[country]
+    ## cardinality = 0..inf
+    list = {
+        ## cardinality = 0..inf
+        int
+    }
+    ## cardinality = 0..inf
+    odds = {
+        ## cardinality = 0..inf
+        int = { whole = int }
+    }
+}
+"#;
+
+/// A `$PARAM$` stands for whatever the caller passes, so it fits any field.
+#[test]
+fn a_parameter_fits_any_field() {
+    let (table, ruleset) = ruleset(VALUES);
+    let index = index(&table, &ruleset, true);
+    let opts = Opts {
+        path: "game/events/test.txt",
+        game: Some(Game::Stellaris),
+        type_index: Some(&index),
+        ..Opts::DEFAULT
+    };
+    for field in [
+        "whole = VALUE",
+        "decimal = VALUE",
+        "kind = VALUE",
+        "reference = VALUE",
+        "target = VALUE",
+        "list = { VALUE }",
+        "odds = { VALUE = { whole = 1 } }",
+    ] {
+        let errors = |value: &str| {
+            let script = format!("evt = {{ {} }}", field.replace("VALUE", value));
+            validate_with(&table, &ruleset, &script, &opts)
+                .into_iter()
+                .map(|error| error.message)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(errors("$ANY$"), [""; 0], "{field}");
+        assert_eq!(errors("bogus").len(), 1, "{field}");
     }
 }
 
