@@ -23,6 +23,9 @@
 //! fields, covering the merge memo even when the optional corpus is unavailable.
 //! `validate_prepared/modifier_keys` mixes specific fields and modifiers in
 //! doctrines where an unindexed unit type also matches each modifier key.
+//! `validate_prepared/alias_dispatch` puts two alias categories in one body, so
+//! most keys match one and miss the other. Its keys cover exact, uppercase,
+//! `<type>`, `enum[...]` and scope-field aliases.
 
 use std::hint::black_box;
 use std::path::Path;
@@ -87,6 +90,31 @@ doctrine = {
 }
 alias[modifier:army_attack_factor] = float
 "#;
+const ALIAS_PATH: &str = "common/alias_bench/bench.txt";
+const ALIAS_UNITS_PATH: &str = "common/alias_units/bench.txt";
+const ALIAS_UNITS: &str = "infantry = { }\nartillery = { }\n";
+const ALIAS_ENTITIES: usize = 200;
+const ALIAS_RULES: &str = r#"
+types = {
+    type[alias_entity] = { path = "common/alias_bench" }
+    type[unit] = { path = "common/alias_units" }
+}
+enums = { enum[resource] = { oil steel } }
+alias_entity = {
+    alias_name[effect] = alias_match_left[effect]
+    alias_name[modifier] = alias_match_left[modifier]
+}
+alias[effect:add_political_power] = int
+alias[effect:set_country_flag] = scalar
+alias[effect:build_<unit>] = int
+alias[effect:add_enum[resource]_stock] = int
+alias[effect:<unit>_bonus] = int
+alias[effect:scope_field] = { alias_name[effect] = alias_match_left[effect] }
+alias[modifier:army_attack_factor] = float
+alias[modifier:<unit>_attack] = float
+alias[modifier:production_speed_enum[resource]] = float
+alias[modifier:<unit>_bonus] = float
+"#;
 
 fn read_corpus_file(root: &Path) -> Option<(String, String)> {
     let path = root.join(CORPUS_FILE);
@@ -129,6 +157,28 @@ fn modifier_script() -> String {
                 infantry = {{ soft_attack = 0.1 defense = 0.05 }}
                 army_attack_factor = {attack}
                 army_defence_factor = 0.05
+            }}\n"
+        ));
+    }
+    body
+}
+
+fn alias_script() -> String {
+    let mut body = String::new();
+    for i in 0..ALIAS_ENTITIES {
+        let stock = if i == 0 { "nope" } else { "1" };
+        body.push_str(&format!(
+            "entity_{i} = {{
+                add_political_power = 1
+                Set_Country_Flag = flag_{i}
+                army_attack_factor = 0.1
+                build_infantry = 1
+                add_steel_stock = {stock}
+                infantry_attack = 0.1
+                production_speed_oil = 0.1
+                artillery_bonus = 1
+                ROOT = {{ add_political_power = 1 }}
+                GER = {{ build_artillery = 1 }}
             }}\n"
         ));
     }
@@ -296,6 +346,36 @@ fn bench_validate_hot(c: &mut Criterion) {
         &modifier_ast,
         MODIFIER_PATH,
         &modifier_prepared,
+    );
+
+    let alias_ruleset = ast_to_ruleset(&parse_string(ALIAS_RULES, &table), &table);
+    let alias_ast = parse_string(&alias_script(), &table);
+    let mut alias_index = index_file(&alias_ruleset, &alias_ast, ALIAS_PATH, &table);
+    alias_index.merge(
+        ALIAS_UNITS_PATH,
+        collect_type_instances(
+            &alias_ruleset,
+            &parse_string(ALIAS_UNITS, &table),
+            ALIAS_UNITS_PATH,
+            &table,
+        ),
+    );
+    let alias_prepared = Prepared {
+        ruleset: &alias_ruleset,
+        type_index: Some(&alias_index),
+        ..fixture_prepared
+    };
+    let errors = validate_prepared(&alias_ast, FilePaths::same(ALIAS_PATH), &alias_prepared);
+    assert!(
+        errors.len() == 1 && errors[0].code == Some("CW240"),
+        "validate_hot: expected only the first entity's bad stock value, got {errors:?}"
+    );
+    bench_one(
+        c,
+        "validate_prepared/alias_dispatch",
+        &alias_ast,
+        ALIAS_PATH,
+        &alias_prepared,
     );
 
     let keyed_ruleset = ast_to_ruleset(&parse_string(&keyed_rules(), &table), &table);

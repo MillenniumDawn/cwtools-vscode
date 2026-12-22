@@ -21,7 +21,9 @@ use super::leaf::{
     check_variable_get, field_matches_value, field_scope_error, is_off_map, missing_value_quotes,
     validate_leaf, value_quote_error,
 };
-use super::matching::{MatchingCandidatesIndex, get_rule_key, matching_candidates};
+use super::matching::{
+    KeptMatch, MatchingCandidatesIndex, get_rule_key, rule_matches_keeping_alias, scan_candidates,
+};
 use super::subtype_merge::flattened_subtype_rules;
 use super::suggest::best_suggestion;
 
@@ -38,14 +40,16 @@ fn rule_left_is_ignore(rule_type: &RuleType) -> bool {
     )
 }
 
-fn validate_leaf_against_rule(
-    ctx: &ValidationCtx,
+#[allow(clippy::too_many_arguments)]
+fn validate_leaf_against_rule<'a>(
+    ctx: &ValidationCtx<'a>,
     leaf: &cwtools_parser::ast::Leaf,
     key: &str,
     rule_type: &RuleType,
     opts: &Options,
     scope_context: &mut Option<ScopeContext>,
     errors: &mut Vec<ValidationError>,
+    kept: &KeptMatch<'_, 'a>,
 ) {
     if ctx.stop_traversal() {
         return;
@@ -96,6 +100,7 @@ fn validate_leaf_against_rule(
                     leaf_pos,
                     scope_context,
                     errors,
+                    kept,
                 );
             } else {
                 validate_leaf(ctx, leaf, rule_type, opts, scope_context, errors);
@@ -149,6 +154,7 @@ fn validate_leaf_against_rule(
                     leaf_pos,
                     scope_context,
                     errors,
+                    kept,
                 );
             } else if let Value::Clause(clause_children) = &leaf.value {
                 let saved = scope_context.as_ref().map(|sc| sc.save());
@@ -382,16 +388,22 @@ impl<'a> BlockRules<'a> {
         !self.counts.is_empty() || self.leafvalue || self.valueclause
     }
 
-    fn matching_candidates(
+    /// Leaves in `kept` what the first alias candidate found, so resolving it
+    /// does not search again.
+    fn matching_candidates<'s>(
         &self,
         rules: &'a [(RuleType, Options)],
         key: &str,
-        ruleset: &RuleSet,
+        ruleset: &'s RuleSet,
         type_index: Option<&cwtools_index::TypeIndex>,
+        kept: &mut KeptMatch<'a, 's>,
     ) -> SmallVec<[&'a (RuleType, Options); 4]> {
+        let matches = |rule_type: &'a RuleType| {
+            rule_matches_keeping_alias(rule_type, key, ruleset, type_index, kept)
+        };
         match &self.shared {
-            Some(shared) => shared.matching_candidates(rules, key, ruleset, type_index),
-            None => matching_candidates(rules, key, ruleset, type_index),
+            Some(shared) => shared.matching_candidates_by(rules, key, matches),
+            None => scan_candidates(rules, key, matches),
         }
     }
 }
@@ -602,7 +614,9 @@ fn count_and_validate_children<'r>(
                 if any_keyed && let Some(i) = block.card_index(rules, key) {
                     block.counts[i] += 1;
                 }
-                let mut candidates = block.matching_candidates(rules, key, ruleset, type_index);
+                let mut kept = None;
+                let mut candidates =
+                    block.matching_candidates(rules, key, ruleset, type_index, &mut kept);
                 let is_modifier = LazyCell::new(|| key_is_modifier(key));
                 // A block rule cannot take a scalar, so a known modifier with a
                 // scalar value is a modifier even where a lenient `<type> = { }`
@@ -690,6 +704,7 @@ fn count_and_validate_children<'r>(
                                 opts,
                                 scope_context,
                                 out,
+                                &kept,
                             );
                         },
                         |i| {
@@ -1224,13 +1239,14 @@ mod tests {
         );
         rules.insert(0, fallback.clone());
         let block = BlockRules::of(&rules, &RuleSet::default(), None);
-        let candidates = block.matching_candidates(&rules, "Field_0", &RuleSet::default(), None);
+        let ruleset = RuleSet::default();
+        let candidates = block.matching_candidates(&rules, "Field_0", &ruleset, None, &mut None);
 
         assert_eq!(candidates.len(), 2);
         assert_eq!(candidates[0], &rules[1]);
         assert_eq!(candidates[1], &rules[2]);
 
-        let candidates = block.matching_candidates(&rules, "missing", &RuleSet::default(), None);
+        let candidates = block.matching_candidates(&rules, "missing", &ruleset, None, &mut None);
         assert_eq!(candidates.len(), 1);
         assert_eq!(candidates[0], &fallback);
     }
