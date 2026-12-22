@@ -6,6 +6,7 @@
 * Europa Universalis IV country history no longer reports correct rulers and heirs as bad effects. A dated block such as `1444.11.11 = { ... }` was checked as an effect. The base game's own files go from 33,758 errors to 5,831. Ruler, heir and dynasty names in those blocks can now warn about missing localisation (CW100).
 * With the base game loaded, unknown effects and triggers in Europa Universalis IV are now reported. Any unknown name used to pass as a scripted effect parameter.
 * A `$PARAM$` in a Europa Universalis IV or Stellaris scripted effect is now accepted wherever the caller could pass a valid value: numbers, names, scopes, bare lines and block names. It was reported as a wrong value or an unknown name.
+* An extra `}` at the top level of a script or rules file is now an error. It used to be skipped without a message, and the formatter deleted it. The formatter now leaves such a file alone, as it does for other syntax errors. (#1808)
 
 ### 4.2.0
 

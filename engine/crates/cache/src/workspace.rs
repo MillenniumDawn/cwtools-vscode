@@ -15,7 +15,7 @@ use cwtools_string_table::fnv::{FNV_OFFSET, fnv1a};
 use cwtools_string_table::string_table::StringTable;
 
 /// Bump when cache layout or fingerprint semantics change so old parse entries miss.
-const CACHE_VERSION: u32 = 12;
+const CACHE_VERSION: u32 = 13;
 
 // Off on Windows: stable std has no file id or ChangeTime, so a restored mtime hides an edit.
 pub const PATH_METADATA_CACHE_SUPPORTED: bool = cfg!(unix);
