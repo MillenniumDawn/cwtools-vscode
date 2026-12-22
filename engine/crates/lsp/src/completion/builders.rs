@@ -93,7 +93,12 @@ impl<'a> BuildFilter<'a> {
     /// Remove the `candidates` of one source that ranking would cut anyway, given the `items`
     /// built so far. Later sources only add competitors, so none of those can come back.
     fn keep_best<T>(&mut self, candidates: &mut Vec<Candidate<'a, T>>, items: &[CompletionItem]) {
-        if candidates.is_empty() || candidates.len() <= self.keep.saturating_sub(items.len()) {
+        // Just past the cap, ranking costs more than building the few items it would cut.
+        // Once a label is pruned every later source has to be checked against it.
+        let worth_ranking = self.keep.saturating_add(self.keep / 4);
+        if candidates.is_empty()
+            || (self.pruned.is_empty() && items.len() + candidates.len() <= worth_ranking)
+        {
             return;
         }
         // `Some(true)` to build, `Some(false)` ranked past the cap, `None` a repeated label.
@@ -2825,15 +2830,26 @@ mod cap_tests {
 
     #[test]
     fn value_set_answers_match_around_and_past_the_cap() {
-        for size in [100, 751, CONTEXT_CAP, CONTEXT_CAP + 1, 3_000, 13_000] {
+        let unranked = CONTEXT_CAP + CONTEXT_CAP / 4;
+        for size in [
+            100,
+            751,
+            CONTEXT_CAP,
+            CONTEXT_CAP + 1,
+            unranked,
+            unranked + 1,
+            3_000,
+            13_000,
+        ] {
             let info = info_with((0..size).map(|i| format!("flag_{i:05}")).collect(), vec![]);
             for token in TOKENS {
                 let (built, whole) = value_parity(&[flag_set()], &RuleSet::new(), &info, token);
-                assert_eq!(
-                    built,
-                    whole.min(CONTEXT_CAP),
-                    "size {size}, token {token:?}"
-                );
+                let expected = if whole <= unranked {
+                    whole
+                } else {
+                    CONTEXT_CAP
+                };
+                assert_eq!(built, expected, "size {size}, token {token:?}");
             }
         }
         // The budget still applies first: 4,000 candidates reach ranking, 1,000 are built.
@@ -2888,7 +2904,7 @@ mod cap_tests {
                     value_parity(std::slice::from_ref(source), &ruleset, &info, token);
                 // The one event target sits beside the capped variables.
                 assert!(
-                    built <= whole.min(CONTEXT_CAP + 1),
+                    whole <= CONTEXT_CAP + CONTEXT_CAP / 4 || built <= CONTEXT_CAP + 1,
                     "{source:?} {token:?}: {built} of {whole}"
                 );
             }
