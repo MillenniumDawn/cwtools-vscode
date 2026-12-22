@@ -790,6 +790,53 @@ alias[effect:add_tax] = int
     );
 }
 
+/// The keys of an EU4 `trigger_switch` are values such as `anglican`, so they
+/// add no scope level for `PREV` to stop at.
+#[test]
+fn a_free_text_key_is_not_a_scope() {
+    let rules = r#"
+scopes = {
+    Country = { aliases = { country } }
+    Province = { aliases = { province } }
+}
+links = { owner = { output_scope = country input_scopes = province } }
+types = {
+    type[foo] = { path = "game/common/foo" }
+    type[religion] = { path = "game/common/religions" }
+}
+## replace_scope = { this = province root = province }
+foo = { alias_name[effect] = alias_match_left[effect] }
+alias[effect:scope_field] = { alias_name[effect] = alias_match_left[effect] }
+alias[effect:switch] = {
+    ## cardinality = 0..inf
+    scalar = { alias_name[effect] = alias_match_left[effect] }
+}
+## scope = province
+alias[effect:add_tax] = int
+"#;
+    let mut index = TypeIndex::new();
+    let religion = TypeInstance {
+        name: "anglican".to_string(),
+        location: SourceLocation {
+            line: 1,
+            col: 0,
+            end: (1, 0),
+        },
+        primary_loc_key: None,
+        required_loc_keys: Vec::new(),
+    };
+    index.merge(
+        "file://religions.txt",
+        HashMap::from([("religion".to_string(), vec![religion])]),
+    );
+    let opts = Opts {
+        type_index: Some(&index),
+        ..HOI4
+    };
+    let script = "foo = { owner = { switch = { anglican = { PREV = { add_tax = 1 } } } } }";
+    assert_eq!(codes(rules, script, &opts), [""; 0]);
+}
+
 /// The EU4 rules leave `AND`, `OR` and `NOT` to the `scope_field` alias.
 #[test]
 fn a_logic_operator_is_a_scope_key_in_any_case() {

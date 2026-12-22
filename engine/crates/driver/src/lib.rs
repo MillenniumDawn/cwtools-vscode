@@ -2056,8 +2056,24 @@ pub(crate) fn apply_config_folders(config: &mut FileManagerConfig, folders: &[St
         return;
     }
     if folders.iter().any(|f| config.root.join(f).is_dir()) {
-        config.include_dirs = folders.to_vec();
+        config.include_dirs = outermost_folders(folders);
     }
+}
+
+/// `folders` without those inside another listed one, whose walk finds their files
+/// already. The EU4 rules list `common` and most folders in it.
+fn outermost_folders(folders: &[String]) -> Vec<String> {
+    let covered = |index: usize| {
+        folders.iter().enumerate().any(|(other, parent)| {
+            folders[index]
+                .strip_prefix(parent.as_str())
+                .is_some_and(|rest| rest.starts_with('/') || (rest.is_empty() && other < index))
+        })
+    };
+    (0..folders.len())
+        .filter(|&index| !covered(index))
+        .map(|index| folders[index].clone())
+        .collect()
 }
 
 /// Build the `FileManagerConfig` a workspace scan should use, narrowed to the ruleset's
@@ -2068,7 +2084,7 @@ pub fn workspace_discovery_config(root: &Path, ruleset: Option<&RuleSet>) -> Fil
     if let Some(ruleset) = ruleset {
         apply_config_folders(&mut config, &ruleset.folders);
         if classify_directory(root) == DirectoryType::MultipleMod && !ruleset.folders.is_empty() {
-            config.include_dirs = ruleset.folders.clone();
+            config.include_dirs = outermost_folders(&ruleset.folders);
         }
     }
     config
