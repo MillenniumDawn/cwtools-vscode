@@ -747,6 +747,95 @@ mod tests {
         );
     }
 
+    /// #1794: a block typed since the last validation is not in the stored tree,
+    /// so completion inside it has to come from the current text.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn completion_uses_a_block_opened_before_validation_catches_up() {
+        let tmp = tempfile::TempDir::new().expect("tmpdir");
+        let ws_uri = Url::from_file_path(tmp.path())
+            .expect("workspace url")
+            .to_string();
+        let backend = crate::testing::test_backend();
+        backend.state.config.write().workspace_prefix =
+            Some(crate::paths::workspace_prefix_of(&ws_uri));
+        let rules_text = "types = {\n\ttype[idea] = {\n\t\tpath = \"common/ideas\"\n\t}\n}\n\
+            idea = {\n\
+            \ton_add = { alias_name[effect] = alias_match_left[effect] }\n\
+            \tallowed = { alias_name[trigger] = alias_match_left[trigger] }\n\
+            \tmodifier = { alias_name[modifier] = alias_match_left[modifier] }\n\
+            }\n\
+            alias[effect:add_political_power] = float\n\
+            alias[trigger:original_tag] = scalar\n\
+            alias[modifier:stability_factor] = float\n";
+        let table = StringTable::new();
+        let parsed = parse_string(rules_text, &table);
+        assert!(parsed.errors.is_empty(), "rules fixture must parse");
+        backend.state.rules.write().ruleset = Some(Arc::new(
+            cwtools_rules::rules_converter::ast_to_ruleset(&parsed, &table),
+        ));
+
+        // Validated at version 1, before any block was typed.
+        let validated = "idea = {\n\t\n}\n";
+        let doc_url = Url::from_file_path(tmp.path().join("common/ideas/fixtures.txt"))
+            .expect("document url");
+        let uri = doc_url.to_string();
+        backend
+            .state
+            .documents
+            .lock()
+            .open(
+                uri.clone(),
+                crate::state::ParsedDoc {
+                    version: 1,
+                    text: validated.into(),
+                    ast: Some(Arc::new(parse_string(
+                        validated,
+                        &backend.state.string_table,
+                    ))),
+                    ast_version: Some(1),
+                    ast_source_bytes: 0,
+                    loc_cache: None,
+                },
+            )
+            .expect("open document");
+
+        let mut version = 1;
+        for (block, typed, want) in [
+            ("on_add", "add_pol", "add_political_power"),
+            ("allowed", "original_", "original_tag"),
+            ("modifier", "stabil", "stability_factor"),
+        ] {
+            version += 1;
+            let line = format!("\t{block} = {{ {typed} }}");
+            backend
+                .state
+                .documents
+                .lock()
+                .change(&uri, version, Arc::from(format!("idea = {{\n{line}\n}}\n")))
+                .expect("edit document");
+            let character = (line.len() - " }".len()) as u32;
+            let params = CompletionParams {
+                text_document_position: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier {
+                        uri: doc_url.clone(),
+                    },
+                    position: Position { line: 1, character },
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+                context: None,
+            };
+            let labels: Vec<String> = completion_list_items(backend.completion_impl(params).await)
+                .into_iter()
+                .map(|item| item.label)
+                .collect();
+            assert!(
+                labels.iter().any(|label| label == want),
+                "{typed} in {block}: {labels:?}"
+            );
+        }
+    }
+
     #[test]
     fn fallback_offers_a_matching_variable_past_the_cap() {
         let tmp = tempfile::TempDir::new().expect("tmpdir");
