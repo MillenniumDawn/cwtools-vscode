@@ -6,6 +6,12 @@
 //! `modifier_data/build` is the modifier key and scope build that
 //! `rebuild_modifier_keys` runs after each scan and rules reload.
 //!
+//! `completion_value_set` times a `has_country_flag = …` request over a value set:
+//! `value_completions` then `prepare_context_items`. The sizes are a set far past
+//! the cap with and without a typed prefix, one just past the cap and a small one.
+//! `completion_alias_keys` times effect keys just past the cap, scope links
+//! included. Both print how many items were built and returned.
+//!
 //! `completion_candidate_filtering` isolates typed filepath, icon, and enum
 //! completions over 20k synthetic candidates. It measures candidate construction
 //! and filtering only; it is not representative of any one game's full corpus.
@@ -29,7 +35,7 @@ use std::sync::Arc;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use cwtools_game::constants::Game;
-use cwtools_game::scope_registry::{ScopeInput, ScopeRegistry};
+use cwtools_game::scope_registry::{LinkInput, ScopeInput, ScopeRegistry};
 use cwtools_lsp::bench_support::{
     CONTEXT_CAP, CONTEXT_COMPLETE_THRESHOLD, LineIndex, LocKeyIndex, ValueCompletionSets,
     completion_cursor_context, completions_from_rules, expanded_modifier_scopes,
@@ -151,9 +157,8 @@ fn synthetic_ruleset() -> RuleSet {
     rs
 }
 
-fn synthetic_info() -> cwtools_info::InfoService {
-    let mut info = cwtools_info::InfoService::new();
-    let inst = |name: String| cwtools_info::TypeInstance {
+fn inst(name: String) -> cwtools_info::TypeInstance {
+    cwtools_info::TypeInstance {
         name,
         location: cwtools_info::SourceLocation {
             line: 1,
@@ -162,7 +167,11 @@ fn synthetic_info() -> cwtools_info::InfoService {
         },
         primary_loc_key: None,
         required_loc_keys: Vec::new(),
-    };
+    }
+}
+
+fn synthetic_info() -> cwtools_info::InfoService {
+    let mut info = cwtools_info::InfoService::new();
     let mut per_type: HashMap<String, Vec<cwtools_info::TypeInstance>> = HashMap::new();
     per_type.insert(
         "scripted_effect".to_string(),
@@ -304,6 +313,145 @@ fn bench_completion_synthetic(c: &mut Criterion) {
             .len()
         })
     });
+    group.finish();
+}
+
+fn bench_completion_value_set(c: &mut Criterion) {
+    const TAGS: [&str; 5] = ["CRI", "ENG", "GER", "SOV", "USA"];
+    let rs = RuleSet::new();
+    let rules: Vec<NewRule> = vec![(
+        RuleType::LeafRule {
+            left: NewField::SpecificField("has_country_flag".to_string()),
+            right: NewField::VariableGetField("country_flag".to_string()),
+        },
+        Options::default(),
+    )];
+    let modifier_keys = HashSet::new();
+    let modifier_scopes = HashMap::new();
+    let loc_keys = HashSet::new();
+    let sets = ValueCompletionSets {
+        modifier_keys: &modifier_keys,
+        modifier_scopes: &modifier_scopes,
+        loc_keys: &loc_keys,
+    };
+
+    let mut group = c.benchmark_group("completion_value_set");
+    group.sample_size(30);
+    for (name, count, token) in [
+        ("13k/prefix", 13_000, "CR"),
+        ("13k/no_token", 13_000, ""),
+        ("just_past_cap", 1_050, ""),
+        ("small", 100, ""),
+    ] {
+        let flags = (0..count)
+            .map(|i| format!("{}_flag_{i:05}", TAGS[i % TAGS.len()]))
+            .collect();
+        let mut info = cwtools_info::InfoService::new();
+        Arc::make_mut(&mut info.type_index)
+            .value_set_values
+            .merge_file(
+                "file:///bench/flags.txt",
+                HashMap::from([("country_flag".to_string(), flags)]),
+            );
+        let build = || value_completions(&rules, &rs, &info, None, "hoi4", sets, None, token);
+        let request = || {
+            let (items, dropped) = build();
+            prepare_context_items(
+                items,
+                dropped,
+                token,
+                true,
+                true,
+                CONTEXT_COMPLETE_THRESHOLD,
+                CONTEXT_CAP,
+            )
+            .0
+        };
+        eprintln!(
+            "completion_value_set/{name}: {} items built, {} returned",
+            build().0.len(),
+            request().len(),
+        );
+        group.bench_function(name, |b| b.iter(|| request().len()));
+    }
+    group.finish();
+}
+
+/// Effect keys just past the cap in a block that also takes scope links, where building
+/// everything wastes little.
+fn bench_completion_alias_keys(c: &mut Criterion) {
+    let mut rs = RuleSet::new();
+    let plain = (0..900).map(|i| format!("effect:eff_{i:04}"));
+    let dynamic = ["effect:<scripted_effect>", "effect:scope_field"].map(str::to_string);
+    for name in plain.chain(dynamic) {
+        rs.aliases.push((
+            name.clone(),
+            (
+                RuleType::LeafRule {
+                    left: NewField::SpecificField(format!("alias[{name}]")),
+                    right: NewField::ScalarField,
+                },
+                Options::default(),
+            ),
+        ));
+    }
+    rs.link_inputs.push(LinkInput {
+        name: "state".to_string(),
+        output_scope: None,
+        input_scopes: Vec::new(),
+        prefix: Some("token:".to_string()),
+        from_data: true,
+        data_source: vec!["<state>".to_string()],
+    });
+    rs.reindex();
+
+    let mut info = cwtools_info::InfoService::new();
+    let per_type = [("scripted_effect", 150), ("state", 50)]
+        .map(|(name, count)| {
+            let instances = (0..count).map(|i| inst(format!("{name}_{i:04}"))).collect();
+            (name.to_string(), instances)
+        })
+        .into();
+    Arc::make_mut(&mut info.type_index).merge("file:///bench/defs.txt", per_type);
+
+    let rules = alias_usage("effect");
+    let modifier_keys = HashSet::new();
+    let modifier_scopes = HashMap::new();
+    let build = || {
+        completions_from_rules(
+            &rules,
+            &rs,
+            &info,
+            "hoi4",
+            &modifier_keys,
+            &modifier_scopes,
+            None,
+            None,
+            "",
+        )
+    };
+    let request = || {
+        let (items, dropped) = build();
+        prepare_context_items(
+            items,
+            dropped,
+            "",
+            true,
+            true,
+            CONTEXT_COMPLETE_THRESHOLD,
+            CONTEXT_CAP,
+        )
+        .0
+    };
+    eprintln!(
+        "completion_alias_keys/just_past_cap: {} items built, {} returned",
+        build().0.len(),
+        request().len(),
+    );
+
+    let mut group = c.benchmark_group("completion_alias_keys");
+    group.sample_size(30);
+    group.bench_function("just_past_cap", |b| b.iter(|| request().len()));
     group.finish();
 }
 
@@ -659,6 +807,8 @@ mod reference {
 criterion_group!(
     benches,
     bench_completion_synthetic,
+    bench_completion_value_set,
+    bench_completion_alias_keys,
     bench_completion_candidate_filtering,
     bench_loc_completion_keys,
     bench_completion_cursor_context
