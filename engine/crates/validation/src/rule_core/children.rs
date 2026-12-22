@@ -22,8 +22,7 @@ use super::leaf::{
     validate_leaf, value_quote_error,
 };
 use super::matching::{
-    AliasMatch, KeptMatch, MatchingCandidatesIndex, get_rule_key, rule_matches_keeping_alias,
-    scan_candidates,
+    KeptMatch, MatchingCandidatesIndex, get_rule_key, rule_matches_keeping_alias, scan_candidates,
 };
 use super::subtype_merge::flattened_subtype_rules;
 use super::suggest::best_suggestion;
@@ -41,12 +40,6 @@ fn rule_left_is_ignore(rule_type: &RuleType) -> bool {
     )
 }
 
-/// The kept match for `category`, if it has one. It is good for one resolution.
-fn take_match<'a>(kept: &mut KeptMatch<'_, 'a>, category: &str) -> Option<AliasMatch<'a>> {
-    kept.take_if(|(name, _)| *name == category)
-        .map(|(_, found)| found)
-}
-
 #[allow(clippy::too_many_arguments)]
 fn validate_leaf_against_rule<'a>(
     ctx: &ValidationCtx<'a>,
@@ -56,7 +49,7 @@ fn validate_leaf_against_rule<'a>(
     opts: &Options,
     scope_context: &mut Option<ScopeContext>,
     errors: &mut Vec<ValidationError>,
-    kept: &mut KeptMatch<'_, 'a>,
+    kept: &KeptMatch<'_, 'a>,
 ) {
     if ctx.stop_traversal() {
         return;
@@ -107,7 +100,7 @@ fn validate_leaf_against_rule<'a>(
                     leaf_pos,
                     scope_context,
                     errors,
-                    take_match(kept, category),
+                    kept,
                 );
             } else {
                 validate_leaf(ctx, leaf, rule_type, opts, scope_context, errors);
@@ -161,7 +154,7 @@ fn validate_leaf_against_rule<'a>(
                     leaf_pos,
                     scope_context,
                     errors,
-                    take_match(kept, category),
+                    kept,
                 );
             } else if let Value::Clause(clause_children) = &leaf.value {
                 let saved = scope_context.as_ref().map(|sc| sc.save());
@@ -395,7 +388,7 @@ impl<'a> BlockRules<'a> {
         !self.counts.is_empty() || self.leafvalue || self.valueclause
     }
 
-    /// Leaves in `kept` what an inexact alias candidate found, so resolving it
+    /// Leaves in `kept` what the first alias candidate found, so resolving it
     /// does not search again.
     fn matching_candidates<'s>(
         &self,
@@ -711,7 +704,7 @@ fn count_and_validate_children<'r>(
                                 opts,
                                 scope_context,
                                 out,
-                                &mut kept,
+                                &kept,
                             );
                         },
                         |i| {

@@ -119,10 +119,8 @@ pub(super) fn scan_candidates<'a>(
     if !specific.is_empty() {
         return specific;
     }
+    fallback.retain(|&mut rule| matches(&rule.0));
     fallback
-        .into_iter()
-        .filter(|(rule_type, _)| matches(rule_type))
-        .collect()
 }
 
 /// Matching over a borrowed flattened rule body must keep precedence across
@@ -246,27 +244,22 @@ fn scope_links_contains(ruleset: &RuleSet, key: &str) -> bool {
     }
 }
 
-/// How an alias category takes a key. The inexact cases keep the search's
-/// progress, so overload resolution resumes it instead of starting over.
+/// Where [`match_alias`] found a key, so collecting its overloads does not
+/// search again.
 pub(super) enum AliasMatch<'a> {
-    /// An exact key, or a category the rules do not list: nothing to carry over.
-    Direct,
-    /// No exact key. `alias_idx` belongs to the first pattern that takes it, and
-    /// `rest` yields the patterns not tried yet.
-    Pattern {
-        category: &'a AliasCategoryIndex,
-        alias_idx: usize,
-        confident: bool,
-        rest: AliasPatternCandidates<'a>,
-    },
+    /// The definitions spelling the key out. Empty for a category the rules do
+    /// not list, which takes any key.
+    Exact(&'a [usize]),
+    /// No exact key. The `nth` candidate pattern is the first that takes it.
+    Pattern { nth: usize, confident: bool },
     /// No exact key or pattern; the scope field at this alias index takes it.
     Scope(usize),
 }
 
-/// The first inexact match among one leaf's alias candidates, with its category.
+/// The first alias candidate's match for one leaf, with its category.
 pub(super) type KeptMatch<'r, 'a> = Option<(&'r str, AliasMatch<'a>)>;
 
-/// [`rule_matches_leaf_key`] that also stores an inexact alias match in `kept`.
+/// [`rule_matches_leaf_key`] that also stores an alias match in `kept`.
 pub(super) fn rule_matches_keeping_alias<'r, 'a>(
     rule_type: &'r RuleType,
     key: &str,
@@ -285,60 +278,52 @@ pub(super) fn rule_matches_keeping_alias<'r, 'a>(
     else {
         return rule_matches_leaf_key(rule_type, key, ruleset, type_index);
     };
-    match match_alias(category, key, ruleset, type_index) {
-        None => false,
-        Some(AliasMatch::Direct) => true,
-        Some(found) => {
-            kept.get_or_insert((category, found));
-            true
-        }
-    }
+    let Some(found) = match_alias(category, key, ruleset, type_index) else {
+        return false;
+    };
+    kept.get_or_insert((category, found));
+    true
 }
 
-/// Whether `alias[category:...]` takes `key`, stopping at the first definition
-/// that does.
+/// How `alias[category:...]` takes `key`, stopping at the first definition that
+/// does. `None` when none does.
 pub(super) fn match_alias<'a>(
     category: &str,
     key: &str,
     ruleset: &'a RuleSet,
     type_index: Option<&cwtools_index::TypeIndex>,
 ) -> Option<AliasMatch<'a>> {
-    if ruleset
-        .alias_exact()
-        .get(category)
-        .is_some_and(|m| m.contains_key(key))
-    {
-        return Some(AliasMatch::Direct);
-    }
-    if key.bytes().any(|b| b.is_ascii_uppercase()) {
-        let lower = key.to_ascii_lowercase();
-        if ruleset
-            .alias_exact()
-            .get(category)
-            .is_some_and(|m| m.contains_key(lower.as_str()))
-        {
-            return Some(AliasMatch::Direct);
+    if let Some(exact) = ruleset.alias_exact().get(category) {
+        let idxs = exact.get(key).or_else(|| {
+            if key.bytes().any(|b| b.is_ascii_uppercase()) {
+                exact.get(key.to_ascii_lowercase().as_str())
+            } else {
+                None
+            }
+        });
+        if let Some(idxs) = idxs {
+            return Some(AliasMatch::Exact(idxs));
         }
     }
     let Some(cat) = ruleset.alias_categories().get(category) else {
-        return Some(AliasMatch::Direct);
+        return Some(AliasMatch::Exact(&[]));
     };
-    let mut rest = cat.patterns_for_key(key);
-    while let Some(pat) = rest.next() {
-        let confident = match classify_pattern_match(pat, key, ruleset, type_index) {
-            PatternMatch::No => continue,
-            found => found == PatternMatch::Confident,
-        };
-        return Some(AliasMatch::Pattern {
-            category: cat,
-            alias_idx: pat.alias_idx,
-            confident,
-            rest,
-        });
-    }
-    cat.scope_field_idx
-        .filter(|_| is_scope_key(key, ruleset, type_index))
-        .map(AliasMatch::Scope)
+    cat.patterns_for_key(key)
+        .enumerate()
+        .find_map(
+            |(nth, pat)| match classify_pattern_match(pat, key, ruleset, type_index) {
+                PatternMatch::No => None,
+                found => Some(AliasMatch::Pattern {
+                    nth,
+                    confident: found == PatternMatch::Confident,
+                }),
+            },
+        )
+        .or_else(|| {
+            cat.scope_field_idx
+                .filter(|_| is_scope_key(key, ruleset, type_index))
+                .map(AliasMatch::Scope)
+        })
 }
 
 #[derive(Debug, PartialEq, Eq)]
