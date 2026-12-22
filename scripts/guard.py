@@ -461,7 +461,7 @@ def compose_current(
                 "# corpus-license: GPL-3.0; scoped to ui-prescripted-countries/",
                 f"# corpus-commit: {revision(config.corpus)}",
                 "# corpus-excludes: README and repository/mod thumbnail images",
-                "# rules-source: https://github.com/cwtools/cwtools-stellaris-config",
+                "# rules-source: https://github.com/MillenniumDawn/cwtools-stellaris-config",
                 f"# rules-commit: {revision(config.rules)}",
             ]
         )
@@ -582,7 +582,7 @@ def run_guard(config: Config) -> int:
             die(
                 f"rules not found: {config.rules}\n"
                 "  Set CWTOOLS_RULES, pass --rules, or clone "
-                "cwtools/cwtools-stellaris-config under CWTOOLS_PROJECTS."
+                "MillenniumDawn/cwtools-stellaris-config under CWTOOLS_PROJECTS."
             )
         die(
             f"rules not found: {config.rules}\n"

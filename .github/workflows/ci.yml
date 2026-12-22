@@ -807,7 +807,7 @@ jobs:
       - name: Check out ruleset at the pinned revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: cwtools/cwtools-stellaris-config
+          repository: MillenniumDawn/cwtools-stellaris-config
           ref: ${{ needs.pins.outputs.stellaris_rules_rev }}
           path: _guard-inputs/cwtools-stellaris-config
           persist-credentials: false

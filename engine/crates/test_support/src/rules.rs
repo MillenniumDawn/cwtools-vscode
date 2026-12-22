@@ -13,7 +13,9 @@ use std::sync::OnceLock;
 /// the tests that read it without saying so.
 pub fn stellaris_config() -> &'static Path {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
-    DIR.get_or_init(|| checkout("stellaris", "cwtools/cwtools-stellaris-config").join("config"))
+    DIR.get_or_init(|| {
+        checkout("stellaris", "MillenniumDawn/cwtools-stellaris-config").join("config")
+    })
 }
 
 /// The `Config` directory of `cwtools-hoi4-config` at the pinned commit.
