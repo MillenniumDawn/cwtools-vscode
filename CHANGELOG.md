@@ -5,6 +5,7 @@
 * Europa Universalis V, Crusader Kings II and III, Victoria 2 and 3, and Imperator: Rome no longer have official support. They still load, but their rules are not maintained or tested here, so expect them to break. Hearts of Iron IV, Stellaris and Europa Universalis IV are the supported games.
 * Europa Universalis IV country history no longer reports correct rulers and heirs as bad effects. A dated block such as `1444.11.11 = { ... }` was checked as an effect. The base game's own files go from 33,758 errors to 5,831. Ruler, heir and dynasty names in those blocks can now warn about missing localisation (CW100).
 * With the base game loaded, unknown effects and triggers in Europa Universalis IV are now reported. Any unknown name used to pass as a scripted effect parameter.
+* `cwtools rules` on a directory that defines no types now fails with exit code 4, as `cwtools validate` does, so a wrong path no longer passes a check. `--allow-empty` accepts it. A `## cardinality` that is not a `min..max` range, such as `1` or `0.inf`, is now reported as CW603. (#1802)
 
 ### 4.2.0
 
