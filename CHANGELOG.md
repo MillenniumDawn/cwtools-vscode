@@ -3,6 +3,8 @@
 * Stellaris and Europa Universalis IV rules now come from the Millennium Dawn team's forks, so mistakes in them can be fixed directly. Versions up to 4.2.0 keep the Stellaris and Europa Universalis IV rules they have now, so update the extension to get newer ones.
 * The Stellaris rules load with no errors. 110 of them were malformed or named something that does not exist, so they matched nothing. `is_market_leader` is now a known trigger. (MillenniumDawn/cwtools-stellaris-config#2, MillenniumDawn/cwtools-stellaris-config#3)
 * Europa Universalis V, Crusader Kings II and III, Victoria 2 and 3, and Imperator: Rome no longer have official support. They still load, but their rules are not maintained or tested here, so expect them to break. Hearts of Iron IV, Stellaris and Europa Universalis IV are the supported games.
+* Europa Universalis IV country history no longer reports correct rulers and heirs as bad effects. A dated block such as `1444.11.11 = { ... }` was checked as an effect. The base game's own files go from 33,758 errors to 5,831. Ruler, heir and dynasty names in those blocks can now warn about missing localisation (CW100).
+* With the base game loaded, unknown effects and triggers in Europa Universalis IV are now reported. Any unknown name used to pass as a scripted effect parameter.
 
 ### 4.2.0
 
