@@ -18,6 +18,9 @@
 * The weekly npm audit and the pull request dependency review now fail on moderate advisories, development tools included. Update `parse5` past a high-severity advisory that affected packaging only. (#1470)
 * Release VSIX files and CLI archives now carry signed GitHub attestations. `gh attestation verify` confirms that this repository's publish workflow made a download. (#1472)
 * Validation no longer searches the alias rules a second time when it resolves a key. It reuses what candidate matching already found, whether that was an exact key, a pattern or a scope command. Diagnostics are unchanged. (#1692)
+* Looking up a word the parser has already seen is faster: the string interner now hashes ASCII words eight bytes at a time instead of one. (#1677)
+* HOI4 province IDs now come from `map/definition.csv`: the mod's, else a parent's, else the base game's. A number that is not on the map is now reported wherever the rules expect a province, including strategic regions and state province lists, where nothing checked it before. Without a readable map, provinces are not checked. (#1718)
+* Completion builds fewer of the entries that the list's size limit would throw away, for values such as flags, variables and type names and for effect, trigger and modifier keys. The list you get is the same. (#1667)
 
 ### 4.0.19
 

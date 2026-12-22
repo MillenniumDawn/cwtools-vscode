@@ -521,6 +521,8 @@ pub(crate) struct DocumentState {
     pub(crate) watched_deleted: Mutex<HashSet<String>>,
     pub(crate) watched_debounce: Mutex<Option<tokio::task::JoinHandle<()>>>,
     pub(crate) watched_signatures: Mutex<HashMap<String, (u64, u128)>>,
+    /// Stat signature of the `map/definition.csv` the last scan read, or of there being none.
+    pub(crate) province_map_stamp: Mutex<Option<u64>>,
     /// Per-URI cached semantic tokens for `full/delta` support. `None` when never requested
     /// or after invalidation (file change, rename, encoding switch, rules reload). Bounded by
     /// distinct URIs that requested tokens.
@@ -2342,6 +2344,7 @@ impl DocumentState {
             watched_deleted: Mutex::new(HashSet::new()),
             watched_debounce: Mutex::new(None),
             watched_signatures: Mutex::new(HashMap::new()),
+            province_map_stamp: Mutex::new(None),
             semantic_tokens_cache: Mutex::new(SemanticCache::default()),
             semantic_tokens_seq: AtomicU64::new(0),
             fixable_edits: Mutex::new(HashMap::new()),

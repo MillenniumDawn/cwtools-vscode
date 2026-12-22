@@ -7,10 +7,13 @@ mod resolve;
 mod scope_names;
 mod snippets;
 
+pub(crate) use builders::{
+    BuildFilter, apply_label_details, completions_from_rules_with, root_type_snippets,
+    value_rules_need_loc_keys,
+};
 pub use builders::{
     ValueCompletionSets, completions_from_rules, expanded_modifier_scopes, value_completions,
 };
-pub(crate) use builders::{apply_label_details, root_type_snippets, value_rules_need_loc_keys};
 pub use loc_keys::{LocKeyIndex, select_loc_keys};
 pub(crate) use scope_names::loc_completions;
 

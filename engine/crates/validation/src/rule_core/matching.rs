@@ -394,6 +394,16 @@ fn complex_enum_pattern_match(
     let Some(idx) = type_index else {
         return PatternMatch::PermissiveOnly;
     };
+    // The province map decides a number, with or without the base game.
+    if let Some(map) = idx.province_map(enum_name)
+        && middle.parse::<i64>().is_ok()
+    {
+        return if map.allows(middle) {
+            PatternMatch::Confident
+        } else {
+            PatternMatch::No
+        };
+    }
     let values = &idx.complex_enum_values;
     let mut collected = values.values(enum_name).peekable();
     if collected.peek().is_none() {
@@ -442,6 +452,9 @@ fn supplied_enum_has_key(
     ruleset: &RuleSet,
     type_index: Option<&cwtools_index::TypeIndex>,
 ) -> bool {
+    if let Some(map) = type_index.and_then(|idx| idx.province_map(enum_name)) {
+        return map.allows(key);
+    }
     if enum_name != SCRIPTED_EFFECT_PARAMS
         || !ruleset.supplies_scripted_effect_params()
         || key.contains('$')

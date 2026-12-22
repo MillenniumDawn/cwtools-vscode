@@ -56,6 +56,66 @@ const TOKENS: &[&str] = &[
     "scope:root",
 ];
 
+// Words whose lowercase form has a byte outside ASCII.
+const NON_ASCII: &[&str] = &[
+    "Köln",
+    "école",
+    "ÉCOLE",
+    "Straße",
+    "Zürich",
+    "São_Paulo",
+    "ΟΔΟΣ",
+    "οδός",
+    "Москва",
+    "İstanbul",
+];
+
+// Identifiers of 2 to 44 bytes, some capitalised, in a scattered order and
+// enough of them that the branch predictor cannot simply learn the lengths.
+fn mixed_identifiers() -> Vec<String> {
+    const PREFIXES: &[&str] = &["", "GER_", "has_", "add_", "generic_", "SOV_focus_"];
+    const STEMS: &[&str] = &[
+        "id",
+        "NOT",
+        "tag",
+        "focus",
+        "Modifier",
+        "stability",
+        "war_support",
+        "political_power",
+        "infrastructure",
+        "industrial_complex",
+    ];
+    const SUFFIXES: &[&str] = &["", "_1", "_desc", "_tt", "_modifier_factor"];
+
+    let mut words = Vec::new();
+    for prefix in PREFIXES {
+        for stem in STEMS {
+            for suffix in SUFFIXES {
+                words.push(format!("{prefix}{stem}{suffix}"));
+            }
+        }
+    }
+    // 131 shares no factor with the word count, so this visits each word once.
+    (0..words.len())
+        .map(|i| words[i * 131 % words.len()].clone())
+        .collect()
+}
+
+fn bench_warm(c: &mut Criterion, name: &str, words: &[impl AsRef<str>]) {
+    let table = StringTable::new();
+    for word in words {
+        table.intern(word.as_ref());
+    }
+    c.bench_function(name, |b| {
+        b.iter(|| {
+            for word in words {
+                black_box(table.intern(black_box(word.as_ref())));
+            }
+        })
+    });
+}
+
 fn bench_intern(c: &mut Criterion) {
     // Build the table outside the timed region: a sharded table costs 64 shard
     // inits, which would otherwise swamp 50 interns and hide the thing measured.
@@ -84,6 +144,9 @@ fn bench_intern(c: &mut Criterion) {
             }
         })
     });
+
+    bench_warm(c, "intern/warm_mixed_hits", &mixed_identifiers());
+    bench_warm(c, "intern/warm_non_ascii_hits", NON_ASCII);
 }
 
 criterion_group!(benches, bench_intern);

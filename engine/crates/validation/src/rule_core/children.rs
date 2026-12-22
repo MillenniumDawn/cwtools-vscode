@@ -18,7 +18,7 @@ const INLINE_SCRIPT: &str = "inline_script";
 
 use super::alias::validate_alias_usage;
 use super::leaf::{
-    check_variable_get, field_matches_value, field_scope_error, missing_value_quotes,
+    check_variable_get, field_matches_value, field_scope_error, is_off_map, missing_value_quotes,
     validate_leaf, value_quote_error,
 };
 use super::matching::{
@@ -777,7 +777,9 @@ fn count_and_validate_children<'r>(
                         let RuleType::LeafValueRule { right } = rule_type else {
                             continue;
                         };
-                        if !field_matches_value(right, &lv.value, table, ruleset) {
+                        if !field_matches_value(right, &lv.value, table, ruleset)
+                            || is_off_map(right, &lv.value, table, type_index)
+                        {
                             continue;
                         }
                         if missing_value_quotes(opts, &lv.value) {
