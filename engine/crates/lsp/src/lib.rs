@@ -151,6 +151,36 @@ pub mod bench_support {
         }
     }
 
+    /// One open document whose reference sites are replaced as an accepted edit does it.
+    /// Everything in `replace` runs under the server's `documents` lock.
+    pub struct UseSiteReplay(crate::state::DocumentStore);
+
+    impl UseSiteReplay {
+        pub fn new(uri: &str, text: &str, ast: cwtools_parser::ast::ParsedFile) -> Self {
+            let mut store = crate::state::DocumentStore::new();
+            store
+                .open_with_hash(
+                    uri.to_owned(),
+                    crate::state::ParsedDoc {
+                        version: 1,
+                        text: text.into(),
+                        ast: None,
+                        ast_version: None,
+                        ast_source_bytes: 0,
+                        loc_cache: None,
+                    },
+                    cwtools_cache::workspace::content_hash(text),
+                )
+                .expect("open replay document within server limits");
+            assert!(store.set_ast_with_use_sites(uri, 1, ast.into(), Vec::new()));
+            Self(store)
+        }
+
+        pub fn replace(&mut self, uri: &str, sites: Vec<cwtools_info::IndexedUseSite>) -> bool {
+            self.0.replace_reference_sites(uri, 1, sites)
+        }
+    }
+
     /// What a completion request works out about the cursor before it reads any rules.
     #[derive(Debug, PartialEq)]
     pub struct CursorContext {

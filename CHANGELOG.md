@@ -12,6 +12,7 @@
 * Validation reuses the rule lookup tables for types whose rules depend on subtypes, such as HOI4 events and their options, instead of rebuilding them for every entity. The `subtype_entities` validation benchmark runs about 45% faster. (#1669)
 * An edit that adds or renames a definition no alias-key reference names no longer re-collects reference sites from every open buffer. (#1674)
 * A file opened with unsaved edits while a workspace scan is running is now indexed from those edits, not from the version on disk. (#1674)
+* The editor does less work while it holds its shared document lock. It indexes the lines of an opened or edited file before taking the lock, and stores reference sites with fewer allocations. (#1676)
 * The CLI no longer keeps the base game's localisation files for the whole run when it reads them from the install. It indexes them, so references still resolve, then drops them, as it already did with a base-game cache. (#1683)
 * Warn when a HOI4 military industrial organization trait sets `num_parents_needed` higher than the number of traits its own `parent = { traits = { ... } }` block lists (CW287). (#1721)
 * The weekly npm audit and the pull request dependency review now fail on moderate advisories, development tools included. Update `parse5` past a high-severity advisory that affected packaging only. (#1470)

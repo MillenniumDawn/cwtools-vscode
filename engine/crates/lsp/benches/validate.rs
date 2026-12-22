@@ -1,8 +1,8 @@
 //! The per-edit work behind diagnostics: what a keystroke pays in a script
 //! buffer or a localisation buffer, and what indexing a parsed file costs.
 //!
-//! `keystroke_validate`, `loc_edit_parse`, `export_name_snapshot` and `loc_ref_names`
-//! run on fixtures and need no checkout. `loc_edit_parse`, `export_name_snapshot` and
+//! `keystroke_validate`, `replace_use_sites`, `loc_edit_parse`, `export_name_snapshot` and
+//! `loc_ref_names` run on fixtures and need no checkout. `loc_edit_parse`, `export_name_snapshot` and
 //! `loc_ref_names` keep a `before` and `after` pair for the change (#87, #1182) that made
 //! them cheaper.
 //!
@@ -21,11 +21,11 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::hint::black_box;
 
-use criterion::{Criterion, criterion_group, criterion_main};
-use cwtools_info::InfoService;
+use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
+use cwtools_info::{IndexedUseSite, InfoService, SourceLocation, UseSite};
 use cwtools_lsp::bench_support::{
-    collect_doc_tokens, export_name_tokens, loc_extra_valid_refs, logical_path_from_uri,
-    parse_loc_buffer, resolve_source_uris, source_uri, workspace_prefix_of,
+    UseSiteReplay, collect_doc_tokens, export_name_tokens, loc_extra_valid_refs,
+    logical_path_from_uri, parse_loc_buffer, resolve_source_uris, source_uri, workspace_prefix_of,
 };
 use cwtools_parser::parser::parse_string;
 use cwtools_rules::rules_types::{
@@ -66,6 +66,44 @@ fn bench_keystroke_validate(c: &mut Criterion) {
         })
     });
     group.finish();
+}
+
+/// Replacing an open file's reference sites, which holds the `documents` lock.
+fn bench_replace_use_sites(c: &mut Criterion) {
+    const SITES: u32 = 2_000;
+    const NAMES: u32 = 800;
+    let uri = "file:///mnt/mods/millennium_dawn/common/national_focus/some_country.txt";
+    let text = "root = value";
+    let file: Arc<str> = Arc::from(uri);
+    let sites: Vec<_> = (0..SITES)
+        .map(|line| {
+            let at = |col| SourceLocation {
+                line,
+                col,
+                end: (line, col + 1),
+            };
+            IndexedUseSite {
+                type_name: "focus".to_string(),
+                name: format!("USA_some_focus_{}", line % NAMES),
+                case_insensitive: false,
+                site: UseSite {
+                    file: Arc::clone(&file),
+                    key: at(0),
+                    value: at(10),
+                },
+            }
+        })
+        .collect();
+    let mut replay = UseSiteReplay::new(uri, text, parse_string(text, &StringTable::new()));
+    assert!(replay.replace(uri, sites.clone()));
+
+    c.bench_function("replace_use_sites/2000_sites_800_names", |b| {
+        b.iter_batched(
+            || sites.clone(),
+            |sites| replay.replace(uri, black_box(sites)),
+            BatchSize::LargeInput,
+        )
+    });
 }
 
 fn bench_loc_edit_parse(c: &mut Criterion) {
@@ -703,6 +741,6 @@ fn bench_vanilla_canonicalize(c: &mut Criterion) {
 criterion_group! {
     name = benches;
     config = Criterion::default().sample_size(20);
-    targets = bench_keystroke_validate, bench_loc_edit_parse, bench_export_name_snapshot, bench_loc_ref_names, bench_index_parsed_file, bench_synthetic_many_type_index_edit, bench_stat_signature, bench_vanilla_canonicalize
+    targets = bench_keystroke_validate, bench_replace_use_sites, bench_loc_edit_parse, bench_export_name_snapshot, bench_loc_ref_names, bench_index_parsed_file, bench_synthetic_many_type_index_edit, bench_stat_signature, bench_vanilla_canonicalize
 }
 criterion_main!(benches);

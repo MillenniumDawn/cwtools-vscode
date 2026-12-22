@@ -23,8 +23,8 @@ use crate::cursor::{
 use crate::paths::{canonicalize_uri_string, canonicalize_url, logical_path_from_uri};
 use crate::state::{
     AstSnapshot, AstSource, Backend, DebounceTask, DeferredRulesMessage, DiskState,
-    DocumentRejection, LocOverlayWrite, MAX_DOCUMENT_BYTES, MAX_DOCUMENT_URI_BYTES, ParsedDoc,
-    ValidateTrigger, remove_debounce_task,
+    DocumentRejection, Indexed, LocOverlayWrite, MAX_DOCUMENT_BYTES, MAX_DOCUMENT_URI_BYTES,
+    ParsedDoc, ValidateTrigger, remove_debounce_task,
 };
 use crate::validate::{NameTokens, export_name_tokens, name_token_hash, name_tokens};
 
@@ -793,13 +793,14 @@ impl Backend {
         }
 
         let source_hash = cwtools_cache::workspace::content_hash(&text);
+        // Bound here: an argument to the call below would be built under the lock.
+        let text = Indexed::new(Arc::<str>::from(text));
         let publication = self.state.diagnostic_publication_lock.lock().await;
-        let admission = self.state.documents.lock().change_with_hash(
-            &uri,
-            version,
-            Arc::from(text),
-            source_hash,
-        );
+        let admission =
+            self.state
+                .documents
+                .lock()
+                .change_indexed(&uri, version, text, source_hash);
         if let Err(rejection) = admission {
             tracing::warn!(%uri, reason = rejection.reason(), "ignoring didChange");
             drop(publication);
