@@ -937,22 +937,25 @@ impl Session {
 
         let modifier_keys = build_modifier_keys(&ruleset, &type_index);
 
-        let mut loc_service = LocService::from_paths_for_game(
+        // Only the workspace's service is kept; parents and the base game only feed the index.
+        let loc_service = LocService::from_paths_for_game(
             loc_paths,
             ScanBudget::default(),
             loc_languages.as_deref(),
             Some(game),
         );
         let mut loc_index = LocIndex::build_scoped(&loc_service, loc_languages.as_deref());
-        let parent_loc_service = LocService::from_paths_for_game(
-            parent_loc_paths.into_iter().map(|file| file.path).collect(),
-            ScanBudget::default(),
-            loc_languages.as_deref(),
-            Some(game),
-        );
-        let parent_loc_index =
-            LocIndex::build_scoped(&parent_loc_service, loc_languages.as_deref());
-        loc_index.merge_from(&parent_loc_index, loc_languages.as_deref());
+        {
+            let parent_loc_service = LocService::from_paths_for_game(
+                parent_loc_paths.into_iter().map(|file| file.path).collect(),
+                ScanBudget::default(),
+                loc_languages.as_deref(),
+                Some(game),
+            );
+            let parent_loc_index =
+                LocIndex::build_scoped(&parent_loc_service, loc_languages.as_deref());
+            loc_index.merge_from(&parent_loc_index, loc_languages.as_deref());
+        }
         if cached_loc_keys.is_none()
             && let Some(v) = &vanilla
         {
@@ -982,7 +985,6 @@ impl Session {
             };
             let vanilla_index = LocIndex::build_scoped(&vanilla_loc, None);
             loc_index.merge_from(&vanilla_index, loc_languages.as_deref());
-            loc_service.merge_from(vanilla_loc);
         }
         if let Some(keys) = cached_loc_keys {
             let typed: Vec<(Lang, Vec<String>)> = keys
@@ -3293,6 +3295,10 @@ mod tests {
                 "{langs:?}"
             );
             let warm = base_game_view(&warm);
+            assert_eq!(
+                warm.loc_diagnostics, plain.loc_diagnostics,
+                "warm cache, {langs:?}"
+            );
             assert_eq!(warm.files, plain.files, "warm cache, {langs:?}");
             assert_eq!(warm.loc_keys, plain.loc_keys, "warm cache, {langs:?}");
             assert_eq!(warm.languages, plain.languages, "warm cache, {langs:?}");
@@ -3303,22 +3309,19 @@ mod tests {
             );
 
             let has_key = |key: &str| plain.loc_keys.iter().any(|k| k == key);
-            let has_diagnostic = |file: &str, code: &str| {
-                plain
-                    .loc_diagnostics
-                    .iter()
-                    .any(|d| d.starts_with(&format!("{file} ")) && d.contains(code))
-            };
             assert!(has_key("mod_key") && has_key("vanilla_en") && has_key("vanilla_csv"));
             assert!(
                 !has_key("replaced_key"),
                 "replace_path hides base-game localisation"
             );
             assert_eq!(has_key("vanilla_fr"), langs.is_none(), "{langs:?}");
-            assert_eq!(has_diagnostic("b_l_french.yml", "CW254"), langs.is_none());
-            assert!(
-                has_diagnostic("c_l_klingon.yml", "CW256"),
-                "a header naming no language stays loaded, {langs:?}"
+            // No file here has a BOM, so any linted file shows up.
+            assert_eq!(
+                plain.loc_diagnostics,
+                [
+                    "m_l_english.yml 1:1 CW254 Localisation files must be UTF-8 BOM, this file is not"
+                ],
+                "base-game files are not linted, {langs:?}"
             );
             assert!(
                 base_game_view(&all)
