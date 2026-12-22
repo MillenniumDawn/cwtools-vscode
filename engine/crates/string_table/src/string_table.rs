@@ -1,13 +1,14 @@
 // stripped to WHY-only — see git history for full docs (shard/cache-line notes kept in code structure)
 use parking_lot::{RwLock, RwLockReadGuard};
-use rustc_hash::{FxHashMap, FxHasher};
-use std::hash::Hasher;
+use rustc_hash::FxHashMap;
 use std::sync::{Arc, Weak};
 
 const SHARD_BITS: u32 = 6;
 const SHARD_COUNT: usize = 1 << SHARD_BITS;
 const SLOT_BITS: u32 = u32::BITS - SHARD_BITS;
 const SLOT_MASK: u32 = (1 << SLOT_BITS) - 1;
+// `rustc-hash`'s odd multiplier, for the shard hash.
+const HASH_MULTIPLIER: u64 = 0xf135_7aea_2e62_a9c5;
 
 // Overlay ids are tagged with the top bit of the slot field. Base `push` keeps
 // slots below it, so the tag is unambiguous whatever a base id's shard bits are.
@@ -62,17 +63,71 @@ fn split_id(id: StringId) -> (usize, usize) {
 
 #[inline]
 fn shard_of(s: &str) -> usize {
-    let mut h = FxHasher::default();
+    // The top bits: a multiply only carries upwards, so they see every input bit.
+    (shard_hash(s) >> (u64::BITS - SHARD_BITS)) as usize
+}
+
+/// Equal for strings with the same `str::to_lowercase`, so a word and its
+/// lowercase share a shard.
+#[inline]
+fn shard_hash(s: &str) -> u64 {
     if s.is_ascii() {
-        for &b in s.as_bytes() {
-            h.write_u8(b.to_ascii_lowercase());
-        }
-    } else {
-        for &b in s.to_lowercase().as_bytes() {
-            h.write_u8(b);
-        }
+        return shard_hash_ascii(s);
     }
-    (h.finish() >> (u64::BITS - SHARD_BITS)) as usize
+    let lower = s.to_lowercase();
+    if lower.is_ascii() {
+        // The Kelvin sign gets here. It must hash as the `k` it lowercases to.
+        shard_hash_ascii(&lower)
+    } else {
+        // Non-ASCII words are rare, so a byte at a time is enough.
+        lower.bytes().fold(0, |hash, b| mix(hash, b.into()))
+    }
+}
+
+/// Lowercases and hashes eight bytes at a time. The last word is zero-padded and
+/// tagged with the length.
+#[inline]
+fn shard_hash_ascii(s: &str) -> u64 {
+    let (words, tail) = s.as_bytes().as_chunks();
+    let hash = words.iter().fold(0, |hash, &word| {
+        mix(hash, lower_ascii_word(u64::from_le_bytes(word)))
+    });
+    mix(
+        hash,
+        lower_ascii_word(tail_word(tail)) | (s.len() as u64) << 56,
+    )
+}
+
+#[inline]
+fn mix(hash: u64, word: u64) -> u64 {
+    (hash ^ word).wrapping_mul(HASH_MULTIPLIER)
+}
+
+/// `bytes`, fewer than eight of them, as a zero-padded little-endian word.
+#[inline]
+fn tail_word(bytes: &[u8]) -> u64 {
+    let len = bytes.len();
+    if let (Some(&first), Some(&last)) = (bytes.first_chunk(), bytes.last_chunk()) {
+        // Two overlapping halves. The shared bytes are equal, so `|` keeps them.
+        u64::from(u32::from_le_bytes(first))
+            | u64::from(u32::from_le_bytes(last)) << (8 * (len - 4))
+    } else if len > 0 {
+        let at = |i: usize| u64::from(bytes[i]) << (8 * i);
+        at(0) | at(len / 2) | at(len - 1)
+    } else {
+        0
+    }
+}
+
+/// Lowercases eight ASCII bytes at once. Every byte must be below 0x80, which
+/// keeps each addition from carrying into the next byte.
+#[inline]
+fn lower_ascii_word(word: u64) -> u64 {
+    const EACH: u64 = 0x0101_0101_0101_0101;
+    // A byte's top bit is set from `A` upwards, and from past `Z` upwards.
+    let from_a = word + EACH * u64::from(0x80 - b'A');
+    let past_z = word + EACH * u64::from(0x80 - b'Z' - 1);
+    word | (from_a & !past_z & (EACH * 0x80)) >> 2
 }
 
 /// The lowercase spelling of `s`, or `None` when `s` is already lowercase.
@@ -595,6 +650,79 @@ mod tests {
 
         assert_eq!(table.intern("ÉCOLE").lower, table.intern("école").lower);
         assert_eq!(table.intern("Straße").lower, table.intern("STRAßE").lower);
+    }
+
+    #[test]
+    fn every_ascii_slice_hashes_like_its_lowercase() {
+        // Every ASCII byte, at every place in a word and every tail length.
+        let ascii: String = (0..0x80_u8).map(char::from).collect();
+        for start in 0..ascii.len() {
+            for end in start + 1..=ascii.len().min(start + 24) {
+                let s = &ascii[start..end];
+                let lower = s.to_ascii_lowercase();
+                assert_eq!(shard_hash(s), shard_hash(&lower), "{s:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn case_variants_hash_alike_at_every_tail_length() {
+        for len in 1..=33 {
+            let mixed: String = "Key_".chars().cycle().take(len).collect();
+            let lower = mixed.to_ascii_lowercase();
+            // Not ASCII, yet it lowercases to the ASCII `lower`.
+            let kelvin = mixed.replace('K', "\u{212A}");
+            let want = shard_hash(&lower);
+            for s in [&mixed, &lower.to_uppercase(), &kelvin] {
+                assert_eq!(s.to_lowercase(), lower);
+                assert_eq!(shard_hash(s), want, "{s}");
+            }
+
+            // A two-byte char that straddles two words at some lengths.
+            let accented = format!("{}É", &mixed[1..]);
+            assert_eq!(
+                shard_hash(&accented),
+                shard_hash(&accented.to_lowercase()),
+                "{accented}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_char_hashes_like_its_lowercase() {
+        for c in '\0'..=char::MAX {
+            // Whether this Σ lowercases to σ or ς depends on `c`.
+            let s = format!("AΣ{c}");
+            assert_eq!(shard_hash(&s), shard_hash(&s.to_lowercase()), "{c:?}");
+        }
+    }
+
+    #[test]
+    fn numbered_keys_spread_over_the_shards() {
+        // The affixes move the digits to different places in a hashed word.
+        let affixes = [
+            ("", ""),
+            ("id_", ""),
+            ("GER_", ""),
+            ("idea_", ""),
+            ("focus_", ""),
+            ("event.", ""),
+            ("news_event_", ""),
+            ("generic_focus_", ""),
+            ("", "_desc"),
+            ("GER_", "_tt"),
+        ];
+        let even = 10_000 / SHARD_COUNT;
+        for (prefix, suffix) in affixes {
+            let mut counts = [0; SHARD_COUNT];
+            for i in 0..10_000 {
+                counts[shard_of(&format!("{prefix}{i:04}{suffix}"))] += 1;
+            }
+            assert!(
+                counts.iter().all(|n| (even / 2..even * 2).contains(n)),
+                "{prefix}NNNN{suffix}: {counts:?}"
+            );
+        }
     }
 
     #[test]
