@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::derived::DerivedIndex;
 use crate::dynamic_values;
-use crate::{DerivedNames, SourceLocation, dec_ref, is_subtype_key};
+use crate::{DerivedNames, PROVINCES_ENUM, ProvinceTable, SourceLocation, dec_ref, is_subtype_key};
 
 /// How many derivations one lookup follows: a renamed copy of a variant that
 /// inherits its subtype is two.
@@ -623,6 +623,9 @@ pub struct TypeIndex {
     pub complete: bool,
     pub complex_enum_values: dynamic_values::NamedValueIndex,
     pub value_set_values: dynamic_values::NamedValueIndex,
+    /// From the effective `map/definition.csv`. Replaces the collected members of
+    /// `enum[provinces]`, so read those through [`TypeIndex::complex_enum_members`].
+    pub provinces: Option<Arc<ProvinceTable>>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -653,6 +656,25 @@ impl TypeIndex {
 
     pub fn into_map(self) -> FxHashMap<String, Vec<(Arc<str>, TypeInstance)>> {
         self.map
+    }
+
+    /// The province map, when it supplies the members of `enum_name`.
+    pub fn province_map(&self, enum_name: &str) -> Option<&ProvinceTable> {
+        self.provinces
+            .as_deref()
+            .filter(|_| enum_name == PROVINCES_ENUM)
+    }
+
+    /// The members the game files give `enum_name`: the province map's IDs where it has
+    /// them, else the values collected for the complex enum.
+    pub fn complex_enum_members(&self, enum_name: &str) -> impl Iterator<Item = &str> {
+        let map = self.province_map(enum_name);
+        let collected = map
+            .is_none()
+            .then(|| self.complex_enum_values.values(enum_name));
+        map.into_iter()
+            .flat_map(ProvinceTable::names)
+            .chain(collected.into_iter().flatten())
     }
 
     pub fn contains(&self, type_name: &str, instance: &str) -> bool {

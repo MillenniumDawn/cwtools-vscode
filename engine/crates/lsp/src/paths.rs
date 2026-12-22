@@ -332,6 +332,13 @@ pub(crate) fn is_resource_file(uri: &str) -> bool {
     !is_script_file(uri) && !has_loc_ext(uri) && !is_cwt_file(uri)
 }
 
+/// A `map/definition.csv`, which the province map reads and no scan indexes. One under a
+/// localisation folder is localisation.
+pub(crate) fn is_province_map(uri: &str) -> bool {
+    let path = normalize_separators(uri_to_path_str(uri)).to_ascii_lowercase();
+    path.ends_with("/map/definition.csv") && is_stray_loc_file(uri)
+}
+
 /// A localisation extension outside a localisation folder: discovery skips it, so a watched event for it is noise.
 pub(crate) fn is_stray_loc_file(uri: &str) -> bool {
     has_loc_ext(uri) && !is_loc_file(uri)

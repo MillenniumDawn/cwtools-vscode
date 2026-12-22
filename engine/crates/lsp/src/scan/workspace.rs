@@ -600,7 +600,8 @@ impl Backend {
             files_to_validate.is_empty(),
             (scan_fingerprint, scan_generation),
             *self.state.last_scan_fingerprint.lock(),
-        ) {
+        ) && !tokio::task::block_in_place(|| self.province_map_moved())
+        {
             tracing::info!(
                 files = files_to_validate.len(),
                 "quiet scan: workspace fingerprint unchanged, skipping reindex"
@@ -1062,6 +1063,8 @@ impl Backend {
                 }
             };
         self.settle_index_completeness(scripts_incomplete);
+        // After the base game, whose directory the load above may have discovered.
+        tokio::task::block_in_place(|| self.reload_province_map());
         #[cfg(test)]
         self.hold_from_async(crate::state::HoldPoint::ScanAfterVanilla);
         tokio::task::block_in_place(|| self.rebuild_alias_key_index());
