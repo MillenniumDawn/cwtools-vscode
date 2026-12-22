@@ -17,6 +17,7 @@
 * Warn when a HOI4 military industrial organization trait sets `num_parents_needed` higher than the number of traits its own `parent = { traits = { ... } }` block lists (CW287). (#1721)
 * The weekly npm audit and the pull request dependency review now fail on moderate advisories, development tools included. Update `parse5` past a high-severity advisory that affected packaging only. (#1470)
 * Release VSIX files and CLI archives now carry signed GitHub attestations. `gh attestation verify` confirms that this repository's publish workflow made a download. (#1472)
+* The editor does less work while it holds its shared document lock. It indexes the lines of an opened or edited file before taking the lock, and stores reference sites with fewer allocations. (#1676)
 
 ### 4.0.19
 
