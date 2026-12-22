@@ -57,6 +57,20 @@ tar -xzf cwtools-linux-x64.tar.gz
 ./cwtools validate --help
 ```
 
+Checksums only show that a download is intact. To check that this repository's
+publish workflow made it, use the [GitHub CLI](https://cli.github.com/). The same
+command works for the `.vsix` files on the release page:
+
+```sh
+gh attestation verify cwtools-linux-x64.tar.gz \
+  --repo MillenniumDawn/cwtools-vscode \
+  --signer-workflow MillenniumDawn/cwtools-vscode/.github/workflows/publish.yml
+```
+
+The commit in the attestation is the one the workflow ran from, which can be newer
+than the source it built. The release tag names the source commit. Releases up to
+4.0.19 have no attestation.
+
 Build the standalone CLI and server from source with `cargo build --release`
 from `engine/`. [The build guide](BUILD.md) covers the details. For a complete
 standalone HOI4 LSP initialize/edit/shutdown example, real-server smoke test,

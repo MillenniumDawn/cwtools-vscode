@@ -1,16 +1,9 @@
 use crate::per_game::common::{
-    as_block, assigned_leaf, child_key_eq, literal_script_id, under_common_txt,
+    as_block, assigned_leaf, child_key_eq, has_expansion, literal_script_id, under_common_txt,
 };
 use crate::{FilePath, ValidationError, error_codes};
 use cwtools_parser::ast::{Child, ParsedFile};
 use cwtools_string_table::string_table::StringTable;
-
-fn has_expansion(children: &[Child], ast: &ParsedFile, table: &StringTable) -> bool {
-    children.iter().any(|child| {
-        matches!(child, Child::ConditionalParam(_))
-            || child_key_eq(child, ast, table, "inline_script")
-    })
-}
 
 /// Only reject a selector if the local set is statically known. An inline script
 /// or a side with a dynamic ID can supply the name a literal selects.
