@@ -687,6 +687,89 @@ fn unknown_chain_segment_with_scopes_is_still_cw248() {
     assert!(c.contains(&"CW248".to_string()), "got: {:?}", c);
 }
 
+const DATED_BLOCK_RULES: &str = r#"
+types = { type[foo] = { path = "game/common/foo" } }
+foo = {
+    alias_name[effect] = alias_match_left[effect]
+    ## cardinality = 0..inf
+    datetime_field = {
+        monarch = { name = scalar adm = int dip = int }
+    }
+}
+alias[effect:add_adm] = int
+alias[effect:scope_field] = {
+    alias_name[effect] = alias_match_left[effect]
+}
+alias[effect:enum[scripted_effect_params_dollar]] = {
+    alias_name[effect] = alias_match_left[effect]
+}
+alias[effect:enum[country_tags]] = {
+    alias_name[effect] = alias_match_left[effect]
+}
+"#;
+
+/// The dated rule finds two problems here and the effect rule only one, so a
+/// date taken for a scope command would be reported as a bad effect.
+#[test]
+fn a_date_is_not_a_scope_command() {
+    for date in ["1444.11.11", "1936.1.1.12"] {
+        let script = format!("foo = {{ {date} = {{ monarch = {{ name = x }} }} }}");
+        assert_eq!(
+            codes(DATED_BLOCK_RULES, &script, &HOI4),
+            ["CW242", "CW242"],
+            "{date}"
+        );
+    }
+}
+
+const DOLLAR_PARAMS_RULES: &str = r#"
+types = { type[foo] = { path = "game/common/foo" } }
+foo = { alias_name[effect] = alias_match_left[effect] }
+alias[effect:add_adm] = int
+alias[effect:enum[scripted_effect_params_dollar]] = {
+    alias_name[effect] = alias_match_left[effect]
+}
+"#;
+
+#[test]
+fn only_a_parameter_key_matches_the_dollar_params_enum() {
+    for (key, expected) in [
+        ("$effect$", &[] as &[&str]),
+        ("add_$what$", &[]),
+        ("not_an_effect", &["CW262"]),
+    ] {
+        let script = format!("foo = {{ {key} = {{ add_adm = 1 }} }}");
+        assert_eq!(
+            codes(DOLLAR_PARAMS_RULES, &script, &HOI4),
+            expected,
+            "{key}"
+        );
+    }
+}
+
+/// The rules only spell out the block form, but the name may be an effect that takes a value.
+#[test]
+fn a_parameter_key_takes_a_plain_value() {
+    let script = "foo = { $effect$ = 1 add_$what$ = $value$ }";
+    assert_eq!(codes(DOLLAR_PARAMS_RULES, script, &HOI4), [""; 0]);
+}
+
+/// The EU4 rules leave `AND`, `OR` and `NOT` to the `scope_field` alias.
+#[test]
+fn a_logic_operator_is_a_scope_key_in_any_case() {
+    let rules = r#"
+types = { type[foo] = { path = "game/common/foo" } }
+foo = { alias_name[trigger] = alias_match_left[trigger] }
+alias[trigger:is_ok] = bool
+alias[trigger:scope_field] = { alias_name[trigger] = alias_match_left[trigger] }
+"#;
+    for key in ["NOT", "not", "Or", "and", "nor", "nand"] {
+        let script = format!("foo = {{ {key} = {{ is_ok = yes }} }}");
+        let c = codes(rules, &script, &HOI4);
+        assert!(!c.contains(&"CW262".to_string()), "{key}: {c:?}");
+    }
+}
+
 /// `Character is_subscope_of { country }`, so a `## scope = country` trigger is
 /// valid inside a character scope and must NOT produce CW104.
 const SUBSCOPE_RULES: &str = r#"

@@ -180,11 +180,17 @@ fn looks_like_scope_command(key: &str) -> bool {
         "CONTROLLER",
         "CAPITAL",
         "OVERLORD",
+        "AND",
+        "OR",
+        "NOT",
+        "NOR",
+        "NAND",
     ];
     if KEYWORDS.iter().any(|kw| key.eq_ignore_ascii_case(kw)) {
         return true;
     }
-    if key.contains('.') || key.contains(':') {
+    // A date is dotted too, but names a history block.
+    if key.contains(':') || (key.contains('.') && !is_datetime_shape(key)) {
         return true;
     }
     if !key.is_empty() && key.chars().all(|c| c.is_ascii_digit()) {
@@ -382,6 +388,10 @@ pub(super) fn classify_pattern_match(
     }
 }
 
+/// The enum of `$PARAM$` keys in scripted effects and triggers. Configs use it
+/// without defining it.
+const DOLLAR_PARAMS: &str = "scripted_effect_params_dollar";
+
 /// An enum the config leaves undefined is collected from the workspace as a
 /// complex enum. A key outside the collected values is only refused once the
 /// base game is loaded: without it, the key may be a vanilla value or any other
@@ -391,6 +401,10 @@ fn complex_enum_pattern_match(
     middle: &str,
     type_index: Option<&cwtools_index::TypeIndex>,
 ) -> PatternMatch {
+    // A date is a history block's key, not a name the base game may define.
+    if is_datetime_shape(middle) || (enum_name == DOLLAR_PARAMS && !middle.contains('$')) {
+        return PatternMatch::No;
+    }
     let Some(idx) = type_index else {
         return PatternMatch::PermissiveOnly;
     };

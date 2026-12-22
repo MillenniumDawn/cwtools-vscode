@@ -642,8 +642,8 @@ fn count_and_validate_children<'r>(
                     if value_is_zero(&leaf.value) && *is_modifier {
                         push_zero_modifier(file_path, leaf, key, errors);
                     }
-                    let is_define = key.starts_with('@');
-                    if !is_define && !*is_modifier {
+                    let is_placeholder = key.starts_with('@') || key.contains('$');
+                    if !is_placeholder && !*is_modifier {
                         let is_block = matches!(leaf.value, Value::Clause(_));
                         let (msg, code) = if is_block {
                             (
@@ -830,16 +830,18 @@ fn count_and_validate_children<'r>(
                         errors.push(error);
                     } else {
                         let val_str = leaf_value_to_string(&lv.value, table);
-                        errors.push(
-                            ValidationError::from_code(
-                                &error_codes::CW264_UNEXPECTED_PROPERTY_LEAF_VALUE,
-                                file_path,
-                                lv.pos.start.line,
-                                lv.pos.start.col,
-                                &[&format!("Unexpected bare value '{}'", val_str)],
-                            )
-                            .with_end(lv.pos.end),
-                        );
+                        if !val_str.contains('$') {
+                            errors.push(
+                                ValidationError::from_code(
+                                    &error_codes::CW264_UNEXPECTED_PROPERTY_LEAF_VALUE,
+                                    file_path,
+                                    lv.pos.start.line,
+                                    lv.pos.start.col,
+                                    &[&format!("Unexpected bare value '{}'", val_str)],
+                                )
+                                .with_end(lv.pos.end),
+                            );
+                        }
                     }
                 }
             }

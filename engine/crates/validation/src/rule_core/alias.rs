@@ -428,7 +428,7 @@ fn validate_alias_usage_uncached<'a>(
                     if let (Some(saved), Some(sc)) = (saved, scope_context.as_mut()) {
                         sc.restore(saved);
                     }
-                } else {
+                } else if !key.contains('$') {
                     let (value, line, col) = leaf
                         .map(|l| {
                             (
