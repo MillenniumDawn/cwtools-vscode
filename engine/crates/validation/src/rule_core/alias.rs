@@ -14,7 +14,9 @@ use cwtools_error_codes as error_codes;
 
 use super::children::{rule_right_is_math_expr, validate_children};
 use super::leaf::validate_leaf;
-use super::matching::{PatternMatch, classify_pattern_match, is_scope_key};
+use super::matching::{
+    AliasMatch, KeptMatch, PatternMatch, classify_pattern_match, is_scope_key, match_alias,
+};
 
 type Overloads<'a> = SmallVec<[(&'a (RuleType, Options), bool); 4]>;
 
@@ -56,36 +58,57 @@ pub(crate) fn alias_overloads_with_confidence<'a>(
     key: &str,
     coalesce_equivalent: bool,
 ) -> Overloads<'a> {
+    let matched = match_alias(category, key, ruleset, type_index);
+    collect_overloads(
+        ruleset,
+        type_index,
+        category,
+        key,
+        coalesce_equivalent,
+        matched.as_ref(),
+    )
+}
+
+/// Every definition of `category` that takes `key`, given what [`match_alias`]
+/// found for the same two.
+fn collect_overloads<'a>(
+    ruleset: &'a RuleSet,
+    type_index: Option<&cwtools_index::TypeIndex>,
+    category: &str,
+    key: &str,
+    coalesce_equivalent: bool,
+    matched: Option<&AliasMatch<'a>>,
+) -> Overloads<'a> {
+    let exact = match matched {
+        None => return SmallVec::new(),
+        Some(&AliasMatch::Exact(idxs)) => idxs,
+        Some(AliasMatch::Pattern { .. }) => &[],
+        Some(&AliasMatch::Scope(alias_idx)) => {
+            return smallvec::smallvec![(&ruleset.aliases[alias_idx].1, true)];
+        }
+    };
     let mut overloads: Overloads<'a> = SmallVec::new();
-    if let Some(idxs) = ruleset.alias_exact().get(category).and_then(|m| m.get(key)) {
-        for &i in idxs {
+    for &i in exact {
+        push_overload(
+            &mut overloads,
+            &ruleset.aliases[i].1,
+            true,
+            coalesce_equivalent,
+        );
+    }
+    if let Some(cat) = ruleset.alias_categories().get(category) {
+        let mut patterns = cat.patterns_for_key(key);
+        if let Some(&AliasMatch::Pattern { nth, confident }) = matched
+            && let Some(pat) = patterns.nth(nth)
+        {
             push_overload(
                 &mut overloads,
-                &ruleset.aliases[i].1,
-                true,
+                &ruleset.aliases[pat.alias_idx].1,
+                confident,
                 coalesce_equivalent,
             );
         }
-    }
-    if overloads.is_empty() && key.bytes().any(|b| b.is_ascii_uppercase()) {
-        let lower = key.to_ascii_lowercase();
-        if let Some(idxs) = ruleset
-            .alias_exact()
-            .get(category)
-            .and_then(|m| m.get(lower.as_str()))
-        {
-            for &i in idxs {
-                push_overload(
-                    &mut overloads,
-                    &ruleset.aliases[i].1,
-                    true,
-                    coalesce_equivalent,
-                );
-            }
-        }
-    }
-    if let Some(cat) = ruleset.alias_categories().get(category) {
-        for pat in cat.patterns_for_key(key) {
+        for pat in patterns {
             match classify_pattern_match(pat, key, ruleset, type_index) {
                 PatternMatch::Confident => push_overload(
                     &mut overloads,
@@ -170,8 +193,8 @@ fn collect_loop_vars(
 
 #[allow(clippy::too_many_arguments)]
 #[tracing::instrument(level = "trace", skip_all)]
-pub(super) fn validate_alias_usage(
-    ctx: &ValidationCtx,
+pub(super) fn validate_alias_usage<'a>(
+    ctx: &ValidationCtx<'a>,
     category: &str,
     key: &str,
     leaf: Option<&cwtools_parser::ast::Leaf>,
@@ -179,6 +202,7 @@ pub(super) fn validate_alias_usage(
     fallback_pos: (u32, u16),
     scope_context: &mut Option<ScopeContext>,
     errors: &mut Vec<ValidationError>,
+    kept: &KeptMatch<'_, 'a>,
 ) {
     let Some(memo_key) = ctx.alias_memo_key(category, key, leaf, clause_children, scope_context)
     else {
@@ -191,6 +215,7 @@ pub(super) fn validate_alias_usage(
             fallback_pos,
             scope_context,
             errors,
+            kept,
         );
         return;
     };
@@ -207,6 +232,7 @@ pub(super) fn validate_alias_usage(
         fallback_pos,
         scope_context,
         &mut produced,
+        kept,
     );
     if !ctx.stop_traversal() {
         ctx.alias_memo_store(memo_key, &produced);
@@ -215,8 +241,8 @@ pub(super) fn validate_alias_usage(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn validate_alias_usage_uncached(
-    ctx: &ValidationCtx,
+fn validate_alias_usage_uncached<'a>(
+    ctx: &ValidationCtx<'a>,
     category: &str,
     key: &str,
     leaf: Option<&cwtools_parser::ast::Leaf>,
@@ -224,6 +250,7 @@ fn validate_alias_usage_uncached(
     fallback_pos: (u32, u16),
     scope_context: &mut Option<ScopeContext>,
     errors: &mut Vec<ValidationError>,
+    kept: &KeptMatch<'_, 'a>,
 ) {
     if ctx.stop_traversal() {
         return;
@@ -231,8 +258,17 @@ fn validate_alias_usage_uncached(
     let table = ctx.table;
     let file_path = ctx.file_path;
     let ruleset = ctx.ruleset;
+    // Borrow the kept match: copying it out stalls the exact-key path.
+    let searched;
+    let matched = match kept {
+        Some((name, found)) if *name == category => Some(found),
+        _ => {
+            searched = match_alias(category, key, ruleset, ctx.type_index);
+            searched.as_ref()
+        }
+    };
     let mut overloads_conf =
-        alias_overloads_with_confidence(ruleset, ctx.type_index, category, key, true);
+        collect_overloads(ruleset, ctx.type_index, category, key, true, matched);
     // The specific leaf is not a candidate for a block when a block overload
     // exists. Exclude it from the budget and scope checks as well as validation.
     if leaf.is_some_and(|leaf| matches!(&leaf.value, Value::Clause(_)))
@@ -553,6 +589,49 @@ alias[effect:recurse] = { alias_name[effect] = alias_match_left[effect] }
             None,
             None,
         )
+    }
+
+    #[test]
+    fn alias_overloads_keep_declaration_order_and_drop_permissive_matches() {
+        let (_, ruleset) = prepared_for(
+            r#"
+enums = { enum[resource] = { oil steel } }
+alias[effect:add_oil] = scalar
+alias[effect:add_value[flags]] = int
+alias[effect:add_enum[resource]] = int
+alias[effect:add_enum[resource]] = int
+alias[effect:add_value[other]] = scalar
+alias[effect:set_enum[resource]] = int
+alias[effect:set_value[flags]] = int
+alias[effect:scope_field] = { alias_name[effect] = alias_match_left[effect] }
+"#,
+        );
+        for (category, key, expected) in [
+            // An exact key still collects the patterns that take it.
+            ("effect", "add_oil", vec![(0, true), (2, true)]),
+            ("effect", "Add_Oil", vec![(0, true)]),
+            // A permissive pattern comes first and a later confident one drops it.
+            ("effect", "add_steel", vec![(2, true)]),
+            ("effect", "add_wood", vec![(1, false), (4, false)]),
+            // The first candidate pattern rejects the key.
+            ("effect", "set_wood", vec![(6, false)]),
+            ("effect", "ROOT", vec![(7, true)]),
+            ("effect", "nothing", vec![]),
+            ("unlisted", "anything", vec![]),
+        ] {
+            let overloads: Vec<_> =
+                super::alias_overloads_with_confidence(&ruleset, None, category, key, true)
+                    .into_iter()
+                    .map(|(rule, confident)| {
+                        let idx = ruleset
+                            .aliases
+                            .iter()
+                            .position(|(_, alias)| std::ptr::eq(alias, rule));
+                        (idx.expect("overload from this ruleset"), confident)
+                    })
+                    .collect();
+            assert_eq!(overloads, expected, "{category}:{key}");
+        }
     }
 
     fn clause_overload_errors(rules: &str) -> Vec<ValidationError> {
