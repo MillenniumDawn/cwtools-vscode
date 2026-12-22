@@ -785,9 +785,6 @@ fn push_alias_keys<'a>(
     let mut candidates: Vec<Candidate<'a, Option<usize>>> = Vec::new();
     if let Some(cat_idx) = alias_index {
         for pattern in &cat_idx.parsed_patterns {
-            if !pattern.prefix.is_empty() || !pattern.suffix.is_empty() {
-                continue;
-            }
             let name = &pattern.placeholder_name;
             let values: Box<dyn Iterator<Item = &'a str> + '_> = match pattern.kind {
                 PatternKind::Type => Box::new(
@@ -803,14 +800,30 @@ fn push_alias_keys<'a>(
                 ),
                 PatternKind::Value => Box::new(info.type_index.value_set_values.values(name)),
             };
+            let (pre, suf) = (pattern.prefix.as_str(), pattern.suffix.as_str());
             for v in values {
-                if !seen.contains_key(v) && flt.admit(v) {
-                    candidates.push(Candidate {
-                        prefix: kind_prefix(CompletionItemKind::KEYWORD),
-                        label: v.into(),
-                        source: Some(pattern.alias_idx),
-                    });
-                }
+                let label: Cow<'a, str> = if pre.is_empty() && suf.is_empty() {
+                    if seen.contains_key(v) || !flt.admit(v) {
+                        continue;
+                    }
+                    v.into()
+                } else {
+                    // `value[idea_slot]_cost_factor`: match the typed token against the whole
+                    // key before building it (#1795).
+                    if !flt.admit_parts(&[pre, v, suf]) {
+                        continue;
+                    }
+                    let key = format!("{pre}{v}{suf}");
+                    if seen.contains_key(key.as_str()) {
+                        continue;
+                    }
+                    key.into()
+                };
+                candidates.push(Candidate {
+                    prefix: kind_prefix(CompletionItemKind::KEYWORD),
+                    label,
+                    source: Some(pattern.alias_idx),
+                });
             }
         }
     }
@@ -3137,5 +3150,72 @@ mod cap_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn affixed_alias_keys_are_offered_once() {
+        // #1795: `value[idea_slot]_cost_factor` was skipped for having a suffix.
+        let mut ruleset = RuleSet::new();
+        for name in [
+            "modifier:value[idea_slot]_cost_factor",
+            "modifier:pre_<unit>",
+        ] {
+            ruleset.aliases.push((
+                name.into(),
+                (
+                    RuleType::LeafRule {
+                        left: NewField::SpecificField(format!("alias[{name}]")),
+                        right: NewField::ScalarField,
+                    },
+                    Options::default(),
+                ),
+            ));
+        }
+        ruleset.reindex();
+        let mut info = info_with(Vec::new(), vec![("unit", vec!["infantry".into()])]);
+        Arc::make_mut(&mut info.type_index)
+            .value_set_values
+            .merge_file(
+                "file:///slots.txt",
+                HashMap::from([(
+                    "idea_slot".into(),
+                    vec!["corruption".into(), "economy".into()],
+                )]),
+            );
+        // `build_modifier_keys` supplies one of the same keys.
+        let modifier_keys: HashSet<String> = ["economy_cost_factor".to_string()].into();
+        let rules = vec![value_rule(NewField::AliasField("modifier".into()))];
+        let labels = |token: &str| {
+            completions_from_rules(
+                &rules,
+                &ruleset,
+                &info,
+                "hoi4",
+                &modifier_keys,
+                &HashMap::new(),
+                None,
+                None,
+                token,
+            )
+            .0
+            .into_iter()
+            .map(|item| item.label)
+            .collect::<Vec<_>>()
+        };
+
+        let all = labels("");
+        for key in [
+            "corruption_cost_factor",
+            "economy_cost_factor",
+            "pre_infantry",
+        ] {
+            assert_eq!(
+                all.iter().filter(|l| *l == key).count(),
+                1,
+                "{key} in {all:?}"
+            );
+        }
+        assert_eq!(labels("corr"), ["corruption_cost_factor"]);
+        assert_eq!(labels("pre_inf"), ["pre_infantry"]);
     }
 }
