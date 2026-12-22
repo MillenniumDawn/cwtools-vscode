@@ -17,9 +17,10 @@ use crate::state::{LineIndex, ModifierScopes};
 use crate::{AstSource, Backend, CompletionCacheEntry};
 
 use super::{
-    CONTEXT_CAP, CONTEXT_COMPLETE_THRESHOLD, ValueCompletionSets, anchor_items, best_matches,
-    completions_from_rules, cwt, filter_by_token, loc_completions, loc_keys, prepare_context_items,
-    root_type_snippets, scope_names, sort_for_kind, value_completions, value_rules_need_loc_keys,
+    BuildFilter, CONTEXT_CAP, CONTEXT_COMPLETE_THRESHOLD, ValueCompletionSets, anchor_items,
+    best_matches, completions_from_rules, completions_from_rules_with, cwt, filter_by_token,
+    loc_completions, loc_keys, prepare_context_items, root_type_snippets, scope_names,
+    sort_for_kind, value_completions, value_rules_need_loc_keys,
 };
 
 // The identifier replacement range excludes any quotes already typed.
@@ -288,7 +289,8 @@ impl Backend {
                 .and_then(|ruleset| scripted_loc_child_rules(ruleset).map(|rules| (ruleset, rules)))
                 .map(|(ruleset, rules)| {
                     let info_guard = self.state.info_service.read();
-                    completions_from_rules(
+                    // Uncapped: this list is returned whole and marked complete.
+                    completions_from_rules_with(
                         rules,
                         ruleset,
                         &info_guard,
@@ -297,7 +299,7 @@ impl Backend {
                         &modifier_scopes_arc,
                         scope_registry_arc.as_deref(),
                         None,
-                        &token,
+                        BuildFilter::uncapped(&token),
                     )
                     .0
                 })
