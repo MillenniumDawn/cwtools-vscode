@@ -45,7 +45,7 @@ jobs:
         id: pin
         run: |
           sha=$(jq -er '.pins.hoi4 | select(test("^[0-9a-f]{40}$"))' \
-            rules-pins.json)
+            rules-pins-v2.json)
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - name: Check out pinned rules
         # v7.0.1

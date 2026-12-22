@@ -211,6 +211,7 @@ function session(
 	cached?: RulesManifest,
 	manifestUpdateError?: Error,
 	cachedEtag?: string,
+	otherState: Record<string, unknown> = {},
 ) {
 	let stored = cached;
 	let etag = cachedEtag;
@@ -218,6 +219,7 @@ function session(
 	const requests: unknown[] = [];
 	const globalState = {
 		get: (key: string) => {
+			if (key in otherState) return otherState[key];
 			if (key === RULES_MANIFEST_CACHE_KEY) return stored;
 			if (key === RULES_MANIFEST_ETAG_CACHE_KEY) return etag;
 			return undefined;
@@ -494,6 +496,22 @@ suite("rulesSetup", () => {
 		assert.strictEqual(vscode.showInformationMessage.mock.calls.length, 1);
 		const info = vscode.showInformationMessage.mock.calls[0][0] as string;
 		assert.ok(info.includes(sha("c")) && info.includes(sha("f")), info);
+	});
+
+	test("ignores a manifest cached by 4.2.0 or older, even at a higher revision", async () => {
+		const reviewed = manifest(sha("f"));
+		const fetch = stubManifestFetch(reviewed);
+		const { sync, updates } = session(undefined, undefined, undefined, {
+			rulesManifest: manifest(sha("e"), NEXT + 5),
+			rulesManifestEtag: '"old"',
+		});
+
+		await settle(sync());
+
+		const request = fetch.mock.calls[0]?.[1] as RequestInit;
+		assert.strictEqual(request.headers, undefined, "the old ETag is not sent");
+		assert.deepStrictEqual(updates, [[RULES_MANIFEST_CACHE_KEY, reviewed]]);
+		assert.strictEqual(state.rulesFetches[0]?.ref, sha("f"));
 	});
 
 	test("uses a newer manifest when caching it fails", async () => {

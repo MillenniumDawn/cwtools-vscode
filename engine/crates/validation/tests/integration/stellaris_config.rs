@@ -1,7 +1,7 @@
 //! End-to-end test for the cwtools-stellaris-config integration.
 //!
 //! The config is the external `cwtools-stellaris-config` repo at the commit
-//! `rules-pins.json` pins, the one installed extensions fetch.
+//! `rules-pins-v2.json` pins, the one installed extensions fetch.
 //! We load it through the real ruleset loader, build the runtime
 //! `ScopeRegistry`, and assert that scope/link resolution matches what the
 //! config declares. This is the regression net for issue #8's Stellaris slice:

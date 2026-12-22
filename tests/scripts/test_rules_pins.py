@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 
 import pytest
 
+import rules_pins
 from paths import REPO_ROOT
 from rules_pins import (
     REJECTED_HEADS,
@@ -182,11 +184,46 @@ def test_replaces_the_hoi4_multiline_pin() -> None:
 
 
 def test_round_trips_manifest_json() -> None:
-    text = (REPO_ROOT / "rules-pins.json").read_text(encoding="utf-8")
+    text = (REPO_ROOT / "rules-pins-v2.json").read_text(encoding="utf-8")
     parsed = parse_manifest(json.loads(text))
 
     assert parsed["schema"] == 1
     assert "hoi4" in parsed["pins"]
+
+
+def test_the_checked_in_legacy_manifest_still_suits_old_versions() -> None:
+    text = (REPO_ROOT / "rules-pins.json").read_text(encoding="utf-8")
+    pins = parse_manifest(json.loads(text))["pins"]
+
+    assert set(pins) == set(PINS), "4.2.0 rejects any other game list"
+    assert pins["stellaris"] == "99147efe8072b331005b50536762dcc0b8573224"
+    assert pins["eu4"] == "a85622d368bbb7afca938ed70fdd5eda44aec769"
+
+
+@pytest.mark.parametrize(
+    ("game", "legacy_moves"), [("hoi4", True), ("stellaris", False), ("eu4", False)]
+)
+def test_a_refresh_leaves_the_frozen_legacy_pins_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, game: str, legacy_moves: bool
+) -> None:
+    head = "9" * 40
+    moved = PINS | {game: head}
+    for name, text in {
+        "GAMES_FILE": games_source(),
+        "MANIFEST_FILE": json.dumps(manifest()),
+        "LEGACY_MANIFEST_FILE": json.dumps(manifest(7)),
+    }.items():
+        path = tmp_path / name
+        path.write_text(text, encoding="utf-8")
+        monkeypatch.setattr(rules_pins, name, path)
+    monkeypatch.setattr(rules_pins, "git_ls_remote", lambda _repo: head)
+
+    assert rules_pins.main(["--game", game]) == 0
+
+    current = json.loads((tmp_path / "MANIFEST_FILE").read_text(encoding="utf-8"))
+    legacy = json.loads((tmp_path / "LEGACY_MANIFEST_FILE").read_text(encoding="utf-8"))
+    assert current == manifest(2, moved)
+    assert legacy == (manifest(8, moved) if legacy_moves else manifest(7))
 
 
 def test_a_rejected_head_is_held_while_other_games_move() -> None:

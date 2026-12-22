@@ -76,10 +76,14 @@ copying them across.
 ## Rules pins
 
 Each game in `extension/src/host/games.ts` names its rules repo and a bundled
-fallback commit (`repoRef`). `rules-pins.json` is the reviewed runtime manifest:
+fallback commit (`repoRef`). `rules-pins-v2.json` is the reviewed runtime manifest:
 it carries the revision and the exact commit for every supported game. Nothing
 tracks a branch. A fresh cache is a `git init` plus a shallow fetch of that one
 commit, and a cache already holding the selected pin is left alone.
+
+`rules-pins.json` is the same thing for versions up to 4.2.0. They fetch Stellaris
+and EU4 from the old `cwtools` repos, which do not have our commits, so those two
+pins must not move there. They also reject any other list of games, so keep all nine.
 
 On activation, the extension checks the reviewed manifest in the background
 and uses the newest valid result. The manifest can change only a known game's
@@ -93,12 +97,13 @@ Refresh the pins with:
 python3 scripts/build/rules_pins.py
 ```
 
-It reads each repo's default branch head, rewrites both pin sets, and increments
-the manifest revision. [`rules-pins.yml`](../.github/workflows/rules-pins.yml)
-runs the same script weekly and opens a PR with a compare link for everything
-that moved. Read those diffs before merging: the commits in `rules-pins.json`
-are what installed extensions fetch on their next activation. Nothing
-auto-merges here.
+It reads each repo's default branch head, rewrites `games.ts` and
+`rules-pins-v2.json`, and increments the manifest revision. Every move except
+Stellaris and EU4 is copied to `rules-pins.json`, which counts its own revisions.
+[`rules-pins.yml`](../.github/workflows/rules-pins.yml) runs the same script weekly
+and opens a PR with a compare link for everything that moved. Read those diffs
+before merging: the commits in both manifests are what installed extensions fetch
+on their next activation. Nothing auto-merges here.
 
 Pass `--game hoi4`, or fill in the workflow's **game** input, to refresh one game. Use
 it to ship a merged `cwtools-hoi4-config` change without waiting for the Monday run.

@@ -1,4 +1,4 @@
-//! The upstream rules the engine tests read, at the commits `rules-pins.json`
+//! The upstream rules the engine tests read, at the commits `rules-pins-v2.json`
 //! pins. Nothing is committed here: the first test to ask fetches the commit
 //! into the user cache dir with the same git recipe the extension uses, and every
 //! run after that reads the cached copy.
@@ -46,16 +46,16 @@ pub fn eu5_config() -> &'static Path {
 
 // Read at run time, so a bumped pin takes effect without a rebuild.
 fn pin(game: &str) -> String {
-    let pins = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../rules-pins.json");
+    let pins = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../rules-pins-v2.json");
     let text = std::fs::read_to_string(pins).unwrap_or_else(|err| panic!("read {pins}: {err}"));
     let manifest: serde_json::Value =
-        serde_json::from_str(&text).expect("rules-pins.json is valid JSON");
+        serde_json::from_str(&text).expect("rules-pins-v2.json is valid JSON");
     let sha = manifest["pins"][game]
         .as_str()
-        .unwrap_or_else(|| panic!("rules-pins.json does not pin {game}"));
+        .unwrap_or_else(|| panic!("rules-pins-v2.json does not pin {game}"));
     assert!(
         sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()),
-        "rules-pins.json pins {game} at `{sha}`, not a full commit SHA"
+        "rules-pins-v2.json pins {game} at `{sha}`, not a full commit SHA"
     );
     sha.to_owned()
 }
@@ -98,7 +98,7 @@ fn checkout(game: &str, repo: &str) -> PathBuf {
             Err(err) => err.to_string(),
         };
         panic!(
-            "{repo} at {sha}, the commit rules-pins.json pins for {game}, is not cached and \
+            "{repo} at {sha}, the commit rules-pins-v2.json pins for {game}, is not cached and \
              `git {}` failed: {why}\nThe tests that read it need git and network access once \
              per pin.",
             args.join(" ")
