@@ -747,6 +747,13 @@ fn only_a_parameter_key_matches_the_dollar_params_enum() {
     }
 }
 
+/// The rules only spell out the block form, but the name may be an effect that takes a value.
+#[test]
+fn a_parameter_key_takes_a_plain_value() {
+    let script = "foo = { $effect$ = 1 add_$what$ = $value$ }";
+    assert_eq!(codes(DOLLAR_PARAMS_RULES, script, &HOI4), [""; 0]);
+}
+
 /// The EU4 rules leave `AND`, `OR` and `NOT` to the `scope_field` alias.
 #[test]
 fn a_logic_operator_is_a_scope_key_in_any_case() {
