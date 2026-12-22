@@ -5,6 +5,9 @@
 
 mod parent_discovery;
 pub mod parent_mods;
+mod province_map;
+
+pub use province_map::{province_map_file, read_province_map, uses_province_map};
 
 pub use parent_discovery::{
     ContinuedScan, discover_parent_localisation_files_with_budget,
@@ -933,6 +936,17 @@ impl Session {
                     );
                 }
             }
+        }
+
+        if uses_province_map(game, &ruleset) {
+            type_index.provinces = province_map_file(
+                &directory,
+                &parent_roots,
+                vanilla.as_deref(),
+                ignore_files,
+                ignore_dirs,
+            )
+            .and_then(|file| read_province_map(&file));
         }
 
         let modifier_keys = build_modifier_keys(&ruleset, &type_index);

@@ -205,6 +205,39 @@ async fn watched_batch_ignored_not_inserted_into_file_index() {
     );
 }
 
+/// #1718: the province map passes the stray-file filter so a rescan can be decided, but no
+/// scan indexes it, so the incremental path must not either.
+#[tokio::test(flavor = "multi_thread")]
+async fn watched_batch_province_map_stays_out_of_the_file_index() {
+    let tmp = tempfile::TempDir::new().expect("tmpdir");
+    let ws_uri = Url::from_file_path(tmp.path()).unwrap().to_string();
+    let backend = backend_with_ignore(vec![], Some(&ws_uri));
+    let map = tmp.path().join("map/definition.csv");
+    std::fs::create_dir_all(map.parent().unwrap()).unwrap();
+    std::fs::write(&map, "1;0;0;0;land\n").unwrap();
+    let uri = Url::from_file_path(&map).unwrap().to_string();
+    {
+        let mut info = backend.state.info_service.write();
+        Arc::make_mut(&mut info.type_index)
+            .file_index
+            .insert("dummy.txt");
+    }
+
+    backend
+        .process_watched_batch(std::collections::HashSet::from([uri]), vec![])
+        .await;
+
+    assert!(
+        !backend
+            .state
+            .info_service
+            .read()
+            .type_index
+            .file_index
+            .contains("map/definition.csv")
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn watched_batch_resources_update_only_the_file_index() {
     let tmp = tempfile::TempDir::new().expect("tmpdir");

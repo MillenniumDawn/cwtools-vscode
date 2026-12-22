@@ -14,6 +14,7 @@ use crate::{Backend, DocumentState, LoadingBar, UpdateFileList};
 #[cfg(test)]
 mod index_parity;
 mod loc;
+mod provinces;
 mod reindex;
 mod vanilla;
 mod watched;

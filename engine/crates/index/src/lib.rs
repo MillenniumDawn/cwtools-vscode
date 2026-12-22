@@ -8,6 +8,7 @@ pub mod vanilla_cache;
 mod collect;
 mod derived;
 mod path_match;
+mod provinces;
 mod type_index;
 mod variables;
 
@@ -23,6 +24,7 @@ pub use path_match::{
     NormalizedPath, check_path_dir, check_path_dir_norm, dir_matches_pattern,
     path_contains_segment, path_matcher,
 };
+pub use provinces::{PROVINCES_ENUM, ProvinceKind, ProvinceTable};
 pub use type_index::{FileIndex, ScriptedNameIndex, TypeIndex, TypeInstance, VarIndex};
 pub use variables::{
     DefinedVariable, collect_defined_variables_from_rules, variable_defining_effects,

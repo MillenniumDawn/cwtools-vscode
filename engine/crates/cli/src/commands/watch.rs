@@ -12,7 +12,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use cwtools_driver::{
-    DiscoveryPolicy, WorkspaceDiscoveryRequest, discover_workspace, workspace_discovery_config,
+    DiscoveryPolicy, WorkspaceDiscoveryRequest, discover_workspace, province_map_file,
+    workspace_discovery_config,
 };
 use cwtools_file_manager::{
     DiscoveredPath, DiscoveryReport, FileError, FileKind, ScanBudget, path_identity,
@@ -252,7 +253,16 @@ fn mods_digest(root: &Root, ruleset: &RuleSet) -> u64 {
         }
         Err(error) => digest((&root.path, error.to_string())),
     };
-    discovered.wrapping_add(descriptors_digest(&root.path))
+    discovered
+        .wrapping_add(descriptors_digest(&root.path))
+        .wrapping_add(province_map_digest(&root.path))
+}
+
+/// `map/definition.csv` is read outside discovery too.
+fn province_map_digest(root: &Path) -> u64 {
+    province_map_file(root, &[], None, &[], &[])
+        .and_then(|file| Some(entry_digest(&file, &fs::metadata(&file).ok()?)))
+        .unwrap_or_default()
 }
 
 /// The files the session loads from `root`: the call, config and policy that
@@ -679,6 +689,16 @@ mod tests {
 
         fs::remove_file(&file).unwrap();
         assert_eq!(fingerprint(&watched, &[]), empty);
+    }
+
+    #[test]
+    fn an_edit_to_a_province_map_moves_the_fingerprint() {
+        let dir = tempfile::tempdir().unwrap();
+        for role in [RootRole::Workspace, RootRole::Vanilla] {
+            let watched = [plain_root(dir.path(), role)];
+            let map = dir.path().join("map/definition.csv");
+            assert!(edit_moves(&watched, &[], &map), "{role:?}");
+        }
     }
 
     #[test]

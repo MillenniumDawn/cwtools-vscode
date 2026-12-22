@@ -367,9 +367,31 @@ pub(super) fn validate_leaf(
             errors.push(error);
         }
 
-        if !field_matches_value(right, &leaf.value, table, ctx.ruleset) {
+        if !field_matches_value(right, &leaf.value, table, ctx.ruleset)
+            || is_off_map(right, &leaf.value, table, type_index)
+        {
             report_unexpected_value(ctx, leaf, right, errors);
         }
+    }
+}
+
+/// Whether `field` expects a province and `value` is a number the province map lacks.
+pub(crate) fn is_off_map(
+    field: &NewField,
+    value: &Value,
+    table: &StringTable,
+    type_index: Option<&cwtools_index::TypeIndex>,
+) -> bool {
+    let NewField::ValueField(ValueType::Enum(enum_name)) = field else {
+        return false;
+    };
+    let Some(map) = type_index.and_then(|index| index.province_map(enum_name)) else {
+        return false;
+    };
+    match value {
+        Value::Int(id) => !map.allows(&id.to_string()),
+        Value::String(t) | Value::QString(t) => with_match_text(table, t, |text| !map.allows(text)),
+        Value::Float(_) | Value::Bool(_) | Value::Clause(_) => false,
     }
 }
 
