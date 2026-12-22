@@ -17,6 +17,7 @@
 * Warn when a HOI4 military industrial organization trait sets `num_parents_needed` higher than the number of traits its own `parent = { traits = { ... } }` block lists (CW287). (#1721)
 * The weekly npm audit and the pull request dependency review now fail on moderate advisories, development tools included. Update `parse5` past a high-severity advisory that affected packaging only. (#1470)
 * Release VSIX files and CLI archives now carry signed GitHub attestations. `gh attestation verify` confirms that this repository's publish workflow made a download. (#1472)
+* Validation no longer repeats the alias search for a key that matched through a pattern or scope command. Resolving it now continues from where the match stopped. Diagnostics are unchanged. (#1692)
 
 ### 4.0.19
 

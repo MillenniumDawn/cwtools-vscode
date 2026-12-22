@@ -43,6 +43,18 @@ impl MatchingCandidatesIndex {
         ruleset: &RuleSet,
         type_index: Option<&cwtools_index::TypeIndex>,
     ) -> SmallVec<[&'a (RuleType, Options); 4]> {
+        self.matching_candidates_by(rules, key, |rule_type| {
+            rule_matches_leaf_key(rule_type, key, ruleset, type_index)
+        })
+    }
+
+    /// `matches` decides the rules that do not spell `key` out.
+    pub(super) fn matching_candidates_by<'a>(
+        &self,
+        rules: &'a [(RuleType, Options)],
+        key: &str,
+        mut matches: impl FnMut(&'a RuleType) -> bool,
+    ) -> SmallVec<[&'a (RuleType, Options); 4]> {
         let specific = self
             .index
             .specific_indices_for_key(key)
@@ -62,7 +74,7 @@ impl MatchingCandidatesIndex {
             .iter()
             .filter_map(|&idx| {
                 let rule = &rules[idx];
-                rule_matches_leaf_key(&rule.0, key, ruleset, type_index).then_some(rule)
+                matches(&rule.0).then_some(rule)
             })
             .collect()
     }
@@ -80,6 +92,18 @@ pub(crate) fn matching_candidates<'a>(
         return MatchingCandidatesIndex::new(rules, ruleset)
             .matching_candidates(rules, key, ruleset, type_index);
     }
+    scan_candidates(rules, key, |rule_type| {
+        rule_matches_leaf_key(rule_type, key, ruleset, type_index)
+    })
+}
+
+/// The linear form of [`MatchingCandidatesIndex::matching_candidates_by`], for
+/// short rule lists.
+pub(super) fn scan_candidates<'a>(
+    rules: &'a [(RuleType, Options)],
+    key: &str,
+    mut matches: impl FnMut(&'a RuleType) -> bool,
+) -> SmallVec<[&'a (RuleType, Options); 4]> {
     let mut specific = SmallVec::<[&'a (RuleType, Options); 4]>::new();
     let mut fallback = SmallVec::<[&'a (RuleType, Options); 4]>::new();
     for rule in rules {
@@ -97,7 +121,7 @@ pub(crate) fn matching_candidates<'a>(
     }
     fallback
         .into_iter()
-        .filter(|(rule_type, _)| rule_matches_leaf_key(rule_type, key, ruleset, type_index))
+        .filter(|(rule_type, _)| matches(rule_type))
         .collect()
 }
 
@@ -222,18 +246,99 @@ fn scope_links_contains(ruleset: &RuleSet, key: &str) -> bool {
     }
 }
 
-fn parsed_pattern_matches(
-    pat: &ParsedAliasPattern,
+/// How an alias category takes a key. The inexact cases keep the search's
+/// progress, so overload resolution resumes it instead of starting over.
+pub(super) enum AliasMatch<'a> {
+    /// An exact key, or a category the rules do not list: nothing to carry over.
+    Direct,
+    /// No exact key. `alias_idx` belongs to the first pattern that takes it, and
+    /// `rest` yields the patterns not tried yet.
+    Pattern {
+        category: &'a AliasCategoryIndex,
+        alias_idx: usize,
+        confident: bool,
+        rest: AliasPatternCandidates<'a>,
+    },
+    /// No exact key or pattern; the scope field at this alias index takes it.
+    Scope(usize),
+}
+
+/// The first inexact match among one leaf's alias candidates, with its category.
+pub(super) type KeptMatch<'r, 'a> = Option<(&'r str, AliasMatch<'a>)>;
+
+/// [`rule_matches_leaf_key`] that also stores an inexact alias match in `kept`.
+pub(super) fn rule_matches_keeping_alias<'r, 'a>(
+    rule_type: &'r RuleType,
     key: &str,
-    ruleset: &RuleSet,
+    ruleset: &'a RuleSet,
     type_index: Option<&cwtools_index::TypeIndex>,
-    permissive: bool,
+    kept: &mut KeptMatch<'r, 'a>,
 ) -> bool {
-    match classify_pattern_match(pat, key, ruleset, type_index) {
-        PatternMatch::Confident => true,
-        PatternMatch::PermissiveOnly => permissive,
-        PatternMatch::No => false,
+    let (RuleType::LeafRule {
+        left: NewField::AliasField(category),
+        ..
     }
+    | RuleType::NodeRule {
+        left: NewField::AliasField(category),
+        ..
+    }) = rule_type
+    else {
+        return rule_matches_leaf_key(rule_type, key, ruleset, type_index);
+    };
+    match match_alias(category, key, ruleset, type_index) {
+        None => false,
+        Some(AliasMatch::Direct) => true,
+        Some(found) => {
+            kept.get_or_insert((category, found));
+            true
+        }
+    }
+}
+
+/// Whether `alias[category:...]` takes `key`, stopping at the first definition
+/// that does.
+pub(super) fn match_alias<'a>(
+    category: &str,
+    key: &str,
+    ruleset: &'a RuleSet,
+    type_index: Option<&cwtools_index::TypeIndex>,
+) -> Option<AliasMatch<'a>> {
+    if ruleset
+        .alias_exact()
+        .get(category)
+        .is_some_and(|m| m.contains_key(key))
+    {
+        return Some(AliasMatch::Direct);
+    }
+    if key.bytes().any(|b| b.is_ascii_uppercase()) {
+        let lower = key.to_ascii_lowercase();
+        if ruleset
+            .alias_exact()
+            .get(category)
+            .is_some_and(|m| m.contains_key(lower.as_str()))
+        {
+            return Some(AliasMatch::Direct);
+        }
+    }
+    let Some(cat) = ruleset.alias_categories().get(category) else {
+        return Some(AliasMatch::Direct);
+    };
+    let mut rest = cat.patterns_for_key(key);
+    while let Some(pat) = rest.next() {
+        let confident = match classify_pattern_match(pat, key, ruleset, type_index) {
+            PatternMatch::No => continue,
+            found => found == PatternMatch::Confident,
+        };
+        return Some(AliasMatch::Pattern {
+            category: cat,
+            alias_idx: pat.alias_idx,
+            confident,
+            rest,
+        });
+    }
+    cat.scope_field_idx
+        .filter(|_| is_scope_key(key, ruleset, type_index))
+        .map(AliasMatch::Scope)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -399,36 +504,7 @@ pub(crate) fn field_matches_key(
 ) -> bool {
     match field {
         NewField::SpecificField(s) => s.eq_ignore_ascii_case(key),
-        NewField::AliasField(category) => {
-            if ruleset
-                .alias_exact()
-                .get(category.as_str())
-                .is_some_and(|m| m.contains_key(key))
-            {
-                return true;
-            }
-            if key.bytes().any(|b| b.is_ascii_uppercase()) {
-                let lower = key.to_ascii_lowercase();
-                if ruleset
-                    .alias_exact()
-                    .get(category.as_str())
-                    .is_some_and(|m| m.contains_key(lower.as_str()))
-                {
-                    return true;
-                }
-            }
-            match ruleset.alias_categories().get(category.as_str()) {
-                None => true,
-                Some(cat) => {
-                    for pat in cat.patterns_for_key(key) {
-                        if parsed_pattern_matches(pat, key, ruleset, type_index, true) {
-                            return true;
-                        }
-                    }
-                    cat.scope_field_idx.is_some() && is_scope_key(key, ruleset, type_index)
-                }
-            }
-        }
+        NewField::AliasField(category) => match_alias(category, key, ruleset, type_index).is_some(),
         NewField::SingleAliasField(alias_name) => alias_name == key,
         NewField::IgnoreField(inner) => field_matches_key(inner, key, ruleset, type_index),
         NewField::IgnoreMarkerField => true,
