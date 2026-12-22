@@ -6,6 +6,11 @@
 * Europa Universalis IV country history no longer reports correct rulers and heirs as bad effects. A dated block such as `1444.11.11 = { ... }` was checked as an effect. The base game's own files go from 33,758 errors to 5,831. Ruler, heir and dynasty names in those blocks can now warn about missing localisation (CW100).
 * With the base game loaded, unknown effects and triggers in Europa Universalis IV are now reported. Any unknown name used to pass as a scripted effect parameter.
 * A `$PARAM$` in a Europa Universalis IV or Stellaris scripted effect is now accepted wherever the caller could pass a valid value: numbers, names, scopes, bare lines and block names. It was reported as a wrong value or an unknown name.
+* Europa Universalis IV on_actions that run on a province or a unit are checked in that scope. The scope set on a rule's `subtype[...]` block was ignored, so province effects there were reported as used on a country.
+* Types whose rules only tell their subtypes apart, such as Europa Universalis IV government mechanic powers, no longer report every other field as unexpected.
+* Quoted text may span several lines, as the effects passed to Europa Universalis IV and Stellaris scripted effects do. The editor used to report an unclosed quote and check the lines inside as if they were outside the text. A quote that only lost its closing `"` is still reported.
+* Europa Universalis IV files under `common` are read and reported once. The rules list both `common` and most folders in it, so each file was read and its problems reported twice.
+* `PREV` inside an Europa Universalis IV `trigger_switch` reaches the right scope. A value such as `anglican` counted as a scope of its own.
 
 ### 4.2.0
 

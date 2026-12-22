@@ -38,7 +38,7 @@ use ctx::{AliasBranchBudget, ValidationCtx};
 use resolve::{
     DispatchInput, PathCandidate, ResolvedType, find_rules_by_name, find_type_from_candidates,
     grandchild_candidates_for_wrapper, path_candidates_for_file, refine_grandchild_type,
-    resolve_root_child, type_has_content,
+    resolve_root_child,
 };
 use rule_core::validate_with_type;
 use scope::build_scope_registry;
@@ -477,7 +477,7 @@ fn validate_prepared_inner(
         && td.type_per_file
     {
         let inner_rules = find_rules_by_name(&td.name, ruleset);
-        if type_has_content(td, inner_rules) {
+        if !inner_rules.is_empty() {
             validate_with_type(
                 &ctx,
                 td,
