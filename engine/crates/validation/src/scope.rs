@@ -46,7 +46,7 @@ pub(crate) fn scope_target_error(
     pos: cwtools_parser::ast::SourceRange,
     file_path: &crate::FilePath,
 ) -> Option<ValidationError> {
-    if value.is_empty() || looks_like_data_ref(value) {
+    if value.is_empty() || value.contains('$') || looks_like_data_ref(value) {
         return None;
     }
     let reg = ctx.registry.as_ref();
