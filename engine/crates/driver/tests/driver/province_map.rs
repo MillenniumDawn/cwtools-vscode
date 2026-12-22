@@ -269,7 +269,7 @@ fn the_map_in_effect_follows_replace_paths_ignore_settings_and_name_case() {
         (vec!["**/Definition.CSV".to_string()], Vec::new()),
         (Vec::new(), vec!["Map".to_string()]),
     ] {
-        assert_eq!(resolve("cased", &[], &files, &dirs), Some(base.clone()));
+        assert_eq!(resolve("cased", &[], &files, &dirs), None);
     }
 }
 

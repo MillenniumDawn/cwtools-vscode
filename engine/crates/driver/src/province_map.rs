@@ -26,7 +26,8 @@ pub fn uses_province_map(game: Game, ruleset: &RuleSet) -> bool {
 
 /// The `map/definition.csv` the game would load: the workspace's, else that of the last-loaded
 /// parent with one, else the base game's. A layer's `replace_path` over `map` hides the
-/// layers below it, and a file the ignore settings match is skipped, as discovery skips it.
+/// layers below it. `None` when the ignore settings match the file in effect: a lower layer's
+/// map would lack the provinces this one adds.
 pub fn province_map_file(
     workspace: &Path,
     parent_roots: &[PathBuf],
@@ -58,10 +59,8 @@ pub fn province_map_file(
     );
 
     for (root, replaced) in layers {
-        if let Some((file, logical)) = layer_file(&root)
-            && !is_ignored_path(&logical, ignore_files, ignore_dirs)
-        {
-            return Some(file);
+        if let Some((file, logical)) = layer_file(&root) {
+            return (!is_ignored_path(&logical, ignore_files, ignore_dirs)).then_some(file);
         }
         let mut shadow = LayerShadow::default();
         shadow.claim(std::iter::empty::<&str>(), &replaced);
