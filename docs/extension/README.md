@@ -32,12 +32,18 @@ Pre-releases are test builds and may break.
 * Stellaris
 * Hearts of Iron IV
 * Europa Universalis IV
-* Europa Universalis V - in progress, help needed
-* Imperator: Rome - outdated, help needed
-* Crusader Kings II - partial
-* Crusader Kings III - in progress, help needed
-* Victoria 2 - in progress, help needed
-* Victoria 3 - in progress, help needed
+
+### No official support
+
+The extension still loads these games, but we don't maintain their rules or test
+against them. Expect missing or wrong diagnostics, and any update may break them:
+
+* Europa Universalis V
+* Imperator: Rome
+* Crusader Kings II
+* Crusader Kings III
+* Victoria 2
+* Victoria 3
 
 ## Features
 
