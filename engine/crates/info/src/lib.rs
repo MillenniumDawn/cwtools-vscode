@@ -234,6 +234,7 @@ pub struct CollectedFile {
     value_sets: HashMap<String, Vec<String>>,
     scripted_locs: Vec<String>,
     scripted_guis: Vec<String>,
+    provinces: Option<cwtools_index::ProvinceList>,
     type_refs: Vec<CollectedRef>,
     alias_sites: FileAliasSites,
 }
@@ -356,6 +357,9 @@ impl FileCollector {
         );
         let alias_sites = FileAliasSites::new(uri, candidates, &self.type_patterns);
 
+        let provinces =
+            cwtools_validation::per_game::hoi4::collect_province_list(ast, table, logical_path);
+
         CollectedFile {
             collector: Arc::clone(self),
             uri: uri.to_string(),
@@ -367,6 +371,7 @@ impl FileCollector {
             value_sets,
             scripted_locs,
             scripted_guis,
+            provinces,
             type_refs,
             alias_sites,
         }
@@ -512,6 +517,7 @@ impl InfoService {
             value_sets,
             scripted_locs,
             scripted_guis,
+            provinces,
             type_refs,
             alias_sites,
         } = collected;
@@ -533,6 +539,10 @@ impl InfoService {
             type_index.merge(uri, instances);
             if !subtype_instances.is_empty() {
                 type_index.merge(uri, subtype_instances);
+            }
+            // A parent mod's lists are read with the province snapshot instead.
+            if let Some(provinces) = provinces {
+                type_index.province_lists.merge_file(uri, provinces);
             }
         }
         type_index.merge_derived(uri, derived);

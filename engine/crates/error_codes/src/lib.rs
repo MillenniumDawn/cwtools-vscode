@@ -476,6 +476,34 @@ pub const CW287_MIO_PARENT_COUNT: ErrorCode = ErrorCode {
     message_template: "num_parents_needed is {} but parent.traits lists only {}",
 };
 
+/// HOI4 provinces of `map/definition.csv` that no strategic region takes. Rust-only.
+pub const CW288_PROVINCE_WITHOUT_REGION: ErrorCode = ErrorCode {
+    id: "CW288",
+    severity: ErrorSeverity::Warning,
+    message_template: "Provinces in no strategic region ({}): {}",
+};
+
+/// HOI4 land provinces of `map/definition.csv` that no state takes. Rust-only.
+pub const CW289_PROVINCE_WITHOUT_STATE: ErrorCode = ErrorCode {
+    id: "CW289",
+    severity: ErrorSeverity::Warning,
+    message_template: "Land provinces in no state ({}): {}",
+};
+
+/// A HOI4 province listed by more than one strategic region or state, or twice. Rust-only.
+pub const CW290_DUPLICATE_PROVINCE: ErrorCode = ErrorCode {
+    id: "CW290",
+    severity: ErrorSeverity::Warning,
+    message_template: "Province {} is listed more than once, also {}",
+};
+
+/// A HOI4 sea province listed by a state. Rust-only.
+pub const CW291_SEA_PROVINCE_IN_STATE: ErrorCode = ErrorCode {
+    id: "CW291",
+    severity: ErrorSeverity::Warning,
+    message_template: "Sea province {} cannot be part of a state",
+};
+
 // ── Tier B — Stellaris-specific if/else + set_name (per_game::stellaris) ────
 
 /// Nested `if`/`else` in effects, deprecated with Stellaris 2.1. F# `DeprecatedElse`.
@@ -846,6 +874,10 @@ catalog![
     CW284_RAW_EQUIPMENT_ICON,
     CW285_UNKNOWN_BOP_SIDE,
     CW287_MIO_PARENT_COUNT,
+    CW288_PROVINCE_WITHOUT_REGION,
+    CW289_PROVINCE_WITHOUT_STATE,
+    CW290_DUPLICATE_PROVINCE,
+    CW291_SEA_PROVINCE_IN_STATE,
     CW500_TYPE_NOT_FOUND,
     CW600_RULES_FILE_UNREADABLE,
     CW601_RULES_UNDEFINED_REFERENCE,

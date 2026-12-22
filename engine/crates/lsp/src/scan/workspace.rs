@@ -291,6 +291,8 @@ impl Backend {
             .validate_entire_workspace_inner(quiet, progress, DEFAULT_WORKSPACE_PUBLISH_THROTTLE)
             .await;
         guard.finish().await;
+        // Edits made while the scan held the report back.
+        self.refresh_province_report("").await;
         let requeued_pending = !self.state.watched_pending.lock().is_empty();
         let requeued_deleted = !self.state.watched_deleted.lock().is_empty();
         if requeued_pending || requeued_deleted {
@@ -611,6 +613,11 @@ impl Backend {
 
         if cancel.is_cancelled() {
             return false;
+        }
+        // Lists are replaced one by one below, so nothing is judged missing until all are in.
+        // Should this scan not finish, the next quiet pass must not skip.
+        if self.set_province_snapshot(None) {
+            *self.state.last_scan_fingerprint.lock() = None;
         }
 
         let parent_count = parent_files.len();
@@ -936,6 +943,9 @@ impl Backend {
                     Some(Arc::new(parsed))
                 }
                 None => {
+                    if !open_uris.contains(&file.uri) {
+                        self.forget_province_list(&file.uri);
+                    }
                     source_hashes.push(None);
                     source_keys.push(None);
                     inline_ignores.push(InlineIgnoreMap::new());
@@ -1065,6 +1075,7 @@ impl Backend {
         self.settle_index_completeness(scripts_incomplete);
         // After the base game, whose directory the load above may have discovered.
         tokio::task::block_in_place(|| self.reload_province_map());
+        tokio::task::block_in_place(|| self.reload_province_snapshot());
         #[cfg(test)]
         self.hold_from_async(crate::state::HoldPoint::ScanAfterVanilla);
         tokio::task::block_in_place(|| self.rebuild_alias_key_index());
@@ -1349,7 +1360,7 @@ impl Backend {
         } else {
             drop(inline_mutations);
         }
-        let results: Vec<(String, Vec<Diagnostic>, Option<u64>, InlineIgnoreMap)> = results
+        let mut results: Vec<(String, Vec<Diagnostic>, Option<u64>, InlineIgnoreMap)> = results
             .into_iter()
             .map(|(uri, diagnostics, _, source_hash, inline_ignored)| {
                 (uri, diagnostics, source_hash, inline_ignored)
@@ -1359,6 +1370,13 @@ impl Backend {
         if cancel.is_cancelled() {
             return false;
         }
+        let validated_files = results.len();
+        // Provinces in no region or state are reported on the map, which is not a scanned file.
+        let province_revision = self.province_revision();
+        results.extend(
+            tokio::task::block_in_place(|| self.province_map_report())
+                .filter(|(_, diagnostics, ..)| !diagnostics.is_empty()),
+        );
         let publish_total = results.len();
 
         let (workspace_wide, ignored_codes) = {
@@ -1425,6 +1443,7 @@ impl Backend {
             }
         }
 
+        *self.state.province_report_revision.lock().await = province_revision;
         let stale_uris: Vec<String> = {
             let set = self.state.published_workspace_uris.lock();
             set.iter()
@@ -1448,7 +1467,7 @@ impl Backend {
 
         let summary = ScanSummary {
             total_files,
-            validated_files: publish_total,
+            validated_files,
             files_with_errors,
             total_errors,
             total_warnings,

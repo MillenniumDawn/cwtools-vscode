@@ -1707,6 +1707,7 @@ impl Backend {
             covered_export_revision.map(|revision| (uri.as_str(), revision)),
         )
         .await;
+        self.refresh_province_report(&uri).await;
         if code_lenses_changed {
             self.request_code_lens_refresh().await;
         } else {

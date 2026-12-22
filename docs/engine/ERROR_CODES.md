@@ -173,7 +173,7 @@ These are the core rules-engine codes. Severity and message text are computed pe
 | <a id="cw247"></a>CW247 | Error | Trigger/Effect/Modifier {} used in wrong scope. In {} but expect {} | A trigger, effect, or modifier rule was used in the wrong scope. | Emitted |
 | <a id="cw248"></a>CW248 | Error | Invalid scope command {} | A scope command is not valid here. | Emitted (escape hatch `CWTOOLS_NO_SCOPE_CHECKS=1`) |
 
-### CW250-CW253, CW280 and later -- Game-specific and cleanup hints
+### CW250-CW253, CW280-CW291 -- Game-specific and cleanup hints
 
 | ID | Severity | Message | Meaning | Status |
 |---|---|---|---|---|
@@ -188,6 +188,29 @@ These are the core rules-engine codes. Severity and message text are computed pe
 | <a id="cw285"></a>CW285 | Warning | Side '{}' is not defined in this balance of power | A literal `left_side` or `right_side` under `common/bop` must select a `side.id` from that definition, not a neighboring definition. Omitted selectors and dynamic or incomplete side sets are not diagnosed. The existing CWT range check (CW240) marks an invalid numeric `initial_value`. Same-line literals are underlined at the value; split-line assignments retain the key as the inline-ignore anchor. | Emitted |
 | <a id="cw286"></a>CW286 | Warning | Focus relative-position cycle: {} | A cycle of literal `relative_position_id` values among unambiguous local focuses in one self-contained HOI4 `focus_tree`. Shared/inherited imports, dynamic definitions and ambiguous IDs are not resolved by this check. Prerequisites, offsets and missing anchors are separate concerns. | Emitted |
 | <a id="cw287"></a>CW287 | Warning | num_parents_needed is {} but parent.traits lists only {} | In a HOI4 `trait`, `add_trait` or `override_trait` of a military industrial organization, a literal integer `num_parents_needed` is greater than the number of IDs written in the same `parent.traits` block. Only files directly under `common/military_industrial_organization/organizations` are checked. IDs are counted as written and are not resolved. Omitted or computed counts, a missing `traits` block, repeated keys, `inline_script` or conditional parameters, non-literal list entries and files with parse errors are not diagnosed. | Emitted |
+| <a id="cw288"></a>CW288 | Warning | Provinces in no strategic region ({}): {} | HOI4: provinces of the `map/definition.csv` in effect that no `strategic_region` lists. One diagnostic gives the count and the first IDs. | Emitted |
+| <a id="cw289"></a>CW289 | Warning | Land provinces in no state ({}): {} | HOI4: land provinces that no `state` lists. Sea provinces and lakes need none. One diagnostic gives the count and the first IDs. | Emitted |
+| <a id="cw290"></a>CW290 | Warning | Province {} is listed more than once, also {} | HOI4: a province in more than one strategic region or more than one state, or twice in one list. Reported at each workspace entry. | Emitted |
+| <a id="cw291"></a>CW291 | Warning | Sea province {} cannot be part of a state | HOI4: a `state` lists a sea province. | Emitted |
+
+**CW288 to CW291** need the HOI4 rules and a readable `map/definition.csv`. Province 0
+is exempt, and an ID that is not on the map is left to CW240 or CW264. A multi-mod
+workspace is not checked.
+
+CW288 and CW289 are judged only when every region (or state) file the game would
+load is known, following `replace_path` and same-path overrides. They stay quiet
+when no such file is in effect; when one cannot be read, is ignored, has a syntax
+error, or has a `provinces` list with `inline_script`, parameters, non-literal
+entries or a repeat; when a folder holds a link or subfolder; and when base-game
+files are needed (no `replace_path` hides them) but the base game is not loaded
+from its folder, as with `--vanilla-cache` alone. A game folder opened as the
+workspace counts as the base game.
+
+A missing province has no script location, so it is reported on its row in the
+workspace's `definition.csv`. When the map comes from a parent mod or the base
+game, it is reported only on a workspace file that overrides, by the same path, a
+lower file which listed it. In the editor the other side of a cross-file CW290
+updates at once when that file is open, and at the next workspace scan otherwise.
 
 ### CW254-CW268 -- Localisation file headers and content
 

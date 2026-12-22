@@ -1,5 +1,8 @@
 mod bop;
 mod mio;
+pub(super) mod provinces;
+
+pub use provinces::{check_province_coverage, collect_province_list};
 
 use super::common::{Block, as_block, child_key_eq, walk_blocks};
 use crate::{ValidationError, error_codes};
