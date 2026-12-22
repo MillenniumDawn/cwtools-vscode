@@ -120,8 +120,13 @@ pub(crate) fn validate_loc_file_with_hardcoded(
         let reference_col = csv.map_or(entry.position.column, |_| entry.desc_column + 1);
         for r in &entry.refs {
             let lowercase = r.to_lowercase();
+            // The game fills in names written in capitals: `AGE: "Age: $AGE$"`.
+            let has_lower = r.chars().any(|c| c.is_lowercase());
             if all_keys.contains(lowercase.as_str()) || additional_loc_keys.contains(&lowercase) {
-                if lowercase == entry.key.to_lowercase() && !hardcoded.contains(&lowercase) {
+                if has_lower
+                    && lowercase == entry.key.to_lowercase()
+                    && !hardcoded.contains(&lowercase)
+                {
                     errors.push(LocValidationError {
                         line: entry.position.line,
                         col: reference_col,
@@ -132,7 +137,6 @@ pub(crate) fn validate_loc_file_with_hardcoded(
                 }
             } else if extra_valid_refs.contains(&lowercase) {
             } else {
-                let has_lower = r.chars().any(|c| c.is_lowercase());
                 let first_space = r.find(' ');
                 let last_space = r.rfind(' ');
 
@@ -264,6 +268,10 @@ pub const HARDCODED_LOC: &[&str] = &[
     "GetRegnalName",
     "Date",
     "GetDate",
+    // Multiplayer disconnect message.
+    "playername",
+    // EU4 random New World province names.
+    "prov",
 ];
 
 #[cfg(test)]
@@ -514,5 +522,15 @@ mod tests {
             "case-insensitive self-ref should trigger RecursiveLocRef: {:?}",
             errors
         );
+    }
+
+    #[test]
+    fn values_the_game_fills_in_are_not_references() {
+        let text = "l_english:\n AGE: \"Age: $AGE|Y$\"\n rand_prov_bay: \"$prov$ Bay\"\n";
+        let file = parse_loc_text(text, "test.yml").unwrap();
+        let keys = key_set(["age", "rand_prov_bay"]);
+        let errors = validate_loc_file(&file, &keys, &HashSet::new(), HARDCODED_LOC);
+
+        assert!(errors.is_empty(), "got: {errors:?}");
     }
 }

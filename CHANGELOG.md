@@ -11,6 +11,8 @@
 * Quoted text may span several lines, as the effects passed to Europa Universalis IV and Stellaris scripted effects do. The editor used to report an unclosed quote and check the lines inside as if they were outside the text. A quote that only lost its closing `"` is still reported.
 * Europa Universalis IV files under `common` are read and reported once. The rules list both `common` and most folders in it, so each file was read and its problems reported twice.
 * `PREV` inside an Europa Universalis IV `trigger_switch` reaches the right scope. A value such as `anglican` counted as a scope of its own.
+* A block named like a type from another folder is checked by the rules for its own folder. The Stellaris `government` and `technology` intel categories were checked as a government and a technology, and the Europa Universalis IV `luck` static modifier as the list of lucky nations.
+* Localisation such as `AGE: "Age: $AGE$"` is no longer reported as referring to itself. The game fills in names written in capitals. `$playername$` and Europa Universalis IV's `$prov$` are no longer reported as missing.
 
 ### 4.2.0
 
