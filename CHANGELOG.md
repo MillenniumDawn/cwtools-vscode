@@ -16,6 +16,7 @@
 * Variables set by `export_to_variable` in Europa Universalis IV are no longer reported as never set.
 * An `AND` or `OR` directly inside `calc_true_if` is no longer called unnecessary. That trigger counts its children, so removing the block would change the count. This covers Stellaris and Europa Universalis IV.
 * The Europa Universalis IV rules accept what the base game does: plain names for rulers and heirs, provinces checked as provinces, faction influence modifiers, dated Emperor history and more. With every fix in this version, the base game's own files go from 33,758 errors to 18, and from 38,795 warnings to 2,237. (MillenniumDawn/cwtools-eu4-config#1, MillenniumDawn/cwtools-eu4-config#2)
+* Go to definition on a number such as `cost = 1` or `add_political_power = 50` no longer opens map files that happen to have that number as their id. A state given by its id, such as `owns_state = 669` or `state = 698` in a special project, still opens the state. On a key, go to definition now looks up the key before the value. (#1812)
 
 ### 4.2.0
 

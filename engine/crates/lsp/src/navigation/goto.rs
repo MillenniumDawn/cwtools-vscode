@@ -123,10 +123,15 @@ impl Backend {
             }
         }
 
-        // Fallback: try the leaf VALUE before the key, since an event reference like
-        // `id = some.1` resolves by its dotted id; the key is second so a definition node
-        // (e.g. `decision = { … }`) still resolves (#39).
-        let element = tokio::task::block_in_place(|| self.element_at_cursor(&uri, pos));
+        // Fallback: try the token under the cursor first, then the other one. On the
+        // value, an event reference like `id = some.1` resolves by its dotted id; on
+        // the key, a definition node (e.g. `decision = { … }`) resolves (#39).
+        let (element, on_key) = tokio::task::block_in_place(|| {
+            (
+                self.element_at_cursor(&uri, pos),
+                self.cursor_on_key(&uri, pos).unwrap_or(false),
+            )
+        });
         if let Some(element) = element {
             // HOI4 scripted loc files are often untyped (#725).
             if let PositionElement::Leaf { key, value } = &element
@@ -140,13 +145,21 @@ impl Backend {
                     return Ok(Some(GotoDefinitionResponse::Array(locations)));
                 }
             }
+            // Numbers are left out: they name states, strategic regions and
+            // supply areas, so `cost = 1` would open map files (#1812). A real
+            // state reference resolves through the rules above.
             let candidates: Vec<String> = match &element {
-                PositionElement::Leaf { key, value } if !value.is_empty() => {
+                PositionElement::Leaf { key, value } if on_key => {
+                    vec![key.clone(), unquote(value).to_string()]
+                }
+                PositionElement::Leaf { key, value } => {
                     vec![unquote(value).to_string(), key.clone()]
                 }
-                PositionElement::Leaf { key, .. } => vec![key.clone()],
                 PositionElement::LeafValue { value } => vec![unquote(value).to_string()],
-            };
+            }
+            .into_iter()
+            .filter(|symbol| !symbol.is_empty() && !is_plain_number(symbol))
+            .collect();
             let response = tokio::task::block_in_place(|| {
                 let candidates_with_locations = {
                     let info = self.state.info_service.read();
@@ -321,6 +334,18 @@ impl Backend {
     }
 }
 
+/// `50`, `-4`, `0.5`: a number as script writes one.
+fn is_plain_number(token: &str) -> bool {
+    let digits = token.strip_prefix(['-', '+']).unwrap_or(token);
+    let mut parts = digits.splitn(2, '.');
+    let whole = parts.next().unwrap_or("");
+    let fraction = parts.next();
+    let all_digits = |part: &str| part.bytes().all(|b| b.is_ascii_digit());
+    (!whole.is_empty() || fraction.is_some_and(|part| !part.is_empty()))
+        && all_digits(whole)
+        && fraction.is_none_or(all_digits)
+}
+
 fn is_localization_key_field(key: &str) -> bool {
     key.eq_ignore_ascii_case("localization_key") || key.eq_ignore_ascii_case("localisation_key")
 }
@@ -348,6 +373,26 @@ mod tests {
 
     fn fallback() -> Url {
         Url::parse("file:///unknown").expect("static URI")
+    }
+
+    #[test]
+    fn plain_numbers_are_told_from_names() {
+        for number in ["1", "50", "-4", "+3", "0.5", ".5", "2."] {
+            assert!(super::is_plain_number(number), "{number}");
+        }
+        for name in [
+            "",
+            "-",
+            ".",
+            "subject_rus.35",
+            "1936.1.1",
+            "1-Home",
+            "inf",
+            "e1",
+            "a1",
+        ] {
+            assert!(!super::is_plain_number(name), "{name}");
+        }
     }
 
     #[test]
