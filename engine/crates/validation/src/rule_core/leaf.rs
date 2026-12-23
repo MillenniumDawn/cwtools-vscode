@@ -1,3 +1,4 @@
+use cwtools_game::constants::Game;
 use cwtools_game::scope_engine::ScopeContext;
 use cwtools_parser::{
     ast::{SourcePos, SourceRange, Value},
@@ -14,6 +15,9 @@ use cwtools_error_codes as error_codes;
 
 use super::children::validate_math_clause;
 use super::suggest::best_suggestion;
+
+/// The `complex_enum` holding every HOI4 country tag and tag alias.
+const COUNTRY_TAGS: &str = "country_tags";
 
 pub(crate) fn is_builtin_variable(ruleset: &RuleSet, token: &str) -> bool {
     let token_base = token.split('@').next().unwrap_or(token);
@@ -368,6 +372,15 @@ pub(super) fn validate_leaf(
             return;
         }
 
+        if names_a_country(right)
+            && let Some(tag) = with_leaf_value_str(&leaf.value, table, |raw| {
+                unknown_country_tag(ctx, unquote(raw))
+            })
+        {
+            errors.push(unknown_country_tag_error(ctx, &tag, leaf.pos));
+            return;
+        }
+
         if let Some(error) = field_scope_error(ctx, right, &leaf.value, leaf.pos, scope_context) {
             errors.push(error);
         }
@@ -377,6 +390,100 @@ pub(super) fn validate_leaf(
         {
             report_unexpected_value(ctx, leaf, right, errors);
         }
+    }
+}
+
+fn names_a_country(field: &NewField) -> bool {
+    match field {
+        NewField::ValueField(ValueType::Enum(name)) => name == COUNTRY_TAGS,
+        NewField::ScopeField(scopes) => scopes.iter().any(|s| s.eq_ignore_ascii_case("country")),
+        _ => false,
+    }
+}
+
+/// `text` when it has the shape of a HOI4 country tag that nothing defines.
+/// Without the base game its tags are unknown, so nothing is.
+pub(super) fn unknown_country_tag(ctx: &ValidationCtx, text: &str) -> Option<String> {
+    let [first, rest @ ..] = text.as_bytes() else {
+        return None;
+    };
+    let is_tag = rest.len() == 2
+        && first.is_ascii_uppercase()
+        && rest
+            .iter()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit());
+    if !is_tag || ctx.game != Some(Game::Hoi4) {
+        return None;
+    }
+    let index = ctx.type_index.filter(|index| index.complete)?;
+    let tags = &index.complex_enum_values;
+    let known = tags.values(COUNTRY_TAGS).next().is_none()
+        || tags.contains(COUNTRY_TAGS, text)
+        || ctx.is_loop_var(text)
+        || index.var_index.contains(text);
+    (!known).then(|| text.to_string())
+}
+
+pub(super) fn unknown_country_tag_error(
+    ctx: &ValidationCtx,
+    tag: &str,
+    pos: SourceRange,
+) -> ValidationError {
+    ValidationError::from_code(
+        &error_codes::CW292_UNKNOWN_COUNTRY_TAG,
+        ctx.file_path,
+        pos.start.line,
+        pos.start.col,
+        &[tag],
+    )
+    .with_end(pos.end)
+}
+
+/// Whether every error in a failed overload says that a name is not defined.
+pub(super) fn only_unknown_names(errors: &[ValidationError]) -> bool {
+    errors.iter().all(|error| {
+        [
+            error_codes::CW222_UNDEFINED_EVENT.id,
+            error_codes::CW292_UNKNOWN_COUNTRY_TAG.id,
+            error_codes::CW500_TYPE_NOT_FOUND.id,
+        ]
+        .iter()
+        .any(|id| error.code == Some(*id))
+    })
+}
+
+/// Whether `rule` takes `value` without knowing it: a `value[...]` name that
+/// nothing sets, or a bare number where a scope can go. Such a match must not
+/// hide a `<type>` or country tag overload that looked the name up in vain.
+pub(super) fn accepts_unknown_name(ctx: &ValidationCtx, rule: &RuleType, value: &Value) -> bool {
+    let (RuleType::LeafRule { right, .. }, Some(index)) = (rule, ctx.type_index) else {
+        return false;
+    };
+    if ctx.game != Some(Game::Hoi4) {
+        return false;
+    }
+    match (right, value) {
+        (NewField::ScopeField(_), Value::Int(_)) => true,
+        (NewField::VariableGetField(namespace), Value::String(_) | Value::QString(_)) => {
+            with_leaf_value_str(value, ctx.table, |raw| {
+                let name = unquote(raw);
+                if name.is_empty() || name.contains(['@', '[', '$', ':', '?', '^', '.']) {
+                    return false;
+                }
+                if namespace == "variable" {
+                    return !index.var_index.is_empty()
+                        && !index.var_index.contains(name)
+                        && !is_builtin_variable(ctx.ruleset, name)
+                        && !ctx.is_loop_var(name);
+                }
+                // The index does not collect every set. An empty one says nothing.
+                let set = &index.value_set_values;
+                set.values(namespace).next().is_some()
+                    && !set.contains(namespace, name)
+                    && ctx.ruleset.value_set_lookup(namespace, name) != Some(true)
+            })
+        }
+        _ => false,
     }
 }
 

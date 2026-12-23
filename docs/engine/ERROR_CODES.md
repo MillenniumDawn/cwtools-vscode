@@ -20,7 +20,7 @@ Each diagnostic the validator emits carries a `CWxxx` code. The codes mirror the
 - **Defined, emission pending (subsystem)** -- the const exists but the check is not wired in; see [Pending subsystems](#currently-not-emitted-pending-subsystems).
 - **Defined, not wired** -- the const exists but nothing emits it yet. Either it's superseded by a more specific code, or a generic check would need a complete registry to stay false-positive-safe (the project never trades correctness for coverage).
 - **Emitted (escape hatch `CWTOOLS_...`)** -- runs by default; the env var disables it.
-- **Emitted (needs a base-game index)** -- runs only when `--vanilla` or `--vanilla-cache` gave the run one. Every check with this status answers against the union of the mod's definitions and the base game's; with only the mod indexed it cannot tell a genuinely missing definition from one the base game supplies, so it reports nothing rather than flagging every vanilla reference. `cwtools validate` says so on stderr when it happens ("no base-game data loaded, so CW113, CW222, CW500 report nothing"), and carries the same line as a `::notice::` in the `github` report and a `toolConfigurationNotifications` entry in the `sarif` one. The codes are CW113, CW222, CW500 and, for Stellaris, CW227, CW229 and CW250.
+- **Emitted (needs a base-game index)** -- runs only when `--vanilla` or `--vanilla-cache` gave the run one. Every check with this status answers against the union of the mod's definitions and the base game's; with only the mod indexed it cannot tell a genuinely missing definition from one the base game supplies, so it reports nothing rather than flagging every vanilla reference. `cwtools validate` says so on stderr when it happens ("no base-game data loaded, so CW113, CW222, CW500 report nothing"), and carries the same line as a `::notice::` in the `github` report and a `toolConfigurationNotifications` entry in the `sarif` one. The codes are CW113, CW222, CW292, CW500 and, for Stellaris, CW227, CW229 and CW250.
 
 Every row carries an anchor of its lowercased code, so `#cw113` lands on CW113
 and keeps working when the headings around it change. The editor's "open
@@ -173,7 +173,7 @@ These are the core rules-engine codes. Severity and message text are computed pe
 | <a id="cw247"></a>CW247 | Error | Trigger/Effect/Modifier {} used in wrong scope. In {} but expect {} | A trigger, effect, or modifier rule was used in the wrong scope. | Emitted |
 | <a id="cw248"></a>CW248 | Error | Invalid scope command {} | A scope command is not valid here. | Emitted (escape hatch `CWTOOLS_NO_SCOPE_CHECKS=1`) |
 
-### CW250-CW253, CW280-CW291 -- Game-specific and cleanup hints
+### CW250-CW253, CW280-CW292 -- Game-specific and cleanup hints
 
 | ID | Severity | Message | Meaning | Status |
 |---|---|---|---|---|
@@ -192,6 +192,7 @@ These are the core rules-engine codes. Severity and message text are computed pe
 | <a id="cw289"></a>CW289 | Warning | Land provinces in no state ({}): {} | HOI4: land provinces that no `state` lists. Sea provinces and lakes need none. One diagnostic gives the count and the first IDs. | Emitted |
 | <a id="cw290"></a>CW290 | Warning | Province {} is listed more than once, also {} | HOI4: a province in more than one strategic region or more than one state, or twice in one list. Reported at each workspace entry. | Emitted |
 | <a id="cw291"></a>CW291 | Warning | Sea province {} cannot be part of a state | HOI4: a `state` lists a sea province. | Emitted |
+| <a id="cw292"></a>CW292 | Warning | Country tag {} is not defined | HOI4: a value or a `TAG = { ... }` block names a country tag that no file in `common/country_tags` or `common/country_tag_aliases` defines. Only three-character names in capitals and digits are read as tags. | Emitted (needs a base-game index) |
 
 **CW288 to CW291** need the HOI4 rules and a readable `map/definition.csv`. Province 0
 is exempt, and an ID that is not on the map is left to CW240 or CW264. A multi-mod
@@ -366,7 +367,7 @@ hits and Kaiserreich 1, all genuine unset variables.
 ### Rust-only extensions (no F# equivalent)
 
 - **CW283** — a `[!name]` localisation call whose scripted-GUI callback does not exist.
-- **CW500** — an `<type>` reference that resolves to no known instance (the event-specific case is F#'s CW222). A `<type.subtype>` reference is checked against every instance of the type.
+- **CW500** — an `<type>` reference that resolves to no known instance (the event-specific case is F#'s CW222). A `<type.subtype>` reference is checked against every instance of the type. For HOI4, a name that only fits because the rules also allow a variable, a scope or another set there is reported too, unless something sets that name.
 - **CW600-CW605** — problems in the `.cwt` ruleset itself, which F# only ever printed as text.
 
 CW301 (pre-trigger at event root) was a Rust-invented ID that duplicated F#'s

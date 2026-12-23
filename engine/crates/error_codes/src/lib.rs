@@ -504,6 +504,13 @@ pub const CW291_SEA_PROVINCE_IN_STATE: ErrorCode = ErrorCode {
     message_template: "Sea province {} cannot be part of a state",
 };
 
+/// A HOI4 country tag that nothing defines. Rust-only.
+pub const CW292_UNKNOWN_COUNTRY_TAG: ErrorCode = ErrorCode {
+    id: "CW292",
+    severity: ErrorSeverity::Warning,
+    message_template: "Country tag {} is not defined",
+};
+
 // ── Tier B — Stellaris-specific if/else + set_name (per_game::stellaris) ────
 
 /// Nested `if`/`else` in effects, deprecated with Stellaris 2.1. F# `DeprecatedElse`.
@@ -878,6 +885,7 @@ catalog![
     CW289_PROVINCE_WITHOUT_STATE,
     CW290_DUPLICATE_PROVINCE,
     CW291_SEA_PROVINCE_IN_STATE,
+    CW292_UNKNOWN_COUNTRY_TAG,
     CW500_TYPE_NOT_FOUND,
     CW600_RULES_FILE_UNREADABLE,
     CW601_RULES_UNDEFINED_REFERENCE,
