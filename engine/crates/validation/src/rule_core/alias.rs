@@ -1,6 +1,6 @@
 use cwtools_game::scope_engine::ScopeContext;
 use cwtools_parser::{
-    ast::{Child, SourcePos, Value},
+    ast::{Child, SourcePos, SourceRange, Value},
     unquote,
 };
 use cwtools_rules::rules_types::*;
@@ -13,7 +13,10 @@ use crate::scope::{enter_block_scope, scope_matches_required};
 use cwtools_error_codes as error_codes;
 
 use super::children::{rule_right_is_math_expr, validate_children};
-use super::leaf::{check_required_instances, validate_leaf};
+use super::leaf::{
+    accepts_unknown_name, check_required_instances, only_unknown_names, unknown_country_tag,
+    unknown_country_tag_error, validate_leaf,
+};
 use super::matching::{
     AliasMatch, KeptMatch, PatternMatch, classify_pattern_match, is_scope_key, match_alias,
 };
@@ -269,14 +272,16 @@ fn validate_alias_usage_uncached<'a>(
     };
     let mut overloads_conf =
         collect_overloads(ruleset, ctx.type_index, category, key, true, matched);
-    // A `= yes` or `= <type>` leaf is not a candidate for a block when a block
+    // A `= yes`, `= <type>` or `= value[...]` leaf is not a candidate for a block when a block
     // overload exists: it would accept the block, or report `{...}` as a name.
     // Likewise a block overload has nothing to say about a type reference.
     // Exclude them from the budget and scope checks as well as validation.
     if let Some(leaf) = leaf {
         let clause = matches!(&leaf.value, Value::Clause(_));
         if clause && overloads_conf.iter().any(|((rt, _), _)| is_block_rule(rt)) {
-            overloads_conf.retain(|((rt, _), _)| !is_specific_leaf(rt) && !is_type_leaf(rt));
+            overloads_conf.retain(|((rt, _), _)| {
+                !is_specific_leaf(rt) && !is_type_leaf(rt) && !is_value_get_leaf(rt)
+            });
         } else if !clause && overloads_conf.iter().any(|((rt, _), _)| is_type_leaf(rt)) {
             overloads_conf.retain(|((rt, _), _)| !is_block_rule(rt));
         }
@@ -315,6 +320,20 @@ fn validate_alias_usage_uncached<'a>(
             }
             errors.push(err);
         }
+    }
+
+    if let Some(leaf) = leaf
+        && matches!(matched, Some(AliasMatch::Scope(_)))
+        && let Some(tag) = unknown_country_tag(ctx, key)
+    {
+        errors.push(unknown_country_tag_error(
+            ctx,
+            &tag,
+            SourceRange {
+                start: leaf.pos.start,
+                end: key_token_end(leaf, key, table),
+            },
+        ));
     }
 
     if ctx.scope_checks
@@ -384,6 +403,8 @@ fn validate_alias_usage_uncached<'a>(
     let mut best: Option<Vec<ValidationError>> = None;
     let clause_overload = leaf.is_some_and(|leaf| matches!(&leaf.value, Value::Clause(_)));
     let mut best_is_block = false;
+    let mut unknown_name: Option<Vec<ValidationError>> = None;
+    let mut accepted_blindly = false;
     let mut only_match: Option<ValidationError> = None;
     let mut temp: Vec<ValidationError> = Vec::new();
     for &((rule_type, opts), _) in &overloads_conf {
@@ -473,7 +494,16 @@ fn validate_alias_usage_uncached<'a>(
                 }
                 continue;
             }
+            if overloads_conf.len() > 1
+                && leaf.is_some_and(|leaf| accepts_unknown_name(ctx, rule_type, &leaf.value))
+            {
+                accepted_blindly = true;
+                continue;
+            }
             return; // clean match — accept with no errors
+        }
+        if unknown_name.is_none() && only_unknown_names(&temp) {
+            unknown_name = Some(temp.clone());
         }
         let is_block = clause_overload && matches!(rule_type, RuleType::NodeRule { .. });
         match &best {
@@ -494,6 +524,8 @@ fn validate_alias_usage_uncached<'a>(
 
     if let Some(custom) = only_match {
         errors.push(custom);
+    } else if accepted_blindly {
+        errors.extend(unknown_name.unwrap_or_default());
     } else if let Some(b) = best {
         errors.extend(b);
     }
@@ -518,6 +550,16 @@ fn is_type_leaf(rule: &RuleType) -> bool {
         rule,
         RuleType::LeafRule {
             right: NewField::TypeField(_),
+            ..
+        }
+    )
+}
+
+fn is_value_get_leaf(rule: &RuleType) -> bool {
+    matches!(
+        rule,
+        RuleType::LeafRule {
+            right: NewField::VariableGetField(_),
             ..
         }
     )

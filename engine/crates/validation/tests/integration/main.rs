@@ -37,5 +37,6 @@ mod subtype_completion_union;
 mod subtype_membership;
 mod type_routing_and_inline;
 mod type_warning_only;
+mod unknown_names;
 mod value_quote_requirements;
 mod var_codes;
