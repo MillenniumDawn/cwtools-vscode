@@ -8,6 +8,7 @@
 # rules-source: https://github.com/MillenniumDawn/cwtools-stellaris-config
 # rules-commit: 355458b9ca29f2eeacbee1b0dd5684d66178658a
 file,line,severity,code,message
+common/common_economic_templates.cwt,280,Warning,CW603,malformed `cardinality` bound `0.inf`
 prescripted_countries/ui_civbe_africa.txt,2,Error,CW263,Unexpected field 'key'
 prescripted_countries/ui_civbe_africa.txt,76,Error,CW240,"Field 'leader_class' has value '""governor""', expected Enum(""leader_classes"")"
 prescripted_countries/ui_civbe_brasilia.txt,2,Error,CW263,Unexpected field 'key'

@@ -258,7 +258,7 @@ fn parse_scope_list(rhs: &str) -> Vec<String> {
 
 fn cardinality_spec_is_malformed(spec: &str) -> bool {
     let Some((min_s, max_s)) = spec.split_once("..") else {
-        return false;
+        return true;
     };
     let min_s = min_s.trim().strip_prefix('~').unwrap_or(min_s.trim());
     let max_s = max_s.trim();
@@ -658,6 +658,19 @@ mod tests {
         let errors = validate_comment_directives(&ast, std::path::Path::new("t.cwt"));
         assert_eq!(errors.len(), 1, "got: {:?}", errors);
         assert!(errors[0].message.contains("0..n"));
+    }
+
+    #[test]
+    fn cardinality_without_a_range_is_flagged() {
+        for spec in ["1", "0.inf", "nope", ""] {
+            let ast = parse(&format!("## cardinality = {spec}\nfoo = bar\n"));
+            let errors = validate_comment_directives(&ast, std::path::Path::new("t.cwt"));
+            assert_eq!(errors.len(), 1, "{spec:?} got: {errors:?}");
+            assert_eq!(
+                errors[0].message,
+                format!("malformed `cardinality` bound `{spec}`")
+            );
+        }
     }
 
     #[test]

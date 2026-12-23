@@ -28,7 +28,8 @@ pub(crate) fn dispatch(command: Commands) {
             file,
             report_type,
             fail_on,
-        } => rules::run(file, report_type, fail_on),
+            allow_empty,
+        } => rules::run(file, report_type, fail_on, allow_empty),
         Commands::Validate(args) => validate::run(args),
         Commands::CacheVanilla {
             game,

@@ -619,12 +619,19 @@ impl Session {
                 );
                 let CollectedVariablesAndValueSets {
                     variables,
-                    value_sets,
+                    mut value_sets,
                 } = collect_variables_and_value_sets(
                     &src.parsed,
                     &ruleset,
                     &rules_table,
                     Some(&var_effects),
+                );
+                cwtools_index::collect_type_value_sets(
+                    &ruleset,
+                    &src.parsed,
+                    &src.logical_path,
+                    &rules_table,
+                    &mut value_sets,
                 );
                 let var_names = variables.into_iter().map(|d| d.name).collect();
                 let complex = cwtools_index::dynamic_values::collect_complex_enum_values(
