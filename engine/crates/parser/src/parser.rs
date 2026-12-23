@@ -701,6 +701,15 @@ impl<'a> Parser<'a> {
             return;
         }
 
+        // A clause consumes its own `}`, so one that starts a statement closes nothing.
+        if self.peek() == Some('}') {
+            let pos = self.pos();
+            self.errors.push(ParseError::Pos(
+                pos.line,
+                pos.col,
+                "unexpected '}': no open clause to close".to_string(),
+            ));
+        }
         self.advance();
     }
 
@@ -2002,7 +2011,10 @@ shorthand { nested = value }
         let messages: Vec<String> = result.errors.iter().map(|e| e.to_string()).collect();
         assert_eq!(
             messages,
-            ["2:2: unclosed quoted string starting at line 2"],
+            [
+                "2:2: unclosed quoted string starting at line 2",
+                "5:0: unexpected '}': no open clause to close",
+            ],
             "the unclosed quoted key swallowing a `{{` shorthand must keep its \
              diagnostic at the quote"
         );
@@ -2034,6 +2046,32 @@ shorthand { nested = value }
                 "the unclosed quote swallowing a closing `}}` must keep its \
                  diagnostic at the quote in {input:?}"
             );
+        }
+    }
+
+    #[test]
+    fn extra_closing_brace_is_reported_and_the_rest_still_parses() {
+        let table = StringTable::new();
+        for (input, expected, roots) in [
+            ("a = { x = 1 }\n}\nb = 2\n", vec!["2:0"], 2),
+            ("a = { x = 1 } }\nb = 2\n", vec!["1:14"], 2),
+            ("}\n}\na = 1", vec!["1:0", "2:0"], 1),
+            ("a = { # }\n x = \"}\" }\n# }\n", vec![], 1),
+            ("a = { b = { } } b = { }", vec![], 2),
+        ] {
+            let result = parse_string(input, &table);
+            let messages: Vec<String> = result.errors.iter().map(|e| e.to_string()).collect();
+            let expected: Vec<String> = expected
+                .iter()
+                .map(|at| format!("{at}: unexpected '}}': no open clause to close"))
+                .collect();
+            assert_eq!(messages, expected, "{input:?}");
+            let kept = result
+                .root_children
+                .iter()
+                .filter(|c| matches!(c, Child::Leaf(_)))
+                .count();
+            assert_eq!(kept, roots, "{input:?}");
         }
     }
 
