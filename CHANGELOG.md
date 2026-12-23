@@ -18,6 +18,7 @@
 * Variables set by `export_to_variable` in Europa Universalis IV are no longer reported as never set.
 * An `AND` or `OR` directly inside `calc_true_if` is no longer called unnecessary. That trigger counts its children, so removing the block would change the count. This covers Stellaris and Europa Universalis IV.
 * The Europa Universalis IV rules accept what the base game does: plain names for rulers and heirs, provinces checked as provinces, faction influence modifiers, dated Emperor history and more. With every fix in this version, the base game's own files go from 33,758 errors to 18, and from 38,795 warnings to 2,237. (MillenniumDawn/cwtools-eu4-config#1, MillenniumDawn/cwtools-eu4-config#2)
+* Completion now offers keys that the rules build from a template with text around the name, such as `enum[tech_category]_cost_factor`. They were left out unless the modifier list had them too, so on Millennium Dawn `cat_surface_ship_cost_factor` never appeared. (#1795)
 
 ### 4.2.0
 
