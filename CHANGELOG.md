@@ -14,9 +14,9 @@
 * A block named like a type from another folder is checked by the rules for its own folder. The Stellaris `government` and `technology` intel categories were checked as a government and a technology, and the Europa Universalis IV `luck` static modifier as the list of lucky nations.
 * Localisation such as `AGE: "Age: $AGE$"` is no longer reported as referring to itself. The game fills in names written in capitals. `$playername$` and Europa Universalis IV's `$prov$` are no longer reported as missing.
 * Variables set by `export_to_variable` in Europa Universalis IV are no longer reported as never set.
+* Value sets that a type's own fields declare are now collected, such as HOI4 idea slots from `slot = ...` in `common/idea_tags`. Completion used to offer no idea slot names and no slot cost modifiers such as `corruption_cost_factor`. (#1798)
 * An `AND` or `OR` directly inside `calc_true_if` is no longer called unnecessary. That trigger counts its children, so removing the block would change the count. This covers Stellaris and Europa Universalis IV.
 * The Europa Universalis IV rules accept what the base game does: plain names for rulers and heirs, provinces checked as provinces, faction influence modifiers, dated Emperor history and more. With every fix in this version, the base game's own files go from 33,758 errors to 18, and from 38,795 warnings to 2,237. (MillenniumDawn/cwtools-eu4-config#1, MillenniumDawn/cwtools-eu4-config#2)
-* Value sets that a type's own fields declare are now collected, such as HOI4 idea slots from `slot = ...` in `common/idea_tags`. Completion used to offer no idea slot names and no slot cost modifiers such as `corruption_cost_factor`. (#1798)
 
 ### 4.2.0
 
