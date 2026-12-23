@@ -22,9 +22,9 @@
 * The Europa Universalis IV rules accept what the base game does: plain names for rulers and heirs, provinces checked as provinces, faction influence modifiers, dated Emperor history and more. With every fix in this version, the base game's own files go from 33,758 errors to 18, and from 38,795 warnings to 2,237. (MillenniumDawn/cwtools-eu4-config#1, MillenniumDawn/cwtools-eu4-config#2)
 * Completion now offers keys that the rules build from a template with text around the name, such as `enum[tech_category]_cost_factor`. They were left out unless the modifier list had them too, so on Millennium Dawn `cat_surface_ship_cost_factor` never appeared. (#1795)
 * A long completion list now keeps its best 1,000 matches. It used to rank only the first 4,000 it came across. On Millennium Dawn, `has_completed_focus = u` offered no focus that starts with U, and about a third of the suggestions in an empty `modifier` block changed each time the editor started.
+* Go to definition on a number such as `cost = 1` or `add_political_power = 50` no longer opens map files that happen to have that number as their id. A state given by its id, such as `owns_state = 669` or `state = 698` in a special project, still opens the state. On a key, go to definition now looks up the key before the value. (#1812)
 * Where a field takes either a defined thing, such as an idea or a character, or a variable, completion lists the defined things first. On Millennium Dawn, `has_character =` offered 845 variables and no characters.
 * Modifier keys complete with the capitals of their definition, such as `experience_gain_L_Inf_Bat_combat_factor` in Millennium Dawn and `BIOLOGICAL_species_trait_points_add` in Stellaris. They used to complete in lowercase.
-* Go to definition on a number such as `cost = 1` or `add_political_power = 50` no longer opens map files that happen to have that number as their id. A state given by its id, such as `owns_state = 669` or `state = 698` in a special project, still opens the state. On a key, go to definition now looks up the key before the value. (#1812)
 
 ### 4.2.0
 
