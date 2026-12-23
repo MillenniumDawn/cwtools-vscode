@@ -16,6 +16,7 @@
 * A block named like a type from another folder is checked by the rules for its own folder. The Stellaris `government` and `technology` intel categories were checked as a government and a technology, and the Europa Universalis IV `luck` static modifier as the list of lucky nations.
 * Localisation such as `AGE: "Age: $AGE$"` is no longer reported as referring to itself. The game fills in names written in capitals. `$playername$` and Europa Universalis IV's `$prov$` are no longer reported as missing.
 * Variables set by `export_to_variable` in Europa Universalis IV are no longer reported as never set.
+* Format Document keeps a block on one line when it is on one line already, such as `continuous_focus_position = { x = 2000 y = 1100 }` or `allow_branch = { NOT = { has_country_flag = my_flag } }`. It used to put every key on its own line. A block that would run past `cwtools.formatting.maxLineWidth` is still split. On a Millennium Dawn focus file, formatting now changes 24 lines instead of 328. (#1813)
 * Value sets that a type's own fields declare are now collected, such as HOI4 idea slots from `slot = ...` in `common/idea_tags`. Completion used to offer no idea slot names and no slot cost modifiers such as `corruption_cost_factor`. (#1798)
 * An `AND` or `OR` directly inside `calc_true_if` is no longer called unnecessary. That trigger counts its children, so removing the block would change the count. This covers Stellaris and Europa Universalis IV.
 * Completion while typing now uses the text as it is, not the last validated version, whenever that text parses. A block opened in the last quarter second used to be missing, so typing `add_pol` in a new `on_add = { }` offered nothing after the third letter until you paused. Half-typed text that does not parse still falls back to the last validated version. (#1794)
@@ -24,7 +25,6 @@
 * A long completion list now keeps its best 1,000 matches. It used to rank only the first 4,000 it came across. On Millennium Dawn, `has_completed_focus = u` offered no focus that starts with U, and about a third of the suggestions in an empty `modifier` block changed each time the editor started.
 * Where a field takes either a defined thing, such as an idea or a character, or a variable, completion lists the defined things first. On Millennium Dawn, `has_character =` offered 845 variables and no characters.
 * Modifier keys complete with the capitals of their definition, such as `experience_gain_L_Inf_Bat_combat_factor` in Millennium Dawn and `BIOLOGICAL_species_trait_points_add` in Stellaris. They used to complete in lowercase.
-* Format Document keeps a block on one line when it is on one line already, such as `continuous_focus_position = { x = 2000 y = 1100 }` or `allow_branch = { NOT = { has_country_flag = my_flag } }`. It used to put every key on its own line. A block that would run past `cwtools.formatting.maxLineWidth` is still split. On a Millennium Dawn focus file, formatting now changes 24 lines instead of 328. (#1813)
 
 ### 4.2.0
 

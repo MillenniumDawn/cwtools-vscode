@@ -344,6 +344,8 @@ struct Printer<'a> {
     unit: String,
     tab_size: usize,
     line_width: usize,
+    /// Set while `emit_one_line_block` tries a block on one line.
+    one_line: bool,
 }
 
 impl<'a> Printer<'a> {
@@ -366,6 +368,7 @@ impl<'a> Printer<'a> {
             unit: opts.unit(),
             tab_size: opts.indent_size.clamp(1, 16) as usize,
             line_width: 0,
+            one_line: false,
         }
     }
 
@@ -488,6 +491,10 @@ impl<'a> Printer<'a> {
             return;
         }
         self.push_newline();
+        if self.one_line {
+            // The newline rejects the enclosing block; expanding here too costs 2^depth.
+            return;
+        }
         self.indent += 1;
         if let Some(values) = rendered_values {
             self.emit_wrapped_values(&values);
@@ -512,10 +519,12 @@ impl<'a> Printer<'a> {
             return false;
         }
         let (mark, width) = (self.out.len(), self.line_width);
+        let enclosing = std::mem::replace(&mut self.one_line, true);
         for child in children {
             self.push_char(' ');
             self.emit_child(child);
         }
+        self.one_line = enclosing;
         self.push_str(" }");
         if self.line_width <= self.opts.max_line_width && !self.out[mark..].contains('\n') {
             return true;
@@ -1363,6 +1372,22 @@ mod tests {
             format("a = { b = { c = d } e = { f = g } }\n"),
             "a = {\n    b = { c = d }\n    e = { f = g }\n}\n"
         );
+    }
+
+    #[test]
+    fn deeply_nested_one_line_blocks_past_the_limit_do_not_blow_up() {
+        // Trying each level inline and then expanded took 2^depth steps.
+        let depth = 64;
+        let wide = "w".repeat(130);
+        let source = format!(
+            "{}x = {wide}{}\n",
+            "a = { ".repeat(depth),
+            " }".repeat(depth)
+        );
+        let formatted = fmt(&source);
+        assert_eq!(formatted.lines().count(), 2 * depth + 1);
+        assert!(formatted.contains(&format!("{}x = {wide}\n", "    ".repeat(depth))));
+        assert_eq!(fmt(&formatted), formatted, "formatting is idempotent");
     }
 
     #[test]
