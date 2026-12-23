@@ -3186,14 +3186,17 @@ mod cap_tests {
                 ),
             ));
         }
+        // The modifier list has two of the same keys, one in another case.
+        for name in ["economy_cost_factor", "pre_heavy_tank"] {
+            ruleset.modifiers.push((name.into(), "country".into()));
+        }
         ruleset.reindex();
         let info = info_with(
             vec!["corruption".into(), "economy".into()],
             vec![("unit", vec!["infantry".into(), "Heavy_Tank".into()])],
         );
-        // `build_modifier_keys` supplies two of the same keys, in lowercase as always.
-        let modifier_keys: HashSet<String> =
-            ["economy_cost_factor".into(), "pre_heavy_tank".into()].into();
+        let modifier_keys = cwtools_validation::build_modifier_keys(&ruleset, &info.type_index);
+        let modifier_scopes = expanded_modifier_scopes(&ruleset, &info.type_index);
         let rules = vec![value_rule(NewField::AliasField("modifier".into()))];
         let offered = |token: &str| {
             let mut sort_texts: Vec<_> = completions_from_rules(
@@ -3202,7 +3205,7 @@ mod cap_tests {
                 &info,
                 "hoi4",
                 &modifier_keys,
-                &HashMap::new(),
+                &modifier_scopes,
                 None,
                 None,
                 token,
