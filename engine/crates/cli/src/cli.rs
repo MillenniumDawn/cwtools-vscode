@@ -69,6 +69,10 @@ pub(crate) enum Commands {
         /// ever failing the run.
         #[arg(long, value_name = "LEVEL", value_parser = run::parse_fail_on)]
         fail_on: Option<FailOn>,
+        /// Accept a directory whose rules define no types. Without this, it is
+        /// an error (exit 4).
+        #[arg(long)]
+        allow_empty: bool,
     },
     /// Validate a directory of game files against .cwt rules
     Validate(ValidateArgs),
