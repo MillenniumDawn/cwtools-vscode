@@ -188,11 +188,11 @@ mod tests {
             Some("5_x".to_string())
         );
         assert_eq!(
-            sort_for_kind(Some(CompletionItemKind::CONSTANT), "x"),
+            sort_for_kind(Some(CompletionItemKind::REFERENCE), "x"),
             Some("6_x".to_string())
         );
         assert_eq!(
-            sort_for_kind(Some(CompletionItemKind::REFERENCE), "x"),
+            sort_for_kind(Some(CompletionItemKind::CONSTANT), "x"),
             Some("7_x".to_string())
         );
         assert_eq!(
@@ -927,11 +927,13 @@ mod tests {
     fn alias_keys_field_emits_modifier_keys() {
         // #65: a rule with `alias_keys_field[modifier]` on its left side (as in
         // `dynamic_modifier` blocks) must offer modifier keys as completions.
-        let rs = bool_enum_ruleset(); // arbitrary ruleset with reindex() called
+        let mut rs = bool_enum_ruleset(); // arbitrary ruleset with reindex() called
+        for name in ["my_modifier", "other_mod"] {
+            rs.modifiers.push((name.to_string(), "country".to_string()));
+        }
         let info = cwtools_info::InfoService::new();
-        let modifier_keys: HashSet<String> = ["my_modifier".to_string(), "other_mod".to_string()]
-            .into_iter()
-            .collect();
+        let modifier_keys = cwtools_validation::build_modifier_keys(&rs, &info.type_index);
+        let modifier_scopes = expanded_modifier_scopes(&rs, &info.type_index);
         let rules = vec![(
             RuleType::LeafRule {
                 left: NewField::AliasValueKeysField("modifier".to_string()),
@@ -948,7 +950,7 @@ mod tests {
             &info,
             "hoi4",
             &modifier_keys,
-            &Default::default(),
+            &modifier_scopes,
             None,
             None,
             "",
@@ -1018,6 +1020,11 @@ mod tests {
         );
         let modifier_keys = cwtools_validation::build_modifier_keys(&ruleset, &type_index);
         let modifier_scopes = expanded_modifier_scopes(&ruleset, &type_index);
+        // Validation accepts the first set and completion offers the second.
+        assert_eq!(
+            modifier_scopes.keys().cloned().collect::<HashSet<_>>(),
+            modifier_keys
+        );
         let registry = cwtools_validation::build_scope_registry_arc(
             &ruleset,
             Some(cwtools_game::constants::Game::Stellaris),
@@ -1134,8 +1141,8 @@ modifiers = {
         );
 
         let scopes = expanded_modifier_scopes(&ruleset, &type_index);
-        assert!(scopes["job_farmer_add"].is_empty());
-        assert_eq!(scopes["job_farmer_cost"].as_ref(), ["country"]);
+        assert!(scopes["job_farmer_add"].scopes.is_empty());
+        assert_eq!(scopes["job_farmer_cost"].scopes.as_ref(), ["country"]);
     }
 
     #[test]
@@ -1171,7 +1178,7 @@ modifiers = {
             cwtools_info::collect_type_instances(&ruleset, &jobs, "common/jobs/jobs.txt", &table),
         );
         let scopes = expanded_modifier_scopes(&ruleset, &index);
-        let planets = &scopes["population"];
+        let planets = &scopes["population"].scopes;
         assert_eq!(planets.as_ref(), ["planet", "country"]);
         for key in [
             "food_output",
@@ -1182,7 +1189,7 @@ modifiers = {
             "job_miner_add",
         ] {
             assert!(
-                Arc::ptr_eq(planets, &scopes[key]),
+                Arc::ptr_eq(planets, &scopes[key].scopes),
                 "separate list for {key}"
             );
         }
@@ -1275,10 +1282,10 @@ modifiers = {
                 .sort_text
         };
 
-        for label in ["army_cost_factor", "sp_tag_radar_speed_factor"] {
+        for label in ["army_cost_factor", "sp_tag_Radar_speed_factor"] {
             assert!(Arc::ptr_eq(
-                &modifier_scopes["navy_cost_factor"],
-                &modifier_scopes[label]
+                &modifier_scopes["navy_cost_factor"].scopes,
+                &modifier_scopes[&label.to_lowercase()].scopes
             ));
             assert_eq!(sort_text_in("country", label), Some(format!("0_{label}")));
             assert_eq!(sort_text_in("state", label), Some(format!("z_{label}")));
@@ -1286,6 +1293,79 @@ modifiers = {
         assert_eq!(
             sort_text_in("state", "unscoped").as_deref(),
             Some("1_unscoped")
+        );
+    }
+
+    #[test]
+    fn modifier_keys_are_offered_as_defined() {
+        let table = cwtools_string_table::string_table::StringTable::new();
+        let mut ruleset = cwtools_rules::rules_converter::ast_to_ruleset(
+            &cwtools_parser::parser::parse_string(
+                r#"
+types = { type[unit] = {
+    path = "game/common/units"
+    modifiers = { "train_$_add" = Units }
+} }
+enums = { enum[tag] = { Radar } }
+modifiers = {
+    enum[tag]_speed = Units
+    Fixed = Units
+    train_militia_add = Units
+}
+"#,
+                &table,
+            ),
+            &table,
+        );
+        ruleset
+            .modifiers
+            .push(("<unit>_cost".to_string(), "Units".to_string()));
+        let units = cwtools_parser::parser::parse_string("L_Inf_Bat = { } Militia = { }", &table);
+        let mut index = cwtools_info::TypeIndex::new();
+        index.merge(
+            "file:///game/common/units/units.txt",
+            cwtools_info::collect_type_instances(
+                &ruleset,
+                &units,
+                "common/units/units.txt",
+                &table,
+            ),
+        );
+        let modifier_keys = cwtools_validation::build_modifier_keys(&ruleset, &index);
+        let modifier_scopes = expanded_modifier_scopes(&ruleset, &index);
+        let offered = |token: &str| {
+            let right = NewField::AliasField("modifier".to_string());
+            let (items, _) = completions_from_rules(
+                &[(RuleType::LeafValueRule { right }, Options::default())],
+                &ruleset,
+                &cwtools_info::InfoService::new(),
+                "hoi4",
+                &modifier_keys,
+                &modifier_scopes,
+                None,
+                None,
+                token,
+            );
+            let mut inserted: Vec<_> = items.into_iter().filter_map(|i| i.insert_text).collect();
+            inserted.sort_unstable();
+            inserted
+        };
+
+        assert_eq!(
+            offered(""),
+            [
+                "Fixed = $0",
+                "L_Inf_Bat_cost = $0",
+                "Militia_cost = $0",
+                "Radar_speed = $0",
+                "train_L_Inf_Bat_add = $0",
+                // The modifier list defines this one as well, and its spelling wins.
+                "train_militia_add = $0",
+            ]
+        );
+        assert_eq!(
+            offered("l_inf"),
+            ["L_Inf_Bat_cost = $0", "train_L_Inf_Bat_add = $0"]
         );
     }
 

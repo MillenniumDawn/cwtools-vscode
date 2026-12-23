@@ -8,8 +8,8 @@ pub(crate) fn kind_prefix(kind: CompletionItemKind) -> &'static str {
         CompletionItemKind::KEYWORD => "3_", // alias, bool yes/no
         CompletionItemKind::ENUM_MEMBER => "4_", // enum value
         CompletionItemKind::VALUE => "5_",  // scope name (value side)
-        CompletionItemKind::CONSTANT => "6_", // variable, value set member
-        CompletionItemKind::REFERENCE => "7_", // type instance reference
+        CompletionItemKind::REFERENCE => "6_", // type instance reference
+        CompletionItemKind::CONSTANT => "7_", // variable, value set member
         CompletionItemKind::FUNCTION => "8_", // scope command ([GetName])
         CompletionItemKind::TEXT => "9_",   // loc key, generic text
         _ => "9_",

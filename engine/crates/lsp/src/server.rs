@@ -377,47 +377,55 @@ impl Backend {
         self.ast_snapshot(uri, true)
     }
 
-    /// `allow_stale` hands back the AST of an earlier version while the debounced
-    /// validation of the current one is pending. Completion wants that: the text
-    /// being typed is usually malformed. Everything else maps positions with the
-    /// current text, so it needs the tree of that same text.
+    /// `allow_stale` hands back the AST of the last validated version when the current
+    /// text does not parse cleanly. Completion wants that, since text being typed is
+    /// often malformed. A clean parse still wins, because the older tree lacks any
+    /// block opened since (#1794). Everything else maps positions with the current
+    /// text, so it needs the tree of that same text.
     fn ast_snapshot(&self, uri: &str, allow_stale: bool) -> Option<AstSnapshot> {
-        let (text, version) = {
+        let (text, version, stored) = {
             let docs = self.state.documents.lock();
             let doc = docs.get(uri)?;
-            if let Some(ast) = &doc.ast {
-                let current = doc.ast_version == Some(doc.version);
-                if current || allow_stale {
-                    return Some(AstSnapshot {
-                        ast: ast.clone(),
-                        source: if current {
-                            AstSource::StoredCurrent
-                        } else {
-                            AstSource::StoredStale
-                        },
-                    });
-                }
+            if let Some(ast) = &doc.ast
+                && doc.ast_version == Some(doc.version)
+            {
+                return Some(AstSnapshot {
+                    ast: ast.clone(),
+                    source: AstSource::StoredCurrent,
+                });
             }
-            (doc.text.clone(), doc.version)
+            (doc.text.clone(), doc.version, doc.ast.clone())
         };
-        let cached = self.memoized_parse(uri, version, &text);
-        if let Some(ast) = cached {
+        let fresh = self.parse_current(uri, version, &text);
+        if allow_stale
+            && !fresh.errors.is_empty()
+            && let Some(ast) = stored
+        {
             return Some(AstSnapshot {
                 ast,
-                source: AstSource::FreshParse,
+                source: AstSource::StoredStale,
             });
+        }
+        Some(AstSnapshot {
+            ast: fresh,
+            source: AstSource::FreshParse,
+        })
+    }
+
+    /// The parse of `text` at `version`, memoized per `(uri, version)`, so validation
+    /// of the same version reuses it.
+    fn parse_current(&self, uri: &str, version: i32, text: &str) -> Arc<ParsedFile> {
+        if let Some(ast) = self.memoized_parse(uri, version, text) {
+            return ast;
         }
         // Speculative parse of a buffer the user is still typing into: its novel
         // strings go to a reclaimable region, freed when the next keystroke
         // replaces this cache slot (#475).
         let table = self.state.string_table.with_overlay();
         tokio::task::block_in_place(|| {
-            let ast = Arc::new(cwtools_parser::parser::parse_string(&text, &table));
-            self.memoize_parse(uri, version, &text, &ast);
-            Some(AstSnapshot {
-                ast,
-                source: AstSource::FreshParse,
-            })
+            let ast = Arc::new(cwtools_parser::parser::parse_string(text, &table));
+            self.memoize_parse(uri, version, text, &ast);
+            ast
         })
     }
 
