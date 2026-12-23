@@ -769,6 +769,15 @@ mod tests {
         );
     }
 
+    /// The lines inside belong to the string, so they keep their own indent.
+    #[test]
+    fn a_quoted_value_that_spans_lines_is_printed_as_written() {
+        let input = "a = {\nb = \"\n  add = \\\"x\\\"\n\t\ty = 1\n\"\n}\n";
+        let expected = "a = {\n    b = \"\n  add = \\\"x\\\"\n\t\ty = 1\n\"\n}\n";
+        assert_eq!(fmt(input), expected);
+        assert_eq!(fmt(expected), expected);
+    }
+
     #[test]
     fn quoted_key_characters_are_not_unclosed_quotes_to_the_formatter() {
         // `KEY_CHAR` includes `"`, so `foo"bar` is one bare key that never

@@ -97,6 +97,22 @@ fn workspace_discovery_narrows_to_folders_when_root_contains_one() {
     assert_eq!(cfg.include_dirs, vec!["common".to_string()]);
 }
 
+/// The EU4 rules list `common` after most of the folders in it.
+#[test]
+fn a_folder_inside_another_listed_one_is_walked_once() {
+    let tmp = write_tree(&[
+        ("modroot/common/ideas/a.txt", "x = 1\n"),
+        ("modroot/common_extra/b.txt", "x = 1\n"),
+    ]);
+    let root = tmp.path().join("modroot");
+    let rs = ruleset_with_folders(&["common/ideas", "common", "common_extra", "common"]);
+    let cfg = workspace_discovery_config(&root, Some(&rs));
+    let files = discover_workspace_files(cfg).expect("discovery");
+    let mut logical: Vec<&str> = files.iter().map(|f| f.logical_path.as_str()).collect();
+    logical.sort_unstable();
+    assert_eq!(logical, ["common/ideas/a.txt", "common_extra/b.txt"]);
+}
+
 #[test]
 fn workspace_discovery_keeps_defaults_when_root_lacks_folders() {
     let tmp = tempfile::tempdir().unwrap();

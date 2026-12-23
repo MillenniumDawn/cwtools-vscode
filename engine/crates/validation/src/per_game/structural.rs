@@ -23,6 +23,7 @@ pub(super) struct Keywords {
     limit: StringId,
     modifier: StringId,
     count_triggers: StringId,
+    calc_true_if: StringId,
     value: StringId,
     mean_time_to_happen: StringId,
     is_triggered_only: StringId,
@@ -44,6 +45,7 @@ impl Keywords {
             limit: table.intern("limit").lower,
             modifier: table.intern("modifier").lower,
             count_triggers: table.intern("count_triggers").lower,
+            calc_true_if: table.intern("calc_true_if").lower,
             value: table.intern("value").lower,
             mean_time_to_happen: table.intern("mean_time_to_happen").lower,
             is_triggered_only: table.intern("is_triggered_only").lower,
@@ -308,7 +310,7 @@ fn walk(
             );
         }
 
-        // NOR/ NOT/ count_triggers all map to Or/Neutral but for distinct reasons
+        // NOR/ NOT/ the counting triggers all map to Or/Neutral but for distinct reasons
         #[allow(clippy::if_same_then_else)]
         let state = if key == kw.and {
             if parent == BoolState::And {
@@ -336,7 +338,7 @@ fn walk(
             BoolState::Or
         } else if key == kw.not {
             BoolState::Neutral
-        } else if key == kw.count_triggers {
+        } else if key == kw.count_triggers || key == kw.calc_true_if {
             BoolState::Neutral
         } else {
             BoolState::And
@@ -666,8 +668,8 @@ mod tests {
     }
 
     #[test]
-    fn count_triggers_is_neutral_in_every_casing() {
-        for key in ["count_triggers", "COUNT_TRIGGERS"] {
+    fn counting_triggers_are_neutral_in_every_casing() {
+        for key in ["count_triggers", "COUNT_TRIGGERS", "calc_true_if"] {
             let src = format!("{key} = {{ amount = 2 AND = {{ has_war = yes tag = GER }} }}\n");
             assert!(codes(&src).is_empty(), "{key}: {:?}", codes(&src));
         }

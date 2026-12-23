@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::common::*;
 use crate::ctx::{SubtypeMergeMemoKey, ValidationCtx};
-use crate::scope::seed_root_scope;
+use crate::scope::{SubtypeScope, seed_root_scope};
 use crate::subtype::{SubtypeMatchContext, TypeRefs, subtype_matches};
 
 use super::children::validate_children;
@@ -31,7 +31,8 @@ pub(crate) fn validate_with_type(
         let pre_count = errors.len();
         let saved = scope_context.as_ref().map(|sc| sc.save());
         if let Some(sc) = scope_context.as_mut() {
-            seed_root_scope(sc, type_def, None, node_key, ruleset, game);
+            let scope = SubtypeScope::default();
+            seed_root_scope(sc, type_def, scope, node_key, ruleset, game);
         }
         validate_children(ctx, children, inner_rules, scope_context, node_pos, errors);
         if let (Some(saved), Some(sc)) = (saved, scope_context.as_mut()) {
@@ -47,7 +48,7 @@ pub(crate) fn validate_with_type(
         return;
     }
 
-    let (merged, matched_subtype_names, push_scope) =
+    let (merged, matched_subtype_names, subtype_scope) =
         merged_rules_for_type(ctx, type_def, children, inner_rules, node_key, false);
 
     if matched_subtype_names.is_empty() && merged.is_empty() {
@@ -56,7 +57,7 @@ pub(crate) fn validate_with_type(
 
     let saved = scope_context.as_ref().map(|sc| sc.save());
     if let Some(sc) = scope_context.as_mut() {
-        seed_root_scope(sc, type_def, push_scope, node_key, ruleset, game);
+        seed_root_scope(sc, type_def, subtype_scope, node_key, ruleset, game);
     }
 
     let pre_count = errors.len();
@@ -100,7 +101,7 @@ impl MergedRules<'_> {
     }
 }
 
-pub(crate) type MergedTypeRules<'a> = (MergedRules<'a>, Vec<&'a str>, Option<&'a str>);
+pub(crate) type MergedTypeRules<'a> = (MergedRules<'a>, Vec<&'a str>, SubtypeScope<'a>);
 
 #[tracing::instrument(skip_all, fields(type_name = %type_def.name))]
 pub(crate) fn merged_rules_for_type<'a>(
@@ -112,7 +113,11 @@ pub(crate) fn merged_rules_for_type<'a>(
     union_all_subtypes: bool,
 ) -> MergedTypeRules<'a> {
     if type_def.subtypes.is_empty() {
-        return (MergedRules::Borrowed(inner_rules), Vec::new(), None);
+        return (
+            MergedRules::Borrowed(inner_rules),
+            Vec::new(),
+            SubtypeScope::default(),
+        );
     }
 
     let mut matched_subtype_indices: Vec<usize> = Vec::new();
@@ -154,12 +159,8 @@ pub(crate) fn merged_rules_for_type<'a>(
             true,
             || all_subtype_rules_union(type_def, inner_rules),
         );
-        let push_scope = first_matching_push_scope(type_def, &matched_subtype_names);
-        return (
-            MergedRules::Shared(merged),
-            matched_subtype_names,
-            push_scope,
-        );
+        let scope = subtype_scope(type_def, inner_rules, &matched_subtype_names);
+        return (MergedRules::Shared(merged), matched_subtype_names, scope);
     }
 
     let inner_has_subtype_rules = inner_rules
@@ -221,8 +222,8 @@ pub(crate) fn merged_rules_for_type<'a>(
         }
     };
 
-    let push_scope = first_matching_push_scope(type_def, &matched_subtype_names);
-    (merged, matched_subtype_names, push_scope)
+    let scope = subtype_scope(type_def, inner_rules, &matched_subtype_names);
+    (merged, matched_subtype_names, scope)
 }
 
 fn memoized_merge(
@@ -255,15 +256,27 @@ fn memoized_merge(
     merged
 }
 
-fn first_matching_push_scope<'a>(
+fn subtype_scope<'a>(
     type_def: &'a TypeDefinition,
+    inner_rules: &'a [(RuleType, Options)],
     matched_subtype_names: &[&str],
-) -> Option<&'a str> {
-    type_def
+) -> SubtypeScope<'a> {
+    let matched = |name: &str| matched_subtype_names.contains(&name);
+    let push = type_def
         .subtypes
         .iter()
-        .filter(|s| matched_subtype_names.contains(&s.name.as_str()))
-        .find_map(|s| s.push_scope.as_deref())
+        .filter(|s| matched(&s.name))
+        .find_map(|s| s.push_scope.as_deref());
+    let body = inner_rules.iter().find_map(|(rule, opts)| match rule {
+        RuleType::SubtypeRule { name, positive, .. }
+            if *positive == matched(name)
+                && (opts.push_scope.is_some() || opts.replace_scopes.is_some()) =>
+        {
+            Some(opts)
+        }
+        _ => None,
+    });
+    SubtypeScope { push, body }
 }
 
 fn all_subtype_rules_union(
@@ -435,7 +448,7 @@ mod tests {
 
         let first = merged_rules_for_type(&ctx, foo, alpha_children, foo_inner, None, false);
         assert_eq!(first.1, ["alpha"]);
-        assert_eq!(first.2, Some("country"));
+        assert_eq!(first.2.push, Some("country"));
         assert!(names(first.0.as_ref()).contains(&"alpha_value"));
         assert!(names(first.0.as_ref()).contains(&"fallback"));
         assert!(!names(first.0.as_ref()).contains(&"beta_value"));
@@ -458,7 +471,7 @@ mod tests {
 
         let beta = merged_rules_for_type(&ctx, foo, beta_children, foo_inner, None, false);
         assert_eq!(beta.1, ["beta"]);
-        assert_eq!(beta.2, Some("character"));
+        assert_eq!(beta.2.push, Some("character"));
         assert!(names(beta.0.as_ref()).contains(&"beta_value"));
         assert!(!names(beta.0.as_ref()).contains(&"fallback"));
         assert!(!Arc::ptr_eq(shared_rules(&first.0), shared_rules(&beta.0)));
@@ -486,7 +499,7 @@ mod tests {
         let both_children = &ast.root_children[..];
         let only_if_not = merged_rules_for_type(&ctx, foo, both_children, foo_inner, None, false);
         assert_eq!(only_if_not.1, ["alpha"]);
-        assert_eq!(only_if_not.2, Some("country"));
+        assert_eq!(only_if_not.2.push, Some("country"));
 
         let unchanged =
             merged_rules_for_type(&ctx, plain, alpha_children, plain_inner, None, false);
