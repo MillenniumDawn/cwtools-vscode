@@ -28,6 +28,7 @@
 * Mistakes inside `country_event = { ... }` and the other event effects are reported. The short form, `country_event = my_event.1`, used to accept any block. (#1817)
 * Completion now offers keys that the rules build from a template with text around the name, such as `enum[tech_category]_cost_factor`. They were left out unless the modifier list had them too, so on Millennium Dawn `cat_surface_ship_cost_factor` never appeared. (#1795)
 * A long completion list now keeps its best 1,000 matches. It used to rank only the first 4,000 it came across. On Millennium Dawn, `has_completed_focus = u` offered no focus that starts with U, and about a third of the suggestions in an empty `modifier` block changed each time the editor started.
+* Go to definition on a number such as `cost = 1` or `add_political_power = 50` no longer opens map files that happen to have that number as their id. A state given by its id, such as `owns_state = 669` or `state = 698` in a special project, still opens the state. On a key, go to definition now looks up the key before the value. (#1812)
 * Where a field takes either a defined thing, such as an idea or a character, or a variable, completion lists the defined things first. On Millennium Dawn, `has_character =` offered 845 variables and no characters.
 * Modifier keys complete with the capitals of their definition, such as `experience_gain_L_Inf_Bat_combat_factor` in Millennium Dawn and `BIOLOGICAL_species_trait_points_add` in Stellaris. They used to complete in lowercase.
 

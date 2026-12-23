@@ -122,6 +122,45 @@ fn scope_prefixed_type_ref(value: &str, ruleset: &RuleSet) -> Option<ReferenceHi
     None
 }
 
+/// The instance a value names where a rule takes it as a scope: `state = 698`
+/// under `scope[state]` is state 698 through the prefixless `state` link, whose
+/// output is that scope and whose data is `<state>`.
+pub(crate) fn scope_value_type_ref(
+    rule_type: &RuleType,
+    value: &str,
+    ruleset: &RuleSet,
+    type_index: &cwtools_info::TypeIndex,
+) -> Option<ReferenceHint> {
+    let RuleType::LeafRule {
+        right: NewField::ScopeField(scopes),
+        ..
+    } = rule_type
+    else {
+        return None;
+    };
+    ruleset
+        .link_inputs
+        .iter()
+        .filter(|li| li.prefix.is_none() && li.from_data)
+        .filter(|li| {
+            li.output_scope
+                .as_deref()
+                .is_some_and(|out| scopes.iter().any(|scope| scope.eq_ignore_ascii_case(out)))
+        })
+        .flat_map(|li| &li.data_source)
+        .filter_map(|ds| ds.strip_prefix('<').and_then(|s| s.strip_suffix('>')))
+        .find(|t| {
+            type_index
+                .instances(t)
+                .iter()
+                .any(|(_, inst)| inst.name == value)
+        })
+        .map(|t| ReferenceHint::TypeRef {
+            type_name: t.to_string(),
+            value: value.to_string(),
+        })
+}
+
 pub(crate) fn scope_link_key_type(
     ruleset: &RuleSet,
     type_index: &cwtools_info::TypeIndex,

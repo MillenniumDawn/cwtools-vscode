@@ -46,6 +46,32 @@ pub fn element_at_position(
     find_element_in_children(&file.root_children, &file.arena, &target, table)
 }
 
+/// Whether `(line, col)` falls on the key of the innermost `key = value` leaf
+/// there, rather than on its operator or value. `None` off any leaf.
+pub fn position_is_on_key(file: &ParsedFile, line: u32, col: u16) -> Option<bool> {
+    let target = cwtools_parser::ast::SourcePos { line, col };
+    let mut children = &file.root_children[..];
+    let mut on_key = None;
+    'descend: loop {
+        for child in children {
+            let Child::Leaf(idx) = child else { continue };
+            let leaf = &file.arena.leaves[*idx as usize];
+            if !pos_in_range(&target, &leaf.pos) {
+                continue;
+            }
+            let start = &leaf.value_pos.start;
+            on_key = Some((target.line, target.col) < (start.line, start.col));
+            if let Value::Clause(nested) = &leaf.value {
+                children = nested;
+                continue 'descend;
+            }
+            break 'descend;
+        }
+        break;
+    }
+    on_key
+}
+
 fn find_element_in_children(
     children: &[Child],
     arena: &Arena,

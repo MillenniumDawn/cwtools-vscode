@@ -18,7 +18,7 @@ use cwtools_validation::position::rules_at_pos;
 
 use crate::cursor::{
     CursorResolution, RuleCursorInfo, hint_from_rule_left, hint_from_rule_right,
-    scope_link_key_type,
+    scope_link_key_type, scope_value_type_ref,
 };
 use crate::paths::{canonicalize_uri_string, canonicalize_url, logical_path_from_uri};
 use crate::state::{
@@ -257,6 +257,32 @@ impl Backend {
         }
         let mut scope_link_key = false;
         let info_guard = self.state.info_service.read();
+        // `owns_state = 669` matches `scope[state]` before `<state>`, and
+        // `state = 698` in a special project has only `scope[state]`. A value that
+        // names an existing instance, through another overload or a link such as
+        // `state`, refers to that instance.
+        if let ReferenceHint::ScopeName { name } = &hint {
+            let value = cwtools_parser::unquote(name);
+            let type_ref = rctx
+                .value_rules
+                .iter()
+                .map(|(rule_type, _)| hint_from_rule_right(rule_type, &leaf.value, rs))
+                .find(|candidate| {
+                    matches!(candidate, ReferenceHint::TypeRef { type_name, value }
+                        if !info_guard
+                            .type_index
+                            .instances_named(type_name, cwtools_parser::unquote(value))
+                            .is_empty())
+                })
+                .or_else(|| {
+                    rctx.value_rules.iter().find_map(|(rule_type, _)| {
+                        scope_value_type_ref(rule_type, value, rs, &info_guard.type_index)
+                    })
+                });
+            if let Some(type_ref) = type_ref {
+                hint = type_ref;
+            }
+        }
         if !leaf.in_value
             && !leaf.key.is_empty()
             && !matches!(hint, ReferenceHint::TypeRef { .. })
@@ -450,6 +476,22 @@ impl Backend {
         let position_encoding = self.state.config.read().position_encoding.clone();
         let (line, col) = crate::paths::lsp_pos_to_source_in_text(&text, pos, &position_encoding);
         cwtools_info::element_at_position(&ast, line, col, &self.state.string_table)
+    }
+
+    /// Whether the cursor is on a leaf's key rather than its value.
+    pub(crate) fn cursor_on_key(
+        &self,
+        uri: &str,
+        pos: tower_lsp::lsp_types::Position,
+    ) -> Option<bool> {
+        let ast = self.ast_for(uri)?;
+        let text = {
+            let docs = self.state.documents.lock();
+            docs.get(uri).map(|doc| doc.text.clone())
+        }?;
+        let position_encoding = self.state.config.read().position_encoding.clone();
+        let (line, col) = crate::paths::lsp_pos_to_source_in_text(&text, pos, &position_encoding);
+        cwtools_info::position_is_on_key(&ast, line, col)
     }
 
     pub(crate) fn resolve_at_cursor(

@@ -1,6 +1,8 @@
 use serde_json::json;
 
-use crate::common::{GOTO_RULES, TestServer, bom, definition_locations, feature_request};
+use crate::common::{
+    GOTO_RULES, TestServer, bom, definition_locations, feature_request, feature_request_once,
+};
 
 /// Spawn a server with `rules`, write the loc `.yml` files under `localisation/`
 /// and the script files, then resolve textDocument/definition at (line, char) on
@@ -479,4 +481,63 @@ fn test_cwt_goto_type_reference_jumps_to_definition() {
         "type[focus] line, got: {}",
         result
     );
+}
+
+#[test]
+fn test_goto_skips_numbers_that_only_name_map_files() {
+    let rules = r#"
+types = {
+    type[state] = { path = "game/history/states" name_field = id }
+    type[decision] = { path = "game/common/decisions" }
+}
+links = {
+    state = {
+        output_scope = state
+        from_data = yes
+        data_source = <state>
+    }
+}
+scopes = {
+    State = { aliases = { state } }
+}
+state = { id = int }
+decision = {
+    cost = int
+    owns_state = scope[state]
+    owns_state = <state>
+    project_state = scope[state]
+    amount = scope[any]
+}
+"#;
+    let files = [
+        ("history/states/1-Home.txt", "state = { id = 1 }\n"),
+        (
+            "common/decisions/d.txt",
+            "my_dec = {\n\tcost = 1\n\towns_state = 1\n\tproject_state = 1\n\tamount = 1\n}\n",
+        ),
+    ];
+    let goto = |line: u32, character: u32| {
+        feature_request_once(
+            rules,
+            &files,
+            &[files[1].0],
+            json!({}),
+            files[1].0,
+            "textDocument/definition",
+            json!({ "position": { "line": line, "character": character } }),
+        )
+    };
+    // On the value and on the key of `cost = 1`, and a number taken as any scope.
+    for (line, character) in [(1, 8), (1, 2), (4, 10)] {
+        let result = goto(line, character);
+        assert!(result.is_null(), "{line}:{character} {result}");
+    }
+    // A state overload after the scope one, and a state given as a scope.
+    for (line, character) in [(2, 14), (3, 17)] {
+        let result = goto(line, character);
+        assert!(
+            result.to_string().contains("1-Home.txt"),
+            "{line}:{character} still resolves to the state: {result}"
+        );
+    }
 }

@@ -11,7 +11,7 @@ pub use cwtools_index::*;
 mod position;
 mod references;
 
-pub use position::{PositionElement, ReferenceHint, element_at_position};
+pub use position::{PositionElement, ReferenceHint, element_at_position, position_is_on_key};
 use references::{
     AliasKeyCache, CollectedRef, FileAliasSites, TypeRefRule, build_schema_keys,
     build_type_ref_keys, candidate_ref, classify_alias_key_sites, collect_alias_key_candidates,
@@ -1507,6 +1507,19 @@ effect = {
         assert!(global.is_global);
         let local = targets.iter().find(|t| t.name == "my_target").unwrap();
         assert!(!local.is_global);
+    }
+
+    #[test]
+    fn position_is_on_key_tells_the_key_from_the_value() {
+        let table = StringTable::new();
+        let parsed = parse_string("foo = bar\nouter = { inner = 1 }\n", &table);
+        let at = |line, col| crate::position_is_on_key(&parsed, line, col);
+        assert_eq!(at(1, 0), Some(true));
+        assert_eq!(at(1, 2), Some(true));
+        assert_eq!(at(1, 6), Some(false));
+        assert_eq!(at(2, 1), Some(true));
+        assert_eq!(at(2, 11), Some(true), "the nested key");
+        assert_eq!(at(2, 19), Some(false), "the nested value");
     }
 
     #[test]
