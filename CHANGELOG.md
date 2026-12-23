@@ -9,6 +9,7 @@
 * A `$PARAM$` in a Europa Universalis IV or Stellaris scripted effect is now accepted wherever the caller could pass a valid value: numbers, names, scopes, bare lines and block names. It was reported as a wrong value or an unknown name.
 * Europa Universalis IV on_actions that run on a province or a unit are checked in that scope. The scope set on a rule's `subtype[...]` block was ignored, so province effects there were reported as used on a country.
 * Types whose rules only tell their subtypes apart, such as Europa Universalis IV government mechanic powers, no longer report every other field as unexpected.
+* A value that does not match its rule now uses the severity the rule sets with `## severity`. A focus `cost` that is not a number, for example, is a warning as the HOI4 rules ask, where it used to be an error. The same goes for references to unknown types and events. (#1801)
 * Quoted text may span several lines, as the effects passed to Europa Universalis IV and Stellaris scripted effects do. The editor used to report an unclosed quote and check the lines inside as if they were outside the text. A quote that only lost its closing `"` is still reported.
 * Europa Universalis IV files under `common` are read and reported once. The rules list both `common` and most folders in it, so each file was read and its problems reported twice.
 * `PREV` inside an Europa Universalis IV `trigger_switch` reaches the right scope. A value such as `anglican` counted as a scope of its own.
