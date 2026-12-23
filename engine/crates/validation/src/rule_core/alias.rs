@@ -272,14 +272,16 @@ fn validate_alias_usage_uncached<'a>(
     };
     let mut overloads_conf =
         collect_overloads(ruleset, ctx.type_index, category, key, true, matched);
-    // A `= yes` or `= <type>` leaf is not a candidate for a block when a block
+    // A `= yes`, `= <type>` or `= value[...]` leaf is not a candidate for a block when a block
     // overload exists: it would accept the block, or report `{...}` as a name.
     // Likewise a block overload has nothing to say about a type reference.
     // Exclude them from the budget and scope checks as well as validation.
     if let Some(leaf) = leaf {
         let clause = matches!(&leaf.value, Value::Clause(_));
         if clause && overloads_conf.iter().any(|((rt, _), _)| is_block_rule(rt)) {
-            overloads_conf.retain(|((rt, _), _)| !is_specific_leaf(rt) && !is_type_leaf(rt));
+            overloads_conf.retain(|((rt, _), _)| {
+                !is_specific_leaf(rt) && !is_type_leaf(rt) && !is_value_get_leaf(rt)
+            });
         } else if !clause && overloads_conf.iter().any(|((rt, _), _)| is_type_leaf(rt)) {
             overloads_conf.retain(|((rt, _), _)| !is_block_rule(rt));
         }
@@ -542,6 +544,16 @@ fn is_type_leaf(rule: &RuleType) -> bool {
         rule,
         RuleType::LeafRule {
             right: NewField::TypeField(_),
+            ..
+        }
+    )
+}
+
+fn is_value_get_leaf(rule: &RuleType) -> bool {
+    matches!(
+        rule,
+        RuleType::LeafRule {
+            right: NewField::VariableGetField(_),
             ..
         }
     )

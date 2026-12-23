@@ -253,7 +253,7 @@ updates at once when that file is open, and at the next workspace scan otherwise
 
 | ID | Severity | Message | Meaning | Status |
 |---|---|---|---|---|
-| <a id="cw500"></a>CW500 | Error | Type '{}' not found | A type name referenced in rules or script has no definition. No F# equivalent. | Emitted (needs a base-game index: the check only runs once the type index is complete) |
+| <a id="cw500"></a>CW500 | Error | Type '{}' not found | A type name referenced in rules or script has no definition. Names in a plain list, such as `add_ideas = { a b }`, are checked for HOI4 only. No F# equivalent. | Emitted (needs a base-game index: the check only runs once the type index is complete) |
 
 CW501 (duplicate type) and CW502 (unused type) were Rust-invented IDs that have been retired in favour of their F# equivalents CW261 and CW239 respectively.
 

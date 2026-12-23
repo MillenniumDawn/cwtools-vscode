@@ -142,76 +142,19 @@ pub(super) fn validate_leaf(
                     .strip_prefix('"')
                     .and_then(|s| s.strip_suffix('"'))
                     .unwrap_or(raw_value);
-                if value_str.is_empty() {
-                    return;
-                }
-                // `var:name` and `$PARAM$` name the instance only at run time.
-                if value_str.starts_with('[')
-                    || value_str.contains('$')
-                    || starts_with_ci(value_str, "var:")
-                {
-                    return;
-                }
-                let type_name = match type_type {
-                    TypeType::Simple(n) => n.as_str(),
-                    TypeType::Complex { name, .. } => name.as_str(),
-                };
                 crate::references::mark_type_field_use(ctx, type_type, value_str);
-                // `<event.country_event>` is checked against every `event`: the
-                // subtype may be undecidable, but an unknown name is still wrong.
-                let base_type = cwtools_index::base_type_name(type_name);
-                if let Some(idx) = type_index
-                    && idx.complete
-                    && !idx.instances(base_type).is_empty()
-                {
-                    let (lookup_value, resolved): (&str, bool) = match type_type {
-                        TypeType::Complex { prefix, suffix, .. } => {
-                            let mut v = value_str;
-                            if !prefix.is_empty() {
-                                v = v.strip_prefix(prefix.as_str()).unwrap_or(v);
-                            }
-                            if !suffix.is_empty() {
-                                v = v.strip_suffix(suffix.as_str()).unwrap_or(v);
-                            }
-                            let resolved = idx.contains(base_type, v)
-                                || idx.contains(base_type, value_str)
-                                || idx.contains(
-                                    base_type,
-                                    &format!("{}{}{}", prefix, value_str, suffix),
-                                );
-                            (v, resolved)
-                        }
-                        _ => (value_str, idx.contains(base_type, value_str)),
-                    };
-                    if !resolved {
-                        let is_event = base_type == "event";
-                        let (code, message) = if is_event {
-                            let c = &error_codes::CW222_UNDEFINED_EVENT;
-                            (c, c.format(&[lookup_value]))
-                        } else {
-                            let key = table
-                                .with_string(leaf.key.normal, |s| s.to_string())
-                                .unwrap_or_default();
-                            (
-                                &error_codes::CW500_TYPE_NOT_FOUND,
-                                format!(
-                                    "Field '{}' references '{}' which is not a known instance of type '{}'",
-                                    key, lookup_value, type_name
-                                ),
-                            )
-                        };
-                        errors.push(
-                            ValidationError::from_code_with(
-                                code,
-                                rule_severity(opts, code.severity),
-                                file_path,
-                                leaf.pos.start.line,
-                                leaf.pos.start.col,
-                                message,
-                            )
-                            .with_end(leaf.pos.end),
-                        );
-                    }
+                if let Some(lookup_value) = missing_instance(ctx, type_type, value_str) {
+                    let key = table
+                        .with_string(leaf.key.normal, |s| s.to_string())
+                        .unwrap_or_default();
+                    errors.push(missing_instance_error(
+                        ctx,
+                        &format!("Field '{key}'"),
+                        type_type,
+                        lookup_value,
+                        opts,
+                        leaf.pos,
+                    ));
                 }
             });
             return;
@@ -439,6 +382,77 @@ pub(super) fn unknown_country_tag_error(
     .with_end(pos.end)
 }
 
+fn type_field_name(type_type: &TypeType) -> &str {
+    match type_type {
+        TypeType::Simple(name) | TypeType::Complex { name, .. } => name,
+    }
+}
+
+/// The name `value` looks up, when no loaded file defines an instance of the type by it.
+/// `None` also when that cannot be known: no base game, or a name built at run time.
+pub(super) fn missing_instance<'v>(
+    ctx: &ValidationCtx,
+    type_type: &TypeType,
+    value: &'v str,
+) -> Option<&'v str> {
+    // `var:name` and `$PARAM$` name the instance only at run time.
+    if value.is_empty()
+        || value.starts_with('[')
+        || value.contains('$')
+        || starts_with_ci(value, "var:")
+    {
+        return None;
+    }
+    // `<event.country_event>` is checked against every `event`: the
+    // subtype may be undecidable, but an unknown name is still wrong.
+    let base_type = cwtools_index::base_type_name(type_field_name(type_type));
+    let idx = ctx
+        .type_index
+        .filter(|idx| idx.complete && !idx.instances(base_type).is_empty())?;
+    let mut lookup = value;
+    let mut resolved = idx.contains(base_type, value);
+    if let TypeType::Complex { prefix, suffix, .. } = type_type {
+        lookup = lookup.strip_prefix(prefix.as_str()).unwrap_or(lookup);
+        lookup = lookup.strip_suffix(suffix.as_str()).unwrap_or(lookup);
+        resolved = resolved
+            || idx.contains(base_type, lookup)
+            || idx.contains(base_type, &format!("{prefix}{value}{suffix}"));
+    }
+    (!resolved).then_some(lookup)
+}
+
+/// The error for a name `missing_instance` found. `subject` says where it is written.
+pub(super) fn missing_instance_error(
+    ctx: &ValidationCtx,
+    subject: &str,
+    type_type: &TypeType,
+    name: &str,
+    opts: &Options,
+    pos: SourceRange,
+) -> ValidationError {
+    let type_name = type_field_name(type_type);
+    let (code, message) = if cwtools_index::base_type_name(type_name) == "event" {
+        let code = &error_codes::CW222_UNDEFINED_EVENT;
+        (code, code.format(&[name]))
+    } else {
+        (
+            &error_codes::CW500_TYPE_NOT_FOUND,
+            format!(
+                "{subject} references '{name}' which is not a known instance of type '{type_name}'"
+            ),
+        )
+    };
+    ValidationError::from_code_with(
+        code,
+        rule_severity(opts, code.severity),
+        ctx.file_path,
+        pos.start.line,
+        pos.start.col,
+        message,
+    )
+    .with_end(pos.end)
+}
+
 /// Whether every error in a failed overload says that a name is not defined.
 pub(super) fn only_unknown_names(errors: &[ValidationError]) -> bool {
     errors.iter().all(|error| {
@@ -456,13 +470,21 @@ pub(super) fn only_unknown_names(errors: &[ValidationError]) -> bool {
 /// nothing sets, or a bare number where a scope can go. Such a match must not
 /// hide a `<type>` or country tag overload that looked the name up in vain.
 pub(super) fn accepts_unknown_name(ctx: &ValidationCtx, rule: &RuleType, value: &Value) -> bool {
-    let (RuleType::LeafRule { right, .. }, Some(index)) = (rule, ctx.type_index) else {
+    matches!(rule, RuleType::LeafRule { right, .. } if field_accepts_unknown_name(ctx, right, value))
+}
+
+pub(super) fn field_accepts_unknown_name(
+    ctx: &ValidationCtx,
+    field: &NewField,
+    value: &Value,
+) -> bool {
+    let Some(index) = ctx.type_index else {
         return false;
     };
     if ctx.game != Some(Game::Hoi4) {
         return false;
     }
-    match (right, value) {
+    match (field, value) {
         (NewField::ScopeField(_), Value::Int(_)) => true,
         (NewField::VariableGetField(namespace), Value::String(_) | Value::QString(_)) => {
             with_leaf_value_str(value, ctx.table, |raw| {

@@ -489,7 +489,8 @@ fn collect_type_instances_inner(
 }
 
 /// Add the members of value sets that a type's own fields declare, such as
-/// `slot = value_set[idea_slot]` in HOI4 idea categories. Only the file's instances of
+/// `slot = value_set[idea_slot]` in HOI4 idea categories or `idea_token` in the `advisor`
+/// blocks of a character. Only the file's instances of
 /// that type count, so the same key elsewhere adds nothing.
 pub fn collect_type_value_sets(
     ruleset: &RuleSet,
@@ -506,26 +507,7 @@ pub fn collect_type_value_sets(
             continue;
         }
         let mut read_body = |children: &[Child]| {
-            for child in children {
-                let Child::Leaf(idx) = child else { continue };
-                let leaf = &arena.leaves[*idx as usize];
-                let (Value::String(t) | Value::QString(t)) = &leaf.value else {
-                    continue;
-                };
-                let ns = table
-                    .with_string(leaf.key.normal, |key| {
-                        fields
-                            .iter()
-                            .find(|(field, _)| key.eq_ignore_ascii_case(field))
-                            .map(|(_, ns)| ns)
-                    })
-                    .flatten();
-                if let Some(ns) = ns {
-                    table.with_string(t.normal, |v| {
-                        dynamic_values::push_member(out, ns.clone(), v)
-                    });
-                }
-            }
+            dynamic_values::collect_value_set_block(fields, children, arena, table, out);
         };
         if td.type_per_file {
             read_body(&file.root_children);
@@ -1263,6 +1245,50 @@ third = {
                 "unkeyed_flag"
             ],
             "hidden_flag sits inside a variable-namespace block"
+        );
+    }
+
+    #[test]
+    fn type_value_sets_are_read_from_nested_blocks() {
+        // #1821: advisors sit in blocks of a character, or of one of its instances.
+        let table = StringTable::new();
+        let rs = cwtools_rules::rules_converter::ast_to_ruleset(
+            &parse_string(
+                r#"
+types = {
+	type[character] = {
+		path = "game/common/characters"
+		skip_root_key = characters
+	}
+}
+character = {
+	name = scalar
+	advisor = {
+		idea_token = value_set[advisor_token]
+	}
+	instance = {
+		advisor = {
+			idea_token = value_set[advisor_token]
+		}
+	}
+}
+"#,
+                &table,
+            ),
+            &table,
+        );
+        let file = parse_string(
+            "characters = {\n\tTAG_x = {\n\t\tidea_token = outside\n\t\tadvisor = { idea_token = one }\n\t\tadvisor = { idea_token = two }\n\t\tinstance = { advisor = { idea_token = three } }\n\t}\n}\n",
+            &table,
+        );
+        let mut got = HashMap::new();
+        collect_type_value_sets(&rs, &file, "common/characters/TAG.txt", &table, &mut got);
+        assert_eq!(
+            got,
+            HashMap::from([(
+                "advisor_token".to_string(),
+                ["one", "two", "three"].map(String::from).to_vec()
+            )])
         );
     }
 

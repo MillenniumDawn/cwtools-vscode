@@ -1,3 +1,4 @@
+use cwtools_game::constants::Game;
 use cwtools_game::scope_engine::ScopeContext;
 use cwtools_parser::{
     ast::{Child, Value},
@@ -18,8 +19,9 @@ const INLINE_SCRIPT: &str = "inline_script";
 
 use super::alias::validate_alias_usage;
 use super::leaf::{
-    accepts_unknown_name, check_variable_get, field_matches_value, field_scope_error, is_off_map,
-    missing_value_quotes, only_unknown_names, validate_leaf, value_quote_error,
+    accepts_unknown_name, check_variable_get, field_accepts_unknown_name, field_matches_value,
+    field_scope_error, is_off_map, missing_instance, missing_instance_error, missing_value_quotes,
+    only_unknown_names, validate_leaf, value_quote_error,
 };
 use super::matching::{
     KeptMatch, MatchingCandidatesIndex, get_rule_key, rule_matches_keeping_alias, scan_candidates,
@@ -785,6 +787,8 @@ fn count_and_validate_children<'r>(
                     }
                 } else {
                     let mut first_match = None;
+                    let mut missing = None;
+                    let mut known = false;
                     let mut rejected_group = None;
                     let mut needs_quotes = false;
                     for (rule_idx, (rule_type, opts)) in rules.iter().enumerate() {
@@ -818,6 +822,27 @@ fn count_and_validate_children<'r>(
                         if first_match.is_none() {
                             first_match = Some(right);
                         }
+                        if ctx.game != Some(Game::Hoi4) {
+                            continue;
+                        }
+                        let error = if let NewField::TypeField(type_type) = right {
+                            with_leaf_value_str(&lv.value, table, |raw| {
+                                missing_instance(ctx, type_type, unquote(raw)).map(|name| {
+                                    let subject = "Bare value";
+                                    missing_instance_error(
+                                        ctx, subject, type_type, name, opts, lv.pos,
+                                    )
+                                })
+                            })
+                        } else {
+                            None
+                        };
+                        known |=
+                            error.is_none() && !field_accepts_unknown_name(ctx, right, &lv.value);
+                        missing = missing.or(error);
+                    }
+                    if !known {
+                        errors.extend(missing);
                     }
                     if let Some(right) = first_match {
                         if let NewField::VariableGetField(ns) = right {

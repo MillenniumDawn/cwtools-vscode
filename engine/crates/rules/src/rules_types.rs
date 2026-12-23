@@ -23,6 +23,43 @@ type ValueSetEffectFields = rustc_hash::FxHashMap<String, Vec<(String, String)>>
 /// trigger files when a config uses it without defining it.
 pub const SCRIPTED_EFFECT_PARAMS: &str = "scripted_effect_params";
 
+/// The `key = value_set[ns]` fields of a rule block and of the blocks nested in it.
+/// `variable` is left out, because variables are collected by the effects that set them.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ValueSetBlock {
+    pub fields: Vec<(String, String)>,
+    pub blocks: Vec<(String, ValueSetBlock)>,
+}
+
+impl ValueSetBlock {
+    fn is_empty(&self) -> bool {
+        self.fields.is_empty() && self.blocks.is_empty()
+    }
+
+    fn read(&mut self, rules: &[NewRule]) {
+        for (rule, _) in rules {
+            match rule {
+                RuleType::LeafRule {
+                    left: NewField::SpecificField(key),
+                    right: NewField::VariableSetField(ns),
+                } if ns != "variable" => self.fields.push((key.clone(), ns.clone())),
+                RuleType::SubtypeRule { rules, .. } => self.read(rules),
+                RuleType::NodeRule {
+                    left: NewField::SpecificField(key),
+                    rules,
+                } => {
+                    let mut nested = ValueSetBlock::default();
+                    nested.read(rules);
+                    if !nested.is_empty() {
+                        self.blocks.push((key.clone(), nested));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct RuleSet {
     pub types: Vec<TypeDefinition>,
@@ -50,7 +87,8 @@ pub struct RuleSet {
     type_reference_rules: rustc_hash::FxHashMap<String, Vec<TypeReferenceRule>>,
     value_set_effects: rustc_hash::FxHashMap<String, String>,
     value_set_effect_fields: rustc_hash::FxHashMap<String, Vec<(String, String)>>,
-    type_value_set_fields: rustc_hash::FxHashMap<usize, Vec<(String, String)>>,
+    type_value_set_fields: rustc_hash::FxHashMap<usize, ValueSetBlock>,
+    value_set_effect_blocks: rustc_hash::FxHashMap<String, ValueSetBlock>,
     enum_values_lower: Vec<rustc_hash::FxHashSet<String>>,
     enum_has_at: Vec<bool>,
     value_sets: rustc_hash::FxHashMap<String, rustc_hash::FxHashSet<String>>,
@@ -521,6 +559,7 @@ impl RuleSet {
             value_set_effects: rustc_hash::FxHashMap::default(),
             value_set_effect_fields: rustc_hash::FxHashMap::default(),
             type_value_set_fields: rustc_hash::FxHashMap::default(),
+            value_set_effect_blocks: rustc_hash::FxHashMap::default(),
             enum_values_lower: Vec::new(),
             enum_has_at: Vec::new(),
             value_sets: rustc_hash::FxHashMap::default(),
@@ -662,6 +701,7 @@ impl RuleSet {
             }
         }
         self.type_value_set_fields = self.type_value_set_field_definitions();
+        self.value_set_effect_blocks = self.value_set_effect_block_definitions();
         let reference_roots = self
             .root_rules
             .iter()
@@ -1007,40 +1047,50 @@ impl RuleSet {
         (effects, fields)
     }
 
-    /// `key = value_set[ns]` fields at the top of a type's body or of one of its
-    /// subtype blocks, such as `slot = value_set[idea_slot]` in HOI4's `idea_category`.
-    /// Keyed by index into `types`. `variable` is left out, because variables are
-    /// collected by the effects that set them.
-    pub fn type_value_set_fields(&self) -> &rustc_hash::FxHashMap<usize, Vec<(String, String)>> {
+    /// `key = value_set[ns]` fields in a type's body, its subtype blocks and the blocks
+    /// nested in them, such as `slot = value_set[idea_slot]` in HOI4's `idea_category` or
+    /// `advisor = { idea_token = value_set[advisor_token] }` in its `character`.
+    /// Keyed by index into `types`.
+    pub fn type_value_set_fields(&self) -> &rustc_hash::FxHashMap<usize, ValueSetBlock> {
         self.assert_reindexed();
         &self.type_value_set_fields
     }
 
-    fn type_value_set_field_definitions(
-        &self,
-    ) -> rustc_hash::FxHashMap<usize, Vec<(String, String)>> {
-        fn collect(rules: &[NewRule], out: &mut Vec<(String, String)>) {
-            for (rule, _) in rules {
-                match rule {
-                    RuleType::LeafRule {
-                        left: NewField::SpecificField(key),
-                        right: NewField::VariableSetField(ns),
-                    } if ns != "variable" => out.push((key.clone(), ns.clone())),
-                    RuleType::SubtypeRule { rules, .. } => collect(rules, out),
-                    _ => {}
-                }
-            }
-        }
-        let mut by_type = rustc_hash::FxHashMap::<usize, Vec<_>>::default();
+    fn type_value_set_field_definitions(&self) -> rustc_hash::FxHashMap<usize, ValueSetBlock> {
+        let mut by_type = rustc_hash::FxHashMap::<usize, ValueSetBlock>::default();
         for root in &self.root_rules {
             if let RootRule::TypeRule(name, (RuleType::NodeRule { rules, .. }, _)) = root
                 && let Some(&type_idx) = self.type_by_name.get(name)
             {
-                collect(rules, by_type.entry(type_idx).or_default());
+                by_type.entry(type_idx).or_default().read(rules);
             }
         }
-        by_type.retain(|_, fields| !fields.is_empty());
+        by_type.retain(|_, block| !block.is_empty());
         by_type
+    }
+
+    /// The same fields for effects and triggers, keyed by lowercase name. Kept only where a
+    /// nested block declares one, such as `advisor` in HOI4's `add_advisor_role`;
+    /// `value_set_effect_fields` covers the direct fields.
+    pub fn value_set_effect_blocks(&self) -> &rustc_hash::FxHashMap<String, ValueSetBlock> {
+        self.assert_reindexed();
+        &self.value_set_effect_blocks
+    }
+
+    fn value_set_effect_block_definitions(&self) -> rustc_hash::FxHashMap<String, ValueSetBlock> {
+        let mut by_key = rustc_hash::FxHashMap::<String, ValueSetBlock>::default();
+        for (name, (rule, _)) in &self.aliases {
+            if let Some(("effect" | "trigger", key)) = name.split_once(':')
+                && let RuleType::NodeRule { rules, .. } = rule
+            {
+                by_key
+                    .entry(key.to_ascii_lowercase())
+                    .or_default()
+                    .read(rules);
+            }
+        }
+        by_key.retain(|_, block| !block.blocks.is_empty());
+        by_key
     }
 
     pub fn value_set_effects(&self) -> &rustc_hash::FxHashMap<String, String> {
