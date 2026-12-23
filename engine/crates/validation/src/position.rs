@@ -10,7 +10,7 @@ use crate::ctx::{AliasBranchBudget, InlineScriptExpansionBudget, SubtypeMergeMem
 use crate::resolve::{
     DispatchInput, PathCandidate, ResolvedType, find_rules_by_name, find_type_from_candidates,
     grandchild_candidates_for_wrapper, path_candidates_for_file, refine_grandchild_type,
-    resolve_root_child, type_has_content,
+    resolve_root_child,
 };
 use crate::rule_core::{
     MatchingCandidatesIndex, alias_overloads, alias_overloads_with_confidence,
@@ -291,7 +291,7 @@ fn rules_at_pos_from_candidates(
             && td.type_per_file
         {
             let inner_rules = find_rules_by_name(&td.name, ruleset);
-            if !type_has_content(td, inner_rules) {
+            if inner_rules.is_empty() {
                 return None;
             }
             return Some(enter_entity(
@@ -534,7 +534,7 @@ fn collect_entity_scope(
     if node_range.is_some_and(|range| range.end.line < start_line) {
         return;
     }
-    let (merged, matched, push_scope) =
+    let (merged, matched, subtype_scope) =
         merged_rules_for_type(ctx, type_def, children, inner_rules, node_key, false);
     if matched.is_empty() && merged.is_empty() && node_range.is_some() {
         return;
@@ -544,7 +544,7 @@ fn collect_entity_scope(
     seed_root_scope(
         scope_context,
         type_def,
-        push_scope,
+        subtype_scope,
         node_key,
         ctx.ruleset,
         ctx.game,
@@ -917,7 +917,7 @@ fn enter_entity(
     col: u16,
     for_completion: bool,
 ) -> RuleContext {
-    let (merged, _matched, push_scope) = merged_rules_for_type(
+    let (merged, _matched, subtype_scope) = merged_rules_for_type(
         ctx,
         type_def,
         children,
@@ -926,7 +926,7 @@ fn enter_entity(
         for_completion,
     );
     if let Some(sc) = scope_context.as_mut() {
-        seed_root_scope(sc, type_def, push_scope, node_key, ctx.ruleset, ctx.game);
+        seed_root_scope(sc, type_def, subtype_scope, node_key, ctx.ruleset, ctx.game);
     }
     descend(ctx, children, merged.as_ref(), scope_context, line, col)
 }
