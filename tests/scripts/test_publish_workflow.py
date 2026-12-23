@@ -420,3 +420,54 @@ def test_publish_requires_exact_source_ci_before_any_registry() -> None:
     assert "github.event_name == 'push'" in dispatch and "refs/heads/main" in dispatch
     assert 'ci_run_id="$GITHUB_RUN_ID"' in dispatch
     assert "checkout" not in dispatch
+
+
+@pytest.mark.parametrize(
+    ("jobs", "code", "message"),
+    [
+        (["success", "success"], 0, ""),
+        (["success", "failure"], 1, "::error::"),
+        (["timed_out", "success"], 1, "::error::"),
+        # No runner was free, or a newer push took over.
+        (["success", "cancelled"], 0, "::warning::"),
+        (["queued", "in_progress"], 0, "::warning::"),
+        (None, 0, "::warning::"),
+    ],
+)
+def test_only_failed_macos_tests_block_a_publish(
+    tmp_path: Path, jobs: list[str] | None, code: int, message: str
+) -> None:
+    step = workflow_step(
+        job_scope(PUBLISH.read_text(encoding="utf-8"), "verify"),
+        "Refuse a commit whose macOS tests failed",
+    )
+    script = textwrap.dedent(step.split("run: |\n", 1)[1])
+    lines = "\n".join(f"job {i}: {state}" for i, state in enumerate(jobs or []))
+    fake = tmp_path / "gh"
+    fake.write_text(
+        "#!/bin/sh\n"
+        'case "$2" in\n'
+        f"*/workflows/macos.yml/runs*) echo '{'7' if jobs else ''}' ;;\n"
+        f"*/runs/7/jobs) echo '{lines}' ;;\n"
+        "*) exit 9 ;;\n"
+        "esac\n",
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
+    result = subprocess.run(
+        ["bash", "-e", "-o", "pipefail", "-c", script],
+        capture_output=True,
+        check=False,
+        encoding="utf-8",
+        env={
+            **os.environ,
+            "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+            "GITHUB_REPOSITORY": "o/r",
+            "SOURCE_SHA": "a" * 40,
+        },
+    )
+    assert result.returncode == code, result.stderr
+    if message:
+        assert message in result.stdout
+    else:
+        assert "::" not in result.stdout

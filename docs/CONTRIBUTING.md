@@ -56,6 +56,7 @@ You do not need to build, tag, or publish locally. After CI passes on the merged
 
 - **One publisher failed:** rerun that job in the original Publish run. Successful publishers do not need a retry. If the GitHub release already exists and the original run is no longer usable, dispatch Publish against its existing tag, not `main`.
 - **CI did not start Publish:** rerun the failed dispatch job in the original CI run. Publish still requires successful CI for that exact commit.
+- **macOS tests failed:** Publish refuses the commit. macOS tests run in their own workflow on `main`. GitHub cancels them when no macOS runner is free; that does not block a release, and Publish shows a warning instead. Rerun the cancelled jobs when you want the result.
 - **The release needs a fix:** check the failed run and its draft `fix/release-v<x.y.z>` PR, if present. Without a tag, the next push to `main` can retry the version with the *new* commit. If the fix changes shipped code, bump the version; registries will not replace an upload they already accepted.
 
 ## Syntax highlighting
@@ -162,8 +163,8 @@ python scripts/build/python_coverage.py
 The weekly Python tooling dependency audit checks the locked dev group with uv 0.13.9 against OSV for Linux x86-64, Windows x86-64, and macOS ARM64 Python 3.12. It prints the check time and each target. This is contributor/release tooling, not the shipped extension runtime. Advisories and lookup errors both fail the audit; inspect the uv output before deciding what needs an upgrade. Other interpreter and architecture combinations are not covered by that scheduled check.
 
 The `Python lint & tests` CI job runs that list, with pytest under the
-coverage script, and the `Non-UI tests` jobs run pytest on Windows and macOS
-from the same lock. mypy is in strict mode and pylint has to stay at 10.00.
+coverage script, and the `Non-UI tests` jobs run pytest on Windows (CI) and macOS
+(the [macOS workflow](../.github/workflows/macos.yml)) from the same lock. mypy is in strict mode and pylint has to stay at 10.00.
 Activation above is only for running the individual tools by hand. Once the
 [hooks](../.pre-commit-config.yaml) are installed and `uv` is on PATH,
 ordinary commits and pushes use Python 3.12 and the locked dev group without
