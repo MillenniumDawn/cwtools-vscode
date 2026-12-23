@@ -938,12 +938,27 @@ impl RuleSet {
                 }
             }
         }
-        fn collect_binding_fields(rule: &RuleType, out: &mut Vec<(String, String)>) {
+        fn collect_binding_fields(
+            rule: &RuleType,
+            enums: &[EnumDefinition],
+            out: &mut Vec<(String, String)>,
+        ) {
             match rule {
                 RuleType::LeafRule {
                     left: NewField::SpecificField(key),
                     right: NewField::VariableSetField(ns),
                 } => out.push((key.to_ascii_lowercase(), ns.clone())),
+                // EU4 `export_to_variable` takes `which` or `variable_name`.
+                RuleType::LeafRule {
+                    left: NewField::ValueField(ValueType::Enum(name)),
+                    right: NewField::VariableSetField(ns),
+                } => out.extend(
+                    enums
+                        .iter()
+                        .filter(|definition| definition.key == *name)
+                        .flat_map(|definition| &definition.values)
+                        .map(|key| (key.to_ascii_lowercase(), ns.clone())),
+                ),
                 RuleType::NodeRule { left, rules } => {
                     if let NewField::SpecificField(key) = left {
                         for (rt, _) in rules.iter() {
@@ -956,12 +971,12 @@ impl RuleSet {
                         }
                     }
                     for (rt, _) in rules.iter() {
-                        collect_binding_fields(rt, out);
+                        collect_binding_fields(rt, enums, out);
                     }
                 }
                 RuleType::ValueClauseRule { rules } | RuleType::SubtypeRule { rules, .. } => {
                     for (rt, _) in rules.iter() {
-                        collect_binding_fields(rt, out);
+                        collect_binding_fields(rt, enums, out);
                     }
                 }
                 _ => {}
@@ -980,7 +995,7 @@ impl RuleSet {
                         .or_insert_with(|| ns.to_string());
                 }
                 let mut bindings = Vec::new();
-                collect_binding_fields(rule, &mut bindings);
+                collect_binding_fields(rule, &self.enums, &mut bindings);
                 if !bindings.is_empty() {
                     fields
                         .entry(key.to_ascii_lowercase())

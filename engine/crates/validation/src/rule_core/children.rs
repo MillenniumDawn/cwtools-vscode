@@ -159,7 +159,11 @@ fn validate_leaf_against_rule<'a>(
             } else if let Value::Clause(clause_children) = &leaf.value {
                 let saved = scope_context.as_ref().map(|sc| sc.save());
                 if let Some(sc) = scope_context.as_mut() {
-                    enter_block_scope(sc, key, opts, ctx.game, false, ctx.type_index);
+                    // A free-text key may match an instance's name without naming a scope.
+                    let instances = ctx
+                        .type_index
+                        .filter(|_| !matches!(left, NewField::ScalarField));
+                    enter_block_scope(sc, key, opts, ctx.game, false, instances);
                 }
                 validate_children(
                     ctx,

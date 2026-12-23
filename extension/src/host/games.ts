@@ -20,7 +20,7 @@ export interface GameDef {
 	contentHint?: string;
 }
 
-export const RULES_MANIFEST_REVISION = 4;
+export const RULES_MANIFEST_REVISION = 5;
 
 // Order matters: more-specific newer game hints sit before older prefixes
 // ("crusader kings iii" contains "crusader kings ii"; EU5 runs before EU4's
@@ -70,7 +70,7 @@ export const GAMES: GameDef[] = [
 		id: "eu4",
 		display: "Europa Universalis IV",
 		repo: "https://github.com/MillenniumDawn/cwtools-eu4-config",
-		repoRef: "a85622d368bbb7afca938ed70fdd5eda44aec769", // 2026-08-05
+		repoRef: "169ae14555dfaa510f60ca259bfbe5dedf37a853", // 2026-12-22
 		exeName: "eu4",
 		binariesPrefix: false,
 		folderHint: /(eu4|europa)/,

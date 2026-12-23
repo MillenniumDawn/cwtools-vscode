@@ -150,6 +150,43 @@ fn validator_skips_index_only_path_type() {
     );
 }
 
+/// The fields inside `subtype[...]` only tell subtypes apart. They are not the
+/// type's rules, so they must not make the other fields unexpected.
+#[test]
+fn validator_skips_a_type_with_subtypes_but_no_rule_body() {
+    let rules = r#"
+types = {
+    type[power] = {
+        path = "game/common/powers"
+        subtype[growing] = { base_growth = float }
+    }
+}
+"#;
+    let script = "my_power = {\n\tmax = 100\n\tbase_growth = 0.5\n}\n";
+    let errors = validate(rules, script, &at("game/common/powers/test.txt"));
+    assert!(errors.is_empty(), "got: {errors:?}");
+}
+
+/// EU4 has a `luck` static modifier, and a `luck` type for a file elsewhere.
+#[test]
+fn a_root_key_named_like_a_type_from_another_folder_is_not_that_type() {
+    let rules = r#"
+types = {
+    type[luck] = { path = "game/common" path_file = "lucky.txt" }
+    type[modifier] = { path = "game/common/modifiers" }
+}
+luck = { luck_only = int }
+modifier = { modifier_only = int }
+"#;
+    let modifier = "luck = {\n\tmodifier_only = 1\n}\n";
+    let errors = validate(rules, modifier, &at("game/common/modifiers/a.txt"));
+    assert!(errors.is_empty(), "got: {errors:?}");
+
+    let lucky = "luck = {\n\tluck_only = 1\n}\n";
+    let errors = validate(rules, lucky, &at("game/common/lucky.txt"));
+    assert!(errors.is_empty(), "got: {errors:?}");
+}
+
 // ── Entity vs Wrapper resolution
 //
 // A plain typed root (no skip_root_key) is an Entity: validate the node itself.

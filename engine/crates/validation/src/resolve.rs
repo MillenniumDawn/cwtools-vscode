@@ -21,19 +21,26 @@ pub(crate) fn skip_root_key_tail(
     type_def.skip_root_key.get(1..).unwrap_or(&[])
 }
 
-pub(crate) fn find_type_and_rules<'a>(
-    name: &str,
-    ruleset: &'a RuleSet,
-) -> Option<(&'a TypeDefinition, &'a [(RuleType, Options)])> {
-    let type_def = ruleset
-        .type_by_name()
-        .get(name)
-        .map(|&i| &ruleset.types[i])?;
-    let rules = find_rules_by_name(name, ruleset);
-    Some((type_def, rules))
+/// The type named like `root_key`, unless this file's folder belongs to other types:
+/// EU4 has a `luck` static modifier and a `luck` type for a file elsewhere.
+fn type_named_by_root_key<'a>(
+    input: &DispatchInput<'a>,
+    root_key: &str,
+) -> Option<&'a TypeDefinition> {
+    let &index = input.ruleset.type_by_name().get(root_key)?;
+    let type_def = &input.ruleset.types[index];
+    let applies = if input.path_candidates.is_empty() {
+        type_extension_matches(input.file_path, type_def)
+    } else {
+        input
+            .path_candidates
+            .iter()
+            .any(|candidate| std::ptr::eq(candidate.type_def, type_def))
+    };
+    applies.then_some(type_def)
 }
 
-pub(crate) fn type_extension_matches(file_path: &str, t: &TypeDefinition) -> bool {
+fn type_extension_matches(file_path: &str, t: &TypeDefinition) -> bool {
     match &t.path_options.path_ext_lower {
         None => true,
         Some(ext) => {
@@ -48,25 +55,6 @@ pub(crate) fn type_extension_matches(file_path: &str, t: &TypeDefinition) -> boo
                 .is_some_and(|e| e == ext.as_str())
         }
     }
-}
-
-pub(crate) fn find_type_and_rules_for_file<'a>(
-    name: &str,
-    file_path: &str,
-    ruleset: &'a RuleSet,
-) -> Option<(&'a TypeDefinition, &'a [(RuleType, Options)])> {
-    let by_name = find_type_and_rules(name, ruleset);
-    if let Some((td, _)) = by_name {
-        if type_extension_matches(file_path, td) {
-            return by_name;
-        }
-        let file_path_lower = file_path.to_lowercase();
-        if let Some(t) = find_type_by_path_and_key(&file_path_lower, Some(name), ruleset) {
-            return Some((t, find_rules_by_name(&t.name, ruleset)));
-        }
-        return None;
-    }
-    by_name
 }
 
 pub(crate) fn find_rules_by_name<'a>(
@@ -184,15 +172,6 @@ pub(crate) fn find_type_from_candidates<'a>(
     best
 }
 
-pub(crate) fn find_type_by_path_and_key<'a>(
-    file_path_lower: &str,
-    root_key: Option<&str>,
-    ruleset: &'a RuleSet,
-) -> Option<&'a TypeDefinition> {
-    let candidates = path_candidates_for_file(file_path_lower, ruleset);
-    find_type_from_candidates(&candidates, root_key)
-}
-
 pub(crate) fn grandchild_candidates_for_wrapper<'a>(
     path_candidates: &[PathCandidate<'a>],
     wrapper_root_key: &str,
@@ -236,17 +215,13 @@ pub(crate) fn refine_grandchild_type<'a>(
     match find_grandchild_type(candidates, gc_key) {
         Some(t) => {
             let r = find_rules_by_name(&t.name, ruleset);
-            if !type_has_content(t, r) {
+            if r.is_empty() {
                 return None;
             }
             Some((t, r))
         }
         None => type_key_matches(type_def, gc_key).then_some((type_def, inner_rules)),
     }
-}
-
-pub(crate) fn type_has_content(td: &TypeDefinition, rules: &[(RuleType, Options)]) -> bool {
-    !rules.is_empty() || td.subtypes.iter().any(|st| !st.rules.is_empty())
 }
 
 pub(crate) fn best_content_type<'a>(
@@ -256,7 +231,7 @@ pub(crate) fn best_content_type<'a>(
 ) -> Option<&'a TypeDefinition> {
     let filtered: Vec<PathCandidate<'a>> = candidates
         .iter()
-        .filter(|c| type_has_content(c.type_def, find_rules_by_name(&c.type_def.name, ruleset)))
+        .filter(|c| !find_rules_by_name(&c.type_def.name, ruleset).is_empty())
         .map(|c| PathCandidate {
             type_def: c.type_def,
             base_weight: c.base_weight,
@@ -291,13 +266,12 @@ pub(crate) fn resolve_root_child<'a>(
 ) -> ResolvedType<'a> {
     let ruleset = input.ruleset;
 
-    if let Some((td, inner_rules)) =
-        find_type_and_rules_for_file(root_key, input.file_path, ruleset)
-    {
+    if let Some(td) = type_named_by_root_key(input, root_key) {
+        let inner_rules = find_rules_by_name(&td.name, ruleset);
         let skips = should_skip_root_key(root_key, td);
         let skip_gate_ok = td.skip_root_key.is_empty() || skips;
         let key_gate_ok = !td.skip_root_key.is_empty() || type_key_matches(td, root_key);
-        if type_has_content(td, inner_rules) && skip_gate_ok && key_gate_ok {
+        if !inner_rules.is_empty() && skip_gate_ok && key_gate_ok {
             return if skips {
                 ResolvedType::Wrapper {
                     type_def: td,
@@ -317,7 +291,7 @@ pub(crate) fn resolve_root_child<'a>(
         return ResolvedType::None;
     };
     let mut inner_rules = find_rules_by_name(&td.name, ruleset);
-    if !type_has_content(td, inner_rules) {
+    if inner_rules.is_empty() {
         if !input.allow_content_fallback {
             return ResolvedType::None;
         }
