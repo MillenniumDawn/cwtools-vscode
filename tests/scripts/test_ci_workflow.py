@@ -7,6 +7,7 @@ from workflow_helpers import job_scope, workflow_step
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CI = REPO_ROOT / ".github" / "workflows" / "ci.yml"
+MACOS = REPO_ROOT / ".github" / "workflows" / "macos.yml"
 LIVE_SETTINGS = REPO_ROOT / "extension" / "test" / "host" / "liveSettings.test.ts"
 
 
@@ -125,14 +126,21 @@ def test_docs_the_engine_embeds_are_not_docs_only() -> None:
     assert ".previous_filename" in scope
 
 
-def test_macos_runs_on_main_pushes_only() -> None:
-    workflow = CI.read_text(encoding="utf-8")
-    for job in ("non-ui-native", "test-rs"):
-        matrix = job_scope(workflow, job)
-        assert "github.event_name == 'pull_request' && '[" in matrix
-        pr_list = matrix.split("== 'pull_request' && '", 1)[1].split("'", 1)[0]
-        assert "macos" not in pr_list
-        assert "macos-latest" in matrix
+def test_macos_runs_outside_the_ci_run_that_gates_a_release() -> None:
+    assert "macos-latest" not in CI.read_text(encoding="utf-8")
+    macos = MACOS.read_text(encoding="utf-8")
+    triggers = macos.split("\nname:", 1)[0]
+    assert "branches:\n      - main\n" in triggers
+    assert "pull_request" not in triggers
+    assert "cancel-in-progress: true" in macos
+    # The same commands as the Linux and Windows jobs.
+    ci = CI.read_text(encoding="utf-8")
+    for job in ("test-rs", "non-ui-native"):
+        mac_job = job_scope(macos, job)
+        assert "runs-on: macos-latest" in mac_job
+        commands = set(re.findall(r"run: (.+)", mac_job))
+        assert commands
+        assert commands <= set(re.findall(r"run: (.+)", job_scope(ci, job)))
 
 
 def test_linux_guards_consume_one_cli_without_a_cross_run_cache() -> None:

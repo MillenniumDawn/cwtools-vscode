@@ -1,0 +1,66 @@
+---
+# The macOS half of the Rust and non-UI tests, on main pushes. GitHub cancels a
+# macOS job after about 15 minutes when no runner is free. Inside ci.yml that
+# failed the whole run, and Publish only ships a commit whose CI run succeeded.
+# Here it stops nothing: Publish refuses a commit whose macOS tests failed, not
+# one whose tests never got a runner.
+"on":
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+name: macOS
+
+permissions:
+  contents: read
+
+# Only the newest commit on main is worth one of the org's scarcest runners.
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+
+jobs:
+  test-rs:
+    name: Rust build & test (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: engine
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+      - name: cargo build (debug)
+        run: cargo build --locked --workspace --all-targets --all-features
+      - name: cargo test
+        run: cargo test --locked --workspace --all-features --no-fail-fast
+
+  non-ui-native:
+    name: Non-UI tests (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node-npm
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          enable-cache: true
+      - name: Install Python checks
+        run: uv sync --locked --python 3.12
+      - name: Node unit tests
+        run: npm run test:node
+      - name: Python helper tests
+        run: uv run --locked pytest

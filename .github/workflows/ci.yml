@@ -157,8 +157,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS runs on main pushes only: its runners are the org's scarcest.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["windows-latest"]' || '["windows-latest","macos-latest"]') }}
+        # macOS runs in macos.yml, which a missing runner cannot turn into a
+        # failed CI run.
+        os: [windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -392,8 +393,8 @@ jobs:
         run: python3 scripts/workspace_manifest.py
 
   # Releases ship Linux, Windows, and macOS binaries, so a platform-only
-  # break must fail here before it ships. publish.yml separately builds the
-  # server binaries the vsix bundles.
+  # break must fail here or in macos.yml before it ships. publish.yml
+  # separately builds the server binaries the vsix bundles.
   test-rs:
     needs: scope
     if: github.event_name != 'schedule' && needs.scope.outputs.full == 'true'
@@ -401,8 +402,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS runs on main pushes only: its runners are the org's scarcest.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
+        # macOS runs in macos.yml, as above.
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:

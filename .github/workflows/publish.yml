@@ -271,6 +271,28 @@ jobs:
           gh api --paginate --slurp "$url?$query" > "$RUNNER_TEMP/ci-runs.json"
           GITHUB_SHA="$SOURCE_SHA" python3 scripts/build/release_decisions.py \
             < "$RUNNER_TEMP/ci-runs.json"
+      # Only a failed job blocks. GitHub cancels a macOS job that finds no
+      # runner, and a newer push cancels the older run.
+      - name: Refuse a commit whose macOS tests failed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url="repos/$GITHUB_REPOSITORY/actions/workflows/macos.yml/runs"
+          query="head_sha=$SOURCE_SHA&branch=main&per_page=1"
+          run=$(gh api "$url?$query" --jq '.workflow_runs[0].id // empty')
+          results=""
+          if [ -n "$run" ]; then
+            results=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" \
+              --jq '.jobs[] | "\(.name): \(.conclusion // .status)"')
+          fi
+          echo "${results:-No macOS run for this commit.}"
+          if grep -Eq ': (failure|timed_out)$' <<< "$results"; then
+            echo "::error::macOS tests failed on $SOURCE_SHA."
+            exit 1
+          fi
+          if [ "$(grep -c ': success$' <<< "$results")" -lt 2 ]; then
+            echo "::warning::Publishing without a full macOS test run."
+          fi
 
   # The server and standalone CLI come from the same tested commit.
   build-server:

@@ -1,9 +1,9 @@
 {
 	"schema": 1,
-	"revision": 3,
+	"revision": 4,
 	"pins": {
 		"stellaris": "99147efe8072b331005b50536762dcc0b8573224",
-		"hoi4": "5bfaef15c8a8bed0476e8cba7f830576a15dc939",
+		"hoi4": "113e67af495cd7621a623f5ddd4248fb031a5397",
 		"eu4": "a85622d368bbb7afca938ed70fdd5eda44aec769",
 		"ck3": "27db56f995af6b73baebae43e04d044f1a0a0bbe",
 		"ck2": "aedc351934035017aff7a4429afae93dad739dd5",
