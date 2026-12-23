@@ -1442,8 +1442,6 @@ mod tests {
     use super::*;
     use crate::state::{DocumentState, ParsedDoc};
 
-    /// Every position finds the leaf a linear search from the start would,
-    /// on a wide file with nested blocks, quoted keys and several leaves a line.
     #[test]
     fn minimal_needles_drop_keys_that_contain_a_shorter_one() {
         let mut needles = minimal_needles(
@@ -1482,6 +1480,8 @@ mod tests {
         assert_eq!(without_rules, ["idea_shared_desc", "plain_key"]);
     }
 
+    /// Every position finds the leaf a linear search from the start would,
+    /// on a wide file with nested blocks, quoted keys and several leaves a line.
     #[test]
     fn leaf_starts_match_a_linear_search() {
         let table = StringTable::new();
