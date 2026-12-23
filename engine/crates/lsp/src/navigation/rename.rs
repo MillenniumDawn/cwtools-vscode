@@ -1099,6 +1099,11 @@ impl Backend {
             None => return Ok(None),
         };
         validate_replacement_name(&new_name, RenameNameKind::Type)?;
+        if let Some((key, new_key)) = self.coupled_loc_key(&type_name, &instance_name, &new_name)
+            && let Some(edit) = self.rename_loc(&uri, &key, &new_key, &snapshot).await?
+        {
+            return Ok(Some(edit));
+        }
         let by_uri = self
             .collect_type_rename_edits(&type_name, &instance_name, &new_name)
             .await?;
@@ -1109,6 +1114,30 @@ impl Backend {
             return Err(refused);
         }
         Ok(Some(self.build_workspace_edit(by_uri, &snapshot)?))
+    }
+
+    /// The first existing localisation key the rules derive from the instance
+    /// without an explicit field, with the key it becomes. A rename started from a
+    /// typed reference then goes through the localisation rename, which renames
+    /// the entity, its references and every coupled key together.
+    fn coupled_loc_key(
+        &self,
+        type_name: &str,
+        instance_name: &str,
+        new_name: &str,
+    ) -> Option<(String, String)> {
+        let ruleset = self.state.rules.read().ruleset.clone()?;
+        let base = type_name.split('.').next().unwrap_or(type_name);
+        let td = ruleset.types.iter().find(|td| td.name == base)?;
+        td.localisation
+            .iter()
+            .chain(td.subtypes.iter().flat_map(|subtype| &subtype.localisation))
+            .filter(|loc| loc.explicit_field.is_none())
+            .find_map(|loc| {
+                let key = loc.derived_key(instance_name).to_ascii_lowercase();
+                self.is_known_loc_key(&key)
+                    .then(|| (key, loc.derived_key(new_name)))
+            })
     }
 
     async fn collect_type_rename_edits(
