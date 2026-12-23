@@ -16,6 +16,9 @@
 * Variables set by `export_to_variable` in Europa Universalis IV are no longer reported as never set.
 * An `AND` or `OR` directly inside `calc_true_if` is no longer called unnecessary. That trigger counts its children, so removing the block would change the count. This covers Stellaris and Europa Universalis IV.
 * The Europa Universalis IV rules accept what the base game does: plain names for rulers and heirs, provinces checked as provinces, faction influence modifiers, dated Emperor history and more. With every fix in this version, the base game's own files go from 33,758 errors to 18, and from 38,795 warnings to 2,237. (MillenniumDawn/cwtools-eu4-config#1, MillenniumDawn/cwtools-eu4-config#2)
+* HOI4 on_actions and continuous focus files are now checked. Mistakes inside them were never reported, because the rules also name each on_action and focus there and those names hid the rules for the contents. The same fix checks Stellaris civics and traditions and Europa Universalis IV religions. (#1816)
+* A call to an event or decision that does not exist is reported once the base game is loaded. `country_event = nope.1` and `activate_mission = nope` passed without a message. (#1817)
+* Mistakes inside `country_event = { ... }` and the other event effects are reported. The short form, `country_event = my_event.1`, used to accept any block. (#1817)
 
 ### 4.2.0
 

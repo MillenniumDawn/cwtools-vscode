@@ -269,22 +269,17 @@ fn validate_alias_usage_uncached<'a>(
     };
     let mut overloads_conf =
         collect_overloads(ruleset, ctx.type_index, category, key, true, matched);
-    // The specific leaf is not a candidate for a block when a block overload
-    // exists. Exclude it from the budget and scope checks as well as validation.
-    if leaf.is_some_and(|leaf| matches!(&leaf.value, Value::Clause(_)))
-        && overloads_conf
-            .iter()
-            .any(|((rt, _), _)| matches!(rt, RuleType::NodeRule { .. }))
-    {
-        overloads_conf.retain(|((rt, _), _)| {
-            !matches!(
-                rt,
-                RuleType::LeafRule {
-                    right: NewField::SpecificField(_),
-                    ..
-                }
-            )
-        });
+    // A `= yes` or `= <type>` leaf is not a candidate for a block when a block
+    // overload exists: it would accept the block, or report `{...}` as a name.
+    // Likewise a block overload has nothing to say about a type reference.
+    // Exclude them from the budget and scope checks as well as validation.
+    if let Some(leaf) = leaf {
+        let clause = matches!(&leaf.value, Value::Clause(_));
+        if clause && overloads_conf.iter().any(|((rt, _), _)| is_block_rule(rt)) {
+            overloads_conf.retain(|((rt, _), _)| !is_specific_leaf(rt) && !is_type_leaf(rt));
+        } else if !clause && overloads_conf.iter().any(|((rt, _), _)| is_type_leaf(rt)) {
+            overloads_conf.retain(|((rt, _), _)| !is_block_rule(rt));
+        }
     }
     if overloads_conf.is_empty() {
         return;
@@ -496,6 +491,30 @@ fn validate_alias_usage_uncached<'a>(
     } else if let Some(b) = best {
         errors.extend(b);
     }
+}
+
+fn is_block_rule(rule: &RuleType) -> bool {
+    matches!(rule, RuleType::NodeRule { .. })
+}
+
+fn is_specific_leaf(rule: &RuleType) -> bool {
+    matches!(
+        rule,
+        RuleType::LeafRule {
+            right: NewField::SpecificField(_),
+            ..
+        }
+    )
+}
+
+fn is_type_leaf(rule: &RuleType) -> bool {
+    matches!(
+        rule,
+        RuleType::LeafRule {
+            right: NewField::TypeField(_),
+            ..
+        }
+    )
 }
 
 /// Where an overload first fails. Cardinality errors are end-of-block checks,
@@ -748,6 +767,22 @@ alias[effect:scope_field] = { alias_name[effect] = alias_match_left[effect] }
             "foo = { recurse = { unexpected = yes } }\n",
         );
         assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
+    fn type_leaf_overload_does_not_shadow_the_block_overload() {
+        for rules in [
+            "alias[effect:recurse] = <event.country>\nalias[effect:recurse] = { known = scalar }\n",
+            "alias[effect:recurse] = { known = scalar }\nalias[effect:recurse] = <event.country>\n",
+        ] {
+            let errors = overload_errors(
+                rules,
+                "foo = { recurse = { known = 1 unexpected = yes } }\n",
+            );
+            assert_eq!(codes(&errors), [Some("CW263")], "{errors:?}");
+            let errors = overload_errors(rules, "foo = { recurse = my_event.1 }\n");
+            assert!(errors.is_empty(), "{errors:?}");
+        }
     }
 
     #[test]

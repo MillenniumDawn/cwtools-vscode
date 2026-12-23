@@ -327,7 +327,6 @@ fn rules_at_pos_from_candidates(
             ruleset,
             file_path,
             path_candidates,
-            allow_content_fallback: true,
         };
         match resolve_root_child(&dispatch, &root_key) {
             ResolvedType::Entity {
@@ -461,7 +460,6 @@ pub fn scope_transitions_with_limit(
         ruleset: prepared.ruleset,
         file_path,
         path_candidates: &path_candidates,
-        allow_content_fallback: false,
     };
     for child in &ast.root_children {
         if out.len() >= max_transitions {

@@ -504,7 +504,6 @@ fn validate_prepared_inner(
         ruleset,
         file_path: paths.logical,
         path_candidates: &path_candidates,
-        allow_content_fallback: false,
     };
     for child in &ast.root_children {
         if ctx.stop_traversal() {

@@ -257,7 +257,6 @@ pub(crate) struct DispatchInput<'a> {
     pub ruleset: &'a RuleSet,
     pub file_path: &'a str,
     pub path_candidates: &'a [PathCandidate<'a>],
-    pub allow_content_fallback: bool,
 }
 
 pub(crate) fn resolve_root_child<'a>(
@@ -292,9 +291,8 @@ pub(crate) fn resolve_root_child<'a>(
     };
     let mut inner_rules = find_rules_by_name(&td.name, ruleset);
     if inner_rules.is_empty() {
-        if !input.allow_content_fallback {
-            return ResolvedType::None;
-        }
+        // A type with no rules of its own only names instances, so it must not hide a
+        // type on the same path that has them (#1816).
         let Some(better) = best_content_type(input.path_candidates, root_key, ruleset) else {
             return ResolvedType::None;
         };

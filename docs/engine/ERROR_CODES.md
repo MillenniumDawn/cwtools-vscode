@@ -102,7 +102,7 @@ and `CWTOOLS_NO_VAR_CHECKS`, are described under
 |---|---|---|---|---|
 | <a id="cw220"></a>CW220 | Error | {} or an event it calls require the event target(s) {} but they are not set by this event or by all possible events leading here | A required event target is never set on any path leading to this event. | Defined, emission pending (event-target dataflow + cross-file event index) |
 | <a id="cw221"></a>CW221 | Warning | {} or an event it calls require the event target(s) {} but they may not always be set by this event or by all possible events leading here | A required event target is not set on all paths leading to this event. | Defined, emission pending (event-target dataflow + cross-file event index) |
-| <a id="cw222"></a>CW222 | Warning | The event id {} is not defined | A reference to an event id (`<event>`) that has no definition. | Emitted (needs a base-game index; relabeled from CW500 for `<event>` type refs) |
+| <a id="cw222"></a>CW222 | Warning | The event id {} is not defined | A reference to an event id (`<event>` or `<event.country_event>`) that has no definition. | Emitted (needs a base-game index; relabeled from CW500 for `<event>` type refs) |
 
 ### CW223 -- Boolean/syntax structural hints
 
@@ -366,7 +366,7 @@ hits and Kaiserreich 1, all genuine unset variables.
 ### Rust-only extensions (no F# equivalent)
 
 - **CW283** — a `[!name]` localisation call whose scripted-GUI callback does not exist.
-- **CW500** — an `<type>` reference that resolves to no known instance (the event-specific case is F#'s CW222).
+- **CW500** — an `<type>` reference that resolves to no known instance (the event-specific case is F#'s CW222). A `<type.subtype>` reference is checked against every instance of the type.
 - **CW600-CW605** — problems in the `.cwt` ruleset itself, which F# only ever printed as text.
 
 CW301 (pre-trigger at event root) was a Rust-invented ID that duplicated F#'s

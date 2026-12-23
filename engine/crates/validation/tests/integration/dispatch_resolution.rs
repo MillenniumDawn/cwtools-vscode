@@ -1,13 +1,8 @@
 //! Guards for the shared root-type dispatch (`resolve::resolve_root_child`),
 //! which drives BOTH the validator (`validate_prepared`) and the navigator
 //! (`rules_at_pos`). The two callers must agree on which `TypeDefinition` owns a
-//! root node; the ONE intended divergence is `allow_content_fallback` (validator
-//! = false, navigator = true).
-//!
-//! Before these tests, that divergence was unguarded: flipping the validator's
-//! `allow_content_fallback` to `true` (so it content-validates an index-only
-//! skip-wrapper against a sibling base type) broke no test, and the navigator's
-//! content-fallback descent was likewise unexercised.
+//! root node. Both skip a type that has no rules of its own when another type on
+//! the same path has them (#1816).
 
 use cwtools_parser::parser::parse_string;
 use cwtools_validation::position::{RuleContext, rules_at_pos};
@@ -37,18 +32,15 @@ fn navigate(rules: &str, script: &str, file_path: &str, marker: &str) -> Option<
     rules_at_pos(&parsed, file_path, &prepared, line, col, false)
 }
 
-// ── The `allow_content_fallback` divergence (the single most important property)
+// ── A type without rules does not hide its sibling
 //
 // The `on_actions = { ... }` shape: the root key `on_actions` path-matches the
 // `on_weekly` skip-wrapper (skip_root_key = on_actions) which carries NO rule
 // body. The actual rules live in the sibling `on_action` base type (no
-// skip_root_key). The validator must SKIP such a root (it never content-validates
-// an index-only match); the navigator must FALL BACK to the content-bearing
-// sibling so the cursor can still descend.
+// skip_root_key), so both callers must fall back to it.
 
-// `on_action` defines on_daily but NOT on_weekly: if the validator wrongly fell
-// back to `on_action` and entered it as an Entity, the script's `on_weekly` block
-// would flag CW262 (unexpected block) and CW242 (missing on_daily).
+// `on_action` defines on_daily but NOT on_weekly, so an `on_weekly` block breaks
+// two of its rules.
 const RULES_NO_WEEKLY: &str = r#"
 types = {
     type[on_action] = {
@@ -67,8 +59,7 @@ on_action = {
 }
 "#;
 
-// `on_action` defines on_weekly, so the navigator can resolve its rule body after
-// the content fallback descends.
+// `on_action` defines on_weekly, so its body can be resolved.
 const RULES_WITH_WEEKLY: &str = r#"
 types = {
     type[on_action] = {
@@ -88,28 +79,21 @@ on_action = {
 "#;
 
 #[test]
-fn validator_does_not_content_fallback_into_sibling_base_type() {
-    // The validator must NOT validate the index-only skip-wrapper's grandchildren
-    // against the sibling `on_action` base type. With allow_content_fallback wrongly
-    // flipped to true, this emits CW262 "Unexpected block 'on_weekly'" + CW242.
+fn validator_falls_back_to_the_sibling_type_that_has_rules() {
     let script = "on_actions = {\n\ton_weekly = {\n\t\teffect = boom\n\t}\n}\n";
     let errors = validate(RULES_NO_WEEKLY, script, &at(FILE_PATH));
-    assert!(
-        errors.is_empty(),
-        "validator must skip the index-only skip-wrapper root, not content-validate \
-         it against the `on_action` sibling; got: {:?}",
-        errors
-            .iter()
-            .map(|e| (e.code, e.message.as_str()))
-            .collect::<Vec<_>>()
-    );
+    let mut codes: Vec<_> = errors.iter().filter_map(|e| e.code).collect();
+    codes.sort_unstable();
+    assert_eq!(codes, ["CW242", "CW262"], "got: {errors:?}");
+
+    let errors = validate(RULES_WITH_WEEKLY, script, &at(FILE_PATH));
+    assert!(errors.is_empty(), "got: {errors:?}");
 }
 
 #[test]
 fn navigator_content_falls_back_into_sibling_base_type() {
     // The cursor inside `on_weekly = { effect = | }` must resolve the `on_action`
-    // sibling's rules (it defines `on_weekly = { effect = scalar }`). Without the
-    // navigator's content fallback, rules_at_pos returns None here.
+    // sibling's rules (it defines `on_weekly = { effect = scalar }`).
     let script = "on_actions = {\n\ton_weekly = {\n\t\teffect = boom\n\t}\n}\n";
     let ctx = navigate(RULES_WITH_WEEKLY, script, FILE_PATH, "effect = boom")
         .expect("navigator must content-fall-back so the cursor can descend");
@@ -120,7 +104,7 @@ fn navigator_content_falls_back_into_sibling_base_type() {
     );
 }
 
-// ── The validator skips an index-only path type (guards allow_content_fallback=false)
+// ── The validator skips an index-only path type that has no sibling with rules
 //
 // A `type[x] = { path = ... }` with no rule body exists only to index instances.
 // Its root nodes are not content-validated: every field would otherwise read as

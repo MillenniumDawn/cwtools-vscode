@@ -268,6 +268,76 @@ event = {
 }
 
 #[test]
+fn subtype_references_are_checked_against_the_base_type() {
+    let cwt = r#"
+event = {
+    alias_name[effect] = alias_match_left[effect]
+    ## cardinality = 0..inf
+    activate_mission = <decision.mission>
+    ## cardinality = 0..inf
+    spirit = <spirit.national>
+}
+alias[effect:country_event] = {
+    id = <event.country_event>
+}
+alias[effect:country_event] = <event.country_event>
+types = {
+    type[event] = {
+        path = "game/events"
+    }
+    type[decision] = {
+        path = "game/common/decisions"
+    }
+    type[spirit] = {
+        path = "game/common/spirits"
+    }
+}
+"#;
+    let named = |name: &str| TypeInstance {
+        name: name.to_string(),
+        location: SourceLocation {
+            line: 1,
+            col: 0,
+            end: (1, 0),
+        },
+        primary_loc_key: None,
+        required_loc_keys: Vec::new(),
+    };
+    let mut idx = TypeIndex::new();
+    idx.merge(
+        "file://defs.txt",
+        HashMap::from([
+            (
+                "event".to_string(),
+                vec![named("ger.1"), named("undecided.1")],
+            ),
+            ("event.country_event".to_string(), vec![named("ger.1")]),
+            ("decision".to_string(), vec![named("ger_mission")]),
+        ]),
+    );
+    let codes = |script: &str, idx: &TypeIndex| -> Vec<_> {
+        let opts = Opts {
+            path: "game/events/test.txt",
+            type_index: Some(idx),
+            ..Opts::DEFAULT
+        };
+        validate(cwt, script, &opts)
+            .iter()
+            .filter_map(|e| e.code)
+            .collect()
+    };
+    let unknown = "event = {\n country_event = ger.999\n country_event = { id = ger.998 }\n activate_mission = nope\n spirit = nope\n}\n";
+
+    assert!(codes(unknown, &idx).is_empty(), "incomplete index");
+    idx.complete = true;
+    // No `spirit` is defined anywhere, so that reference cannot be judged.
+    assert_eq!(codes(unknown, &idx), ["CW222", "CW222", "CW500"]);
+    // The index may not know which subtype an event has.
+    let known = "event = {\n country_event = ger.1\n country_event = { id = undecided.1 }\n activate_mission = ger_mission\n}\n";
+    assert!(codes(known, &idx).is_empty());
+}
+
+#[test]
 fn test_type_index_checking() {
     // Rules: simple type reference field
     let cwt = r#"
