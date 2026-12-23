@@ -287,6 +287,62 @@ scripted_effect = { enabled = bool }
 }
 
 #[test]
+fn test_rename_from_a_typed_use_renames_every_use_and_the_coupled_keys() {
+    let rules = r#"
+types = {
+    type[idea] = {
+        path = "game/common/ideas"
+        localisation = {
+            name = "$"
+            desc = "$_desc"
+        }
+    }
+    type[decision] = { path = "game/common/decisions" }
+}
+idea = { enabled = bool }
+decision = { effect = { alias_name[effect] = alias_match_left[effect] } }
+alias[effect:add_ideas] = <idea>
+alias[effect:add_ideas] = { <idea> }
+alias[effect:add_ideas] = value[variable]
+alias[effect:swap_ideas] = { remove_idea = <idea> add_idea = <idea> }
+"#;
+    let files = [
+        (
+            "localisation/test_l_english.yml",
+            "l_english:\n my_idea:0 \"Name\"\n my_idea_desc:0 \"Desc\"\n",
+        ),
+        ("common/ideas/test.txt", "my_idea = { enabled = yes }\n"),
+        (
+            "common/decisions/test.txt",
+            "choice = {\n\teffect = {\n\t\tadd_ideas = my_idea\n\t\tswap_ideas = { remove_idea = my_idea add_idea = other }\n\t}\n}\n",
+        ),
+    ];
+    let result = feature_request_once(
+        rules,
+        &files,
+        &[files[2].0],
+        json!({}),
+        files[2].0,
+        "textDocument/rename",
+        json!({ "position": { "line": 2, "character": 16 }, "newName": "new_idea" }),
+    );
+    let rewritten = crate::navigation::apply_rename_changes(&result, &files);
+    assert_eq!(
+        rewritten[files[2].0],
+        "choice = {\n\teffect = {\n\t\tadd_ideas = new_idea\n\t\tswap_ideas = { remove_idea = new_idea add_idea = other }\n\t}\n}\n",
+        "{result}"
+    );
+    assert_eq!(
+        rewritten[files[1].0], "new_idea = { enabled = yes }\n",
+        "{result}"
+    );
+    assert_eq!(
+        rewritten[files[0].0], "l_english:\n new_idea:0 \"Name\"\n new_idea_desc:0 \"Desc\"\n",
+        "{result}"
+    );
+}
+
+#[test]
 fn test_loc_rename_classifies_quoted_list_and_explicit_binding_references() {
     let rules = r#"
 types = {

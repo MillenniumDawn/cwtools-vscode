@@ -672,6 +672,24 @@ impl RuleSet {
                     .chain(&self.single_aliases)
                     .map(|(_, rule)| (None, rule)),
             );
+        // `alias[effect:add_ideas] = <idea>` makes `add_ideas` a reference with no
+        // block around it, so the key comes from the alias name.
+        for (name, (rule_type, _)) in &self.aliases {
+            if let RuleType::LeafRule {
+                right: NewField::TypeField(TypeType::Simple(ref_type)),
+                ..
+            } = rule_type
+                && let Some((_, key)) = name.split_once(':')
+            {
+                self.type_reference_rules
+                    .entry(key.to_ascii_lowercase())
+                    .or_default()
+                    .push(TypeReferenceRule {
+                        ref_type: ref_type.clone(),
+                        root_type: None,
+                    });
+            }
+        }
         for (root_type, (rule_type, _)) in reference_roots {
             let RuleType::NodeRule { rules, .. } = rule_type else {
                 continue;
@@ -1269,6 +1287,33 @@ mod tests {
         };
         assert_eq!(nested_body.len(), RULE_BODY_INDEX_MIN_RULES + 1);
         assert!(ruleset.rule_body_candidate_index(nested_body).is_some());
+    }
+
+    #[test]
+    fn reference_rules_include_aliases_that_are_a_bare_type() {
+        let table = cwtools_string_table::string_table::StringTable::new();
+        let parsed = cwtools_parser::parser::parse_string(
+            r#"
+            types = { type[idea] = { path = "common/ideas" } }
+            alias[effect:add_ideas] = <idea>
+            alias[effect:add_ideas] = { <idea> }
+            alias[effect:add_ideas] = value[variable]
+            alias[effect:log] = scalar
+        "#,
+            &table,
+        );
+        let rules = crate::rules_converter::ast_to_ruleset(&parsed, &table);
+        assert_eq!(
+            rules.type_reference_rules_for_key("add_ideas"),
+            Some(
+                [TypeReferenceRule {
+                    ref_type: "idea".to_string(),
+                    root_type: None
+                }]
+                .as_slice()
+            )
+        );
+        assert_eq!(rules.type_reference_rules_for_key("log"), None);
     }
 
     #[test]

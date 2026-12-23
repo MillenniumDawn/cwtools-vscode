@@ -443,6 +443,21 @@ pub(crate) fn build_type_ref_keys(ruleset: &RuleSet) -> HashMap<String, Vec<Type
                 .chain(&ruleset.single_aliases)
                 .map(|(_, rule)| (None, rule)),
         );
+    for (name, (rule_type, _)) in &ruleset.aliases {
+        if let RuleType::LeafRule {
+            right: NewField::TypeField(TypeType::Simple(t)),
+            ..
+        } = rule_type
+            && let Some((_, key)) = name.split_once(':')
+        {
+            map.entry(key.to_ascii_lowercase())
+                .or_default()
+                .push(TypeRefRule {
+                    ref_type: Arc::from(t.as_str()),
+                    root_type: None,
+                });
+        }
+    }
     for (root_type, (rule_type, _)) in roots {
         let rules = match rule_type {
             RuleType::NodeRule { rules, .. } => rules.as_ref(),
@@ -1552,6 +1567,40 @@ mod tests {
                 assert_eq!(actual, expected);
             }
         }
+    }
+
+    #[test]
+    fn an_alias_that_is_a_bare_type_is_a_reference_next_to_its_other_overloads() {
+        let table = StringTable::new();
+        let schema = r#"
+            types = { type[idea] = { path = "common/ideas" } type[focus] = { path = "common/national_focus" skip_root_key = focus_tree } }
+            focus = { completion_reward = { alias_name[effect] = alias_match_left[effect] } }
+            idea = { }
+            alias[effect:log] = scalar
+            alias[effect:add_ideas] = <idea>
+            alias[effect:add_ideas] = { <idea> }
+            alias[effect:add_ideas] = value[variable]
+            alias[effect:swap_ideas] = { remove_idea = <idea> add_idea = <idea> }
+        "#;
+        let source = "focus_tree = { focus = { completion_reward = {\n\
+            log = x\n\
+            add_ideas = my_idea\n\
+            swap_ideas = { remove_idea = my_idea add_idea = other }\n\
+        } } }";
+        let rules = ast_to_ruleset(&parse_string(schema, &table), &table);
+        let ast = parse_string(source, &table);
+        let lines: Vec<u32> = super::type_ref_key_locations(
+            &ast,
+            &table,
+            &rules,
+            "common/national_focus/a.txt",
+            "idea",
+            "my_idea",
+        )
+        .iter()
+        .map(|site| site.line)
+        .collect();
+        assert_eq!(lines, [3, 4]);
     }
 
     #[test]
