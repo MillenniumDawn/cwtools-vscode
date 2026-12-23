@@ -36,7 +36,7 @@ pub fn path_contains_segment(haystack: &str, needle: &str) -> bool {
 }
 
 /// The one per-pattern directory test shared by the indexer (`check_path_dir`)
-/// and the validator (`find_type_by_path_and_key`). `path_strict` means the
+/// and the validator (`path_candidates_for_file`). `path_strict` means the
 /// file sits DIRECTLY in the pattern directory: the dir must equal the pattern,
 /// be the documented logical DLC shape `dlc/<nonempty-id>/<pattern>` (so
 /// base-game content nested under `dlc/<id>/…` still matches, while e.g.
@@ -87,7 +87,7 @@ fn is_absolute_normalized(dir_lower: &str) -> bool {
 /// workspace prefix), else contain it as a path segment (so base-game content
 /// nested under `dlc/<id>/…` is indexed by the same type that validates it).
 /// Also enforces `path_file` (exact filename match) and `path_extension`
-/// (extension match), mirroring the validator's `find_type_by_path_and_key`.
+/// (extension match), mirroring the validator's `path_candidates_for_file`.
 pub fn check_path_dir(opts: &PathOptions, logical_path: &str) -> bool {
     check_path_dir_norm(opts, &NormalizedPath::new(logical_path))
 }

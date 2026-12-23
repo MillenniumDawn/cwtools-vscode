@@ -105,19 +105,30 @@ pub(crate) fn scope_target_error(
     )
 }
 
+/// Where an object's matched subtypes say its scope starts.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct SubtypeScope<'a> {
+    /// `push_scope` on the type's own `subtype[...]`.
+    pub(crate) push: Option<&'a str>,
+    /// Options on the rule body's `subtype[...]`, when they set a scope.
+    pub(crate) body: Option<&'a Options>,
+}
+
 pub(crate) fn seed_root_scope(
     ctx: &mut ScopeContext,
     type_def: &TypeDefinition,
-    subtype_push: Option<&str>,
+    subtype: SubtypeScope,
     node_key: Option<&str>,
     ruleset: &RuleSet,
     game: Option<Game>,
 ) {
-    if let Some(ps) = subtype_push {
+    if let Some(ps) = subtype.push {
         seed_root_from_push(ctx, ps);
         return;
     }
-    let root_opts = find_type_rule_opts(&type_def.name, ruleset);
+    let root_opts = subtype
+        .body
+        .or_else(|| find_type_rule_opts(&type_def.name, ruleset));
     if let Some(push) = root_opts.and_then(|o| o.push_scope.as_deref()) {
         seed_root_from_push(ctx, push);
     } else if let Some(replace) = root_opts.and_then(|o| o.replace_scopes.as_ref()) {

@@ -1,10 +1,10 @@
 {
 	"schema": 1,
-	"revision": 4,
+	"revision": 5,
 	"pins": {
 		"stellaris": "355458b9ca29f2eeacbee1b0dd5684d66178658a",
 		"hoi4": "5bfaef15c8a8bed0476e8cba7f830576a15dc939",
-		"eu4": "a85622d368bbb7afca938ed70fdd5eda44aec769",
+		"eu4": "169ae14555dfaa510f60ca259bfbe5dedf37a853",
 		"ck3": "27db56f995af6b73baebae43e04d044f1a0a0bbe",
 		"ck2": "aedc351934035017aff7a4429afae93dad739dd5",
 		"vic3": "ba728e59a22e18dd590964e1c0201976852f46a8",
