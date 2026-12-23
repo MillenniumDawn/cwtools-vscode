@@ -11,6 +11,7 @@
 * Types whose rules only tell their subtypes apart, such as Europa Universalis IV government mechanic powers, no longer report every other field as unexpected.
 * A value that does not match its rule now uses the severity the rule sets with `## severity`. A focus `cost` that is not a number, for example, is a warning as the HOI4 rules ask, where it used to be an error. The same goes for references to unknown types and events. (#1801)
 * Quoted text may span several lines, as the effects passed to Europa Universalis IV and Stellaris scripted effects do. The editor used to report an unclosed quote and check the lines inside as if they were outside the text. A quote that only lost its closing `"` is still reported.
+* An extra `}` at the top level of a script or rules file is now an error. It used to be skipped without a message, and the formatter deleted it. The formatter now leaves such a file alone, as it does for other syntax errors. (#1808)
 * Europa Universalis IV files under `common` are read and reported once. The rules list both `common` and most folders in it, so each file was read and its problems reported twice.
 * `PREV` inside an Europa Universalis IV `trigger_switch` reaches the right scope. A value such as `anglican` counted as a scope of its own.
 * A block named like a type from another folder is checked by the rules for its own folder. The Stellaris `government` and `technology` intel categories were checked as a government and a technology, and the Europa Universalis IV `luck` static modifier as the list of lucky nations.
@@ -18,6 +19,7 @@
 * Variables set by `export_to_variable` in Europa Universalis IV are no longer reported as never set.
 * Value sets that a type's own fields declare are now collected, such as HOI4 idea slots from `slot = ...` in `common/idea_tags`. Completion used to offer no idea slot names and no slot cost modifiers such as `corruption_cost_factor`. (#1798)
 * An `AND` or `OR` directly inside `calc_true_if` is no longer called unnecessary. That trigger counts its children, so removing the block would change the count. This covers Stellaris and Europa Universalis IV.
+* Completion while typing now uses the text as it is, not the last validated version, whenever that text parses. A block opened in the last quarter second used to be missing, so typing `add_pol` in a new `on_add = { }` offered nothing after the third letter until you paused. Half-typed text that does not parse still falls back to the last validated version. (#1794)
 * The Europa Universalis IV rules accept what the base game does: plain names for rulers and heirs, provinces checked as provinces, faction influence modifiers, dated Emperor history and more. With every fix in this version, the base game's own files go from 33,758 errors to 18, and from 38,795 warnings to 2,237. (MillenniumDawn/cwtools-eu4-config#1, MillenniumDawn/cwtools-eu4-config#2)
 * HOI4 on_actions and continuous focus files are now checked. Mistakes inside them were never reported, because the rules also name each on_action and focus there and those names hid the rules for the contents. The same fix checks Stellaris civics and traditions and Europa Universalis IV religions. (#1816)
 * A call to an event or decision that does not exist is reported once the base game is loaded. `country_event = nope.1` and `activate_mission = nope` passed without a message. (#1817)
@@ -27,6 +29,9 @@
 * HOI4: report an unknown idea in `has_idea`, `add_ideas` and the like. Advisors count as ideas there, so their `idea_token` names are now read from character files. This needs the base game loaded. (#1821)
 * HOI4: check the names in a plain list, such as `add_ideas = { a b }`, `traits = { a b }` or `enable_equipment_modules = { a b }`. An unknown name in a list passed before. This needs the base game loaded. (#1821)
 * Completion now offers keys that the rules build from a template with text around the name, such as `enum[tech_category]_cost_factor`. They were left out unless the modifier list had them too, so on Millennium Dawn `cat_surface_ship_cost_factor` never appeared. (#1795)
+* A long completion list now keeps its best 1,000 matches. It used to rank only the first 4,000 it came across. On Millennium Dawn, `has_completed_focus = u` offered no focus that starts with U, and about a third of the suggestions in an empty `modifier` block changed each time the editor started.
+* Where a field takes either a defined thing, such as an idea or a character, or a variable, completion lists the defined things first. On Millennium Dawn, `has_character =` offered 845 variables and no characters.
+* Modifier keys complete with the capitals of their definition, such as `experience_gain_L_Inf_Bat_combat_factor` in Millennium Dawn and `BIOLOGICAL_species_trait_points_add` in Stellaris. They used to complete in lowercase.
 
 ### 4.2.0
 

@@ -70,6 +70,7 @@ When parser output changes, bump `CACHE_VERSION` in
 `crates/cache/src/workspace.rs` so unchanged files are reparsed. The parse cache
 stores diagnostics in `.cwe` sidecars as well as ASTs in `.cwb` files; version 11
 invalidates the speculative unclosed leaf-value quote errors stored by version 10.
+Version 14 invalidates files stored without the extra closing brace error.
 Changes to the serialized AST also require bumping `FORMAT_VERSION` in
 `crates/cache/src/io.rs`. Version 8 stores each distinct key and string value
 once per file and refers to it by index; version 7 `.cwb` files are rejected and
