@@ -377,46 +377,44 @@ impl Backend {
         self.ast_snapshot(uri, true)
     }
 
-    /// `allow_stale` lets completion fall back to the AST of an earlier version while
-    /// the debounced validation of the current one is pending. It is used only when
-    /// the current text does not parse cleanly, which is common mid-keystroke. A clean
-    /// parse of the current text wins, because a block opened since the last
-    /// validation does not exist in the older tree (#1794). Everything else maps
-    /// positions with the current text, so it always needs the tree of that same text.
+    /// `allow_stale` hands back the AST of the last validated version when the current
+    /// text does not parse cleanly. Completion wants that, since text being typed is
+    /// often malformed. A clean parse still wins, because the older tree lacks any
+    /// block opened since (#1794). Everything else maps positions with the current
+    /// text, so it needs the tree of that same text.
     fn ast_snapshot(&self, uri: &str, allow_stale: bool) -> Option<AstSnapshot> {
-        let (text, version, stale) = {
+        let (text, version, stored) = {
             let docs = self.state.documents.lock();
             let doc = docs.get(uri)?;
-            match &doc.ast {
-                Some(ast) if doc.ast_version == Some(doc.version) => {
-                    return Some(AstSnapshot {
-                        ast: ast.clone(),
-                        source: AstSource::StoredCurrent,
-                    });
-                }
-                stored => (
-                    doc.text.clone(),
-                    doc.version,
-                    stored.as_ref().filter(|_| allow_stale).cloned(),
-                ),
+            if let Some(ast) = &doc.ast
+                && doc.ast_version == Some(doc.version)
+            {
+                return Some(AstSnapshot {
+                    ast: ast.clone(),
+                    source: AstSource::StoredCurrent,
+                });
             }
+            (doc.text.clone(), doc.version, doc.ast.clone())
         };
         let fresh = self.parse_current(uri, version, &text);
-        Some(match stale {
-            Some(ast) if !fresh.errors.is_empty() => AstSnapshot {
+        if allow_stale
+            && !fresh.errors.is_empty()
+            && let Some(ast) = stored
+        {
+            return Some(AstSnapshot {
                 ast,
                 source: AstSource::StoredStale,
-            },
-            _ => AstSnapshot {
-                ast: fresh,
-                source: AstSource::FreshParse,
-            },
+            });
+        }
+        Some(AstSnapshot {
+            ast: fresh,
+            source: AstSource::FreshParse,
         })
     }
 
     /// The parse of `text` at `version`, memoized per `(uri, version)`, so validation
     /// of the same version reuses it.
-    fn parse_current(&self, uri: &str, version: i32, text: &Arc<str>) -> Arc<ParsedFile> {
+    fn parse_current(&self, uri: &str, version: i32, text: &str) -> Arc<ParsedFile> {
         if let Some(ast) = self.memoized_parse(uri, version, text) {
             return ast;
         }

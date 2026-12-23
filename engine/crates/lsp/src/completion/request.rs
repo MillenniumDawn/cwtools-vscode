@@ -779,33 +779,15 @@ mod tests {
         let doc_url = Url::from_file_path(tmp.path().join("common/ideas/fixtures.txt"))
             .expect("document url");
         let uri = doc_url.to_string();
-        backend
-            .state
-            .documents
-            .lock()
-            .open(
-                uri.clone(),
-                crate::state::ParsedDoc {
-                    version: 1,
-                    text: validated.into(),
-                    ast: Some(Arc::new(parse_string(
-                        validated,
-                        &backend.state.string_table,
-                    ))),
-                    ast_version: Some(1),
-                    ast_source_bytes: 0,
-                    loc_cache: None,
-                },
-            )
-            .expect("open document");
+        crate::testing::open_document(&backend, &uri, validated);
+        let ast = Arc::new(parse_string(validated, &backend.state.string_table));
+        assert!(backend.state.documents.lock().set_ast(&uri, 1, ast));
 
-        let mut version = 1;
-        for (block, typed, want) in [
+        for (version, (block, typed, want)) in (2..).zip([
             ("on_add", "add_pol", "add_political_power"),
             ("allowed", "original_", "original_tag"),
             ("modifier", "stabil", "stability_factor"),
-        ] {
-            version += 1;
+        ]) {
             let line = format!("\t{block} = {{ {typed} }}");
             backend
                 .state
