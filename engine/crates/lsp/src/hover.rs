@@ -31,7 +31,7 @@ impl Backend {
         let ws_prefix = self.state.config.read().workspace_prefix.clone();
         let logical_path = logical_path_from_uri(&uri, &ws_prefix);
 
-        tokio::task::block_in_place(|| {
+        let hover = tokio::task::block_in_place(|| {
             if let Some(RuleCursorInfo {
                 element,
                 hint,
@@ -77,13 +77,13 @@ impl Backend {
                     _ => None,
                 };
                 self.append_hover_localisation(&mut md, &uri, pos, &element, type_ref);
-                return Ok(Some(Hover {
-                    contents: HoverContents::Markup(MarkupContent {
-                        kind: MarkupKind::Markdown,
-                        value: md,
-                    }),
-                    range: None,
-                }));
+                let documented = match (&element, category.as_deref()) {
+                    (PositionElement::Leaf { key, .. }, Some("effect" | "trigger")) => {
+                        self.scripted_definition(key)
+                    }
+                    _ => None,
+                };
+                return Ok(Some((md, documented)));
             }
 
             if let Some(element) = self.element_at_cursor(&uri, pos) {
@@ -105,17 +105,47 @@ impl Backend {
                 };
                 self.append_hover_localisation(&mut contents, &uri, pos, &element, None);
                 if !contents.trim().is_empty() {
-                    return Ok(Some(Hover {
-                        contents: HoverContents::Markup(MarkupContent {
-                            kind: MarkupKind::Markdown,
-                            value: contents,
-                        }),
-                        range: None,
-                    }));
+                    return Ok(Some((contents, None)));
                 }
             }
             Ok(None)
-        })
+        })?;
+        let Some((mut md, documented)) = hover else {
+            return Ok(None);
+        };
+        if let Some((name, def_uri, line)) = documented
+            && let Some(text) = self.file_text_for(&def_uri).await
+        {
+            append_doc_comment(&mut md, &doc_comment_above(&text, line, &name));
+        }
+        Ok(Some(Hover {
+            contents: HoverContents::Markup(MarkupContent {
+                kind: MarkupKind::Markdown,
+                value: md,
+            }),
+            range: None,
+        }))
+    }
+
+    /// The scripted effect or trigger a call key names: its name, file and
+    /// 1-based line.
+    fn scripted_definition(&self, key: &str) -> Option<(String, String, u32)> {
+        let info = self.state.info_service.read();
+        ["scripted_effect", "scripted_trigger"]
+            .into_iter()
+            .find_map(|type_name| {
+                info.type_index
+                    .instances_named(type_name, key)
+                    .into_iter()
+                    .find(|(_, instance)| instance.name == key)
+                    .map(|(uri, instance)| {
+                        (
+                            instance.name.clone(),
+                            uri.to_string(),
+                            instance.location.line,
+                        )
+                    })
+            })
     }
 
     async fn cwt_hover(&self, uri: &str, pos: Position) -> Option<Hover> {
@@ -387,6 +417,48 @@ fn display_type_name(
     }
 }
 
+/// Most comment lines shown from above a definition.
+const DOC_COMMENT_LINES: usize = 20;
+
+/// The comment block that ends on the line above 1-based `line`, without its
+/// `#` marks. A line that only repeats `name` (also as `Effect: name`), and
+/// rules made of `#`, `-` or `=`, are left out.
+fn doc_comment_above(text: &str, line: u32, name: &str) -> Vec<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let end = (line as usize).saturating_sub(1).min(lines.len());
+    let block: Vec<&str> = lines[..end]
+        .iter()
+        .rev()
+        .map(|line| line.trim())
+        .take_while(|line| line.starts_with('#'))
+        .collect();
+    let mut doc: Vec<String> = block
+        .into_iter()
+        .rev()
+        .map(|line| line.trim_start_matches('#').trim().to_string())
+        .filter(|line| {
+            !line.is_empty()
+                && line != name
+                && line
+                    .split_once(':')
+                    .is_none_or(|(_, rest)| rest.trim() != name)
+                && !line.chars().all(|ch| matches!(ch, '#' | '-' | '=' | '*'))
+        })
+        .collect();
+    doc.truncate(DOC_COMMENT_LINES);
+    doc
+}
+
+fn append_doc_comment(md: &mut String, doc: &[String]) {
+    if doc.is_empty() {
+        return;
+    }
+    let lines: Vec<String> = doc.iter().map(|line| escape_markdown(line)).collect();
+    // Under the title, where a rule's own description goes.
+    let at = md.find("\n\n---\n\n").unwrap_or(md.len());
+    md.insert_str(at, &format!("\n\n{}", lines.join("  \n")));
+}
+
 fn escape_markdown(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len());
     for ch in text.chars() {
@@ -501,6 +573,18 @@ pub(crate) fn build_hover_markdown(
     sections.join("\n\n---\n\n")
 }
 
+/// `yes`, `no` and numbers are values, never localisation keys, even though a
+/// mod may define `YES` for a button.
+fn is_literal_value(value: &str) -> bool {
+    let value = value.trim();
+    value.eq_ignore_ascii_case("yes") || value.eq_ignore_ascii_case("no") || {
+        let digits = value.strip_prefix(['-', '+']).unwrap_or(value);
+        digits.bytes().any(|b| b.is_ascii_digit())
+            && digits.bytes().filter(|&b| b == b'.').count() <= 1
+            && digits.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+    }
+}
+
 /// `"my_war_flag"` is not a key in the loc map (#317). `titled` skips the name
 /// lookup when the type's title was already shown.
 pub(crate) fn append_localisation(
@@ -521,6 +605,11 @@ pub(crate) fn append_localisation(
         PositionElement::Leaf { key, value } if value.is_empty() => {
             let k = loc_key(key);
             (Some(k.clone()), Some(format!("{k}_desc")))
+        }
+        PositionElement::Leaf { value, .. } | PositionElement::LeafValue { value }
+            if is_literal_value(value) =>
+        {
+            (None, None)
         }
         PositionElement::Leaf { value, .. } => (Some(loc_key(value)), None),
         PositionElement::LeafValue { value } => (Some(loc_key(value)), None),
@@ -877,6 +966,46 @@ mod tests {
         assert!(md.contains("**Prev**: unit_leader"), "got: {}", md);
         assert!(md.contains("**From**: combat"), "got: {}", md);
         assert!(md.contains("**From.From**: operation"), "got: {}", md);
+    }
+
+    #[test]
+    fn doc_comment_above_takes_the_block_that_touches_the_definition() {
+        let text = "# Unrelated\n\n# my_effect\n#####\n# Effect: my_effect\n# Purpose: does it\n#\tParameters:\nmy_effect = {\n";
+        assert_eq!(
+            doc_comment_above(text, 8, "my_effect"),
+            ["Purpose: does it", "Parameters:"]
+        );
+        assert!(doc_comment_above("# note\n\nx = {\n", 3, "x").is_empty());
+        assert!(doc_comment_above("my_effect = {\n", 1, "my_effect").is_empty());
+        let long = "# line\n".repeat(40) + "big = {\n";
+        assert_eq!(doc_comment_above(&long, 41, "big").len(), DOC_COMMENT_LINES);
+    }
+
+    #[test]
+    fn yes_no_and_numbers_are_not_looked_up_as_localisation() {
+        for value in ["yes", "no", "YES", "50", "-4", "0.5"] {
+            assert!(is_literal_value(value), "{value}");
+            let mut md = String::new();
+            append_localisation(
+                &mut md,
+                &PositionElement::Leaf {
+                    key: "my_effect".to_string(),
+                    value: value.to_string(),
+                },
+                &loc_map_with(&[
+                    ("yes", "Yes"),
+                    ("no", "No"),
+                    ("50", "Fifty"),
+                    ("-4", "x"),
+                    ("0.5", "y"),
+                ]),
+                false,
+            );
+            assert!(md.is_empty(), "{value}: {md}");
+        }
+        for value in ["yes_please", "my_flag", "1936.1.1.12", "-", ""] {
+            assert!(!is_literal_value(value), "{value}");
+        }
     }
 
     #[test]

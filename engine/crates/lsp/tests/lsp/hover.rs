@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use crate::common::{
     DYNAMIC_RULES, GOTO_RULES, ServerBuilder, TestServer, bom, feature_request,
-    poll_until_attempts, wait_for_scan_release,
+    feature_request_once, poll_until_attempts, wait_for_scan_release,
 };
 
 /// Build the fixtures for a localisation-hover test. Each localisation file
@@ -459,4 +459,55 @@ fn test_cwt_hover_single_alias_source_requires_a_definition() {
         unknown.contains("**single_alias** `example`") && !unknown.contains("defined in"),
         "unknown alias should not claim to have a source: {unknown}"
     );
+}
+
+#[test]
+fn test_hover_on_a_scripted_effect_call_shows_its_comment_not_yes() {
+    let files = [
+        (
+            "localisation/test_l_english.yml",
+            "l_english:\n YES:0 \"Yes\"\n",
+        ),
+        (
+            "common/scripted_effects/effects.txt",
+            "# documented_effect\n# Purpose: Adds the change to the treasury\n# - change: the amount\ndocumented_effect = {\n}\n\n# Unrelated note\n\nplain_effect = {\n}\n",
+        ),
+        (
+            "common/decisions/d.txt",
+            "my_dec = {\n\tcomplete_effect = {\n\t\tdocumented_effect = yes\n\t\tplain_effect = yes\n\t}\n}\n",
+        ),
+    ];
+    let hover = |line: u32, character: u32| {
+        let result = feature_request_once(
+            GOTO_RULES,
+            &files,
+            &[files[2].0],
+            json!({}),
+            files[2].0,
+            "textDocument/hover",
+            json!({ "position": { "line": line, "character": character } }),
+        );
+        result["contents"]["value"]
+            .as_str()
+            .unwrap_or("")
+            .to_string()
+    };
+    for character in [4, 24] {
+        let md = hover(2, character);
+        assert!(
+            md.contains("Purpose\\: Adds the change to the treasury  \n\\- change\\: the amount"),
+            "{character}: {md}"
+        );
+        assert!(!md.contains("Yes"), "{character}: {md}");
+        assert!(
+            !md.contains("documented\\_effect  \n"),
+            "the name line is left out: {md}"
+        );
+    }
+    let plain = hover(3, 4);
+    assert!(
+        !plain.contains("Unrelated"),
+        "a comment past a blank line is not the doc: {plain}"
+    );
+    assert!(!plain.contains("Yes"), "{plain}");
 }
