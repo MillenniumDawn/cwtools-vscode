@@ -60,18 +60,25 @@ fn navigation_snapshot_changed_error() -> tower_lsp::jsonrpc::Error {
 }
 
 /// Only a candidate filter; the full token scan still decides results.
-fn has_ascii_case_insensitive_substring(text: &str, needle: &str) -> bool {
+pub(super) fn has_ascii_case_insensitive_substring(text: &str, needle: &str) -> bool {
     let needle = needle.as_bytes();
     let text = text.as_bytes();
     let Some(&first) = needle.first() else {
         return true;
     };
+    // For a letter, `| 0x20` folds both cases in one compare the loop can
+    // vectorize; no other byte folds onto a lowercase letter.
+    let folded = first.to_ascii_lowercase() | 0x20;
+    let fold = first.is_ascii_alphabetic();
     let mut offset = 0;
     while offset + needle.len() <= text.len() {
-        let Some(found) = text[offset..]
-            .iter()
-            .position(|byte| byte.eq_ignore_ascii_case(&first))
-        else {
+        let Some(found) = (if fold {
+            text[offset..]
+                .iter()
+                .position(|&byte| byte | 0x20 == folded)
+        } else {
+            text[offset..].iter().position(|&byte| byte == first)
+        }) else {
             return false;
         };
         offset += found;
@@ -1325,6 +1332,17 @@ mod tests {
         fixture.lookup("rare_key").await;
         let (_, reads) = fixture.lookup("rare key").await;
         assert_eq!(reads, LOC_SCRIPT_FILES);
+    }
+
+    #[test]
+    fn substring_search_folds_ascii_case_only() {
+        assert!(has_ascii_case_insensitive_substring("a = My_Key", "my_key"));
+        assert!(has_ascii_case_insensitive_substring("MY_KEY", "my_key"));
+        assert!(has_ascii_case_insensitive_substring("x @key", "@KEY"));
+        assert!(!has_ascii_case_insensitive_substring("`key", "@key"));
+        assert!(!has_ascii_case_insensitive_substring("my_ke", "my_key"));
+        assert!(has_ascii_case_insensitive_substring("9_key", "9_KEY"));
+        assert!(has_ascii_case_insensitive_substring("anything", ""));
     }
 
     #[test]

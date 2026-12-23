@@ -13,6 +13,7 @@ use crate::Backend;
 use crate::lines::{DocLines, index_snapshots};
 use crate::paths::logical_path_from_uri;
 
+use super::references::has_ascii_case_insensitive_substring;
 use super::{
     at_var_at_cursor, code_token_cols_in_line, prepare_rename_range, rename_refused,
     word_at_position,
@@ -269,6 +270,57 @@ fn type_rename_range(lines: &DocLines, line: u32, col: u32, name: &str) -> Range
         );
     }
     lines.token_range(line, col, name)
+}
+
+/// What a script file must contain to matter to a localisation rename: each
+/// key, and the entity name inside each key a type's localisation derives from
+/// its name, such as `my_focus` in `my_focus_desc`.
+fn loc_rename_needles(
+    ruleset: Option<&cwtools_rules::rules_types::RuleSet>,
+    targets: &HashMap<String, String>,
+) -> Vec<String> {
+    let mut needles: HashSet<String> = targets.keys().cloned().collect();
+    let bindings = ruleset.into_iter().flat_map(|ruleset| {
+        ruleset.types.iter().flat_map(|td| {
+            td.localisation
+                .iter()
+                .chain(td.subtypes.iter().flat_map(|subtype| &subtype.localisation))
+        })
+    });
+    for loc in bindings.filter(|loc| loc.explicit_field.is_none()) {
+        let (prefix, suffix) = (
+            loc.prefix.to_ascii_lowercase(),
+            loc.suffix.to_ascii_lowercase(),
+        );
+        for key in targets.keys() {
+            if let Some(name) = key
+                .strip_prefix(prefix.as_str())
+                .and_then(|rest| rest.strip_suffix(suffix.as_str()))
+                .filter(|name| !name.is_empty())
+            {
+                needles.insert(name.to_string());
+            }
+        }
+    }
+    minimal_needles(needles)
+}
+
+/// `needles` without any that contains another: a text holding `my_key_desc`
+/// holds `my_key`, so one search for the shorter covers both.
+fn minimal_needles(needles: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut needles: Vec<String> = needles
+        .into_iter()
+        .map(|needle| needle.to_ascii_lowercase())
+        .collect();
+    needles.sort_by_key(String::len);
+    needles.dedup();
+    let mut kept: Vec<String> = Vec::new();
+    for needle in needles {
+        if !kept.iter().any(|shorter| needle.contains(shorter.as_str())) {
+            kept.push(needle);
+        }
+    }
+    kept
 }
 
 impl Backend {
@@ -545,7 +597,20 @@ impl Backend {
             .values()
             .map(|key| key.to_ascii_lowercase())
             .collect();
+        let needles = minimal_needles(
+            target_to_new
+                .keys()
+                .cloned()
+                .chain(destinations.iter().cloned()),
+        );
         self.scan_workspace_texts(loc_uris, move |uri, text| {
+            // Every edit, and every collision, names one of these keys.
+            if !needles
+                .iter()
+                .any(|needle| has_ascii_case_insensitive_substring(text, needle))
+            {
+                return Vec::new();
+            }
             let path = crate::paths::uri_to_path_str(uri);
             let files = cwtools_localization::parse_loc_files_for_game(&path, text, None, game)
                 .unwrap_or_default();
@@ -645,6 +710,10 @@ impl Backend {
     ) -> Result<Vec<LocRenameScan>> {
         let mut uris: HashSet<String> = self.script_uris().into_iter().collect();
         let ruleset = self.state.rules.read().ruleset.clone();
+        let needles = loc_rename_needles(ruleset.as_deref(), &target_to_new);
+        // Definition files are scanned whatever they hold: a filename-derived
+        // entity need not spell its own name.
+        let mut definitions: HashSet<String> = HashSet::new();
         if let Some(ruleset) = ruleset {
             let index = Arc::clone(&self.state.info_service.read().type_index);
             for td in &ruleset.types {
@@ -662,6 +731,7 @@ impl Backend {
                             });
                     if candidate && crate::paths::is_script_file(uri) {
                         uris.insert(uri.to_string());
+                        definitions.insert(uri.to_string());
                     }
                 }
             }
@@ -681,6 +751,16 @@ impl Backend {
         let probing = added.is_some();
         let backend = self.clone();
         self.scan_workspace_texts(uris, move |uri, text| {
+            // A file that names no key and no entity a key derives from has
+            // nothing to rename, and parsing it is most of the cost (#1815).
+            // Left out of the results, it is checked again in a later round.
+            if !definitions.contains(uri)
+                && !needles
+                    .iter()
+                    .any(|needle| has_ascii_case_insensitive_substring(text, needle))
+            {
+                return Vec::new();
+            }
             vec![backend.scan_loc_rename_file(uri, text, &target_to_new, probing)]
         })
         .await?
@@ -1364,6 +1444,44 @@ mod tests {
 
     /// Every position finds the leaf a linear search from the start would,
     /// on a wide file with nested blocks, quoted keys and several leaves a line.
+    #[test]
+    fn minimal_needles_drop_keys_that_contain_a_shorter_one() {
+        let mut needles = minimal_needles(
+            [
+                "My_Focus_desc",
+                "my_focus",
+                "other_tt",
+                "my_focus_tooltip",
+                "other_tt",
+            ]
+            .map(String::from),
+        );
+        needles.sort();
+        assert_eq!(needles, ["my_focus", "other_tt"]);
+    }
+
+    #[test]
+    fn loc_rename_needles_include_the_entity_inside_a_derived_key() {
+        let table = StringTable::new();
+        let rules = cwtools_rules::rules_converter::ast_to_ruleset(
+            &cwtools_parser::parser::parse_string(
+                r#"types = { type[idea] = { path = "common/ideas" localisation = { name = "idea_$" desc = "idea_$_desc" } } }"#,
+                &table,
+            ),
+            &table,
+        );
+        let targets = HashMap::from([
+            ("idea_shared_desc".to_string(), "idea_new_desc".to_string()),
+            ("plain_key".to_string(), "new_key".to_string()),
+        ]);
+        let mut needles = loc_rename_needles(Some(&rules), &targets);
+        needles.sort();
+        assert_eq!(needles, ["plain_key", "shared"]);
+        let mut without_rules = loc_rename_needles(None, &targets);
+        without_rules.sort();
+        assert_eq!(without_rules, ["idea_shared_desc", "plain_key"]);
+    }
+
     #[test]
     fn leaf_starts_match_a_linear_search() {
         let table = StringTable::new();
