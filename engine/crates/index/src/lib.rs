@@ -132,10 +132,14 @@ pub struct SourceLocation {
 /// never contain a dot, so any key with one is a subtype membership entry. Such
 /// keys feed `contains` (so `<type.subtype>` references resolve) but are kept out
 /// of `name_counts` / document-symbol output. This invariant is relied on in
-/// `merge`, `remove_file`, `instances_in_file`, and the validator's CW500 check,
-/// so it lives here in one place.
+/// `merge`, `remove_file` and `instances_in_file`, so it lives here in one place.
 pub fn is_subtype_key(type_name: &str) -> bool {
     type_name.contains('.')
+}
+
+/// The plain type of an index key: `event` for both `event` and `event.country_event`.
+pub fn base_type_name(type_name: &str) -> &str {
+    type_name.split('.').next().unwrap_or(type_name)
 }
 
 /// A saved event target and where it was defined.

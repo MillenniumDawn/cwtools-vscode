@@ -153,10 +153,12 @@ pub(super) fn validate_leaf(
                     TypeType::Complex { name, .. } => name.as_str(),
                 };
                 crate::references::mark_type_field_use(ctx, type_type, value_str);
+                // `<event.country_event>` is checked against every `event`: the
+                // subtype may be undecidable, but an unknown name is still wrong.
+                let base_type = cwtools_index::base_type_name(type_name);
                 if let Some(idx) = type_index
-                    && !cwtools_index::is_subtype_key(type_name)
                     && idx.complete
-                    && !idx.instances(type_name).is_empty()
+                    && !idx.instances(base_type).is_empty()
                 {
                     let (lookup_value, resolved): (&str, bool) = match type_type {
                         TypeType::Complex { prefix, suffix, .. } => {
@@ -167,18 +169,18 @@ pub(super) fn validate_leaf(
                             if !suffix.is_empty() {
                                 v = v.strip_suffix(suffix.as_str()).unwrap_or(v);
                             }
-                            let resolved = idx.contains(type_name, v)
-                                || idx.contains(type_name, value_str)
+                            let resolved = idx.contains(base_type, v)
+                                || idx.contains(base_type, value_str)
                                 || idx.contains(
-                                    type_name,
+                                    base_type,
                                     &format!("{}{}{}", prefix, value_str, suffix),
                                 );
                             (v, resolved)
                         }
-                        _ => (value_str, idx.contains(type_name, value_str)),
+                        _ => (value_str, idx.contains(base_type, value_str)),
                     };
                     if !resolved {
-                        let is_event = type_name == "event" || type_name.starts_with("event.");
+                        let is_event = base_type == "event";
                         let (code, message) = if is_event {
                             let c = &error_codes::CW222_UNDEFINED_EVENT;
                             (c, c.format(&[lookup_value]))
