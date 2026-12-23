@@ -19,7 +19,7 @@ use super::generate_node_snippet;
 use super::scope_names::scope_completion_names;
 use super::snippets::{alias_completion_snippet, leaf_right_placeholder, quote_if_needed};
 use super::sort_for_kind;
-use crate::state::ModifierScopes;
+use crate::state::{Modifier, ModifierScopes};
 
 type ScopeCtx<'a> = Option<(ScopeId, &'a ScopeRegistry)>;
 
@@ -856,7 +856,7 @@ fn push_alias_keys<'a>(
                         continue;
                     }
                     let key = format!("{pre}{v}{suf}");
-                    // The modifier list below offers the same key in lowercase, ranked by scope.
+                    // The modifier list below offers the same key, ranked by scope.
                     if cat == "modifier" && modifier_keys.contains(&key.to_lowercase()) {
                         continue;
                     }
@@ -881,8 +881,8 @@ fn push_alias_keys<'a>(
         // one sinks, never dropped (#78).
         // The keys of a category share one scope list, so each list is matched once.
         let mut ranks = FxHashMap::default();
-        for (m, scopes) in modifier_scopes {
-            if !flt.admit(m) {
+        for (key, Modifier { spelling, scopes }) in modifier_scopes {
+            if !flt.admit(key) {
                 continue;
             }
             let scope_rank = *ranks
@@ -896,7 +896,7 @@ fn push_alias_keys<'a>(
                 });
             candidates.push(Candidate {
                 prefix: scope_rank.prefix(CompletionItemKind::FIELD),
-                label: m.as_str().into(),
+                label: spelling.as_deref().unwrap_or(key).into(),
                 source: None,
             });
         }
@@ -936,6 +936,14 @@ fn push_alias_keys<'a>(
     ));
 }
 
+/// The [`ModifierScopes`] entry for a key defined as `defined`.
+fn modifier_entry(defined: String, scopes: &Arc<[String]>) -> (String, Modifier) {
+    let key = defined.to_lowercase();
+    let spelling = (key != defined).then(|| defined.into());
+    let scopes = Arc::clone(scopes);
+    (key, Modifier { spelling, scopes })
+}
+
 pub fn expanded_modifier_scopes(
     ruleset: &RuleSet,
     type_index: &cwtools_info::TypeIndex,
@@ -959,10 +967,8 @@ pub fn expanded_modifier_scopes(
                 .map_or(&[][..], |&idx| ruleset.enums[idx].values.as_slice());
             let collected = type_index.complex_enum_members(enum_name);
             for value in listed.iter().map(String::as_str).chain(collected) {
-                map.insert(
-                    format!("{pre}{value}{suf}").to_lowercase(),
-                    Arc::clone(scopes),
-                );
+                let (key, entry) = modifier_entry(format!("{pre}{value}{suf}"), scopes);
+                map.insert(key, entry);
             }
             continue;
         }
@@ -972,14 +978,13 @@ pub fn expanded_modifier_scopes(
                 let pre = &name[..open];
                 let suf = &name[close + 1..];
                 for (_, inst) in type_index.instances(tn) {
-                    map.insert(
-                        format!("{}{}{}", pre, inst.name, suf).to_lowercase(),
-                        Arc::clone(scopes),
-                    );
+                    let (key, entry) = modifier_entry(format!("{pre}{}{suf}", inst.name), scopes);
+                    map.insert(key, entry);
                 }
             }
             _ => {
-                map.insert(name.to_lowercase(), Arc::clone(scopes));
+                let (key, entry) = modifier_entry(name.clone(), scopes);
+                map.insert(key, entry);
             }
         }
     }
@@ -990,12 +995,12 @@ pub fn expanded_modifier_scopes(
             }
             let scopes = by_category.get(&modifier.category).unwrap_or(&unknown);
             for (_, inst) in type_index.instances(&td.name) {
-                let name =
-                    format!("{}{}{}", modifier.prefix, inst.name, modifier.suffix).to_lowercase();
+                let name = format!("{}{}{}", modifier.prefix, inst.name, modifier.suffix);
+                let (key, entry) = modifier_entry(name, scopes);
                 // A concrete key can be declared both globally and from a
                 // type template. Preserve the established global entry when
                 // present; only add scope metadata for generated-only keys.
-                map.entry(name).or_insert_with(|| Arc::clone(scopes));
+                map.entry(key).or_insert(entry);
             }
         }
     }
