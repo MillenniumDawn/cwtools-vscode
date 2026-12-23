@@ -498,46 +498,41 @@ pub fn collect_type_value_sets(
     table: &StringTable,
     out: &mut HashMap<String, Vec<String>>,
 ) {
-    let fields = ruleset.type_value_set_fields();
-    if fields.is_empty() {
-        return;
-    }
     let np = NormalizedPath::new(logical_path);
     let arena = &file.arena;
-    let mut read_body = |fields: &[(String, String)], children: &[Child]| {
-        for child in children {
-            let Child::Leaf(idx) = child else { continue };
-            let leaf = &arena.leaves[*idx as usize];
-            let (Value::String(t) | Value::QString(t)) = &leaf.value else {
-                continue;
-            };
-            let ns = table
-                .with_string(leaf.key.normal, |key| {
-                    fields
-                        .iter()
-                        .find(|(field, _)| key.eq_ignore_ascii_case(field))
-                        .map(|(_, ns)| ns)
-                })
-                .flatten();
-            if let Some(ns) = ns {
-                table.with_string(t.normal, |v| {
-                    dynamic_values::push_member(out, ns.clone(), v)
-                });
-            }
-        }
-    };
-    for (type_idx, fields) in fields {
-        let td = &ruleset.types[*type_idx];
+    for (&type_idx, fields) in ruleset.type_value_set_fields() {
+        let td = &ruleset.types[type_idx];
         if !check_path_dir_norm(&td.path_options, &np) {
             continue;
         }
+        let mut read_body = |children: &[Child]| {
+            for child in children {
+                let Child::Leaf(idx) = child else { continue };
+                let leaf = &arena.leaves[*idx as usize];
+                let (Value::String(t) | Value::QString(t)) = &leaf.value else {
+                    continue;
+                };
+                let ns = table
+                    .with_string(leaf.key.normal, |key| {
+                        fields
+                            .iter()
+                            .find(|(field, _)| key.eq_ignore_ascii_case(field))
+                            .map(|(_, ns)| ns)
+                    })
+                    .flatten();
+                if let Some(ns) = ns {
+                    table.with_string(t.normal, |v| {
+                        dynamic_values::push_member(out, ns.clone(), v)
+                    });
+                }
+            }
+        };
         if td.type_per_file {
-            read_body(fields, &file.root_children);
+            read_body(&file.root_children);
             continue;
         }
-        let mut visit = |_: &TypeDefinition, _: String, _: &str, children: &[Child], _| {
-            read_body(fields, children);
-        };
+        let mut visit =
+            |_: &TypeDefinition, _: String, _: &str, children: &[Child], _| read_body(children);
         for child in &file.root_children {
             walk_skip_root_child(td, &td.skip_root_key, child, arena, table, &mut visit);
         }
@@ -1276,7 +1271,7 @@ third = {
         // #1798: `slot = value_set[idea_slot]` sits in a subtype of a type body, which the
         // effect-keyed value-set walk never reads.
         let table = StringTable::new();
-        let mut rs = cwtools_rules::rules_converter::ast_to_ruleset(
+        let rs = cwtools_rules::rules_converter::ast_to_ruleset(
             &parse_string(
                 r#"
 types = {
@@ -1300,7 +1295,6 @@ idea_category = {
             ),
             &table,
         );
-        rs.reindex();
         let tags = parse_string(
             "idea_categories = {\n\tpolitical = {\n\t\tslot = corruption\n\t\tslot = \"education_budget\"\n\t\tcost = 150\n\t\ttracker = x\n\t}\n}\n",
             &table,
