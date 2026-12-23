@@ -422,6 +422,9 @@ def test_publish_requires_exact_source_ci_before_any_registry() -> None:
     assert "checkout" not in dispatch
 
 
+@pytest.mark.skipif(
+    sys.platform != "linux", reason="the macOS gate runs in bash on Ubuntu"
+)
 @pytest.mark.parametrize(
     ("jobs", "code", "message"),
     [
