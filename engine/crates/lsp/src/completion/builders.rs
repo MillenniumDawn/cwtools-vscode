@@ -786,12 +786,21 @@ fn push_alias_keys<'a>(
     if let Some(cat_idx) = alias_index {
         for pattern in &cat_idx.parsed_patterns {
             let name = &pattern.placeholder_name;
+            let (pre, suf) = (pattern.prefix.as_str(), pattern.suffix.as_str());
+            let affixed = !pre.is_empty() || !suf.is_empty();
             let values: Box<dyn Iterator<Item = &'a str> + '_> = match pattern.kind {
                 PatternKind::Type => Box::new(
                     info.type_index
                         .instances(name)
                         .iter()
                         .map(|(_, inst)| inst.name.as_str()),
+                ),
+                // The cache keeps only members that match the token without their affixes.
+                PatternKind::Enum if affixed => Box::new(
+                    enum_values_for(ruleset, name)
+                        .iter()
+                        .map(String::as_str)
+                        .chain(info.type_index.complex_enum_members(name)),
                 ),
                 PatternKind::Enum => Box::new(
                     all_enum_values_cached(enum_cache, ruleset, info, name, flt)
@@ -800,25 +809,25 @@ fn push_alias_keys<'a>(
                 ),
                 PatternKind::Value => Box::new(info.type_index.value_set_values.values(name)),
             };
-            let (pre, suf) = (pattern.prefix.as_str(), pattern.suffix.as_str());
             for v in values {
-                let label: Cow<'a, str> = if pre.is_empty() && suf.is_empty() {
-                    if seen.contains_key(v) || !flt.admit(v) {
-                        continue;
-                    }
-                    v.into()
-                } else {
-                    // `value[idea_slot]_cost_factor`: match the typed token against the whole
-                    // key before building it (#1795).
-                    if !flt.admit_parts(&[pre, v, suf]) {
+                let label: Cow<'a, str> = if affixed {
+                    // Match before building: there can be thousands of keys per keystroke.
+                    if !flt.matches_parts(&[pre, v, suf]) {
+                        flt.dropped += 1;
                         continue;
                     }
                     let key = format!("{pre}{v}{suf}");
-                    if seen.contains_key(key.as_str()) {
+                    // The modifier list below offers the same key in lowercase, ranked by scope.
+                    if cat == "modifier" && modifier_keys.contains(&key.to_lowercase()) {
                         continue;
                     }
                     key.into()
+                } else {
+                    v.into()
                 };
+                if seen.contains_key(label.as_ref()) || !flt.admit(&label) {
+                    continue;
+                }
                 candidates.push(Candidate {
                     prefix: kind_prefix(CompletionItemKind::KEYWORD),
                     label,
@@ -3156,8 +3165,14 @@ mod cap_tests {
     fn affixed_alias_keys_are_offered_once() {
         // #1795: `value[idea_slot]_cost_factor` was skipped for having a suffix.
         let mut ruleset = RuleSet::new();
+        ruleset.enums.push(EnumDefinition {
+            key: "category".into(),
+            description: String::new(),
+            values: vec!["naval".into()],
+        });
         for name in [
-            "modifier:value[idea_slot]_cost_factor",
+            "modifier:value[flag]_cost_factor",
+            "modifier:enum[category]_cost_factor",
             "modifier:pre_<unit>",
         ] {
             ruleset.aliases.push((
@@ -3172,21 +3187,16 @@ mod cap_tests {
             ));
         }
         ruleset.reindex();
-        let mut info = info_with(Vec::new(), vec![("unit", vec!["infantry".into()])]);
-        Arc::make_mut(&mut info.type_index)
-            .value_set_values
-            .merge_file(
-                "file:///slots.txt",
-                HashMap::from([(
-                    "idea_slot".into(),
-                    vec!["corruption".into(), "economy".into()],
-                )]),
-            );
-        // `build_modifier_keys` supplies one of the same keys.
-        let modifier_keys: HashSet<String> = ["economy_cost_factor".to_string()].into();
+        let info = info_with(
+            vec!["corruption".into(), "economy".into()],
+            vec![("unit", vec!["infantry".into(), "Heavy_Tank".into()])],
+        );
+        // `build_modifier_keys` supplies two of the same keys, in lowercase as always.
+        let modifier_keys: HashSet<String> =
+            ["economy_cost_factor".into(), "pre_heavy_tank".into()].into();
         let rules = vec![value_rule(NewField::AliasField("modifier".into()))];
-        let labels = |token: &str| {
-            completions_from_rules(
+        let offered = |token: &str| {
+            let mut sort_texts: Vec<_> = completions_from_rules(
                 &rules,
                 &ruleset,
                 &info,
@@ -3199,23 +3209,26 @@ mod cap_tests {
             )
             .0
             .into_iter()
-            .map(|item| item.label)
-            .collect::<Vec<_>>()
+            .filter_map(|item| item.sort_text)
+            .collect();
+            sort_texts.sort_unstable();
+            sort_texts
         };
 
-        let all = labels("");
-        for key in [
-            "corruption_cost_factor",
-            "economy_cost_factor",
-            "pre_infantry",
-        ] {
-            assert_eq!(
-                all.iter().filter(|l| *l == key).count(),
-                1,
-                "{key} in {all:?}"
-            );
-        }
-        assert_eq!(labels("corr"), ["corruption_cost_factor"]);
-        assert_eq!(labels("pre_inf"), ["pre_infantry"]);
+        // `1_` comes from the modifier list, which ranks by scope, and `3_` from an alias.
+        assert_eq!(
+            offered(""),
+            [
+                "1_economy_cost_factor",
+                "1_pre_heavy_tank",
+                "3_corruption_cost_factor",
+                "3_naval_cost_factor",
+                "3_pre_infantry",
+            ]
+        );
+        assert_eq!(offered("corr"), ["3_corruption_cost_factor"]);
+        assert_eq!(offered("pre_inf"), ["3_pre_infantry"]);
+        // An enum member matches as a whole key, suffix included.
+        assert_eq!(offered("naval_cost"), ["3_naval_cost_factor"]);
     }
 }
