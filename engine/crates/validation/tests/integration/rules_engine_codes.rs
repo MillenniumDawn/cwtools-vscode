@@ -39,6 +39,50 @@ foo = {
     );
 }
 
+#[test]
+fn wrong_value_honors_the_rule_severity() {
+    use cwtools_validation::ErrorSeverity::{Error, Information, Warning};
+    const RULES: &str = r#"
+types = { type[foo] = { path = "game/common/foo" } }
+enums = { enum[kind] = { small large } }
+foo = {
+    ## severity = warning
+    cost = int[0..5]
+    ## severity = info
+    kind = enum[kind]
+    ## severity = warning
+    speed = variable_field[0..5]
+    plain = int
+    ## error_if_only_match = This is the default value
+    ## severity = info
+    hidden = no
+    hidden = yes
+}
+"#;
+    let errors = validate(
+        RULES,
+        "foo = { cost = 9 kind = huge speed = 9 plain = x hidden = 3 }",
+        &Opts::DEFAULT,
+    );
+    let mut found: Vec<_> = errors
+        .iter()
+        .filter(|e| e.code == Some("CW240"))
+        .map(|e| (e.message.split('\'').nth(1).unwrap(), e.severity))
+        .collect();
+    found.sort_unstable_by_key(|&(field, _)| field);
+    assert_eq!(
+        found,
+        [
+            ("cost", Warning),
+            ("hidden", Error),
+            ("kind", Information),
+            ("plain", Error),
+            ("speed", Warning),
+        ],
+        "got: {errors:?}"
+    );
+}
+
 const RULES: &str = r#"
 types = {
     type[foo] = {
