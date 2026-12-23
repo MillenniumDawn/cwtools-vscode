@@ -5,7 +5,7 @@ use cwtools_parser::{
 use cwtools_rules::rules_types::*;
 use cwtools_string_table::string_table::StringTable;
 
-use crate::common::child_key_matches;
+use crate::common::{child_key_matches, starts_with_ci};
 use crate::rule_core::field_matches_value;
 
 pub fn collect_subtype_instances(
@@ -299,6 +299,11 @@ pub(crate) fn subtype_matches(
     type_refs: &mut TypeRefs<'_>,
 ) -> bool {
     type_refs.discard();
+    if let Some(prefix) = &subtype.starts_with
+        && !node_key.is_some_and(|k| starts_with_ci(k, prefix))
+    {
+        return false;
+    }
     if !subtype.type_key_filter.is_empty() {
         return node_key.is_some_and(|k| {
             subtype
