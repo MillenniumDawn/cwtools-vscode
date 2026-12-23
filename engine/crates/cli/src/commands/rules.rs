@@ -10,9 +10,14 @@ use std::path::{Path, PathBuf};
 
 use crate::diag::{Diag, SourceLines, rule_error_to_diag};
 use crate::report::{self, ReportType};
-use crate::run::{EXIT_DISCOVERY_FAILED, FailOn, color_enabled, exit_code, status};
+use crate::run::{EXIT_DISCOVERY_FAILED, FailOn, color_enabled, exit_code, exit_if_empty, status};
 
-pub(super) fn run(file: PathBuf, report_type: Option<ReportType>, fail_on: Option<FailOn>) {
+pub(super) fn run(
+    file: PathBuf,
+    report_type: Option<ReportType>,
+    fail_on: Option<FailOn>,
+    allow_empty: bool,
+) {
     let report_type = report_type.unwrap_or(ReportType::Cli);
     let fail_on = fail_on.unwrap_or_default();
     let table = StringTable::new();
@@ -60,6 +65,16 @@ pub(super) fn run(file: PathBuf, report_type: Option<ReportType>, fail_on: Optio
     );
     if code != 0 {
         std::process::exit(code);
+    }
+    // One file can hold only aliases or enums, but a directory without a type
+    // is a wrong path: `validate` would check nothing with it.
+    if file.is_dir() {
+        exit_if_empty(
+            ruleset.types.len(),
+            allow_empty,
+            "the rules directory loaded 0 types",
+            &file,
+        );
     }
 }
 
