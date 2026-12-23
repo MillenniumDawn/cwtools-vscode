@@ -348,6 +348,39 @@ fn collect_nested_value_sets(
     }
 }
 
+/// Add the names HOI4 gives the advisors of a `generate_character` block:
+/// `<token_base>_<idea_token>`, with the slot in place of a missing token.
+fn collect_generated_advisors(
+    children: &[Child],
+    arena: &Arena,
+    table: &StringTable,
+    out: &mut HashMap<String, Vec<String>>,
+) {
+    let text = |children: &[Child], key: &str| {
+        children.iter().find_map(|child| {
+            let Child::Leaf(idx) = child else { return None };
+            let leaf = &arena.leaves[*idx as usize];
+            let (Value::String(t) | Value::QString(t)) = &leaf.value else {
+                return None;
+            };
+            key_matches(table, leaf.key.normal, key)
+                .then(|| table.with_string(t.normal, |v| unquote(v).to_string()))
+                .flatten()
+        })
+    };
+    let Some(base) = text(children, "token_base") else {
+        return;
+    };
+    for clause in children.iter().filter_map(|c| arena.keyed_clause(c)) {
+        if key_matches(table, clause.key.normal, "advisor")
+            && let Some(token) =
+                text(clause.children, "idea_token").or_else(|| text(clause.children, "slot"))
+        {
+            push_member(out, "advisor_token".to_string(), &format!("{base}_{token}"));
+        }
+    }
+}
+
 /// Capture a value-set member for one leaf whose key names a set. Returns the namespace so
 /// the caller can skip a `variable` subtree; `None` means no set (`crate::collect` relies on it).
 pub(crate) fn value_set_leaf(
@@ -385,6 +418,9 @@ pub(crate) fn value_set_leaf(
                 .flatten();
             if let Some(block) = nested {
                 collect_nested_value_sets(block, sub, &ast.arena, table, out);
+                if key_matches(table, leaf.key.normal, "generate_character") {
+                    collect_generated_advisors(sub, &ast.arena, table, out);
+                }
             }
             // Block form: the member is the value of the child bound to
             // `value_set[ns]` in the rules (e.g. `flag`, `token_base`, `id`).
@@ -716,6 +752,32 @@ alias[effect:add_advisor_role] = {
             got.get("advisor_token"),
             Some(&vec!["my_chief".to_string()])
         );
+    }
+
+    #[test]
+    fn a_generated_advisor_is_named_after_its_character() {
+        let table = StringTable::new();
+        let rs = ruleset_from(
+            r#"
+alias[effect:generate_character] = {
+    token_base = value_set[character_token]
+    advisor = {
+        slot = scalar
+        idea_token = value_set[advisor_token]
+    }
+}
+"#,
+            &table,
+        );
+        let file = parse_string(
+            "generate_character = {\n\ttoken_base = intel_head\n\tadvisor = { idea_token = advisor slot = political_advisor }\n}\ngenerate_character = {\n\tadvisor = { slot = \"army_chief\" }\n\ttoken_base = \"old_guard\"\n}\n",
+            &table,
+        );
+        let got = crate::collect_variables_and_value_sets(&file, &rs, &table, None).value_sets;
+        let tokens = got.get("advisor_token").expect("advisor_token collected");
+        for name in ["intel_head_advisor", "old_guard_army_chief"] {
+            assert!(tokens.contains(&name.to_string()), "{name}: {tokens:?}");
+        }
     }
 
     #[test]
