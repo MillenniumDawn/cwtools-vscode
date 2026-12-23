@@ -439,7 +439,7 @@ impl<'a> Printer<'a> {
 
     fn emit_value(&mut self, value: &Value, pos: SourceRange, color_prefix: Option<ColorPrefix>) {
         match value {
-            Value::Clause(children) => self.emit_clause(children, color_prefix),
+            Value::Clause(children) => self.emit_clause(children, pos, color_prefix),
             _ => {
                 if !self.emit_from_range(pos) {
                     self.emit_value_fallback(value);
@@ -448,7 +448,12 @@ impl<'a> Printer<'a> {
         }
     }
 
-    fn emit_clause(&mut self, children: &[Child], color_prefix: Option<ColorPrefix>) {
+    fn emit_clause(
+        &mut self,
+        children: &[Child],
+        pos: SourceRange,
+        color_prefix: Option<ColorPrefix>,
+    ) {
         let prefix = color_prefix.map(|prefix| match prefix {
             ColorPrefix::Rgb => "rgb",
             ColorPrefix::Hsv => "hsv",
@@ -479,6 +484,9 @@ impl<'a> Printer<'a> {
             self.push_str(" }");
             return;
         }
+        if rendered_values.is_none() && self.emit_one_line_block(children, pos) {
+            return;
+        }
         self.push_newline();
         self.indent += 1;
         if let Some(values) = rendered_values {
@@ -490,6 +498,31 @@ impl<'a> Printer<'a> {
         self.push_newline();
         self.write_indent();
         self.push_char('}');
+    }
+
+    /// Keeps `{ x = 2000 y = 1100 }` on one line when the source has it on one
+    /// line, it holds no comments and it still fits the width. Nested blocks
+    /// were on that line too, so they stay inline the same way.
+    fn emit_one_line_block(&mut self, children: &[Child], pos: SourceRange) -> bool {
+        if pos.start.line != pos.end.line
+            || !children
+                .iter()
+                .all(|child| matches!(child, Child::Leaf(_) | Child::LeafValue(_)))
+        {
+            return false;
+        }
+        let (mark, width) = (self.out.len(), self.line_width);
+        for child in children {
+            self.push_char(' ');
+            self.emit_child(child);
+        }
+        self.push_str(" }");
+        if self.line_width <= self.opts.max_line_width && !self.out[mark..].contains('\n') {
+            return true;
+        }
+        self.out.truncate(mark);
+        self.line_width = width;
+        false
     }
 
     fn can_inline(&self, values: &[Cow<'a, str>]) -> bool {
@@ -1301,7 +1334,35 @@ mod tests {
 
     #[test]
     fn shorthand_clause_gets_an_equals() {
-        assert_eq!(fmt("foo { a = 1 }\n"), "foo = {\n    a = 1\n}\n");
+        assert_eq!(fmt("foo { a = 1 }\n"), "foo = { a = 1 }\n");
+        assert_eq!(fmt("foo {\na = 1 }\n"), "foo = {\n    a = 1\n}\n");
+    }
+
+    #[test]
+    fn a_block_on_one_line_stays_on_one_line() {
+        let source = "focus = {\n\tcontinuous_focus_position = { x = 2000 y = 1100 }\n\tallow_branch = { NOT = { has_country_flag = flag } }\n\tprerequisite = {focus=a   focus = b}\n\tavailable = {\n\t\thas_war = no\n\t}\n}\n";
+        let expected = "focus = {\n    continuous_focus_position = { x = 2000 y = 1100 }\n    allow_branch = { NOT = { has_country_flag = flag } }\n    prerequisite = { focus = a focus = b }\n    available = {\n        has_war = no\n    }\n}\n";
+        assert_eq!(fmt(source), expected);
+        assert_eq!(fmt(expected), expected, "formatting is idempotent");
+    }
+
+    #[test]
+    fn a_one_line_block_past_the_width_limit_is_expanded() {
+        let opts = FormatOptions {
+            max_line_width: 20,
+            ..FormatOptions::default()
+        };
+        let format = |source: &str| fmt_opts(source, opts);
+        assert_eq!(format("a = { b = c }\n"), "a = { b = c }\n");
+        assert_eq!(
+            format("a = { bbbb = cccc dddd = eeee }\n"),
+            "a = {\n    bbbb = cccc\n    dddd = eeee\n}\n"
+        );
+        // The outer block no longer fits, but the inner one does on its own line.
+        assert_eq!(
+            format("a = { b = { c = d } e = { f = g } }\n"),
+            "a = {\n    b = { c = d }\n    e = { f = g }\n}\n"
+        );
     }
 
     #[test]
