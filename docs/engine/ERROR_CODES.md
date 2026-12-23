@@ -160,7 +160,7 @@ sits on.
 
 ### CW240-CW248 -- Rules-engine dynamic codes
 
-These are the core rules-engine codes. Severity and message text are computed per-rule (the rule's `## severity` option overrides the defaults here).
+These are the core rules-engine codes. A `## severity` option on the rule overrides the default for CW240 and CW242, and for CW222 and CW500 on a `<type>` field. When the rule also has `## error_if_only_match`, the option sets the severity of that message (CW272) instead of CW240, CW222 and CW500. The other codes keep the severity listed here.
 
 | ID | Severity | Message | Meaning | Status |
 |---|---|---|---|---|
@@ -269,7 +269,7 @@ Problems in the `.cwt` ruleset itself rather than in the script it checks. Emitt
 | <a id="cw600"></a>CW600 | Error | Rules file could not be read: {} | A `.cwt` file or rules directory the loader could not read: a missing or unreadable path, an unreadable directory entry, or a file over the scan budget. The offending path is the diagnostic's file, so a directory-targeted one lands on the folder. | Emitted |
 | <a id="cw601"></a>CW601 | Error | Rule references undefined {} `{}` | A rule names a type, enum or single_alias that no `.cwt` file defines. Resolved after every file is merged, so a cross-file definition counts; alias categories are deliberately out of scope. | Emitted |
 | <a id="cw602"></a>CW602 | Error | {} | A `single_alias_right[...]` the post-processor refused to expand: a reference cycle, a chain past the depth limit, or the node budget. Reported on the `single_alias` definition it names, which is where the fix goes. | Emitted |
-| <a id="cw603"></a>CW603 | Warning | {} | A `##` directive whose value the loader can't parse (a malformed `cardinality` bound, an unrecognised `severity`), so the option silently falls back to its default. One rule under-checks; the ruleset still loads. | Emitted |
+| <a id="cw603"></a>CW603 | Warning | {} | A `##` directive whose value the loader can't parse (a `cardinality` that is not a `min..max` range, an unrecognised `severity`), so the option silently falls back to its default. One rule under-checks; the ruleset still loads. | Emitted |
 | <a id="cw604"></a>CW604 | Error | {} | A syntax error in a `.cwt` file, such as an unclosed clause or quote. The loader still builds a ruleset from what the parser recovered, so the rules that did parse keep working. The live lint of an open `.cwt` file reports the same error with the same code. | Emitted |
 | <a id="cw605"></a>CW605 | Error | {} | A reserved root `alias[category:name]` or `single_alias[name]` key is missing brackets, names, or an alias category separator, or has unmatched brackets or trailing text. The malformed definition is skipped while other rules continue to load. Ordinary root type names and nested fields in valid alias names remain supported. | Emitted |
 

@@ -207,6 +207,31 @@ fn test_rules_clean_directory_reports_no_problems() {
 }
 
 #[test]
+fn test_rules_directory_without_types_is_an_empty_input() {
+    let no_rules = write_tree(&[("notes.txt", "x")]);
+    let no_types = write_tree(&[("enums.cwt", "enums = { enum[e] = { a } }\n")]);
+    for dir in [&no_rules, &no_types] {
+        cwtools()
+            .arg("rules")
+            .arg(dir.path())
+            .assert()
+            .code(4)
+            .stderr(predicate::str::contains("loaded 0 types"));
+        cwtools()
+            .arg("rules")
+            .arg(dir.path())
+            .arg("--allow-empty")
+            .assert()
+            .success();
+    }
+    cwtools()
+        .arg("rules")
+        .arg(no_types.path().join("enums.cwt"))
+        .assert()
+        .success();
+}
+
+#[test]
 fn test_rules_reports_coded_problems_and_fails() {
     let rules = broken_rules_dir();
     cwtools()

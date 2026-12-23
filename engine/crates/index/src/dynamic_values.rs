@@ -204,7 +204,7 @@ fn push_param_names(text: &str, out: &mut Vec<String>) {
     }
 }
 
-fn push_member(out: &mut HashMap<String, Vec<String>>, ns: String, raw: &str) {
+pub(crate) fn push_member(out: &mut HashMap<String, Vec<String>>, ns: String, raw: &str) {
     let v = unquote(raw);
     let base = v.split('@').next().unwrap_or(v);
     if !base.is_empty() {
