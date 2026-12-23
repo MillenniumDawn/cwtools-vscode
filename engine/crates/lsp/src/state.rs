@@ -220,8 +220,16 @@ impl Config {
     }
 }
 
-/// Expanded modifier keys share one immutable scope list per category.
-pub(crate) type ModifierScopes = HashMap<String, Arc<[String]>>;
+/// What completion needs to offer an expanded modifier key.
+pub struct Modifier {
+    /// The key as it is defined, when that is not all lowercase.
+    pub(crate) spelling: Option<Box<str>>,
+    /// One immutable list per category, shared by its keys.
+    pub(crate) scopes: Arc<[String]>,
+}
+
+/// Every expanded modifier key, in lowercase.
+pub(crate) type ModifierScopes = HashMap<String, Modifier>;
 
 pub(crate) struct RuleData {
     pub(crate) ruleset: Option<Arc<RuleSet>>,
