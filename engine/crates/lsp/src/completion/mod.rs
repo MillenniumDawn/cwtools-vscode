@@ -927,11 +927,13 @@ mod tests {
     fn alias_keys_field_emits_modifier_keys() {
         // #65: a rule with `alias_keys_field[modifier]` on its left side (as in
         // `dynamic_modifier` blocks) must offer modifier keys as completions.
-        let rs = bool_enum_ruleset(); // arbitrary ruleset with reindex() called
+        let mut rs = bool_enum_ruleset(); // arbitrary ruleset with reindex() called
+        for name in ["my_modifier", "other_mod"] {
+            rs.modifiers.push((name.to_string(), "country".to_string()));
+        }
         let info = cwtools_info::InfoService::new();
-        let modifier_keys: HashSet<String> = ["my_modifier".to_string(), "other_mod".to_string()]
-            .into_iter()
-            .collect();
+        let modifier_keys = cwtools_validation::build_modifier_keys(&rs, &info.type_index);
+        let modifier_scopes = expanded_modifier_scopes(&rs, &info.type_index);
         let rules = vec![(
             RuleType::LeafRule {
                 left: NewField::AliasValueKeysField("modifier".to_string()),
@@ -948,7 +950,7 @@ mod tests {
             &info,
             "hoi4",
             &modifier_keys,
-            &Default::default(),
+            &modifier_scopes,
             None,
             None,
             "",
@@ -1018,6 +1020,11 @@ mod tests {
         );
         let modifier_keys = cwtools_validation::build_modifier_keys(&ruleset, &type_index);
         let modifier_scopes = expanded_modifier_scopes(&ruleset, &type_index);
+        // Validation accepts the first set and completion offers the second.
+        assert_eq!(
+            modifier_scopes.keys().cloned().collect::<HashSet<_>>(),
+            modifier_keys
+        );
         let registry = cwtools_validation::build_scope_registry_arc(
             &ruleset,
             Some(cwtools_game::constants::Game::Stellaris),
