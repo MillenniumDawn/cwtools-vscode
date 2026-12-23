@@ -1,5 +1,6 @@
 ### Unreleased
 
+* Releases no longer fail when GitHub has no macOS runner free to test on. That stopped 4.0.18 and 4.2.0 on their first attempt, and held back daily pre-releases. A real macOS test failure still blocks publishing.
 * Stellaris and Europa Universalis IV rules now come from the Millennium Dawn team's forks, so mistakes in them can be fixed directly. Versions up to 4.2.0 keep the Stellaris and Europa Universalis IV rules they have now, so update the extension to get newer ones.
 * The Stellaris rules load with no errors. 110 of them were malformed or named something that does not exist, so they matched nothing. `is_market_leader` is now a known trigger. (MillenniumDawn/cwtools-stellaris-config#2, MillenniumDawn/cwtools-stellaris-config#3)
 * Europa Universalis V, Crusader Kings II and III, Victoria 2 and 3, and Imperator: Rome no longer have official support. They still load, but their rules are not maintained or tested here, so expect them to break. Hearts of Iron IV, Stellaris and Europa Universalis IV are the supported games.
