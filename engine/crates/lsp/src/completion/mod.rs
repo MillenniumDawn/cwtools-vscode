@@ -188,11 +188,11 @@ mod tests {
             Some("5_x".to_string())
         );
         assert_eq!(
-            sort_for_kind(Some(CompletionItemKind::CONSTANT), "x"),
+            sort_for_kind(Some(CompletionItemKind::REFERENCE), "x"),
             Some("6_x".to_string())
         );
         assert_eq!(
-            sort_for_kind(Some(CompletionItemKind::REFERENCE), "x"),
+            sort_for_kind(Some(CompletionItemKind::CONSTANT), "x"),
             Some("7_x".to_string())
         );
         assert_eq!(

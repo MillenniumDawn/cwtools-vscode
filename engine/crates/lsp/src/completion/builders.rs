@@ -3019,6 +3019,26 @@ mod cap_tests {
     }
 
     #[test]
+    fn defined_things_outrank_variables() {
+        // `ruling_party = <ideology>` takes a variable too, and a mod can have thousands.
+        let mut info = info_with(vec![], vec![("ideology", vec!["democratic".into()])]);
+        info.variable_counts = (0..13_000).map(|i| (format!("a_{i:05}"), 1)).collect();
+        let rules = [
+            value_rule(NewField::VariableGetField("variable".into())),
+            value_rule(NewField::TypeField(TypeType::Simple("ideology".into()))),
+        ];
+        let sets = ValueCompletionSets {
+            modifier_keys: &HashSet::new(),
+            modifier_scopes: &Default::default(),
+            loc_keys: &HashSet::new(),
+        };
+        let built = value_completions(&rules, &RuleSet::new(), &info, None, "hoi4", sets, None, "");
+        let (offered, _) = respond(built, "");
+        assert_eq!(offered[0].label, "democratic");
+        assert_eq!(offered[1].label, "a_00000");
+    }
+
+    #[test]
     fn a_repeated_field_is_ranked_once() {
         // `set_variable` has many overloads, and each names the whole variable list.
         let info = info_with(
