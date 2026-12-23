@@ -167,6 +167,26 @@ types = {
     assert!(errors.is_empty(), "got: {errors:?}");
 }
 
+/// EU4 has a `luck` static modifier, and a `luck` type for a file elsewhere.
+#[test]
+fn a_root_key_named_like_a_type_from_another_folder_is_not_that_type() {
+    let rules = r#"
+types = {
+    type[luck] = { path = "game/common" path_file = "lucky.txt" }
+    type[modifier] = { path = "game/common/modifiers" }
+}
+luck = { luck_only = int }
+modifier = { modifier_only = int }
+"#;
+    let modifier = "luck = {\n\tmodifier_only = 1\n}\n";
+    let errors = validate(rules, modifier, &at("game/common/modifiers/a.txt"));
+    assert!(errors.is_empty(), "got: {errors:?}");
+
+    let lucky = "luck = {\n\tluck_only = 1\n}\n";
+    let errors = validate(rules, lucky, &at("game/common/lucky.txt"));
+    assert!(errors.is_empty(), "got: {errors:?}");
+}
+
 // ── Entity vs Wrapper resolution
 //
 // A plain typed root (no skip_root_key) is an Entity: validate the node itself.
