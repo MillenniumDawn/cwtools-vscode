@@ -8,7 +8,7 @@ use cwtools_game::constants::Game;
 use cwtools_localization::CsvDialect;
 use cwtools_parser::ast::{ParseError, ParsedFile};
 use cwtools_parser::parser::{parse_string, parse_string_without_comments};
-use cwtools_rules::rules_types::RuleSet;
+use cwtools_rules::rules_types::{RequiredInstance, RuleSet};
 use cwtools_rules::ruleset_loader::RuleParseError;
 use cwtools_string_table::string_table::StringId;
 use cwtools_validation::references::{UsedInstances, check_unused_instances, needs_use_tracking};
@@ -720,6 +720,7 @@ pub fn export_name_tokens(info: &cwtools_info::InfoService, uri: &str) -> NameTo
 pub fn collect_doc_tokens(
     ast: &ParsedFile,
     table: &cwtools_string_table::string_table::StringTable,
+    required_instances: &[(String, RequiredInstance)],
 ) -> HashSet<u64> {
     use cwtools_parser::ast::Value;
     let arena = &ast.arena;
@@ -738,9 +739,22 @@ pub fn collect_doc_tokens(
     ids.remove(&StringId(0));
     // Dedupe as ids first, so this resolves once per distinct token. `with_string`
     // takes a single shard guard, not the 64 that `with_read` would.
-    ids.iter()
+    let mut tokens: HashSet<u64> = ids
+        .iter()
         .filter_map(|&id| table.with_string(id, doc_token_hash))
-        .collect()
+        .collect();
+    // A name the game builds from a value is not in the text, but the file depends on it.
+    for (key, required) in required_instances {
+        let key = table.intern(key).lower;
+        for leaf in arena.leaves.iter().filter(|leaf| leaf.key.lower == key) {
+            if let Value::String(t) | Value::QString(t) = &leaf.value {
+                tokens.extend(table.with_string(t.lower, |value| {
+                    name_token_hash(&required.name_for(value.trim_matches('"')))
+                }));
+            }
+        }
+    }
+    tokens
 }
 
 impl Backend {
@@ -765,10 +779,18 @@ impl Backend {
         self.state.string_table.rebound(ast.overlay())
     }
 
+    fn doc_tokens_of(&self, ast: &ParsedFile) -> HashSet<u64> {
+        let ruleset = self.state.rules.read().ruleset.clone();
+        let required = ruleset
+            .as_deref()
+            .map_or(&[][..], RuleSet::required_instances);
+        collect_doc_tokens(ast, &self.state.string_table, required)
+    }
+
     pub(crate) fn update_doc_tokens(&self, uri: &str, ast: Option<&Arc<ParsedFile>>) {
         match ast {
             Some(ast) => {
-                let toks = collect_doc_tokens(ast, &self.state.string_table);
+                let toks = self.doc_tokens_of(ast);
                 self.state.doc_tokens.write().insert(uri.to_string(), toks);
             }
             None => {
@@ -1627,9 +1649,7 @@ impl Backend {
             ),
             None => (None, Vec::new(), None, None),
         };
-        let tokens = parsed
-            .as_ref()
-            .map(|ast| collect_doc_tokens(ast, &self.state.string_table));
+        let tokens = parsed.as_ref().map(|ast| self.doc_tokens_of(ast));
         let mut first_accepted_ast = false;
         {
             // Keep the documented lock order, and commit tokens only after accepting
