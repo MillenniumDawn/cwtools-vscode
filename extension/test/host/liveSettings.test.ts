@@ -590,4 +590,21 @@ safety_thing = { x = scalar }\n`);
 		);
 		assert.ok(text.includes("**Resolves to**: state"));
 	});
+
+	test("keeps watching external rules files after a server restart", async function () {
+		this.timeout(90_000);
+		await withExternalRules(async ({ root, notifications }) => {
+			await vscode.commands.executeCommand("cwtools.restartServer");
+			const rulesFile = path.join(root, "restarted.cwt");
+			const uri = vscode.Uri.file(rulesFile).toString();
+			assert.ok(
+				await writeUntilDelivered(rulesFile, () =>
+					notifications().some((changes) =>
+						changes.some((change) => change.uri === uri),
+					),
+				),
+				"the restarted client should forward external rules edits",
+			);
+		});
+	});
 });
