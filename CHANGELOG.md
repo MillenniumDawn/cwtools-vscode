@@ -12,6 +12,7 @@
 * `cwtools cache-vanilla --directory <mod>` writes a base game cache that a mod with `replace_path` can use. Without it, `cwtools validate --vanilla-cache` ignored the file for such a mod and checked without the base game.
 * `cwtools validate --vanilla-cache` warns when the cache was built with different rules. It used to say nothing, even though some base game names could be missing.
 * `cwtools validate --inventory <FILE>` writes a JSON list of the script files the run read and of every scripted trigger and effect, each with the layer it comes from (mod, parent or base game). (#1712)
+* Hearts of Iron IV modifiers accept variables, constants and `yes` or `no` when the base game is not loaded, as they do when it is. `war_support_factor = var:my_var` and `weekly_manpower = yes` were reported as not being a number. A plain word such as `stability_factor = high` is still reported. (#1842)
 
 ### 4.2.1
 
