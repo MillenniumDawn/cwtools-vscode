@@ -34,6 +34,7 @@ fn idea_backend() -> Backend {
         starts_with: None,
         type_per_file: false,
         key_prefix: None,
+        name_prefix: None,
         warning_only: false,
         unique: false,
         should_be_referenced: false,
@@ -1473,7 +1474,7 @@ fn export_tokens_equal_the_tokens_a_document_stores_for_the_name() {
             &format!("key = {{ ref = {in_document} }}"),
             &backend.state.string_table,
         );
-        let document = collect_doc_tokens(&parsed, &backend.state.string_table);
+        let document = collect_doc_tokens(&parsed, &backend.state.string_table, &[]);
         let mut info = cwtools_info::InfoService::new();
         info.files.insert(
             "f.txt".to_string(),
@@ -1563,6 +1564,28 @@ async fn a_scoped_sweep_leaves_documents_that_do_not_mention_the_names() {
         .revalidate_open_dependents("", 0, Some(&scope))
         .await;
     assert!(backend.state.pending_changed_names.lock().is_empty());
+}
+
+/// The file never spells out a name the game builds from its value, yet adding that
+/// definition has to clear the file's error.
+#[test]
+fn a_required_instance_makes_its_file_a_dependent() {
+    let backend = idea_backend();
+    let table = cwtools_string_table::string_table::StringTable::new();
+    let rules = "types = { type[unit] = {\npath = \"game/common/units\"\n\
+        ## required_instances = { sprite = GFX_$_key }\nsubtype[any] = { }\n} }\n\
+        unit = {\n## required_instances = { sprite = GFX_$_black }\nsprite = scalar\n}\n";
+    backend.state.rules.write().ruleset = Some(Arc::new(
+        cwtools_rules::rules_converter::ast_to_ruleset(&parse_string(rules, &table), &table),
+    ));
+    let parsed = parse_string(
+        "a = { sprite = \"Stealth\" other = ship }",
+        &backend.state.string_table,
+    );
+    let tokens = backend.doc_tokens_of(&parsed);
+    assert!(tokens.contains(&name_token_hash("GFX_stealth_black")));
+    assert!(tokens.contains(&name_token_hash("GFX_a_key")));
+    assert!(!tokens.contains(&name_token_hash("GFX_ship_black")));
 }
 
 /// `idea_backend` with a `should_be_used` type, so validation tracks `<thing>` uses.
