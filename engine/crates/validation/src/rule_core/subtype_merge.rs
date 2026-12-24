@@ -1,3 +1,4 @@
+use cwtools_game::constants::Game;
 use cwtools_game::scope_engine::ScopeContext;
 use cwtools_parser::ast::Child;
 use cwtools_rules::rules_types::*;
@@ -167,6 +168,10 @@ pub(crate) fn merged_rules_for_type<'a>(
         .iter()
         .any(|(rt, _)| matches!(rt, RuleType::SubtypeRule { .. }));
     let active_subtype_names: FxHashSet<&str> = matched_subtype_names.iter().copied().collect();
+    // Flattening loses a nested subtype's condition, so an inactive value_set would take any name.
+    let inactive = |rule: &RuleType| {
+        ctx.game == Some(Game::Hoi4) && is_inactive_value_set(rule, type_def, &active_subtype_names)
+    };
 
     let merged = if inner_has_subtype_rules {
         let merged = memoized_merge(
@@ -177,8 +182,8 @@ pub(crate) fn merged_rules_for_type<'a>(
             false,
             || {
                 let mut merged = Vec::new();
-                for (rule_type, opts) in inner_rules {
-                    match rule_type {
+                for rule in inner_rules {
+                    match &rule.0 {
                         RuleType::SubtypeRule {
                             name,
                             positive,
@@ -190,7 +195,7 @@ pub(crate) fn merged_rules_for_type<'a>(
                                 merged.extend(subtype_rules.iter().map(zero_min));
                             }
                         }
-                        _ => merged.push((rule_type.clone(), opts.clone())),
+                        _ => merged.push(without_nested(rule, inactive)),
                     }
                 }
                 merged
@@ -200,7 +205,8 @@ pub(crate) fn merged_rules_for_type<'a>(
     } else {
         let extra_rules_needed = matched_subtype_indices
             .iter()
-            .any(|&index| !type_def.subtypes[index].rules.is_empty());
+            .any(|&index| !type_def.subtypes[index].rules.is_empty())
+            || inner_rules.iter().any(|(rule, _)| nests(rule, inactive));
         if extra_rules_needed {
             let merged = memoized_merge(
                 ctx,
@@ -209,7 +215,10 @@ pub(crate) fn merged_rules_for_type<'a>(
                 &matched_subtype_indices,
                 false,
                 || {
-                    let mut merged = inner_rules.to_vec();
+                    let mut merged: Vec<_> = inner_rules
+                        .iter()
+                        .map(|rule| without_nested(rule, inactive))
+                        .collect();
                     for &index in &matched_subtype_indices {
                         merged.extend(type_def.subtypes[index].rules.iter().map(zero_min));
                     }
@@ -298,6 +307,54 @@ fn all_subtype_rules_union(
         v.extend(subtype.rules.iter().map(zero_min));
     }
     v
+}
+
+/// Whether `rule` is a nested `subtype[...]` list of `value_set[...]` names that does not apply:
+/// `type_def` declares the subtype and `active` says the instance is not it.
+fn is_inactive_value_set(
+    rule: &RuleType,
+    type_def: &TypeDefinition,
+    active: &FxHashSet<&str>,
+) -> bool {
+    let RuleType::SubtypeRule {
+        name,
+        positive,
+        rules,
+    } = rule
+    else {
+        return false;
+    };
+    *positive != active.contains(name.as_str())
+        && type_def.subtypes.iter().any(|s| s.name == *name)
+        && rules.iter().all(|(rule, _)| {
+            matches!(
+                rule,
+                RuleType::LeafValueRule {
+                    right: NewField::VariableSetField(_)
+                }
+            )
+        })
+}
+
+/// Whether `rule` is a block with a direct child `pick` chooses.
+fn nests(rule: &RuleType, pick: impl Fn(&RuleType) -> bool) -> bool {
+    matches!(rule, RuleType::NodeRule { rules, .. } if rules.iter().any(|(rule, _)| pick(rule)))
+}
+
+/// `rule` without the direct children `pick` chooses.
+fn without_nested((rule, opts): &NewRule, pick: impl Fn(&RuleType) -> bool) -> NewRule {
+    let rule = match rule {
+        RuleType::NodeRule { left, rules } if nests(rule, &pick) => RuleType::NodeRule {
+            left: left.clone(),
+            rules: rules
+                .iter()
+                .filter(|(rule, _)| !pick(rule))
+                .cloned()
+                .collect(),
+        },
+        _ => rule.clone(),
+    };
+    (rule, opts.clone())
 }
 
 fn zero_min((rt, opts): &(RuleType, Options)) -> (RuleType, Options) {
