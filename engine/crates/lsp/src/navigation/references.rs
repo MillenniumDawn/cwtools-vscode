@@ -655,9 +655,14 @@ impl Backend {
                 .map(|(file_uri, _)| file_uri.clone())
                 .chain(sites.iter().map(|(file_uri, _)| file_uri.clone()))
                 .collect();
-            Some((instance_name, definitions, sites, text_uris))
+            // `GFX_idea_army` uses the `idea_picture` `army` after its prefix.
+            let name_prefix = self.state.rules.read().ruleset.as_ref().and_then(|rs| {
+                let idx = *rs.type_by_name().get(&type_name)?;
+                rs.types[idx].name_prefix.clone()
+            });
+            Some((instance_name, definitions, sites, text_uris, name_prefix))
         });
-        if let Some((instance_name, definitions, sites, text_uris)) = type_ref_sites {
+        if let Some((instance_name, definitions, sites, text_uris, name_prefix)) = type_ref_sites {
             let fallback = &params.text_document_position.text_document.uri;
             let texts = self.file_text_snapshots_for_navigation(&text_uris).await?;
             let all_locs = tokio::task::block_in_place(|| {
@@ -667,7 +672,7 @@ impl Backend {
                 let mut all_locs: Vec<Location> =
                     locations_at_with_lines(self, definitions, &instance_name, fallback, &indexed);
                 for (file_uri, line0, col, _) in
-                    self.resolve_value_sites(&sites, &instance_name, &texts)
+                    self.resolve_value_sites(&sites, &instance_name, name_prefix.as_deref(), &texts)
                 {
                     all_locs.push(Location {
                         uri: parse_uri(&file_uri, fallback),
@@ -873,8 +878,18 @@ impl Backend {
         &self,
         sites: &[(String, cwtools_info::SourceLocation)],
         name: &str,
+        name_prefix: Option<&str>,
         texts: &HashMap<String, FileTextSnapshot>,
     ) -> Vec<(String, u32, u32, bool)> {
+        // The name alone, or written after the type's whole prefix.
+        let prefixed =
+            name_prefix.map(|prefix| (format!("{prefix}{name}"), prefix.chars().count()));
+        let name_col = |line: &str, from: u32| {
+            value_col_in_line(line, name, from).or_else(|| {
+                let (full, skip) = prefixed.as_ref()?;
+                value_col_in_line(line, full, from).map(|col| col + *skip as u32)
+            })
+        };
         let mut by_file: HashMap<&str, Vec<cwtools_info::SourceLocation>> = HashMap::new();
         for (uri, loc) in sites {
             by_file.entry(uri.as_str()).or_default().push(*loc);
@@ -891,13 +906,13 @@ impl Backend {
                 if let Some(lines) = &lines {
                     if let Some(line) = lines.get(key_line0 as usize)
                         && let Some(from) = value_start_after_eq(line, key_col)
-                        && let Some(col) = value_col_in_line(line, name, from)
+                        && let Some(col) = name_col(line, from)
                     {
                         resolved = Some((key_line0, col));
                     }
                     if resolved.is_none()
                         && let Some(line) = lines.get(key_line0 as usize + 1)
-                        && let Some(col) = value_col_in_line(line, name, 0)
+                        && let Some(col) = name_col(line, 0)
                     {
                         resolved = Some((key_line0 + 1, col));
                     }

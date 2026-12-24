@@ -248,16 +248,26 @@ fn scan_ast_for_type_ref<S: UseSiteSink>(
         // allocating a `String` per leaf, and the reference check below runs
         // only once the cheap name comparison has passed (#472). An
         // unresolvable id is no match — no caller passes an empty name.
-        let quoted = match &leaf.value {
+        // How far into the value the name starts: past a quote, and past the
+        // type's `name_prefix` in `GFX_idea_army`.
+        let found = match &leaf.value {
             Value::String(t) | Value::QString(t) => table
                 .with_string(t.normal, |raw| {
                     let val = unquote(raw);
-                    (val == instance_name).then_some(val.len() != raw.len())
+                    let unprefixed = ruleset.unprefixed_name(type_name, val);
+                    (val == instance_name || unprefixed == instance_name).then(|| {
+                        let skip = if val == instance_name {
+                            0
+                        } else {
+                            val.len() - unprefixed.len()
+                        };
+                        (val.len() != raw.len(), skip as u16)
+                    })
                 })
                 .flatten(),
             _ => None,
         };
-        if let Some(quoted) = quoted
+        if let Some((quoted, skip)) = found
             && is_reference(
                 references.get_or_init(|| {
                     let mut keys = cwtools_info::type_ref_key_locations(
@@ -275,11 +285,10 @@ fn scan_ast_for_type_ref<S: UseSiteSink>(
                 &key_loc,
             )
         {
-            out.push(
-                file_uri,
-                key_loc,
-                cwtools_info::value_location(&leaf.value_pos, quoted),
-            );
+            let mut value = cwtools_info::value_location(&leaf.value_pos, quoted);
+            value.col = value.col.saturating_add(skip);
+            value.end = (value.line, value.col);
+            out.push(file_uri, key_loc, value);
         }
         let is_definition = definitions.iter().any(|(uri, loc)| {
             uri == file_uri && loc.line == key_loc.line && loc.col == key_loc.col

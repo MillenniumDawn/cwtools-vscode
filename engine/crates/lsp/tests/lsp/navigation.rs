@@ -1728,3 +1728,90 @@ fn test_rename_of_a_prefixed_sprite_keeps_the_prefix() {
         "{result}"
     );
 }
+
+#[test]
+fn test_a_prefixed_sprite_written_in_full_is_found_and_renamed() {
+    let files = [
+        IDEA_PICTURE_FILES[0],
+        (
+            "common/ideas/i.txt",
+            "my_idea = {\n    picture = army_reform\n}\n",
+        ),
+        (
+            "common/ideas/j.txt",
+            "other_idea = {\n    picture = GFX_idea_army_reform\n}\n",
+        ),
+    ];
+    // From the full name, Go to Definition opens the sprite.
+    let goto = feature_request_once(
+        IDEA_PICTURE_RULES,
+        &files,
+        &[files[2].0],
+        json!({}),
+        files[2].0,
+        "textDocument/definition",
+        json!({ "position": { "line": 1, "character": 24 } }),
+    );
+    assert!(goto.to_string().contains("ideas.gfx"), "{goto}");
+    assert_eq!(goto[0]["range"]["start"]["line"], 1, "{goto}");
+    // Renaming from it offers the part after the prefix.
+    let prepared = feature_request_once(
+        IDEA_PICTURE_RULES,
+        &files,
+        &[files[2].0],
+        json!({}),
+        files[2].0,
+        "textDocument/prepareRename",
+        json!({ "position": { "line": 1, "character": 24 } }),
+    );
+    assert_eq!(prepared["start"]["character"], 23, "{prepared}");
+    assert_eq!(prepared["end"]["character"], 34, "{prepared}");
+    // Find References lists both uses, each on its name.
+    let refs = feature_request_once(
+        IDEA_PICTURE_RULES,
+        &files,
+        &[files[2].0],
+        json!({}),
+        files[2].0,
+        "textDocument/references",
+        json!({ "position": { "line": 1, "character": 24 }, "context": { "includeDeclaration": false } }),
+    );
+    let mut starts: Vec<(String, u64)> = refs
+        .as_array()
+        .expect("references")
+        .iter()
+        .map(|loc| {
+            let uri = loc["uri"].as_str().unwrap_or("");
+            let file = uri.rsplit('/').next().unwrap_or("").to_string();
+            (
+                file,
+                loc["range"]["start"]["character"].as_u64().unwrap_or(0),
+            )
+        })
+        .collect();
+    starts.sort();
+    assert_eq!(
+        starts,
+        [("i.txt".to_string(), 14), ("j.txt".to_string(), 23)],
+        "{refs}"
+    );
+    // A rename from the short name also rewrites the full one, keeping its prefix.
+    let result = feature_request_once(
+        IDEA_PICTURE_RULES,
+        &files,
+        &[files[1].0],
+        json!({}),
+        files[1].0,
+        "textDocument/rename",
+        json!({ "position": { "line": 1, "character": 18 }, "newName": "army_reorganisation" }),
+    );
+    let rewritten = apply_rename_changes(&result, &files);
+    assert_eq!(
+        rewritten[files[2].0], "other_idea = {\n    picture = GFX_idea_army_reorganisation\n}\n",
+        "{result}"
+    );
+    assert_eq!(
+        rewritten[files[1].0], "my_idea = {\n    picture = army_reorganisation\n}\n",
+        "{result}"
+    );
+}

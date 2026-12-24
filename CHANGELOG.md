@@ -1,5 +1,7 @@
 ### Unreleased
 
+* An idea's `picture` can name its sprite in full, as `GFX_idea_army_reform`, as well as by the short `army_reform`. Both are checked against the sprites, Go to Definition and Find References work from either, and a rename keeps the `GFX_idea_` part.
+
 ### 4.2.1
 
 * A rules type can now set `name_prefix`, for names the game completes with a prefix. With it the HOI4 rules can offer idea pictures by the name you write, `egy_corrupt_army_idea` for the sprite `GFX_idea_egy_corrupt_army_idea`, check them, and keep the prefix when one is renamed. (#1796)

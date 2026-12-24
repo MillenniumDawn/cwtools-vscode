@@ -689,7 +689,15 @@ impl TypeRefCollector<'_> {
             if name.is_empty() {
                 continue;
             }
-            let mut push = |ref_type| {
+            let mut push = |ref_type: Arc<str>| {
+                // `GFX_idea_army` uses the `idea_picture` `army`; the name starts
+                // after the prefix, so a rename keeps it.
+                let unprefixed = ruleset.unprefixed_name(&ref_type, name);
+                let mut value = value_location(&leaf.value_pos, name.len() != raw.len());
+                value.col = value
+                    .col
+                    .saturating_add((name.len() - unprefixed.len()) as u16);
+                value.end = (value.line, value.col);
                 out.push(CollectedRef {
                     ref_type,
                     key: SourceLocation {
@@ -697,8 +705,8 @@ impl TypeRefCollector<'_> {
                         col: leaf.pos.start.col,
                         end: (leaf.pos.end.line, leaf.pos.end.col),
                     },
-                    value: value_location(&leaf.value_pos, name.len() != raw.len()),
-                    name: name.to_string(),
+                    value,
+                    name: unprefixed.to_string(),
                 })
             };
             match kind {

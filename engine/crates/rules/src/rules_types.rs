@@ -983,6 +983,21 @@ impl RuleSet {
         &self.type_by_name
     }
 
+    /// The instance `value` names when it is written with the type's whole
+    /// `name_prefix`: `GFX_idea_army` names the `idea_picture` `army`. Any other
+    /// value, or a type without a prefix, names itself.
+    pub fn unprefixed_name<'v>(&self, type_name: &str, value: &'v str) -> &'v str {
+        self.type_by_name
+            .get(type_name)
+            .and_then(|&idx| self.types.get(idx)?.name_prefix.as_deref())
+            .and_then(|prefix| {
+                let head = value.get(..prefix.len())?;
+                let rest = &value[prefix.len()..];
+                (head.eq_ignore_ascii_case(prefix) && !rest.is_empty()).then_some(rest)
+            })
+            .unwrap_or(value)
+    }
+
     pub fn enum_by_name(&self) -> &rustc_hash::FxHashMap<String, usize> {
         self.assert_reindexed();
         &self.enum_by_name
