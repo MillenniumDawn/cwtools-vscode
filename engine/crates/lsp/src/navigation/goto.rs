@@ -24,8 +24,32 @@ impl Backend {
                 hint: ReferenceHint::TypeRef { type_name, value },
                 ..
             }) => Some((type_name, unquote(&value).to_string())),
-            _ => None,
+            _ => self.definition_key_at_cursor(uri, pos),
         }
+    }
+
+    /// The instance whose own key is under the cursor, such as
+    /// `my_effect = { ... }` in `common/scripted_effects`. Its rule names the
+    /// type, not a reference to it, so the rules give no type hint there.
+    fn definition_key_at_cursor(
+        &self,
+        uri: &str,
+        pos: tower_lsp::lsp_types::Position,
+    ) -> Option<(String, String)> {
+        let Some(PositionElement::Leaf { key, .. }) = self.element_at_cursor(uri, pos) else {
+            return None;
+        };
+        if key.is_empty() || self.cursor_on_key(uri, pos) != Some(true) {
+            return None;
+        }
+        let info = self.state.info_service.read();
+        info.type_index
+            .instances_in_file(uri)
+            .into_iter()
+            .find(|(_, instance)| {
+                instance.name == key && instance.location.line == pos.line.saturating_add(1)
+            })
+            .map(|(type_name, _)| (type_name.to_string(), key))
     }
 
     async fn loc_ref_goto(
