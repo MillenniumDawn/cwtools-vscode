@@ -130,6 +130,46 @@ This also works on list values: `names = { "scalar" }` requires a quoted name.
 A matching overload with no quote requirement can still accept an unquoted value.
 The rule applies to **values**, not field keys or text in comment directives.
 
+## Rule options this engine adds
+
+The [upstream `.cwt` guidance](https://github.com/cwtools/cwtools/wiki/.cwt-config-file-guidance)
+covers the rules format. This engine reads two more options. Both need 4.2.1
+or later.
+
+`## required_instances = { <type> = <prefix>$<suffix> }` goes above a field or
+a `subtype[...]`. It names instances the game looks up by a name it builds. `$`
+is the field's value, or the definition's own key on a subtype. A name that
+nothing defines is reported as CW500 on the value, at the rule's
+`## severity` if it has one. The check needs the base game, because a missing
+name could be defined there. An older engine ignores the option.
+
+```
+## required_instances = { spriteType = GFX_unit_$_icon_medium_white spriteType = GFX_unit_$_icon_medium_black }
+sprite = scalar
+```
+
+With `sprite = stealth_destroyer`, both
+`GFX_unit_stealth_destroyer_icon_medium_white` and `..._black` must exist.
+
+`name_prefix = <prefix>` goes inside a `type[...]` definition, for values the
+game completes with a prefix. Only names that begin with the prefix are
+instances, and they are named without it:
+
+```
+type[idea_picture] = {
+	path = "game/interface"
+	skip_root_key = spriteTypes
+	path_extension = .gfx
+	name_field = "name"
+	name_prefix = GFX_idea_
+}
+```
+
+`picture = <idea_picture>` then offers and accepts `egy_corrupt_army_idea` for
+the sprite `GFX_idea_egy_corrupt_army_idea`, and a rename keeps the prefix. An
+older engine ignores the option and then finds no instance under the short
+name, so rules that use it report every value as unknown there.
+
 ## CLI JSON reports
 
 `--report-type json` keeps the original flat array. For source positions and
