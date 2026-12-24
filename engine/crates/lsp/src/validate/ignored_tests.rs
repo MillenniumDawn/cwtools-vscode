@@ -96,7 +96,7 @@ fn clear_ignored_file_state_removes_all_indexes() {
     }
     backend.state.doc_tokens.write().insert(
         uri.clone(),
-        crate::validate::collect_doc_tokens(&parsed, &backend.state.string_table),
+        crate::validate::collect_doc_tokens(&parsed, &backend.state.string_table, &[]),
     );
     let mut uses = cwtools_validation::references::UsedInstances::default();
     uses.mark("my_type", "foo");
@@ -394,11 +394,11 @@ async fn revalidate_all_open_docs_ignored_is_cleared_and_kept_stays() {
     let parsed = parse_string("x = 1", &table);
     backend.state.doc_tokens.write().insert(
         ignored_uri.clone(),
-        collect_doc_tokens(&parsed, &backend.state.string_table),
+        collect_doc_tokens(&parsed, &backend.state.string_table, &[]),
     );
     backend.state.doc_tokens.write().insert(
         kept_uri.clone(),
-        collect_doc_tokens(&parsed, &backend.state.string_table),
+        collect_doc_tokens(&parsed, &backend.state.string_table, &[]),
     );
     {
         let mut info = backend.state.info_service.write();
@@ -495,11 +495,11 @@ async fn revalidate_open_dependents_skips_ignored() {
     }
     backend.state.doc_tokens.write().insert(
         kept_uri.clone(),
-        collect_doc_tokens(&kept_parsed, &backend.state.string_table),
+        collect_doc_tokens(&kept_parsed, &backend.state.string_table, &[]),
     );
     backend.state.doc_tokens.write().insert(
         ignored_uri.clone(),
-        collect_doc_tokens(&ignored_parsed, &backend.state.string_table),
+        collect_doc_tokens(&ignored_parsed, &backend.state.string_table, &[]),
     );
     let token = ignored_parsed
         .arena

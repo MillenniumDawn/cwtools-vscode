@@ -33,7 +33,7 @@
 					"patterns": [
 						{
 							"name": "keyword.control.directive.cwt",
-							"match": "\\b(cardinality|replace_scope|scope|scopes|push_scope|severity|type_key_filter|starts_with|graph_related_types|display_name|abbreviation|error_if_only_match|unique|required|primary|optional|color)\\b"
+							"match": "\\b(cardinality|replace_scope|scope|scopes|push_scope|severity|type_key_filter|starts_with|graph_related_types|display_name|abbreviation|error_if_only_match|unique|required_instances|required|primary|optional|color)\\b"
 						}
 					]
 				},
@@ -86,7 +86,7 @@
 			"patterns": [
 				{
 					"name": "keyword.other.block.cwt",
-					"match": "\\b(types|enums|values|path|path_strict|path_file|path_extension|name_field|name|localisation|skip_root_key|type_per_file|unique|starts_with|severity|subtype|modifiers|aliases|single_aliases)\\b"
+					"match": "\\b(types|enums|values|path|path_strict|path_file|path_extension|name_field|name|localisation|skip_root_key|type_per_file|unique|starts_with|name_prefix|severity|subtype|modifiers|aliases|single_aliases)\\b"
 				}
 			]
 		},

@@ -1652,6 +1652,83 @@ fn call_hierarchy_ranges_use_utf16_columns() {
     );
 }
 
+const IDEA_PICTURE_RULES: &str = r#"
+types = {
+    type[idea] = { path = "game/common/ideas" }
+    type[idea_picture] = {
+        path = "game/interface"
+        skip_root_key = spriteTypes
+        name_field = "name"
+        name_prefix = GFX_idea_
+    }
+}
+idea = {
+    picture = <idea_picture>
+}
+"#;
+
+const IDEA_PICTURE_FILES: [(&str, &str); 2] = [
+    (
+        "interface/ideas.gfx",
+        "spriteTypes = {\n    spriteType = { name = \"GFX_idea_army_reform\" }\n    spriteType = { name = \"GFX_focus_army_reform\" }\n}\n",
+    ),
+    ("common/ideas/i.txt", "my_idea = {\n    picture = army\n}\n"),
+];
+
+#[test]
+fn test_completion_offers_a_prefixed_sprite_by_its_short_name() {
+    let result = feature_request(
+        IDEA_PICTURE_RULES,
+        &IDEA_PICTURE_FILES,
+        &[IDEA_PICTURE_FILES[1].0],
+        json!({}),
+        IDEA_PICTURE_FILES[1].0,
+        "textDocument/completion",
+        json!({ "position": { "line": 1, "character": 18 } }),
+    );
+    let labels: Vec<&str> = result["items"]
+        .as_array()
+        .expect("completion items")
+        .iter()
+        .filter_map(|item| item["label"].as_str())
+        .collect();
+    assert!(labels.contains(&"army_reform"), "{result}");
+    assert!(
+        !labels.iter().any(|label| label.starts_with("GFX_")),
+        "only the part after the prefix is a name: {result}"
+    );
+}
+
+#[test]
+fn test_rename_of_a_prefixed_sprite_keeps_the_prefix() {
+    let files = [
+        IDEA_PICTURE_FILES[0],
+        (
+            "common/ideas/i.txt",
+            "my_idea = {\n    picture = army_reform\n}\n",
+        ),
+    ];
+    let result = feature_request_once(
+        IDEA_PICTURE_RULES,
+        &files,
+        &[files[1].0],
+        json!({}),
+        files[1].0,
+        "textDocument/rename",
+        json!({ "position": { "line": 1, "character": 18 }, "newName": "army_reorganisation" }),
+    );
+    let rewritten = apply_rename_changes(&result, &files);
+    assert_eq!(
+        rewritten[files[0].0],
+        "spriteTypes = {\n    spriteType = { name = \"GFX_idea_army_reorganisation\" }\n    spriteType = { name = \"GFX_focus_army_reform\" }\n}\n",
+        "{result}"
+    );
+    assert_eq!(
+        rewritten[files[1].0], "my_idea = {\n    picture = army_reorganisation\n}\n",
+        "{result}"
+    );
+}
+
 #[test]
 fn test_references_and_rename_work_from_a_definition_key() {
     // The key of `my_effect = { }` is the instance itself. Its rule names the
