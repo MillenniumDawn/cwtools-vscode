@@ -38,6 +38,7 @@
 * Where a field takes either a defined thing, such as an idea or a character, or a variable, completion lists the defined things first. On Millennium Dawn, `has_character =` offered 845 variables and no characters.
 * Modifier keys complete with the capitals of their definition, such as `experience_gain_L_Inf_Bat_combat_factor` in Millennium Dawn and `BIOLOGICAL_species_trait_points_add` in Stellaris. They used to complete in lowercase.
 * Hover on a scripted effect or scripted trigger call shows the comment written right above its definition, such as a Purpose and Parameters block. Hover on `= yes`, `= no` or a number no longer shows a localisation entry. A mod that defines a `YES` key used to see "Localisation: Yes" on every `my_effect = yes`. (#1814)
+* HOI4: report a word on a modifier that takes a number, as in `stability_factor = high`. It passed without a message once the base game was loaded. Variables, `yes` and `no` still pass. (#1822)
 
 ### 4.2.0
 
