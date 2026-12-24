@@ -608,3 +608,66 @@ decision = {
         assert!(result.is_null(), "{line}:{character} {result}");
     }
 }
+
+#[test]
+fn test_goto_on_a_tag_used_as_a_scope_key_opens_the_country_tag() {
+    let rules = r#"
+types = {
+    type[decision] = { path = "game/common/decisions" }
+    type[icon] = { path = "game/gfx/icons" }
+}
+enums = {
+    complex_enum[country_tags] = {
+        path = "game/common/country_tags"
+        start_from_root = yes
+        name = { enum_name = scalar }
+    }
+}
+links = {
+    tag = {
+        output_scope = country
+        from_data = yes
+        data_source = enum[country_tags]
+    }
+}
+scopes = {
+    Country = { aliases = { country } }
+}
+alias[effect:scope_field] = { alias_name[effect] = alias_match_left[effect] }
+alias[effect:annex] = bool
+decision = {
+    effect = { alias_name[effect] = alias_match_left[effect] }
+}
+"#;
+    let files = [
+        (
+            "common/country_tags/00_countries.txt",
+            "# tags\nAAA = \"countries/A.txt\"\nUKR = \"countries/Ukraine.txt\"\n",
+        ),
+        ("gfx/icons/icons.txt", "UKR = { }\n"),
+        (
+            "common/decisions/d.txt",
+            "my_dec = {\n\teffect = {\n\t\tUKR = { annex = yes }\n\t}\n}\n",
+        ),
+    ];
+    // The tag, not the icon block that happens to share its name.
+    let result = feature_request_once(
+        rules,
+        &files,
+        &[files[2].0],
+        json!({}),
+        files[2].0,
+        "textDocument/definition",
+        json!({ "position": { "line": 2, "character": 3 } }),
+    );
+    let locs = result.as_array().expect("tag locations");
+    assert_eq!(locs.len(), 1, "{result}");
+    assert!(
+        locs[0]["uri"]
+            .as_str()
+            .unwrap_or("")
+            .ends_with("country_tags/00_countries.txt"),
+        "{result}"
+    );
+    assert_eq!(locs[0]["range"]["start"]["line"], 2, "{result}");
+}

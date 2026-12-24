@@ -176,25 +176,35 @@ pub(crate) fn enum_has_value(
             .any(|e| e.key == name && e.values.iter().any(|v| v.eq_ignore_ascii_case(value)))
 }
 
-pub(crate) fn scope_link_key_type(
+/// What a key names when a prefixless link takes it as data: `669 = { }` is
+/// state 669 through the `<state>` link, and `UKR = { }` is the country tag
+/// through the `enum[country_tags]` one.
+pub(crate) fn scope_link_key_hint(
     ruleset: &RuleSet,
     type_index: &cwtools_info::TypeIndex,
     key: &str,
-) -> Option<String> {
-    for li in &ruleset.link_inputs {
-        if li.prefix.is_some() {
-            continue;
-        }
-        for ds in &li.data_source {
-            if let Some(t) = ds.strip_prefix('<').and_then(|s| s.strip_suffix('>'))
-                && type_index
+) -> Option<ReferenceHint> {
+    ruleset
+        .link_inputs
+        .iter()
+        .filter(|li| li.prefix.is_none())
+        .flat_map(|li| &li.data_source)
+        .find_map(|ds| {
+            if let Some(t) = ds.strip_prefix('<').and_then(|s| s.strip_suffix('>')) {
+                type_index
                     .instances(t)
                     .iter()
                     .any(|(_, inst)| inst.name == key)
-            {
-                return Some(t.to_string());
+                    .then(|| ReferenceHint::TypeRef {
+                        type_name: t.to_string(),
+                        value: key.to_string(),
+                    })
+            } else {
+                let e = ds.strip_prefix("enum[")?.strip_suffix(']')?;
+                enum_has_value(ruleset, type_index, e, key).then(|| ReferenceHint::EnumRef {
+                    enum_name: e.to_string(),
+                    value: key.to_string(),
+                })
             }
-        }
-    }
-    None
+        })
 }
