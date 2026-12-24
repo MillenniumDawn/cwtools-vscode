@@ -1781,3 +1781,32 @@ fn test_references_and_rename_work_from_a_definition_key() {
         "{edit}"
     );
 }
+
+#[test]
+fn test_rename_edits_a_reference_inside_a_block() {
+    let rules = r#"
+types = { type[technology] = { path = "game/common/technologies" } }
+technology = {
+    path = { leads_to_tech = <technology> }
+}
+"#;
+    let files = [(
+        "common/technologies/t.txt",
+        "first_tech = {\n    path = { leads_to_tech = second_tech }\n}\nsecond_tech = {\n}\n",
+    )];
+    let result = feature_request_once(
+        rules,
+        &files,
+        &[files[0].0],
+        json!({}),
+        files[0].0,
+        "textDocument/rename",
+        json!({ "position": { "line": 1, "character": 32 }, "newName": "better_tech" }),
+    );
+    let rewritten = apply_rename_changes(&result, &files);
+    assert_eq!(
+        rewritten[files[0].0],
+        "first_tech = {\n    path = { leads_to_tech = better_tech }\n}\nbetter_tech = {\n}\n",
+        "{result}"
+    );
+}

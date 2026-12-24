@@ -8,6 +8,7 @@
 * Go to Definition on a country tag used as a scope key, as in `UKR = { annex = yes }`, opens its line in `common/country_tags` instead of icon or portrait files that use the tag as a name. Hover on such a key no longer calls it an effect. (#1867)
 * Go to Definition on a country tag, as in `tag = UKR`, opens its line in `common/country_tags` instead of icon or portrait files that use the tag as a name. Values of other enums collected from the mod, such as technology categories, open where the mod defines them rather than the rules file. On `yes` or `no` it no longer opens a scripted effect of that name. (#1860)
 * Find All References and Rename work on the key that defines a scripted effect, scripted trigger or other definition, as in `my_effect = { ... }`. They used to find nothing there and only worked from a use. (#1865)
+* Rename and Find References now include names written inside a block of their rule, such as `path = { leads_to_tech = ... }`, `transport`, ship `module` and the `on_win` and `on_cancel` events of a border war. Renaming one used to leave those uses with the old name. (#1848)
 
 ### 4.2.1
 
