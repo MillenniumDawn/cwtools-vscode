@@ -72,6 +72,11 @@ fn index() -> TypeIndex {
             ("state".to_string(), vec![named("5")]),
             ("character".to_string(), vec![named("GER_someone")]),
             ("idea".to_string(), vec![named("my_idea")]),
+            ("equipment".to_string(), vec![named("known_equipment")]),
+            (
+                "duplicate_archetypes".to_string(),
+                vec![named("known_archetype")],
+            ),
         ]),
     );
     idx.complex_enum_values
@@ -87,13 +92,25 @@ fn index() -> TypeIndex {
 
 /// `line code` of every finding for `body` inside a scripted effect.
 fn findings(body: &str, game: Game, idx: &TypeIndex) -> Vec<String> {
+    findings_in(RULES, "common/scripted_effects/a.txt", "e", body, game, idx)
+}
+
+/// `line code` of every finding for `body` inside the block `root` of a file at `path`.
+fn findings_in(
+    rules: &str,
+    path: &str,
+    root: &str,
+    body: &str,
+    game: Game,
+    idx: &TypeIndex,
+) -> Vec<String> {
     let opts = Opts {
-        path: "common/scripted_effects/a.txt",
+        path,
         game: Some(game),
         type_index: Some(idx),
         ..Opts::DEFAULT
     };
-    let mut found: Vec<_> = validate(RULES, &format!("e = {{\n{body}\n}}\n"), &opts)
+    let mut found: Vec<_> = validate(rules, &format!("{root} = {{\n{body}\n}}\n"), &opts)
         .iter()
         .map(|e| format!("{} {}", e.line - 1, e.code.unwrap_or("-")))
         .collect();
@@ -172,4 +189,114 @@ fn nothing_is_reported_without_the_base_game_or_the_tag_list() {
 fn other_games_keep_their_behaviour() {
     let unknown = "set_owner = ZZZ\nZZZ = { set_owner = GER }\ntransfer_state = 999";
     assert!(findings(unknown, Game::Eu4, &index()).is_empty());
+}
+
+const TECH_RULES: &str = r#"
+types = {
+    type[equipment] = { path = "game/common/units/equipment" }
+    type[duplicate_archetypes] = { path = "game/common/units/equipment" }
+    type[technology] = {
+        path = "game/common/technologies"
+        skip_root_key = technologies
+        subtype[doctrine] = { doctrine = yes }
+        subtype[nsb_armor_tech] = { folder = { name = nsb_armour_folder } }
+    }
+}
+technology = {
+    subtype[doctrine] = {
+        ## cardinality = 0..1
+        xp_research_type = scalar
+    }
+    ## cardinality = 0..inf
+    folder = { name = scalar }
+    ## cardinality = 0..inf
+    enable_equipments = {
+        ## cardinality = 0..inf
+        <equipment>
+        ## cardinality = 0..inf
+        <duplicate_archetypes>
+        ## cardinality = 0..inf
+        subtype[nsb_armor_tech] = {
+            ## cardinality = ~1..inf
+            value_set[nsb_armor_variants]
+        }
+    }
+    ## cardinality = 0..inf
+    negated = {
+        ## cardinality = 0..inf
+        <equipment>
+        ## cardinality = 0..inf
+        subtype[!nsb_armor_tech] = { value_set[other_variants] }
+    }
+    ## cardinality = 0..inf
+    undeclared = {
+        ## cardinality = 0..inf
+        <equipment>
+        ## cardinality = 0..inf
+        subtype[no_such_subtype] = { value_set[other_variants] }
+    }
+}
+"#;
+
+/// `line code` of every finding for `body` inside a technology file.
+fn tech_findings(body: &str, game: Game) -> Vec<String> {
+    findings_in(
+        TECH_RULES,
+        "common/technologies/a.txt",
+        "technologies",
+        body,
+        game,
+        &index(),
+    )
+}
+
+#[test]
+fn a_value_set_of_a_subtype_the_technology_lacks_does_not_define_names() {
+    let plain = "plain = {
+enable_equipments = { missing_equipment }
+enable_equipments = { known_equipment known_archetype }
+negated = { new_variant }
+}";
+    assert_eq!(tech_findings(plain, Game::Hoi4), ["2 CW500"]);
+}
+
+/// Such a body takes another path through the subtype merge.
+#[test]
+fn nested_value_sets_are_gated_in_a_body_with_no_subtype_block_of_its_own() {
+    let rules = TECH_RULES.replace(
+        "subtype[doctrine] = {\n",
+        "## cardinality = 0..1\n    doctrine_block = {\n",
+    );
+    let body = "plain = { enable_equipments = { missing_equipment } }";
+    let found = findings_in(
+        &rules,
+        "common/technologies/a.txt",
+        "technologies",
+        body,
+        Game::Hoi4,
+        &index(),
+    );
+    assert_eq!(found, ["1 CW500"]);
+}
+
+#[test]
+fn a_value_set_of_a_matching_subtype_defines_names() {
+    let armor = "armor = {
+folder = { name = nsb_armour_folder }
+enable_equipments = { new_variant known_equipment }
+negated = { missing_equipment }
+}";
+    assert_eq!(tech_findings(armor, Game::Hoi4), ["4 CW500"]);
+}
+
+#[test]
+fn a_value_set_of_an_undeclared_subtype_still_defines_names() {
+    let body = "plain = { undeclared = { new_variant } }";
+    assert!(tech_findings(body, Game::Hoi4).is_empty());
+}
+
+#[test]
+fn other_games_keep_nested_value_sets() {
+    let body = "plain = { enable_equipments = { missing_equipment } }";
+    assert!(tech_findings(body, Game::Eu4).is_empty());
 }
