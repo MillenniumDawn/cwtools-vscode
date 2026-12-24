@@ -116,6 +116,7 @@ types = {
         path_strict = yes
         starts_with = my_
         type_key_prefix = MY_
+        name_prefix = GFX_my_
         severity = warning
         should_be_used = yes
         unique = yes
@@ -131,6 +132,7 @@ types = {
     assert!(mt.unique);
     assert_eq!(mt.starts_with, Some("my_".to_string()));
     assert_eq!(mt.key_prefix, Some("MY_".to_string()));
+    assert_eq!(mt.name_prefix, Some("GFX_my_".to_string()));
 }
 
 #[test]
