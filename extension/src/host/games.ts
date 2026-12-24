@@ -20,7 +20,7 @@ export interface GameDef {
 	contentHint?: string;
 }
 
-export const RULES_MANIFEST_REVISION = 6;
+export const RULES_MANIFEST_REVISION = 7;
 
 // Order matters: more-specific newer game hints sit before older prefixes
 // ("crusader kings iii" contains "crusader kings ii"; EU5 runs before EU4's
@@ -48,7 +48,7 @@ export const GAMES: GameDef[] = [
 			"https://github.com/MillenniumDawn/cwtools-hoi4-config",
 		repoRef:
 			process.env.CWTOOLS_TEST_HOI4_REF ||
-			"113e67af495cd7621a623f5ddd4248fb031a5397", // 2026-12-23
+			"c357fb322f58ed287f0c1f520e933e30701f64f6", // 2026-12-24
 		exeName: "hoi4",
 		binariesPrefix: false,
 		folderHint: /(hoi4|hearts)/,
