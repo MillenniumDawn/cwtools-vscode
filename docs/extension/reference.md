@@ -31,6 +31,25 @@ Source: `extension/package/package.json` `contributes.commands`.
     The command is hidden from the palette unless the running server advertises
     it. The result offers **Show Problems** to open VS Code's Problems panel.
 
+- `cwtools.fixAllWorkspace` (`Fix all auto-fixable problems in workspace`)
+  - Applies every machine-applicable quick fix in the workspace as one edit.
+    Hidden from the palette unless the running server advertises it.
+
+- `cwtools.formatWorkspace` (`Format workspace`)
+  - Formats every file in the workspace. Hidden from the palette unless the
+    running server advertises it.
+
+- `cwtools.writeDiagnosticsBaseline` (`Write Diagnostics Baseline`)
+  - Writes the current diagnostics to the file named by
+    `cwtools.diagnostics.baselineFile`, or asks where to save it. See
+    [Diagnostics baseline](../DIAGNOSTICS_BASELINE.md).
+
+- `cwtools.restartServer` (`Restart Server`)
+  - Restarts the language server, or starts it again after it stopped.
+
+- `cwtools.showOutput` (`Show Output`)
+  - Opens the CWTools output channel.
+
 - `cwtools.exportProfilingLog` (`Export profiling log`)
   - Exports the language server profiling buffer to a chosen file, followed by separate sections of extension-host timings and graph webview timings when there are any.
 
@@ -51,6 +70,11 @@ Source: `extension/package/package.json` `contributes.commands`.
     server's `getGraphData` command, so the command is hidden from the palette
     unless the running server advertises it.
 
+- `cwtools.showGraphFromHere` (`Show graph from here`)
+  - Opens the graph rooted at the definition under the cursor. It is in the
+    editor's context menu for Paradox script, and is hidden unless the running
+    server can name the entity at a position.
+
 - `cwtools.setGraphDepth` (`Set graph depth`)
   - Sets how many link hops from the current file to include in the graph.
     Hidden alongside `cwtools.showGraph`, for the same reason.
@@ -63,6 +87,10 @@ Source: `extension/package/package.json` `contributes.commands`.
 
 - `cwtools.saveGraphJson` (`Save graph as json`)
   - Exports the current graph data as JSON.
+
+- `cwtools-files.revealActiveFile` (`Reveal active file in loaded-files tree`)
+  - Selects the active editor's file in the CWTools loaded-files view. It is a
+    button in that view's title bar.
 
 ## Settings
 
@@ -100,6 +128,11 @@ Source: `extension/package/package.json` `contributes.configuration`.
     `false` to keep Problems scoped to open files; workspace indexing and
     validation summaries still include all files. Applies live without a
     window reload.
+
+- `cwtools.diagnostics.baselineFile` (string)
+  - Default: empty
+  - Workspace-relative [diagnostics baseline](../DIAGNOSTICS_BASELINE.md) file.
+    Diagnostics listed in it are hidden. Leave empty to disable suppression.
 
 - `cwtools.ignore_patterns` (array)
   - Default: `["**/99_README**.txt"]`
@@ -161,6 +194,30 @@ Source: `extension/package/package.json` `contributes.configuration`.
     copy. Parent files are never validated. When empty, the server falls back
     to the `dependencies` in the workspace's `descriptor.mod`. Read at server
     start, so a change needs a reload.
+
+- `cwtools.formatting.indentStyle` (string)
+  - Default: `"space"`
+  - Enum: `space`, `tab`
+  - Indent with spaces or tabs. Format Document uses the editor's
+    `insertSpaces` and `tabSize` instead.
+
+- `cwtools.formatting.indentSize` (number)
+  - Default: `4`
+  - Spaces per indent level when `indentStyle` is `space`, from 1 to 16.
+    Format Document uses the editor's `tabSize` instead.
+
+- `cwtools.formatting.maxLineWidth` (number)
+  - Default: `120`
+  - Widest line the formatter keeps a list of bare values or a one-line block
+    on.
+
+- `cwtools.formatting.trimTrailingWhitespace` (boolean)
+  - Default: `true`
+  - Strip trailing whitespace from each line when formatting.
+
+- `cwtools.formatting.insertFinalNewline` (boolean)
+  - Default: `true`
+  - End the file with a newline when formatting.
 
 - `cwtools.graph.zoomSensitivity` (number)
   - Default: `1`
