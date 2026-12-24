@@ -208,17 +208,14 @@ fn pick_best_candidate<F, G>(
     G: FnMut(usize) -> Option<ValidationError>,
 {
     // Prefer errors inside a declared block over an inapplicable scalar's
-    // shape mismatch. CK3 character history permits death = yes/date/{ ... }.
+    // shape mismatch. CK3 character history permits death = yes/date/{ ... },
+    // HOI4 equipment a module slot of `inherit` or { ... }. A block that takes
+    // any key does not declare this one.
     let named_block = matches!(value, Value::Clause(_))
         && candidates.len() > 1
         && candidates.iter().any(|(rule, _)| {
-            matches!(
-                rule,
-                RuleType::NodeRule {
-                    left: NewField::SpecificField(_),
-                    ..
-                }
-            )
+            matches!(rule, RuleType::NodeRule { left, .. }
+                if !matches!(left, NewField::ScalarField | NewField::AliasField(_)))
         });
     let mut best: Option<(bool, Vec<ValidationError>)> = None;
     let mut unknown_name: Option<Vec<ValidationError>> = None;
@@ -1159,6 +1156,38 @@ mod tests {
             }
         }
         assert!(check(yes, "{ old_content = yes }").is_empty());
+    }
+
+    #[test]
+    fn enum_key_selects_its_block_over_a_literal() {
+        let slot = "enum[slot] = { known = int }";
+        let inherit = "enum[slot] = inherit";
+        let check = |rules: &str, value: &str| {
+            let table = StringTable::new();
+            let rules = format!(
+                "types = {{ type[thing] = {{ path = \"game/common/things\" }} }}\n\
+                 enums = {{ enum[slot] = {{ turret }} }}\nthing = {{\n{rules}\n}}"
+            );
+            let ruleset = ast_to_ruleset(&parse_string(&rules, &table), &table);
+            crate::validate_ast(
+                &parse_string(&format!("entry = {{ turret = {value} }}"), &table),
+                &ruleset,
+                &table,
+                "game/common/things/test.txt",
+                None,
+                None,
+                None,
+            )
+            .into_iter()
+            .map(|e| e.code)
+            .collect::<Vec<_>>()
+        };
+        for rules in [format!("{slot}\n{inherit}"), format!("{inherit}\n{slot}")] {
+            assert_eq!(check(&rules, "{ known = x }"), [Some("CW240")]);
+            assert_eq!(check(&rules, "{ known = 1 typo = 1 }"), [Some("CW263")]);
+            assert!(check(&rules, "{ known = 1 }").is_empty());
+            assert!(check(&rules, "inherit").is_empty());
+        }
     }
 
     fn builds_for_blocks(fields: usize, blocks: usize) -> usize {
