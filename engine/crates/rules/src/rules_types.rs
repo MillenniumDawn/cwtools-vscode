@@ -97,7 +97,7 @@ pub struct RuleSet {
     pretriggers: rustc_hash::FxHashMap<String, rustc_hash::FxHashSet<String>>,
     subtype_rule_key_groups: Vec<Vec<Vec<SubtypeRuleKeyGroup>>>,
     supplies_scripted_effect_params: bool,
-    required_instances: Vec<(String, RequiredInstance)>,
+    required_instances: Vec<(Option<String>, RequiredInstance)>,
     pub def_positions: Vec<CwtDefPosition>,
 }
 
@@ -783,14 +783,20 @@ impl RuleSet {
         self.supplies_scripted_effect_params
     }
 
-    /// Every `## required_instances` entry in the rules, with the key of the field it is on.
-    pub fn required_instances(&self) -> &[(String, RequiredInstance)] {
+    /// Every `## required_instances` entry in the rules, with the key of the field it is on,
+    /// or `None` for a subtype, which names them from the definition's own key.
+    pub fn required_instances(&self) -> &[(Option<String>, RequiredInstance)] {
         self.assert_reindexed();
         &self.required_instances
     }
 
-    fn required_instance_definitions(&self) -> Vec<(String, RequiredInstance)> {
+    fn required_instance_definitions(&self) -> Vec<(Option<String>, RequiredInstance)> {
         let mut out = Vec::new();
+        for subtype in self.types.iter().flat_map(|td| &td.subtypes) {
+            for required in &subtype.required_instances {
+                out.push((None, required.clone()));
+            }
+        }
         for root in &self.root_rules {
             let (RootRule::AliasRule(_, rule)
             | RootRule::SingleAliasRule(_, rule)
@@ -1545,6 +1551,9 @@ pub struct SubTypeDefinition {
     pub only_if_not: Vec<String>,
     pub modifiers: Vec<TypeModifier>,
     pub type_key_filter: Vec<String>,
+    /// Instances each definition of this subtype needs, named from its own key.
+    pub required_instances: Vec<RequiredInstance>,
+    pub severity: Option<Severity>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1730,7 +1739,7 @@ fn build_rule_body_candidate_indexes(ruleset: &RuleSet) -> RuleBodyCandidateInde
 fn collect_required_instances(
     (rule_type, opts): &NewRule,
     alias_key: Option<&str>,
-    out: &mut Vec<(String, RequiredInstance)>,
+    out: &mut Vec<(Option<String>, RequiredInstance)>,
 ) {
     match rule_type {
         RuleType::LeafRule { left, .. } => {
@@ -1740,7 +1749,7 @@ fn collect_required_instances(
             });
             if let Some(key) = key {
                 for required in &opts.required_instances {
-                    let entry = (key.to_string(), required.clone());
+                    let entry = (Some(key.to_string()), required.clone());
                     if !out.contains(&entry) {
                         out.push(entry);
                     }

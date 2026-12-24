@@ -1,6 +1,7 @@
+use cwtools_error_codes as error_codes;
 use cwtools_game::constants::Game;
 use cwtools_game::scope_engine::ScopeContext;
-use cwtools_parser::ast::Child;
+use cwtools_parser::ast::{Child, SourcePos};
 use cwtools_rules::rules_types::*;
 use rustc_hash::FxHashSet;
 use std::sync::Arc;
@@ -11,6 +12,7 @@ use crate::scope::{SubtypeScope, seed_root_scope};
 use crate::subtype::{SubtypeMatchContext, TypeRefs, subtype_matches};
 
 use super::children::validate_children;
+use super::leaf::missing_required_instances;
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn validate_with_type(
@@ -52,6 +54,17 @@ pub(crate) fn validate_with_type(
     let (merged, matched_subtype_names, subtype_scope) =
         merged_rules_for_type(ctx, type_def, children, inner_rules, node_key, false);
 
+    if let Some(key) = node_key {
+        check_subtype_required_instances(
+            ctx,
+            type_def,
+            &matched_subtype_names,
+            key,
+            node_pos,
+            errors,
+        );
+    }
+
     if matched_subtype_names.is_empty() && merged.is_empty() {
         return;
     }
@@ -81,6 +94,47 @@ pub(crate) fn validate_with_type(
 
     if let (Some(saved), Some(sc)) = (saved, scope_context.as_mut()) {
         sc.restore(saved);
+    }
+}
+
+/// Report the instances a matched subtype's `## required_instances` asks for, named from
+/// the definition's key, that nothing defines.
+fn check_subtype_required_instances(
+    ctx: &ValidationCtx,
+    type_def: &TypeDefinition,
+    matched: &[&str],
+    key: &str,
+    (line, col): (u32, u16),
+    errors: &mut Vec<ValidationError>,
+) {
+    let code = &error_codes::CW500_TYPE_NOT_FOUND;
+    for subtype in &type_def.subtypes {
+        if subtype.required_instances.is_empty() || !matched.contains(&subtype.name.as_str()) {
+            continue;
+        }
+        let severity = subtype
+            .severity
+            .as_ref()
+            .map_or(code.severity, severity_to_error);
+        for (name, required) in missing_required_instances(ctx, key, &subtype.required_instances) {
+            errors.push(
+                ValidationError::from_code_with(
+                    code,
+                    severity,
+                    ctx.file_path,
+                    line,
+                    col,
+                    format!(
+                        "The {} '{key}' needs '{name}', which is not a known instance of type '{}'",
+                        type_def.name, required.type_name
+                    ),
+                )
+                .with_end(SourcePos {
+                    line,
+                    col: col + key.encode_utf16().count() as u16,
+                }),
+            );
+        }
     }
 }
 
