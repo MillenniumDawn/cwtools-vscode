@@ -161,6 +161,21 @@ pub(crate) fn scope_value_type_ref(
         })
 }
 
+/// Whether `value` is a member of enum `name`, simple or collected from the
+/// workspace (a complex enum such as `country_tags`).
+pub(crate) fn enum_has_value(
+    ruleset: &RuleSet,
+    type_index: &cwtools_info::TypeIndex,
+    name: &str,
+    value: &str,
+) -> bool {
+    type_index.complex_enum_values.contains(name, value)
+        || ruleset
+            .enums
+            .iter()
+            .any(|e| e.key == name && e.values.iter().any(|v| v.eq_ignore_ascii_case(value)))
+}
+
 pub(crate) fn scope_link_key_type(
     ruleset: &RuleSet,
     type_index: &cwtools_info::TypeIndex,

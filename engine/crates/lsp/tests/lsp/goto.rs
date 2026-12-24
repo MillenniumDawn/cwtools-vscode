@@ -541,3 +541,70 @@ decision = {
         );
     }
 }
+
+#[test]
+fn test_goto_on_a_tag_opens_the_country_tag_and_yes_opens_nothing() {
+    let rules = r#"
+types = {
+    type[decision] = { path = "game/common/decisions" }
+    type[scripted_effect] = { path = "game/common/scripted_effects" }
+    type[icon] = { path = "game/gfx/icons" }
+}
+enums = {
+    complex_enum[country_tags] = {
+        path = "game/common/country_tags"
+        start_from_root = yes
+        name = { enum_name = scalar }
+    }
+}
+scopes = {
+    Country = { aliases = { country } }
+}
+decision = {
+    tag = scope[country]
+    tag = enum[country_tags]
+    visible = bool
+}
+"#;
+    let files = [
+        (
+            "common/country_tags/00_countries.txt",
+            "# tags\nAAA = \"countries/A.txt\"\nUKR = \"countries/Ukraine.txt\"\n",
+        ),
+        ("gfx/icons/icons.txt", "UKR = { }\n"),
+        ("common/scripted_effects/e.txt", "yes = { }\n"),
+        (
+            "common/decisions/d.txt",
+            "my_dec = {\n\ttag = UKR\n\tvisible = yes\n}\n",
+        ),
+    ];
+    let goto = |line: u32, character: u32| {
+        feature_request_once(
+            rules,
+            &files,
+            &[files[3].0],
+            json!({}),
+            files[3].0,
+            "textDocument/definition",
+            json!({ "position": { "line": line, "character": character } }),
+        )
+    };
+    // `scope[country]` comes first, but UKR is a country tag, not the icon.
+    let tag = goto(1, 8);
+    let locs = tag.as_array().expect("tag locations");
+    assert_eq!(locs.len(), 1, "{tag}");
+    assert!(
+        locs[0]["uri"]
+            .as_str()
+            .unwrap_or("")
+            .ends_with("country_tags/00_countries.txt"),
+        "{tag}"
+    );
+    assert_eq!(locs[0]["range"]["start"]["line"], 2, "{tag}");
+    assert_eq!(locs[0]["range"]["start"]["character"], 0, "{tag}");
+    // A bool is not the `yes` scripted effect, from the value or the key.
+    for (line, character) in [(2, 12), (2, 3)] {
+        let result = goto(line, character);
+        assert!(result.is_null(), "{line}:{character} {result}");
+    }
+}

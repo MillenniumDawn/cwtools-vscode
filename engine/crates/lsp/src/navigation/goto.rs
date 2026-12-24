@@ -105,16 +105,24 @@ impl Backend {
                 (None, ReferenceHint::FileRef { path }) => {
                     self.file_ref_locations(path, fallback).await
                 }
-                (None, ReferenceHint::EnumRef { enum_name, value }) => self
-                    .cwt_def_location(
-                        cwtools_rules::rules_types::CwtDefKind::Enum,
-                        enum_name,
-                        Some(unquote(value)),
-                        fallback,
-                    )
-                    .await
-                    .into_iter()
-                    .collect(),
+                (None, ReferenceHint::EnumRef { enum_name, value }) => {
+                    let collected = self
+                        .collected_enum_value_locations(enum_name, unquote(value), fallback)
+                        .await;
+                    if collected.is_empty() {
+                        self.cwt_def_location(
+                            cwtools_rules::rules_types::CwtDefKind::Enum,
+                            enum_name,
+                            Some(unquote(value)),
+                            fallback,
+                        )
+                        .await
+                        .into_iter()
+                        .collect()
+                    } else {
+                        collected
+                    }
+                }
                 (None, _) => Vec::new(),
             };
             let locations = dedup_locations(locations);
@@ -147,7 +155,9 @@ impl Backend {
             }
             // Numbers are left out: they name states, strategic regions and
             // supply areas, so `cost = 1` would open map files (#1812). A real
-            // state reference resolves through the rules above.
+            // state reference resolves through the rules above. So are `yes` and
+            // `no`: a mod that defines a `yes` scripted effect would otherwise
+            // open it from every `= yes`.
             let candidates: Vec<String> = match &element {
                 PositionElement::Leaf { key, value } if on_key => {
                     vec![key.clone(), unquote(value).to_string()]
@@ -158,7 +168,12 @@ impl Backend {
                 PositionElement::LeafValue { value } => vec![unquote(value).to_string()],
             }
             .into_iter()
-            .filter(|symbol| !symbol.is_empty() && !is_plain_number(symbol))
+            .filter(|symbol| {
+                !symbol.is_empty()
+                    && !is_plain_number(symbol)
+                    && !symbol.eq_ignore_ascii_case("yes")
+                    && !symbol.eq_ignore_ascii_case("no")
+            })
             .collect();
             let response = tokio::task::block_in_place(|| {
                 let candidates_with_locations = {
@@ -230,6 +245,46 @@ impl Backend {
             }
             _ => None,
         }
+    }
+
+    /// Where the workspace defines a complex enum's value, such as `UKR` in
+    /// `common/country_tags`: the first line of each defining file that starts
+    /// with it, else its first whole-word use there.
+    async fn collected_enum_value_locations(
+        &self,
+        enum_name: &str,
+        value: &str,
+        fallback: &Url,
+    ) -> Vec<Location> {
+        let files: Vec<String> = {
+            let info = self.state.info_service.read();
+            info.type_index
+                .complex_enum_values
+                .files_with(enum_name, value)
+                .into_iter()
+                .filter(|file| !file.starts_with('<'))
+                .map(str::to_string)
+                .collect()
+        };
+        let mut locations = Vec::new();
+        for file in files {
+            let Some(text) = self.file_text_for(&file).await else {
+                continue;
+            };
+            let Some((line, col)) = enum_value_position(&text, value) else {
+                continue;
+            };
+            let lines = DocLines::new(&text, self.position_encoding());
+            locations.push(self.source_location_with_lines(
+                &file,
+                line,
+                col,
+                value,
+                fallback,
+                Some(&lines),
+            ));
+        }
+        locations
     }
 
     async fn file_ref_locations(&self, path: &str, fallback: &Url) -> Vec<Location> {
@@ -335,6 +390,29 @@ impl Backend {
 }
 
 /// `50`, `-4`, `0.5`: a number as script writes one.
+/// 0-based line and char column of `value` in `text`: a line that starts with
+/// it as a key first, else its first whole-word occurrence. `None` if absent.
+fn enum_value_position(text: &str, value: &str) -> Option<(u32, u32)> {
+    let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '.' || c == ':';
+    let whole_word_at = |line: &str, byte: usize| {
+        let before = line[..byte].chars().next_back();
+        let after = line[byte + value.len()..].chars().next();
+        !before.is_some_and(is_word) && !after.is_some_and(is_word)
+    };
+    let char_col = |line: &str, byte: usize| line[..byte].chars().count() as u32;
+    for (n, line) in text.lines().enumerate() {
+        let start = line.len() - line.trim_start().len();
+        if line[start..].starts_with(value) && whole_word_at(line, start) {
+            return Some((n as u32, char_col(line, start)));
+        }
+    }
+    text.lines().enumerate().find_map(|(n, line)| {
+        line.match_indices(value)
+            .find(|(byte, _)| whole_word_at(line, *byte))
+            .map(|(byte, _)| (n as u32, char_col(line, byte)))
+    })
+}
+
 fn is_plain_number(token: &str) -> bool {
     let digits = token.strip_prefix(['-', '+']).unwrap_or(token);
     let mut parts = digits.splitn(2, '.');
