@@ -84,6 +84,23 @@ alias[effect:declare_war_on] = {
     ## cardinality = 0..1
     state = value[variable]
 }
+alias[effect:one_category] = { category = enum[tech_category] }
+alias[effect:category_or_folder] = {
+    category = enum[tech_category]
+    category = <idea>_doctrine
+}
+alias[effect:research_bonus] = {
+    ## cardinality = 0..inf
+    enum[tech_category] = float
+}
+alias[effect:stats] = {
+    ## cardinality = 0..inf
+    enum[never_collected] = float
+    ## cardinality = 0..inf
+    enum[listed_category] = float
+    ## cardinality = 0..inf
+    enum[unit_category] = { x = float }
+}
 scripted_effect = { alias_name[effect] = alias_match_left[effect] }
 "#;
 
@@ -265,6 +282,37 @@ fn plain_lists_are_not_checked_without_the_base_game_or_in_other_games() {
     idx.complete = false;
     assert!(findings(UNKNOWN_IN_LISTS, Game::Hoi4, &idx).is_empty());
     assert!(findings(UNKNOWN_IN_LISTS, Game::Eu4, &index()).is_empty());
+}
+
+const UNKNOWN_IN_FIELDS: &str = "one_category = { category = missing_category }
+category_or_folder = { category = missing_category }
+research_bonus = { cat_air = 0.1 missing_category = 0.1 }";
+
+#[test]
+fn names_a_collected_enum_lacks_are_reported_as_values_and_keys() {
+    assert_eq!(
+        findings(UNKNOWN_IN_FIELDS, Game::Hoi4, &index()),
+        ["1 CW240", "2 CW240", "3 CW263"]
+    );
+}
+
+#[test]
+fn values_and_keys_that_cannot_be_disproved_pass() {
+    let body = r#"one_category = { category = CAT_AIR }
+one_category = { category = $CATEGORY$ }
+one_category = { category = var:category }
+category_or_folder = { category = my_idea_doctrine }
+research_bonus = { "cat_air" = 0.1 $CATEGORY$ = 0.1 @category = 0.1 }
+stats = { anything = 0.1 cat_listed = 0.1 cat_infantry = { x = 1 } }"#;
+    assert_eq!(findings(body, Game::Hoi4, &index()), Vec::<String>::new());
+}
+
+#[test]
+fn values_and_keys_are_not_checked_without_the_base_game_or_in_other_games() {
+    let mut idx = index();
+    idx.complete = false;
+    assert!(findings(UNKNOWN_IN_FIELDS, Game::Hoi4, &idx).is_empty());
+    assert!(findings(UNKNOWN_IN_FIELDS, Game::Eu4, &index()).is_empty());
 }
 
 const TECH_RULES: &str = r#"
