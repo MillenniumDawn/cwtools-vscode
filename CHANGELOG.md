@@ -1,5 +1,6 @@
 ### Unreleased
 
+* Versions 4.2.0 and older stay on the Hearts of Iron IV rules from before idea pictures were checked. Those rules need 4.2.1, and on 4.2.0 they reported every idea `picture` as unknown, about 10,000 false errors on Millennium Dawn with a base game. Update to 4.2.1 or later for newer HOI4 rules.
 * An idea's `picture` can name its sprite in full, as `GFX_idea_army_reform`, as well as by the short `army_reform`. Both are checked against the sprites, Go to Definition and Find References work from either, and a rename keeps the `GFX_idea_` part.
 
 ### 4.2.1
