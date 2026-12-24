@@ -1,6 +1,13 @@
+use std::sync::Arc;
+
+use cwtools_game::constants::Game;
+use cwtools_index::PROVINCES_ENUM;
+use cwtools_parser::ast::Value;
 use cwtools_rules::rules_types::*;
 use smallvec::SmallVec;
-use std::sync::Arc;
+
+use super::leaf::COUNTRY_TAGS;
+use crate::ctx::ValidationCtx;
 
 #[cfg(test)]
 thread_local! {
@@ -418,19 +425,68 @@ fn complex_enum_pattern_match(
             PatternMatch::No
         };
     }
+    collected_enum_match(idx, enum_name, middle)
+}
+
+/// How `name` fares against the values collected for `enum_name`. Only a loaded base game and
+/// a non-empty collection make a miss count.
+fn collected_enum_match(
+    idx: &cwtools_index::TypeIndex,
+    enum_name: &str,
+    name: &str,
+) -> PatternMatch {
     let values = &idx.complex_enum_values;
+    if values.contains(enum_name, name) {
+        return PatternMatch::Confident;
+    }
     let mut collected = values.values(enum_name).peekable();
     if collected.peek().is_none() {
         PatternMatch::PermissiveOnly
-    } else if values.contains(enum_name, middle)
-        || collected.any(|value| value.eq_ignore_ascii_case(middle))
-    {
+    } else if collected.any(|value| value.eq_ignore_ascii_case(name)) {
         PatternMatch::Confident
     } else if idx.complete {
         PatternMatch::No
     } else {
         PatternMatch::PermissiveOnly
     }
+}
+
+/// Whether a bare `value` is not among what the game files give the enum `field` names, so the
+/// rule cannot take it. HOI4 only; country tags and provinces have their own checks.
+pub(super) fn is_uncollected_enum_value(
+    ctx: &ValidationCtx,
+    field: &NewField,
+    value: &Value,
+) -> bool {
+    let NewField::ValueField(ValueType::Enum(enum_name)) = field else {
+        return false;
+    };
+    let (Value::String(t) | Value::QString(t)) = value else {
+        return false;
+    };
+    // Values the config lists itself decide, in `field_matches_value`.
+    let listed = || {
+        let position = ctx.ruleset.enum_by_name().get(enum_name);
+        position.is_some_and(|&i| !ctx.ruleset.enums[i].values.is_empty())
+    };
+    if ctx.game != Some(Game::Hoi4)
+        || enum_name == COUNTRY_TAGS
+        || enum_name == PROVINCES_ENUM
+        || listed()
+    {
+        return false;
+    }
+    let Some(idx) = ctx.type_index.filter(|idx| idx.complete) else {
+        return false;
+    };
+    with_match_text(ctx.table, t, |text| {
+        // Constants, variables and parameters name the value only at run time.
+        let dynamic = text.is_empty()
+            || text.starts_with(['@', '['])
+            || text.contains('$')
+            || starts_with_ci(text, "var:");
+        !dynamic && collected_enum_match(idx, enum_name, text) == PatternMatch::No
+    })
 }
 
 fn strip_affix_ci<'a>(key: &'a str, prefix: &str, suffix: &str) -> Option<&'a str> {

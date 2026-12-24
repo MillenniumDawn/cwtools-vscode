@@ -1,5 +1,6 @@
 //! HOI4 country tags, states, characters and ideas that nothing defines (#1821). The rules also
-//! allow scopes and variables in most of these places, which used to accept any name.
+//! allow scopes and variables in most of these places, which used to accept any name. So did
+//! some plain lists (#1823).
 
 use std::collections::HashMap;
 
@@ -20,6 +21,7 @@ enums = {
         path = "game/common/country_tags"
         name = { enum_name = scalar }
     }
+    enum[listed_category] = { cat_listed }
 }
 scopes = {
     Country = { aliases = { country } }
@@ -41,6 +43,38 @@ alias[effect:add_ideas] = {
     <idea>
     ## cardinality = 0..inf
     value[advisor_token]
+}
+alias[effect:categories] = {
+    ## cardinality = 0..inf
+    enum[tech_category]
+}
+alias[effect:either_category] = {
+    ## cardinality = 0..inf
+    enum[tech_category]
+    ## cardinality = 0..inf
+    enum[unit_category]
+}
+alias[effect:category_or_idea] = {
+    ## cardinality = 0..inf
+    enum[tech_category]
+    ## cardinality = 0..inf
+    <idea>
+}
+alias[effect:other_lists] = {
+    ## cardinality = 0..inf
+    enum[never_collected]
+}
+alias[effect:tag_list] = {
+    ## cardinality = 0..inf
+    enum[country_tags]
+}
+alias[effect:province_list] = {
+    ## cardinality = 0..inf
+    enum[provinces]
+}
+alias[effect:listed_list] = {
+    ## cardinality = 0..inf
+    enum[listed_category]
 }
 alias[effect:declare_war_on] = {
     target = enum[country_tags]
@@ -72,10 +106,24 @@ fn index() -> TypeIndex {
             ("state".to_string(), vec![named("5")]),
             ("character".to_string(), vec![named("GER_someone")]),
             ("idea".to_string(), vec![named("my_idea")]),
+            ("equipment".to_string(), vec![named("known_equipment")]),
+            (
+                "duplicate_archetypes".to_string(),
+                vec![named("known_archetype")],
+            ),
         ]),
     );
     idx.complex_enum_values
         .merge_file("file://tags.txt", names("country_tags", "GER"));
+    for (set, name) in [
+        ("tech_category", "cat_air"),
+        ("unit_category", "cat_infantry"),
+        ("provinces", "1"),
+        ("listed_category", "cat_found"),
+    ] {
+        idx.complex_enum_values
+            .merge_file(&format!("file://{set}.txt"), names(set, name));
+    }
     idx.value_set_values
         .merge_file("file://targets.txt", names("event_target", "my_target"));
     idx.value_set_values
@@ -87,13 +135,25 @@ fn index() -> TypeIndex {
 
 /// `line code` of every finding for `body` inside a scripted effect.
 fn findings(body: &str, game: Game, idx: &TypeIndex) -> Vec<String> {
+    findings_in(RULES, "common/scripted_effects/a.txt", "e", body, game, idx)
+}
+
+/// `line code` of every finding for `body` inside the block `root` of a file at `path`.
+fn findings_in(
+    rules: &str,
+    path: &str,
+    root: &str,
+    body: &str,
+    game: Game,
+    idx: &TypeIndex,
+) -> Vec<String> {
     let opts = Opts {
-        path: "common/scripted_effects/a.txt",
+        path,
         game: Some(game),
         type_index: Some(idx),
         ..Opts::DEFAULT
     };
-    let mut found: Vec<_> = validate(RULES, &format!("e = {{\n{body}\n}}\n"), &opts)
+    let mut found: Vec<_> = validate(rules, &format!("{root} = {{\n{body}\n}}\n"), &opts)
         .iter()
         .map(|e| format!("{} {}", e.line - 1, e.code.unwrap_or("-")))
         .collect();
@@ -172,4 +232,147 @@ fn nothing_is_reported_without_the_base_game_or_the_tag_list() {
 fn other_games_keep_their_behaviour() {
     let unknown = "set_owner = ZZZ\nZZZ = { set_owner = GER }\ntransfer_state = 999";
     assert!(findings(unknown, Game::Eu4, &index()).is_empty());
+}
+
+const UNKNOWN_IN_LISTS: &str = "categories = { missing_category }
+either_category = { missing_category }
+category_or_idea = { nobody }";
+
+#[test]
+fn names_a_collected_enum_lacks_are_reported_in_plain_lists() {
+    assert_eq!(
+        findings(UNKNOWN_IN_LISTS, Game::Hoi4, &index()),
+        ["1 CW264", "2 CW264", "3 CW500"]
+    );
+}
+
+#[test]
+fn plain_lists_keep_accepting_names_that_cannot_be_disproved() {
+    let body = r#"categories = { cat_air CAT_AIR "cat_air" }
+categories = { $CATEGORY$ @category "[Category]" var:category }
+either_category = { cat_air cat_infantry }
+category_or_idea = { cat_air my_idea }
+other_lists = { anything }
+tag_list = { ZZZ }
+province_list = { 999 "999" }
+listed_list = { cat_listed }"#;
+    assert_eq!(findings(body, Game::Hoi4, &index()), Vec::<String>::new());
+}
+
+#[test]
+fn plain_lists_are_not_checked_without_the_base_game_or_in_other_games() {
+    let mut idx = index();
+    idx.complete = false;
+    assert!(findings(UNKNOWN_IN_LISTS, Game::Hoi4, &idx).is_empty());
+    assert!(findings(UNKNOWN_IN_LISTS, Game::Eu4, &index()).is_empty());
+}
+
+const TECH_RULES: &str = r#"
+types = {
+    type[equipment] = { path = "game/common/units/equipment" }
+    type[duplicate_archetypes] = { path = "game/common/units/equipment" }
+    type[technology] = {
+        path = "game/common/technologies"
+        skip_root_key = technologies
+        subtype[doctrine] = { doctrine = yes }
+        subtype[nsb_armor_tech] = { folder = { name = nsb_armour_folder } }
+    }
+}
+technology = {
+    subtype[doctrine] = {
+        ## cardinality = 0..1
+        xp_research_type = scalar
+    }
+    ## cardinality = 0..inf
+    folder = { name = scalar }
+    ## cardinality = 0..inf
+    enable_equipments = {
+        ## cardinality = 0..inf
+        <equipment>
+        ## cardinality = 0..inf
+        <duplicate_archetypes>
+        ## cardinality = 0..inf
+        subtype[nsb_armor_tech] = {
+            ## cardinality = ~1..inf
+            value_set[nsb_armor_variants]
+        }
+    }
+    ## cardinality = 0..inf
+    negated = {
+        ## cardinality = 0..inf
+        <equipment>
+        ## cardinality = 0..inf
+        subtype[!nsb_armor_tech] = { value_set[other_variants] }
+    }
+    ## cardinality = 0..inf
+    undeclared = {
+        ## cardinality = 0..inf
+        <equipment>
+        ## cardinality = 0..inf
+        subtype[no_such_subtype] = { value_set[other_variants] }
+    }
+}
+"#;
+
+/// `line code` of every finding for `body` inside a technology file.
+fn tech_findings(body: &str, game: Game) -> Vec<String> {
+    findings_in(
+        TECH_RULES,
+        "common/technologies/a.txt",
+        "technologies",
+        body,
+        game,
+        &index(),
+    )
+}
+
+#[test]
+fn a_value_set_of_a_subtype_the_technology_lacks_does_not_define_names() {
+    let plain = "plain = {
+enable_equipments = { missing_equipment }
+enable_equipments = { known_equipment known_archetype }
+negated = { new_variant }
+}";
+    assert_eq!(tech_findings(plain, Game::Hoi4), ["2 CW500"]);
+}
+
+/// Such a body takes another path through the subtype merge.
+#[test]
+fn nested_value_sets_are_gated_in_a_body_with_no_subtype_block_of_its_own() {
+    let rules = TECH_RULES.replace(
+        "subtype[doctrine] = {\n",
+        "## cardinality = 0..1\n    doctrine_block = {\n",
+    );
+    let body = "plain = { enable_equipments = { missing_equipment } }";
+    let found = findings_in(
+        &rules,
+        "common/technologies/a.txt",
+        "technologies",
+        body,
+        Game::Hoi4,
+        &index(),
+    );
+    assert_eq!(found, ["1 CW500"]);
+}
+
+#[test]
+fn a_value_set_of_a_matching_subtype_defines_names() {
+    let armor = "armor = {
+folder = { name = nsb_armour_folder }
+enable_equipments = { new_variant known_equipment }
+negated = { missing_equipment }
+}";
+    assert_eq!(tech_findings(armor, Game::Hoi4), ["4 CW500"]);
+}
+
+#[test]
+fn a_value_set_of_an_undeclared_subtype_still_defines_names() {
+    let body = "plain = { undeclared = { new_variant } }";
+    assert!(tech_findings(body, Game::Hoi4).is_empty());
+}
+
+#[test]
+fn other_games_keep_nested_value_sets() {
+    let body = "plain = { enable_equipments = { missing_equipment } }";
+    assert!(tech_findings(body, Game::Eu4).is_empty());
 }
