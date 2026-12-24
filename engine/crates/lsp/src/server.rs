@@ -17,7 +17,7 @@ use cwtools_parser::ast::ParsedFile;
 use cwtools_validation::position::rules_at_pos;
 
 use crate::cursor::{
-    CursorResolution, RuleCursorInfo, hint_from_rule_left, hint_from_rule_right,
+    CursorResolution, RuleCursorInfo, enum_has_value, hint_from_rule_left, hint_from_rule_right,
     scope_link_key_type, scope_value_type_ref,
 };
 use crate::paths::{canonicalize_uri_string, canonicalize_url, logical_path_from_uri};
@@ -278,6 +278,16 @@ impl Backend {
                     rctx.value_rules.iter().find_map(|(rule_type, _)| {
                         scope_value_type_ref(rule_type, value, rs, &info_guard.type_index)
                     })
+                })
+                // `tag = UKR` matches `scope[country]` before `enum[country_tags]`.
+                .or_else(|| {
+                    rctx.value_rules
+                        .iter()
+                        .map(|(rule_type, _)| hint_from_rule_right(rule_type, &leaf.value, rs))
+                        .find(|candidate| {
+                            matches!(candidate, ReferenceHint::EnumRef { enum_name, value }
+                                if enum_has_value(rs, &info_guard.type_index, enum_name, cwtools_parser::unquote(value)))
+                        })
                 });
             if let Some(type_ref) = type_ref {
                 hint = type_ref;
