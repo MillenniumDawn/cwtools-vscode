@@ -1083,15 +1083,18 @@ fn alias_has_description(ruleset: &RuleSet, cat: &str, name: &str) -> bool {
         })
 }
 
-/// Keep context-sensitive links such as ROOT when the cursor cannot determine their output.
+/// Keep only the links whose output the field accepts, so `scope[state]` does not
+/// offer `owner`. Context-sensitive links such as ROOT stay, because the cursor
+/// cannot determine their output.
 fn scope_candidates<'a>(
     names: &'a [String],
-    field: &NewField,
+    field: &'a NewField,
     ruleset: &'a RuleSet,
     registry: Option<&'a ScopeRegistry>,
 ) -> impl Iterator<Item = &'a String> {
     let group = match field {
         NewField::ScopeGroupField(name) => Some(ruleset.scope_group_members(name)),
+        NewField::ScopeField(scopes) => Some(Some(scopes.as_slice())),
         _ => None,
     };
     names.iter().filter(move |name| match group {
@@ -2476,6 +2479,7 @@ mod resolve_data_tests {
             (NewField::ScopeGroupField("objects".into()), true, false),
             (NewField::ScopeGroupField("missing".into()), false, false),
             (NewField::ScopeGroupField("malformed".into()), false, false),
+            (NewField::ScopeField(vec!["planet".into()]), true, false),
             (NewField::ScopeField(vec!["any".into()]), false, true),
         ] {
             let rules = [(RuleType::LeafValueRule { right: field }, Options::default())];
