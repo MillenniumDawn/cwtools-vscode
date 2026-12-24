@@ -14,6 +14,7 @@
 * `cwtools validate --inventory <FILE>` writes a JSON list of the script files the run read and of every scripted trigger and effect, each with the layer it comes from (mod, parent or base game). (#1712)
 * Hearts of Iron IV modifiers accept variables, constants and `yes` or `no` when the base game is not loaded, as they do when it is. `war_support_factor = var:my_var` and `weekly_manpower = yes` were reported as not being a number. A plain word such as `stability_factor = high` is still reported. (#1842)
 * Mistakes inside a Hearts of Iron IV equipment module slot are now reported, such as a module category that does not exist. The rules let a slot be a block or the word `inherit`, and the `inherit` rule used to accept any block. (#1841)
+* HOI4: mistakes inside an event's `title = { ... }` and `desc = { ... }` are reported, including unknown triggers in `trigger = { ... }`. Nothing in those blocks was checked before.
 
 ### 4.2.1
 

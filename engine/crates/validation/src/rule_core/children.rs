@@ -198,6 +198,13 @@ fn validate_leaf_against_rule<'a>(
     }
 }
 
+/// Whether `rule` is a block that fills in a text, `{ localization_key = my_text NAME = value }`.
+/// It may name any parameter, which the rules do not say.
+fn has_text_parameters(rule: &RuleType) -> bool {
+    matches!(rule, RuleType::NodeRule { rules, .. }
+        if rules.iter().any(|(field, _)| get_rule_key(field) == Some("localization_key")))
+}
+
 fn pick_best_candidate<F, G>(
     ctx: &ValidationCtx,
     mut validate_one: F,
@@ -219,6 +226,11 @@ fn pick_best_candidate<F, G>(
             matches!(rule, RuleType::NodeRule { left, .. }
                 if !matches!(left, NewField::ScalarField | NewField::AliasField(_)))
         });
+    // A text field takes a block without looking inside. It must not hide the rule for the
+    // block, such as an event's `title = { trigger = { ... } text = ... }`.
+    let block_of_text = named_block
+        && ctx.game == Some(Game::Hoi4)
+        && !candidates.iter().any(|(rule, _)| has_text_parameters(rule));
     let mut best: Option<(bool, Vec<ValidationError>)> = None;
     let mut unknown_name: Option<Vec<ValidationError>> = None;
     let mut accepted_blindly = false;
@@ -228,15 +240,15 @@ fn pick_best_candidate<F, G>(
         if ctx.stop_traversal() {
             return;
         }
-        if named_block
-            && matches!(
-                rule,
-                RuleType::LeafRule {
-                    right: NewField::SpecificField(_),
-                    ..
-                }
-            )
-        {
+        let only_a_word = match rule {
+            RuleType::LeafRule { right, .. } => match right {
+                NewField::SpecificField(_) => named_block,
+                NewField::LocalisationField { .. } => block_of_text,
+                _ => false,
+            },
+            _ => false,
+        };
+        if only_a_word {
             continue;
         }
         temp.clear();
