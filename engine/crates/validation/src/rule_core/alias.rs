@@ -14,8 +14,8 @@ use cwtools_error_codes as error_codes;
 
 use super::children::{rule_right_is_math_expr, validate_children};
 use super::leaf::{
-    accepts_unknown_name, is_modifier_switch_or_variable, only_unknown_names, unknown_country_tag,
-    unknown_country_tag_error, validate_leaf,
+    accepts_unknown_name, check_required_instances, is_modifier_switch_or_variable,
+    only_unknown_names, unknown_country_tag, unknown_country_tag_error, validate_leaf,
 };
 use super::matching::{
     AliasMatch, KeptMatch, PatternMatch, classify_pattern_match, is_scope_key, match_alias,
@@ -392,6 +392,12 @@ fn validate_alias_usage_uncached<'a>(
     {
         validate_leaf(ctx, leaf, mrt, opts, scope_context, errors);
         return;
+    }
+
+    if let Some(leaf) = leaf {
+        for ((rule_type, opts), _) in &overloads_conf {
+            check_required_instances(ctx, leaf, rule_type, opts, errors);
+        }
     }
 
     // Without the base game, a rule keyed by a list of names it defines takes any

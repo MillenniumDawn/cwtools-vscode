@@ -160,6 +160,11 @@ pub(crate) fn options_from_comments(comments: &[String], is_comparison: bool) ->
         }
     });
 
+    let required_instances = directives
+        .get("required_instances")
+        .and_then(|rhs| parse_required_instances(rhs))
+        .unwrap_or_default();
+
     Options {
         min,
         max,
@@ -175,6 +180,7 @@ pub(crate) fn options_from_comments(comments: &[String], is_comparison: bool) ->
         reference_details: reference_details.map(Box::new),
         error_if_only_match,
         default_bool,
+        required_instances,
     }
 }
 
@@ -242,6 +248,30 @@ fn parse_replace_scopes(rhs: &str) -> Option<ReplaceScopes> {
     })
 }
 
+/// The value of a `required_instances` directive: `{ type = prefix$suffix ... }`, where `$`
+/// stands for the field's value. `None` when any entry is malformed.
+pub(crate) fn parse_required_instances(rhs: &str) -> Option<Vec<RequiredInstance>> {
+    let pairs = rhs.strip_prefix('{')?.strip_suffix('}')?;
+    let tokens: Vec<&str> = pairs.split_whitespace().collect();
+    if tokens.is_empty() {
+        return None;
+    }
+    tokens
+        .chunks(3)
+        .map(|entry| {
+            let &[type_name, "=", name] = entry else {
+                return None;
+            };
+            let (prefix, suffix) = unquote(name).split_once('$')?;
+            Some(RequiredInstance {
+                type_name: type_name.to_string(),
+                prefix: prefix.to_string(),
+                suffix: suffix.to_string(),
+            })
+        })
+        .collect()
+}
+
 /// The value of a `scope` directive: one scope, or `{ a b }`.
 fn parse_scope_list(rhs: &str) -> Vec<String> {
     if rhs.starts_with('{') && rhs.ends_with('}') {
@@ -295,6 +325,9 @@ pub(crate) fn validate_comment_directives(ast: &ParsedFile, path: &Path) -> Vec<
             "severity" if severity_value_is_unrecognized(rhs) => {
                 Some(format!("unrecognized `severity` value `{rhs}`"))
             }
+            "required_instances" if parse_required_instances(rhs).is_none() => Some(format!(
+                "malformed `required_instances` value `{rhs}`, expected `{{ type = prefix$suffix }}`"
+            )),
             _ => None,
         };
         if let Some(message) = message {
@@ -524,6 +557,42 @@ mod tests {
             ),
             Some("effect # literal")
         );
+    }
+
+    #[test]
+    fn required_instances_parse_every_entry() {
+        let comments =
+            s(&["## required_instances = { sprite = GFX_$_black sprite = GFX_$ } # two icons"]);
+        let names: Vec<_> = options_from_comments(&comments, false)
+            .required_instances
+            .iter()
+            .map(|required| (required.type_name.clone(), required.name_for("ship")))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("sprite".to_string(), "GFX_ship_black".to_string()),
+                ("sprite".to_string(), "GFX_ship".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn malformed_required_instances_are_reported() {
+        for (value, valid) in [
+            ("{ sprite = GFX_$ }", true),
+            ("{ sprite = GFX_ship }", false),
+            ("{ sprite GFX_$ }", false),
+            ("{ sprite = GFX_$ sprite }", false),
+            ("{ }", false),
+            ("GFX_$", false),
+        ] {
+            let table = StringTable::new();
+            let source = format!("## required_instances = {value}\nr = scalar\n");
+            let ast = cwtools_parser::parser::parse_string(&source, &table);
+            let errors = validate_comment_directives(&ast, Path::new("r.cwt"));
+            assert_eq!(errors.is_empty(), valid, "{value}");
+        }
     }
 
     #[test]
