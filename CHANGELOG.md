@@ -1,6 +1,7 @@
 ### Unreleased
 
 * Versions 4.2.0 and older stay on the Hearts of Iron IV rules from before idea pictures were checked. Those rules need 4.2.1, and on 4.2.0 they reported every idea `picture` as unknown, about 10,000 false errors on Millennium Dawn with a base game. Update to 4.2.1 or later for newer HOI4 rules.
+* Format Document and Format Selection leave localisation files alone. They used to reformat a `.yml` file as script, which removed the space before every key and every blank line, so formatting on save rewrote the whole file. (#1850)
 
 ### 4.2.1
 

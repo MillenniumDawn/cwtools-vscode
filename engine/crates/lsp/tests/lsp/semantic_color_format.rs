@@ -529,6 +529,36 @@ fn test_formatting_rewrites_a_badly_indented_open_file() {
 }
 
 #[test]
+fn test_formatting_leaves_localisation_alone() {
+    let rel = "localisation/english/a_l_english.yml";
+    let text = "\u{feff}l_english:\n key: \"Text\"\n\n other:0 \"More\"\n";
+    let mut server = format_server(rel, text);
+    server.open(rel, text);
+    let whole = server.call(
+        "textDocument/formatting",
+        formatting_params(&server.uri(rel)),
+    );
+    let range = server.call(
+        "textDocument/rangeFormatting",
+        json!({
+            "textDocument": { "uri": server.uri(rel) },
+            "range": {
+                "start": { "line": 1, "character": 0 },
+                "end": { "line": 3, "character": 0 }
+            },
+            "options": { "tabSize": 4, "insertSpaces": true },
+        }),
+    );
+    server.stop();
+    for resp in [whole, range] {
+        assert!(resp.get("error").is_none(), "got: {resp}");
+        let empty =
+            resp["result"].is_null() || resp["result"].as_array().is_some_and(|a| a.is_empty());
+        assert!(empty, "a localisation file must not be rewritten: {resp}");
+    }
+}
+
+#[test]
 fn test_formatting_parse_error_returns_no_edits() {
     let rel = "common/bad.txt";
     let text = "root = {\n";
