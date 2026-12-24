@@ -57,6 +57,7 @@ pub(crate) fn bool_enum_ruleset() -> RuleSet {
         starts_with: None,
         type_per_file: false,
         key_prefix: None,
+        name_prefix: None,
         warning_only: false,
         unique: false,
         should_be_referenced: false,

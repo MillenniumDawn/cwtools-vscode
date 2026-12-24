@@ -56,7 +56,7 @@ fn bench_keystroke_validate(c: &mut Criterion) {
 
     let mut group = c.benchmark_group("keystroke_validate");
     group.bench_function("collect_doc_tokens", |b| {
-        b.iter(|| collect_doc_tokens(black_box(&parsed), &table).len())
+        b.iter(|| collect_doc_tokens(black_box(&parsed), &table, &[]).len())
     });
     group.bench_function("logical_path_from_uri_x1000", |b| {
         b.iter(|| {
@@ -522,6 +522,7 @@ fn bench_synthetic_many_type_index_edit(c: &mut Criterion) {
             starts_with: None,
             type_per_file: false,
             key_prefix: None,
+            name_prefix: None,
             warning_only: false,
             unique: false,
             should_be_referenced: false,

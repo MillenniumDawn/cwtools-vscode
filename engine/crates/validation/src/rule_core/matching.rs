@@ -451,17 +451,24 @@ fn collected_enum_match(
     }
 }
 
-/// Whether a bare `value` is not among what the game files give the enum `field` names, so the
+/// Whether `value` is not among what the game files give the enum `field` names, so the
 /// rule cannot take it. HOI4 only; country tags and provinces have their own checks.
 pub(super) fn is_uncollected_enum_value(
     ctx: &ValidationCtx,
     field: &NewField,
     value: &Value,
 ) -> bool {
-    let NewField::ValueField(ValueType::Enum(enum_name)) = field else {
+    let (Value::String(t) | Value::QString(t)) = value else {
         return false;
     };
-    let (Value::String(t) | Value::QString(t)) = value else {
+    with_match_text(ctx.table, t, |text| {
+        is_uncollected_enum_name(ctx, field, text)
+    })
+}
+
+/// [`is_uncollected_enum_value`] for a name, which may be a key.
+pub(super) fn is_uncollected_enum_name(ctx: &ValidationCtx, field: &NewField, name: &str) -> bool {
+    let NewField::ValueField(ValueType::Enum(enum_name)) = field else {
         return false;
     };
     // Values the config lists itself decide, in `field_matches_value`.
@@ -469,24 +476,24 @@ pub(super) fn is_uncollected_enum_value(
         let position = ctx.ruleset.enum_by_name().get(enum_name);
         position.is_some_and(|&i| !ctx.ruleset.enums[i].values.is_empty())
     };
+    // Constants, variables and parameters name the value only at run time.
+    let dynamic = || {
+        name.is_empty()
+            || name.starts_with(['@', '['])
+            || name.contains('$')
+            || starts_with_ci(name, "var:")
+    };
     if ctx.game != Some(Game::Hoi4)
         || enum_name == COUNTRY_TAGS
         || enum_name == PROVINCES_ENUM
         || listed()
+        || dynamic()
     {
         return false;
     }
-    let Some(idx) = ctx.type_index.filter(|idx| idx.complete) else {
-        return false;
-    };
-    with_match_text(ctx.table, t, |text| {
-        // Constants, variables and parameters name the value only at run time.
-        let dynamic = text.is_empty()
-            || text.starts_with(['@', '['])
-            || text.contains('$')
-            || starts_with_ci(text, "var:");
-        !dynamic && collected_enum_match(idx, enum_name, text) == PatternMatch::No
-    })
+    ctx.type_index
+        .filter(|idx| idx.complete)
+        .is_some_and(|idx| collected_enum_match(idx, enum_name, name) == PatternMatch::No)
 }
 
 fn strip_affix_ci<'a>(key: &'a str, prefix: &str, suffix: &str) -> Option<&'a str> {

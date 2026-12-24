@@ -116,6 +116,10 @@ const DIRECTIVES: &[(&str, &str)] = &[
         "incomingReferenceLabel = ${1:label}",
     ),
     ("error_if_only_match", "error_if_only_match = ${1:message}"),
+    (
+        "required_instances",
+        "required_instances = { ${1:type} = ${2:prefix}\\$${3:suffix} }",
+    ),
     ("type_key_filter", "type_key_filter = ${1:key}"),
     ("graph_related_types", "graph_related_types = { ${1:type} }"),
     ("display_name", "display_name = ${1:name}"),
@@ -146,6 +150,7 @@ const TYPE_OPTIONS: &[(&str, &str)] = &[
     ("unique", "unique = ${1|yes,no|}"),
     ("skip_root_key", "skip_root_key = ${1:key}"),
     ("type_key_prefix", "type_key_prefix = ${1:prefix}"),
+    ("name_prefix", "name_prefix = ${1:prefix}"),
     ("starts_with", "starts_with = ${1:prefix}"),
     ("severity", "severity = warning"),
     ("should_be_used", "should_be_used = ${1|yes,no|}"),
