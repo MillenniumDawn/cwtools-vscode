@@ -389,7 +389,6 @@ impl Backend {
     }
 }
 
-/// `50`, `-4`, `0.5`: a number as script writes one.
 /// 0-based line and char column of `value` in `text`: a line that starts with
 /// it as a key first, else its first whole-word occurrence. `None` if absent.
 fn enum_value_position(text: &str, value: &str) -> Option<(u32, u32)> {
@@ -413,6 +412,7 @@ fn enum_value_position(text: &str, value: &str) -> Option<(u32, u32)> {
     })
 }
 
+/// `50`, `-4`, `0.5`: a number as script writes one.
 fn is_plain_number(token: &str) -> bool {
     let digits = token.strip_prefix(['-', '+']).unwrap_or(token);
     let mut parts = digits.splitn(2, '.');
