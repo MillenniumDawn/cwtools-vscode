@@ -38,12 +38,21 @@ async fn hold_format_for_tests(progress: &CommandProgress) {
     }
 }
 
+/// Localisation is not Paradox script: the script formatter would strip the
+/// indent of every key and drop its blank lines.
+fn not_script(uri: &str) -> bool {
+    crate::paths::has_loc_ext(uri)
+}
+
 impl Backend {
     pub(crate) async fn formatting_impl(
         &self,
         params: DocumentFormattingParams,
     ) -> Result<Option<Vec<TextEdit>>> {
         let uri = params.text_document.uri.to_string();
+        if not_script(&uri) {
+            return Ok(None);
+        }
         let Some(text) = self.file_text_for(&uri).await else {
             return Ok(None);
         };
@@ -94,6 +103,9 @@ impl Backend {
         params: DocumentRangeFormattingParams,
     ) -> Result<Option<Vec<TextEdit>>> {
         let uri = params.text_document.uri.to_string();
+        if not_script(&uri) {
+            return Ok(None);
+        }
         let Some(text) = self.file_text_for(&uri).await else {
             return Ok(None);
         };
