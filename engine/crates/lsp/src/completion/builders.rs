@@ -1097,11 +1097,7 @@ fn scope_candidates<'a>(
     names.iter().filter(move |name| match group {
         None => true,
         Some(Some(required)) => registry.is_none_or(|reg| {
-            let target = reg
-                .links
-                .get(name.as_str())
-                .and_then(|link| link.target)
-                .or_else(|| reg.id_of(name));
+            let target = reg.links.get(name.as_str()).and_then(|link| link.target);
             target.is_none_or(|id| scope_matches_required(id, reg, required))
         }),
         Some(_) => false,
@@ -2510,15 +2506,17 @@ mod resolve_data_tests {
             );
             for items in [at_value, at_key] {
                 let has = |label: &str| items.iter().any(|item| item.label == label);
-                for label in ["planet", "ship", "to_planet", "root"] {
+                for label in ["to_planet", "root"] {
                     assert_eq!(
                         has(label),
                         known_group || unrestricted,
                         "{label}: {items:?}"
                     );
                 }
-                for label in ["country", "to_country"] {
-                    assert_eq!(has(label), unrestricted, "{label}: {items:?}");
+                assert_eq!(has("to_country"), unrestricted, "to_country: {items:?}");
+                // A scope type's own name is not a value a script can write.
+                for label in ["planet", "ship", "country"] {
+                    assert!(!has(label), "{label}: {items:?}");
                 }
             }
         }
