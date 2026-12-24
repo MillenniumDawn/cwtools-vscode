@@ -1,4 +1,5 @@
 mod bop;
+pub(super) mod map_rows;
 mod mio;
 pub(super) mod provinces;
 
