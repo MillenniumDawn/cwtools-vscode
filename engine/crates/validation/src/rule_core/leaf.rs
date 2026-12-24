@@ -317,7 +317,8 @@ pub(super) fn validate_leaf(
 
         if names_a_country(right)
             && let Some(tag) = with_leaf_value_str(&leaf.value, table, |raw| {
-                unknown_country_tag(ctx, unquote(raw))
+                let name = unquote(raw);
+                unknown_country_tag(ctx, name).or_else(|| unknown_country_name(ctx, right, name))
             })
         {
             errors.push(unknown_country_tag_error(ctx, &tag, leaf.pos));
@@ -344,13 +345,14 @@ fn names_a_country(field: &NewField) -> bool {
     }
 }
 
-/// `text` when it has the shape of a HOI4 country tag that nothing defines.
+/// `text` when it has the shape of a HOI4 country tag that nothing defines, give or take a
+/// letter: rules take any two to four capitals for a scope.
 /// Without the base game its tags are unknown, so nothing is.
 pub(super) fn unknown_country_tag(ctx: &ValidationCtx, text: &str) -> Option<String> {
     let [first, rest @ ..] = text.as_bytes() else {
         return None;
     };
-    let is_tag = rest.len() == 2
+    let is_tag = (1..=3).contains(&rest.len())
         && first.is_ascii_uppercase()
         && rest
             .iter()
@@ -362,6 +364,28 @@ pub(super) fn unknown_country_tag(ctx: &ValidationCtx, text: &str) -> Option<Str
     let tags = &index.complex_enum_values;
     let known = tags.values(COUNTRY_TAGS).next().is_none()
         || tags.contains(COUNTRY_TAGS, text)
+        // `NOR` is a tag as well as a keyword.
+        || (text.len() != 3 && super::matching::is_named_scope(text, ctx.ruleset))
+        || ctx.is_loop_var(text)
+        || index.var_index.contains(text);
+    (!known).then(|| text.to_string())
+}
+
+/// `text` when a country tag rule takes it but no tag, scope or variable has that name.
+fn unknown_country_name(ctx: &ValidationCtx, field: &NewField, text: &str) -> Option<String> {
+    // A `scope[country]` rule reports its own unknown names.
+    if ctx.game != Some(Game::Hoi4) || matches!(field, NewField::ScopeField(_)) {
+        return None;
+    }
+    let is_word = text.starts_with(|c: char| c.is_ascii_alphabetic())
+        && text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    let index = ctx.type_index.filter(|index| index.complete)?;
+    let tags = &index.complex_enum_values;
+    let known = !is_word
+        || tags.values(COUNTRY_TAGS).next().is_none()
+        || tags.contains(COUNTRY_TAGS, &text.to_ascii_uppercase())
+        || super::matching::is_scope_key(text, ctx.ruleset, Some(index))
+        || is_builtin_variable(ctx.ruleset, text)
         || ctx.is_loop_var(text)
         || index.var_index.contains(text);
     (!known).then(|| text.to_string())

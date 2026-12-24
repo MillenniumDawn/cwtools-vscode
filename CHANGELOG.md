@@ -34,6 +34,7 @@
 * A call to an event or decision that does not exist is reported once the base game is loaded. `country_event = nope.1` and `activate_mission = nope` passed without a message. (#1817)
 * Mistakes inside `country_event = { ... }` and the other event effects are reported. The short form, `country_event = my_event.1`, used to accept any block. (#1817)
 * HOI4: warn about a country tag that nothing defines (CW292), as in `tag = ZZZ` or `ZZZ = { ... }`. This needs the base game loaded. (#1821)
+* HOI4: report a misspelled country or scope where a country is expected, such as `original_tag = GERM` or `has_war_with = ROOTT`. Only names shaped like a tag, such as `ZZZ`, were reported before. This needs the base game loaded.
 * HOI4: report an unknown state or character where the rules also allow a variable, such as `transfer_state = 99999`. This needs the base game loaded. (#1821)
 * HOI4: report an unknown idea in `has_idea`, `add_ideas` and the like. Advisors count as ideas there, so their `idea_token` names are now read from character files. This needs the base game loaded. (#1821)
 * HOI4: check the names in a plain list, such as `add_ideas = { a b }`, `traits = { a b }` or `enable_equipment_modules = { a b }`. An unknown name in a list passed before. This needs the base game loaded. (#1821)
