@@ -204,6 +204,12 @@ pub(crate) struct ValidateArgs {
     /// ones included, stale ones dropped. Requires --output-hashes.
     #[arg(long, requires = "output_hashes")]
     pub(crate) refresh_hashes: bool,
+    /// Write the workspace inventory to this file as JSON: every script file
+    /// the run read, and every scripted trigger and effect, each with the layer
+    /// it comes from (`mod`, `parent` or `base_game`). Same files, rules, ignores
+    /// and `replace_path` handling as the validation it rides on.
+    #[arg(long)]
+    pub(crate) inventory: Option<PathBuf>,
     /// Extra filename glob patterns to skip (in addition to the engine
     /// defaults like Changelog.txt, README.md, *.md). May be repeated.
     /// Examples: --ignore-file "secret*" --ignore-file "*.notes"
@@ -271,10 +277,10 @@ pub(crate) struct ValidateArgs {
     /// uses, or `no change`. Polls file metadata; every pass is a full load and
     /// validate, with unchanged files read from the parse cache. Ctrl-C exits 0.
     /// Reports as text, so it cannot be combined with --report-type,
-    /// --output-file, --output-hashes, --refresh-hashes or --since.
+    /// --output-file, --output-hashes, --refresh-hashes, --since or --inventory.
     #[arg(
         long,
-        conflicts_with_all = ["report_type", "output_file", "output_hashes", "refresh_hashes", "since"]
+        conflicts_with_all = ["report_type", "output_file", "output_hashes", "refresh_hashes", "since", "inventory"]
     )]
     pub(crate) watch: bool,
 }
