@@ -71,6 +71,7 @@ fn build_subtype(
     let type_key_filter = parse_type_key_filter_from_comments(comments)
         .map(|(vals, _)| vals)
         .unwrap_or_default();
+    let options = options_from_comments(comments, false);
     let mut type_key_field: Option<String> = None;
     let only_if_not = parse_only_if_not_from_comments(comments);
 
@@ -106,6 +107,8 @@ fn build_subtype(
         only_if_not,
         modifiers: Vec::new(),
         type_key_filter,
+        required_instances: options.required_instances,
+        severity: options.severity,
     }
 }
 

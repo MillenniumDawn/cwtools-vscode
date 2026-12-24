@@ -19,12 +19,14 @@ const INLINE_SCRIPT: &str = "inline_script";
 
 use super::alias::validate_alias_usage;
 use super::leaf::{
-    accepts_unknown_name, check_modifier_value, check_variable_get, field_accepts_unknown_name,
-    field_matches_value, field_scope_error, is_off_map, missing_instance, missing_instance_error,
-    missing_value_quotes, only_unknown_names, validate_leaf, value_quote_error,
+    accepts_unknown_name, check_modifier_value, check_required_instances, check_variable_get,
+    field_accepts_unknown_name, field_matches_value, field_scope_error, is_off_map,
+    missing_instance, missing_instance_error, missing_value_quotes, only_unknown_names,
+    validate_leaf, value_quote_error,
 };
 use super::matching::{
-    KeptMatch, MatchingCandidatesIndex, get_rule_key, rule_matches_keeping_alias, scan_candidates,
+    KeptMatch, MatchingCandidatesIndex, get_rule_key, is_uncollected_enum_name,
+    is_uncollected_enum_value, rule_matches_keeping_alias, scan_candidates,
 };
 use super::subtype_merge::flattened_subtype_rules;
 use super::suggest::best_suggestion;
@@ -633,6 +635,12 @@ fn count_and_validate_children<'r>(
                 let mut kept = None;
                 let mut candidates =
                     block.matching_candidates(rules, key, ruleset, type_index, &mut kept);
+                candidates.retain(|(rule_type, _)| match rule_type {
+                    RuleType::LeafRule { left, .. } | RuleType::NodeRule { left, .. } => {
+                        !is_uncollected_enum_name(ctx, left, key)
+                    }
+                    _ => true,
+                });
                 let is_modifier = LazyCell::new(|| key_is_modifier(key));
                 // A block rule cannot take a scalar, so a known modifier with a
                 // scalar value is a modifier even where a lenient `<type> = { }`
@@ -749,6 +757,9 @@ fn count_and_validate_children<'r>(
                         &candidates,
                         &leaf.value,
                     );
+                    for (rule_type, opts) in &candidates {
+                        check_required_instances(ctx, leaf, rule_type, opts, errors);
+                    }
                 }
             }
             Child::LeafValue(lvidx) => {
@@ -800,7 +811,7 @@ fn count_and_validate_children<'r>(
                         };
                         if !field_matches_value(right, &lv.value, table, ruleset)
                             || is_off_map(right, &lv.value, table, type_index)
-                            || super::matching::is_uncollected_enum_value(ctx, right, &lv.value)
+                            || is_uncollected_enum_value(ctx, right, &lv.value)
                         {
                             continue;
                         }

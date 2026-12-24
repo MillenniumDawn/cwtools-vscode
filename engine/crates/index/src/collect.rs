@@ -105,10 +105,24 @@ fn instance_name_from_children(
     arena: &Arena,
     table: &StringTable,
 ) -> Option<String> {
-    match &td.name_field {
-        None => Some(unquote(node_key).to_string()),
-        Some(field_name) => field_value_from_children(field_name, children, arena, table),
+    let name = match &td.name_field {
+        None => unquote(node_key).to_string(),
+        Some(field_name) => field_value_from_children(field_name, children, arena, table)?,
+    };
+    match &td.name_prefix {
+        None => Some(name),
+        Some(prefix) => strip_prefix_ignore_case(&name, prefix)
+            .filter(|rest| !rest.is_empty())
+            .map(str::to_string),
     }
+}
+
+/// `name` without `prefix`, compared ignoring ASCII case; `None` when `name`
+/// does not begin with it.
+pub fn strip_prefix_ignore_case<'a>(name: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = name.get(..prefix.len())?;
+    head.eq_ignore_ascii_case(prefix)
+        .then(|| &name[prefix.len()..])
 }
 
 fn walk_skip_root_child<V>(
@@ -750,6 +764,7 @@ mod tests {
             starts_with: None,
             type_per_file: false,
             key_prefix: None,
+            name_prefix: None,
             warning_only: false,
             unique: false,
             should_be_referenced: false,
@@ -786,6 +801,27 @@ mod tests {
 
         let result = collect_type_instances(&rs, &parsed, "common/things/00_things.txt", &table);
         assert_eq!(names(&result, "thing"), vec!["MY_thing", "my_other"]);
+    }
+
+    #[test]
+    fn name_prefix_keeps_only_prefixed_names_and_drops_the_prefix() {
+        let source = r#"spriteTypes = {
+            spriteType = { name = "GFX_idea_first" }
+            spriteType = { name = gfx_IDEA_second }
+            spriteType = { name = "GFX_focus_other" }
+            spriteType = { name = "GFX_idea_" }
+        }"#;
+        let table = StringTable::new();
+        let parsed = parse_string(source, &table);
+
+        let mut td = type_def("idea_picture", "interface");
+        td.name_field = Some("name".to_string());
+        td.name_prefix = Some("GFX_idea_".to_string());
+        td.skip_root_key = vec![SkipRootKey::SpecificKey("spriteTypes".to_string())];
+        let rs = ruleset_with(td);
+
+        let result = collect_type_instances(&rs, &parsed, "interface/ideas.gfx", &table);
+        assert_eq!(names(&result, "idea_picture"), vec!["first", "second"]);
     }
 
     #[test]

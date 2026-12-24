@@ -14,6 +14,7 @@ use crate::scope::scope_target_error;
 use cwtools_error_codes as error_codes;
 
 use super::children::validate_math_clause;
+use super::matching::is_uncollected_enum_value;
 use super::suggest::best_suggestion;
 
 /// The `complex_enum` holding every HOI4 country tag and tag alias.
@@ -345,6 +346,7 @@ pub(super) fn validate_leaf(
 
         if !field_matches_value(right, &leaf.value, table, ctx.ruleset)
             || is_off_map(right, &leaf.value, table, type_index)
+            || is_uncollected_enum_value(ctx, right, &leaf.value)
         {
             report_unexpected_value(ctx, leaf, right, opts, errors);
         }
@@ -595,6 +597,74 @@ pub(super) fn field_scope_error(
         };
         scope_target_error(sc, target, expected, is_variable, pos, ctx.file_path)
     })
+}
+
+/// Report the instances `## required_instances` asks for that nothing defines. This is on
+/// top of the value check: a second overload that accepts the value does not waive it.
+pub(super) fn check_required_instances(
+    ctx: &ValidationCtx,
+    leaf: &cwtools_parser::ast::Leaf,
+    rule_type: &RuleType,
+    opts: &Options,
+    errors: &mut Vec<ValidationError>,
+) {
+    if opts.required_instances.is_empty() || matches!(leaf.value, Value::Clause(_)) {
+        return;
+    }
+    let RuleType::LeafRule { right, .. } = rule_type else {
+        return;
+    };
+    if !field_matches_value(right, &leaf.value, ctx.table, ctx.ruleset) {
+        return;
+    }
+    with_leaf_value_str(&leaf.value, ctx.table, |raw| {
+        let value = raw.trim_matches('"').trim();
+        for (name, required) in missing_required_instances(ctx, value, &opts.required_instances) {
+            let key = ctx
+                .table
+                .with_string(leaf.key.normal, |s| s.to_string())
+                .unwrap_or_default();
+            let code = &error_codes::CW500_TYPE_NOT_FOUND;
+            errors.push(
+                ValidationError::from_code_with(
+                    code,
+                    rule_severity(opts, code.severity),
+                    ctx.file_path,
+                    leaf.pos.start.line,
+                    leaf.pos.start.col,
+                    format!(
+                        "Field '{key}' with value '{value}' needs '{name}', which is not a known instance of type '{}'",
+                        required.type_name
+                    ),
+                )
+                .with_end(leaf.pos.end),
+            );
+        }
+    });
+}
+
+/// The names built from `value` that nothing defines. Empty without a complete index, and
+/// for a value only known at run time.
+pub(super) fn missing_required_instances<'r>(
+    ctx: &ValidationCtx,
+    value: &str,
+    required: &'r [RequiredInstance],
+) -> Vec<(String, &'r RequiredInstance)> {
+    let dynamic = value.starts_with(['@', '[']) || value.contains('$');
+    let Some(idx) = ctx.type_index.filter(|idx| idx.complete) else {
+        return Vec::new();
+    };
+    if value.is_empty() || dynamic || starts_with_ci(value, "var:") {
+        return Vec::new();
+    }
+    required
+        .iter()
+        .map(|required| (required.name_for(value), required))
+        .filter(|(name, required)| {
+            !idx.instances(&required.type_name).is_empty()
+                && !idx.contains(&required.type_name, name)
+        })
+        .collect()
 }
 
 /// The severity of a value its rule rejects: the rule's `## severity`, or
