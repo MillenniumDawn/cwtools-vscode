@@ -97,6 +97,10 @@ fn field_to_hint(field: &NewField, value: &str, ruleset: &RuleSet) -> ReferenceH
                 name: value.to_string(),
             })
         }
+        NewField::TypeField(TypeType::Simple(t)) => ReferenceHint::TypeRef {
+            type_name: t.clone(),
+            value: ruleset.unprefixed_name(t, value).to_string(),
+        },
         other => field_to_hint_simple(other, value),
     }
 }

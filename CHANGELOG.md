@@ -18,6 +18,7 @@
 * HOI4: report a misspelled country or scope where a country is expected, such as `original_tag = GERM` or `has_war_with = ROOTT`. Only names shaped like a tag, such as `ZZZ`, were reported before. This needs the base game loaded.
 * HOI4: warn about a flag that is checked or cleared but that nothing sets (CW296), such as a misspelled `has_country_flag = my_flagg`. This needs the base game loaded.
 * HOI4: flags, event targets and other names set inside `for_each_loop`, `for_loop_effect` and similar loops are now known, so completion offers them. The base game is read again once after this update.
+* An idea's `picture` can name its sprite in full, as `GFX_idea_army_reform`, as well as by the short `army_reform`. Both are checked against the sprites, Go to Definition and Find References work from either, and a rename keeps the `GFX_idea_` part.
 
 ### 4.2.1
 

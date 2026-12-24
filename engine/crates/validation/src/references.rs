@@ -92,7 +92,13 @@ pub(crate) fn mark_type_field_use(ctx: &ValidationCtx, field: &TypeType, value: 
         return;
     }
     match field {
-        TypeType::Simple(_) => ctx.mark_type_use(type_name, value),
+        TypeType::Simple(_) => {
+            ctx.mark_type_use(type_name, value);
+            let unprefixed = ctx.ruleset.unprefixed_name(type_name, value);
+            if unprefixed.len() != value.len() {
+                ctx.mark_type_use(type_name, unprefixed);
+            }
+        }
         TypeType::Complex { prefix, suffix, .. } => {
             let mut stripped = value;
             if !prefix.is_empty() {

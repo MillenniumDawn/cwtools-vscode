@@ -484,7 +484,10 @@ pub(super) fn missing_instance<'v>(
         .type_index
         .filter(|idx| idx.complete && !idx.instances(base_type).is_empty())?;
     let mut lookup = value;
-    let mut resolved = idx.contains(base_type, value);
+    // `GFX_idea_army` names the `idea_picture` `army` as well as `army` does.
+    let unprefixed = ctx.ruleset.unprefixed_name(base_type, value);
+    let mut resolved = idx.contains(base_type, value)
+        || (unprefixed.len() != value.len() && idx.contains(base_type, unprefixed));
     if let TypeType::Complex { prefix, suffix, .. } = type_type {
         lookup = lookup.strip_prefix(prefix.as_str()).unwrap_or(lookup);
         lookup = lookup.strip_suffix(suffix.as_str()).unwrap_or(lookup);
