@@ -17,7 +17,7 @@ use super::children::validate_math_clause;
 use super::suggest::best_suggestion;
 
 /// The `complex_enum` holding every HOI4 country tag and tag alias.
-const COUNTRY_TAGS: &str = "country_tags";
+pub(super) const COUNTRY_TAGS: &str = "country_tags";
 
 pub(crate) fn is_builtin_variable(ruleset: &RuleSet, token: &str) -> bool {
     let token_base = token.split('@').next().unwrap_or(token);
@@ -621,6 +621,34 @@ fn rule_severity(opts: &Options, default: ErrorSeverity) -> ErrorSeverity {
         return default;
     }
     opts.severity.as_ref().map_or(default, severity_to_error)
+}
+
+/// What a `float` rule takes.
+static MODIFIER_VALUE: NewField = NewField::ValueField(ValueType::Float {
+    min: -1e12,
+    max: 1e12,
+});
+
+/// Reports a word on a HOI4 modifier that no rule matched, unless it may name a variable.
+pub(super) fn check_modifier_value(
+    ctx: &ValidationCtx,
+    leaf: &cwtools_parser::ast::Leaf,
+    errors: &mut Vec<ValidationError>,
+) {
+    let value = &leaf.value;
+    // Some modifiers are switches, and `Yes` or `"no"` parse as words.
+    let is_switch = with_leaf_value_str(value, ctx.table, |raw| {
+        let word = unquote(raw);
+        word.eq_ignore_ascii_case("yes") || word.eq_ignore_ascii_case("no")
+    });
+    // Without the base game its variables are unknown.
+    if !is_switch
+        && ctx.type_index.is_some_and(|index| index.complete)
+        && !field_matches_value(&MODIFIER_VALUE, value, ctx.table, ctx.ruleset)
+        && field_accepts_unknown_name(ctx, &NewField::VariableGetField("variable".into()), value)
+    {
+        report_unexpected_value(ctx, leaf, &MODIFIER_VALUE, &Options::default(), errors);
+    }
 }
 
 /// The single CW240 unexpected-value emitter, shared by every keyed rule arm

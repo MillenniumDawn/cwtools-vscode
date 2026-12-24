@@ -1,10 +1,15 @@
 ### Unreleased
 
+* Hearts of Iron IV `map/railways.txt` and `map/supply_nodes.txt` are now checked. A row with a missing or non-numeric field is reported (CW293), as are a railway that lists fewer provinces than its count (CW294) and a province that is not in the map (CW295). (#1722)
+* Formatting keeps each row of `map/railways.txt` and `map/supply_nodes.txt` on its line. It used to put every number on its own line, which destroyed the file. (#1722)
+* Format Selection no longer deletes what stands before the selection on the same line, such as `a = 1` when only `b = 2` is selected in `a = 1 b = 2`.
+* Formatting a file with Windows line endings no longer adds a stray carriage return after every comment.
 * Rules can now ask for names the game builds from a value, with `## required_instances = { spriteType = GFX_unit_$_icon_medium_black }`. A missing one is reported as CW500 when the base game is loaded. Millennium Dawn's stealth destroyer had no such sprite and showed the helicopter carrier icon in the naval battle results. The Hearts of Iron IV rules will use this for ships from their next update.
 * Releases no longer fail when GitHub has no macOS runner free to test on. That stopped 4.0.18 and 4.2.0 on their first attempt, and held back daily pre-releases. A real macOS test failure still blocks publishing.
 * Stellaris and Europa Universalis IV rules now come from the Millennium Dawn team's forks, so mistakes in them can be fixed directly. Versions up to 4.2.0 keep the Stellaris and Europa Universalis IV rules they have now, so update the extension to get newer ones.
 * The Stellaris rules load with no errors. 110 of them were malformed or named something that does not exist, so they matched nothing. `is_market_leader` is now a known trigger. (MillenniumDawn/cwtools-stellaris-config#2, MillenniumDawn/cwtools-stellaris-config#3)
 * `cwtools rules` on a directory that defines no types now fails with exit code 4, as `cwtools validate` does, so a wrong path no longer passes a check. `--allow-empty` accepts it. A `## cardinality` that is not a `min..max` range, such as `1` or `0.inf`, is now reported as CW603. (#1802)
+* Editing rules files after the language server failed to start no longer logs reload errors to the CWTools output. (#1439)
 * Europa Universalis V, Crusader Kings II and III, Victoria 2 and 3, and Imperator: Rome no longer have official support. They still load, but their rules are not maintained or tested here, so expect them to break. Hearts of Iron IV, Stellaris and Europa Universalis IV are the supported games.
 * Europa Universalis IV country history no longer reports correct rulers and heirs as bad effects. A dated block such as `1444.11.11 = { ... }` was checked as an effect. The base game's own files go from 33,758 errors to 5,831. Ruler, heir and dynasty names in those blocks can now warn about missing localisation (CW100).
 * With the base game loaded, unknown effects and triggers in Europa Universalis IV are now reported. Any unknown name used to pass as a scripted effect parameter.
@@ -33,12 +38,14 @@
 * HOI4: report an unknown state or character where the rules also allow a variable, such as `transfer_state = 99999`. This needs the base game loaded. (#1821)
 * HOI4: report an unknown idea in `has_idea`, `add_ideas` and the like. Advisors count as ideas there, so their `idea_token` names are now read from character files. This needs the base game loaded. (#1821)
 * HOI4: check the names in a plain list, such as `add_ideas = { a b }`, `traits = { a b }` or `enable_equipment_modules = { a b }`. An unknown name in a list passed before. This needs the base game loaded. (#1821)
+* HOI4: report unknown equipment in a technology's `enable_equipments`, unless it is a tank or plane designer technology, and unknown names in lists that take their values from the game files, such as `categories = { a b }`. Both accepted any name before. This needs the base game loaded. (#1823)
 * Completion now offers keys that the rules build from a template with text around the name, such as `enum[tech_category]_cost_factor`. They were left out unless the modifier list had them too, so on Millennium Dawn `cat_surface_ship_cost_factor` never appeared. (#1795)
 * A long completion list now keeps its best 1,000 matches. It used to rank only the first 4,000 it came across. On Millennium Dawn, `has_completed_focus = u` offered no focus that starts with U, and about a third of the suggestions in an empty `modifier` block changed each time the editor started.
 * Go to definition on a number such as `cost = 1` or `add_political_power = 50` no longer opens map files that happen to have that number as their id. A state given by its id, such as `owns_state = 669` or `state = 698` in a special project, still opens the state. On a key, go to definition now looks up the key before the value. (#1812)
 * Where a field takes either a defined thing, such as an idea or a character, or a variable, completion lists the defined things first. On Millennium Dawn, `has_character =` offered 845 variables and no characters.
 * Modifier keys complete with the capitals of their definition, such as `experience_gain_L_Inf_Bat_combat_factor` in Millennium Dawn and `BIOLOGICAL_species_trait_points_add` in Stellaris. They used to complete in lowercase.
 * Hover on a scripted effect or scripted trigger call shows the comment written right above its definition, such as a Purpose and Parameters block. Hover on `= yes`, `= no` or a number no longer shows a localisation entry. A mod that defines a `YES` key used to see "Localisation: Yes" on every `my_effect = yes`. (#1814)
+* HOI4: report a word on a modifier that takes a number, as in `stability_factor = high`. It passed without a message once the base game was loaded. Variables, `yes` and `no` still pass. (#1822)
 
 ### 4.2.0
 

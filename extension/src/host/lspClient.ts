@@ -1,14 +1,8 @@
 import * as path from "path";
-import type {
-	Disposable,
-	ExtensionContext,
-	FileSystemWatcher,
-	WorkspaceFolder,
-} from "vscode";
+import type { ExtensionContext, WorkspaceFolder } from "vscode";
 import {
 	CancellationError,
 	CodeAction,
-	RelativePattern,
 	Uri,
 	commands,
 	l10n,
@@ -17,7 +11,6 @@ import {
 } from "vscode";
 import type {
 	ErrorHandler,
-	FileChangeType,
 	FileEvent,
 	LanguageClientOptions,
 	ServerOptions,
@@ -48,18 +41,14 @@ import { DiagnosticsSignatureCache } from "./diagnosticsSignature";
 import { guardCodeActionEdit } from "./codeActionEdit";
 import { fetchRulesInBackground, type RulesSetup } from "./rulesSetup";
 import type { InitialScanOutcome } from "./serverNotifications";
-import {
-	CWT_WATCH_GLOB,
-	WatchedFileChanges,
-	createWatchedPathExcluder,
-	forwardWatchedFileEvent,
-} from "./watchedFiles";
+import { createWatchedPathExcluder, forwardWatchedFileEvent } from "./watchedFiles";
+import { createRulesWatcher } from "./rulesWatcher";
 import {
 	MAX_RESTARTS,
 	recordCrash,
 	shouldShutdownOnWriteErrors,
 } from "./restartWindow";
-import { logError, logInfo, errorMessage, outputChannel } from "./logger";
+import { logError, errorMessage, outputChannel } from "./logger";
 import {
 	isServerCommand,
 	serverCommand,
@@ -388,156 +377,24 @@ export function createLanguageClient(
 		},
 	};
 
-	let currentRulesCache = cfg.rulesCache;
-	let rulesWatcher: FileSystemWatcher | undefined;
-	let rulesWatcherSubscriptions: Disposable[] = [];
-	let rulesReloadTimer: ReturnType<typeof setTimeout> | undefined;
-	let rulesChangesTimer: ReturnType<typeof setTimeout> | undefined;
-	const pendingRulesChanges = new WatchedFileChanges();
-	let rulesWatcherDisposed = false;
-	let rulesWatcherSuspended = false;
 	let rulesFolderChangeVersion = 0;
 	let configurationUpdatesDisposed = false;
 	let configurationUpdateQueue = Promise.resolve();
-	const clearRulesReloadTimer = () => {
-		if (rulesReloadTimer !== undefined) {
-			clearTimeout(rulesReloadTimer);
-			rulesReloadTimer = undefined;
-		}
-	};
-	const clearRulesChangesTimer = () => {
-		if (rulesChangesTimer !== undefined) {
-			clearTimeout(rulesChangesTimer);
-			rulesChangesTimer = undefined;
-		}
-		pendingRulesChanges.drain();
-	};
-	const disposeRulesWatcher = () => {
-		clearRulesReloadTimer();
-		clearRulesChangesTimer();
-		for (const subscription of rulesWatcherSubscriptions) {
-			subscription.dispose();
-		}
-		rulesWatcherSubscriptions = [];
-		rulesWatcher?.dispose();
-		rulesWatcher = undefined;
-	};
-	const scheduleRulesReload = () => {
-		if (
-			workspace.getConfiguration("cwtools").get<boolean>("rules.autoReload") ===
-			false
-		) {
-			return;
-		}
-		clearRulesReloadTimer();
-		rulesReloadTimer = setTimeout(() => {
-			rulesReloadTimer = undefined;
-			if (
-				rulesWatcherDisposed ||
-				workspace
-					.getConfiguration("cwtools")
-					.get<boolean>("rules.autoReload") === false
-			) {
-				return;
-			}
-			client
-				.sendRequest(ExecuteCommandRequest.type, {
-					command: serverCommand("reloadrulesconfig"),
-					arguments: [],
-				})
-				.catch((err) => logError("Automatic rules reload failed", err));
-		}, 500);
-	};
-	// Returns whether this call installed a watcher.
-	const installRulesWatcher = (): boolean => {
-		if (
-			rulesWatcherDisposed ||
-			rulesWatcherSuspended ||
-			rulesWatcherSubscriptions.length > 0
-		)
-			return false;
-		if (workspace.getWorkspaceFolder(Uri.file(currentRulesCache))) {
-			// The server's own watcher forwards .cwt edits; this one only reloads rules for a workspace cache.
-			const watcher = workspace.createFileSystemWatcher(CWT_WATCH_GLOB);
-			rulesWatcher = watcher;
-			const reloadSelectedRules = (uri: Uri) => {
-				const relative = path.relative(currentRulesCache, uri.fsPath);
-				if (
-					relative === ".." ||
-					relative.startsWith(`..${path.sep}`) ||
-					path.isAbsolute(relative)
-				)
-					return;
-				scheduleRulesReload();
-			};
-			rulesWatcherSubscriptions = [
-				watcher.onDidCreate(reloadSelectedRules),
-				watcher.onDidChange(reloadSelectedRules),
-				watcher.onDidDelete(reloadSelectedRules),
-			];
-			return true;
-		}
-		const watcherPath = currentRulesCache;
-		const watcher = workspace.createFileSystemWatcher(
-			new RelativePattern(Uri.file(watcherPath), "**/*.cwt"),
-		);
-		rulesWatcher = watcher;
-		const watchRulesFileChange = (uri: Uri, type: FileChangeType) => {
-			if (
-				rulesWatcherDisposed ||
-				rulesWatcherSuspended ||
-				rulesWatcher !== watcher ||
-				currentRulesCache !== watcherPath
-			) {
-				return;
-			}
-			pendingRulesChanges.append({ uri: uri.toString(), type });
-			if (rulesChangesTimer !== undefined) clearTimeout(rulesChangesTimer);
-			rulesChangesTimer = setTimeout(() => {
-				rulesChangesTimer = undefined;
-				const changes = pendingRulesChanges.drain();
-				if (
-					rulesWatcherDisposed ||
-					rulesWatcherSuspended ||
-					rulesWatcher !== watcher ||
-					currentRulesCache !== watcherPath
-				) {
-					return;
-				}
-				rulesNotificationObserver?.notifications.push(changes);
-				client
-					.sendNotification("workspace/didChangeWatchedFiles", { changes })
-					.catch((err) =>
-						logError("Failed to forward rules-file changes to the server", err),
-					);
-			}, 500);
-			scheduleRulesReload();
-		};
-		rulesWatcherSubscriptions = [
-			watcher.onDidCreate((uri) => watchRulesFileChange(uri, 1)),
-			watcher.onDidChange((uri) => watchRulesFileChange(uri, 2)),
-			watcher.onDidDelete((uri) => watchRulesFileChange(uri, 3)),
-		];
-		return true;
-	};
-	const rulesWatcherLifetime: Disposable = {
-		dispose: () => {
-			rulesWatcherDisposed = true;
-			configurationUpdatesDisposed = true;
-			rulesFolderChangeVersion++;
-			disposeRulesWatcher();
+	const rulesWatcher = createRulesWatcher(cfg.rulesCache, {
+		reloadRules: () =>
+			client.sendRequest(ExecuteCommandRequest.type, {
+				command: serverCommand("reloadrulesconfig"),
+				arguments: [],
+			}),
+		forwardChanges: (changes) => {
+			rulesNotificationObserver?.notifications.push(changes);
+			return client.sendNotification("workspace/didChangeWatchedFiles", { changes });
 		},
-	};
-	const changeRulesCache = (rulesCache: string) => {
-		if (rulesCache === currentRulesCache) return;
-		disposeRulesWatcher();
-		currentRulesCache = rulesCache;
-		isExcludedWatchedPath = createWatchedPathExcluder(startupRoots, currentRulesCache);
-		cfg.onRulesCacheChanged?.(rulesCache);
-		if (installRulesWatcher()) {
-			logInfo(`Watching rules in ${rulesCache}`);
-		}
-	};
+		cacheChanged: (rulesCache) => {
+			isExcludedWatchedPath = createWatchedPathExcluder(startupRoots, rulesCache);
+			cfg.onRulesCacheChanged?.(rulesCache);
+		},
+	});
 
 	const diagnosticsCache = new DiagnosticsSignatureCache();
 	const workspaceRoot = cfg.workspaceFolder.uri.fsPath;
@@ -550,7 +407,7 @@ export function createLanguageClient(
 		);
 	};
 	let startupRoots = readStartupRoots();
-	let isExcludedWatchedPath = createWatchedPathExcluder(startupRoots, currentRulesCache);
+	let isExcludedWatchedPath = createWatchedPathExcluder(startupRoots, rulesWatcher.rulesCache);
 
 
 	const middleware: LanguageClientOptions["middleware"] = {
@@ -706,11 +563,11 @@ export function createLanguageClient(
 		],
 		initializationOptions: () => {
 			startupRoots = readStartupRoots();
-			isExcludedWatchedPath = createWatchedPathExcluder(startupRoots, currentRulesCache);
+			isExcludedWatchedPath = createWatchedPathExcluder(startupRoots, rulesWatcher.rulesCache);
 			const ignoreOptions = readIgnoreOptions(cfg.workspaceFolder);
 			return {
 				language: cfg.language,
-				rulesCache: currentRulesCache,
+				rulesCache: rulesWatcher.rulesCache,
 				deferInitialScan,
 				...readLiveServerSettings(cfg.workspaceFolder),
 				// Inlay hints. The server reads both at initialize only — neither key is
@@ -771,19 +628,22 @@ export function createLanguageClient(
 		serverOptions,
 		clientOptions,
 	);
-	installRulesWatcher();
-	context.subscriptions.push(rulesWatcherLifetime);
+	rulesWatcher.install();
+	context.subscriptions.push({
+		dispose: () => {
+			configurationUpdatesDisposed = true;
+			rulesFolderChangeVersion++;
+			rulesWatcher.dispose();
+		},
+	});
 
 	const syncRules = () => {
-		const selected = currentRulesCache;
+		const selected = rulesWatcher.rulesCache;
 		void fetchRulesInBackground(cfg.language, cfg.cacheDir, client, context.globalState, {
 			deferInitialScan,
 			initialScanDone: cfg.initialScanDone,
-			isSelected: () => !rulesWatcherDisposed && currentRulesCache === selected,
-			pauseWatcher: () => {
-				disposeRulesWatcher();
-				return installRulesWatcher;
-			},
+			isSelected: () => rulesWatcher.isSelected(selected),
+			pauseWatcher: () => rulesWatcher.pause(),
 		});
 		deferInitialScan = false;
 	};
@@ -795,13 +655,7 @@ export function createLanguageClient(
 			if (e.oldState === State.Running) {
 				diagnosticsCache.clear();
 			}
-			if (e.newState === State.Stopped) {
-				rulesWatcherSuspended = true;
-				disposeRulesWatcher();
-			} else if (e.newState === State.Starting) {
-				rulesWatcherSuspended = false;
-				installRulesWatcher();
-			}
+			rulesWatcher.clientStateChanged(e.newState);
 		}),
 	);
 
@@ -865,7 +719,7 @@ export function createLanguageClient(
 					rulesSetup &&
 					version === rulesFolderChangeVersion
 				) {
-					changeRulesCache(rulesSetup.rulesCache);
+					rulesWatcher.changeCache(rulesSetup.rulesCache);
 					if (rulesSetup.fetchUpstream) syncRules();
 				}
 			};

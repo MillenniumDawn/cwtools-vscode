@@ -511,6 +511,28 @@ pub const CW292_UNKNOWN_COUNTRY_TAG: ErrorCode = ErrorCode {
     message_template: "Country tag {} is not defined",
 };
 
+/// A row of HOI4 `map/railways.txt` or `map/supply_nodes.txt` that lacks a field or has one
+/// that is not a whole number. Rust-only.
+pub const CW293_MALFORMED_ROW: ErrorCode = ErrorCode {
+    id: "CW293",
+    severity: ErrorSeverity::Error,
+    message_template: "Malformed row: expected {}",
+};
+
+/// A HOI4 railway that declares more provinces than it lists. Rust-only.
+pub const CW294_SHORT_RAILWAY: ErrorCode = ErrorCode {
+    id: "CW294",
+    severity: ErrorSeverity::Error,
+    message_template: "Railway declares {} provinces but lists {}",
+};
+
+/// A province of a HOI4 railway or supply node that the province map lacks. Rust-only.
+pub const CW295_UNKNOWN_ROW_PROVINCE: ErrorCode = ErrorCode {
+    id: "CW295",
+    severity: ErrorSeverity::Error,
+    message_template: "Province {} is not in map/definition.csv",
+};
+
 // ── Tier B — Stellaris-specific if/else + set_name (per_game::stellaris) ────
 
 /// Nested `if`/`else` in effects, deprecated with Stellaris 2.1. F# `DeprecatedElse`.
@@ -886,6 +908,9 @@ catalog![
     CW290_DUPLICATE_PROVINCE,
     CW291_SEA_PROVINCE_IN_STATE,
     CW292_UNKNOWN_COUNTRY_TAG,
+    CW293_MALFORMED_ROW,
+    CW294_SHORT_RAILWAY,
+    CW295_UNKNOWN_ROW_PROVINCE,
     CW500_TYPE_NOT_FOUND,
     CW600_RULES_FILE_UNREADABLE,
     CW601_RULES_UNDEFINED_REFERENCE,

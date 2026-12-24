@@ -16,6 +16,7 @@ mod lifecycle;
 mod loc_navigation;
 mod locale;
 mod localisation;
+mod map_rows;
 mod navigation;
 mod parent_mods;
 mod profile_spans;
