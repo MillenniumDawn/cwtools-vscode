@@ -172,7 +172,12 @@ pub(crate) fn rule_matches_leaf_key(
     }
 }
 
-fn looks_like_scope_command(key: &str) -> bool {
+/// Whether `key` is a scope or a link by name, in any case.
+pub(super) fn is_named_scope(key: &str, ruleset: &RuleSet) -> bool {
+    is_scope_keyword(key) || scope_links_contains(ruleset, key)
+}
+
+fn is_scope_keyword(key: &str) -> bool {
     const KEYWORDS: &[&str] = &[
         "THIS",
         "ROOT",
@@ -193,7 +198,11 @@ fn looks_like_scope_command(key: &str) -> bool {
         "NOR",
         "NAND",
     ];
-    if KEYWORDS.iter().any(|kw| key.eq_ignore_ascii_case(kw)) {
+    KEYWORDS.iter().any(|kw| key.eq_ignore_ascii_case(kw))
+}
+
+fn looks_like_scope_command(key: &str) -> bool {
+    if is_scope_keyword(key) {
         return true;
     }
     // A date is dotted too, but names a history block.

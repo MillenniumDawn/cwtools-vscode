@@ -209,6 +209,44 @@ recruit_character = my_target";
     assert_eq!(findings(known, Game::Hoi4, &index()), Vec::<String>::new());
 }
 
+const MISSPELLED_COUNTRIES: &str = "set_owner = GERM
+set_owner = ROOTT
+set_owner = nobody
+declare_war_on = { target = GER_east }
+GERM = { set_owner = GER }
+set_owner = NOR";
+
+#[test]
+fn words_that_name_no_country_are_reported() {
+    let found = findings(MISSPELLED_COUNTRIES, Game::Hoi4, &index());
+    let lines: Vec<_> = found.iter().map(|f| &f[..1]).collect();
+    assert_eq!(lines, ["1", "2", "3", "4", "5", "6"], "{found:?}");
+}
+
+#[test]
+fn words_that_may_name_a_country_pass() {
+    let body = r#"set_owner = "GER"
+set_owner = FROM
+set_owner = my_state
+set_owner = prev
+set_owner = PREV.OWNER
+set_owner = GER.my_state
+set_owner = var:nobody
+set_owner = event_target:nobody
+set_owner = nobody@GER
+set_owner = $TAG$
+set_owner = [Root.GetTag]"#;
+    assert_eq!(findings(body, Game::Hoi4, &index()), Vec::<String>::new());
+}
+
+#[test]
+fn words_are_not_looked_up_as_countries_without_the_base_game_or_in_other_games() {
+    let mut idx = index();
+    idx.complete = false;
+    assert!(findings(MISSPELLED_COUNTRIES, Game::Hoi4, &idx).is_empty());
+    assert!(findings(MISSPELLED_COUNTRIES, Game::Eu4, &index()).is_empty());
+}
+
 #[test]
 fn ideas_are_looked_up_as_ideas_and_advisors() {
     let body = "add_ideas = my_idea
