@@ -5,7 +5,7 @@ use std::sync::Arc;
 use cwtools_index::TypeIndex;
 use cwtools_parser::ast::{Arena, Child, ParsedFile, Value};
 use cwtools_rules::rules_types::{
-    NewField, NewRule, PatternKind, RootRule, RuleSet, RuleType, TypeType,
+    NewField, NewRule, PatternKind, RootRule, RuleSet, RuleType, TypeType, nested_type_references,
 };
 use cwtools_string_table::string_table::StringTable;
 use cwtools_validation::Prepared;
@@ -458,6 +458,7 @@ pub(crate) fn build_type_ref_keys(ruleset: &RuleSet) -> HashMap<String, Vec<Type
                 });
         }
     }
+    let mut nested = Vec::new();
     for (root_type, (rule_type, _)) in roots {
         let rules = match rule_type {
             RuleType::NodeRule { rules, .. } => rules.as_ref(),
@@ -476,7 +477,18 @@ pub(crate) fn build_type_ref_keys(ruleset: &RuleSet) -> HashMap<String, Vec<Type
                         ref_type: Arc::from(t.as_str()),
                         root_type: root_type.clone(),
                     });
+            } else {
+                nested_type_references(inner, &mut nested);
             }
+        }
+    }
+    for (k, t) in nested {
+        let entries = map.entry(k.to_ascii_lowercase()).or_default();
+        if !entries.iter().any(|entry| *entry.ref_type == **t) {
+            entries.push(TypeRefRule {
+                ref_type: Arc::from(t.as_str()),
+                root_type: None,
+            });
         }
     }
     map

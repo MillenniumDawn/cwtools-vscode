@@ -733,6 +733,7 @@ impl RuleSet {
                     });
             }
         }
+        let mut nested = Vec::new();
         for (root_type, (rule_type, _)) in reference_roots {
             let RuleType::NodeRule { rules, .. } = rule_type else {
                 continue;
@@ -750,7 +751,23 @@ impl RuleSet {
                             ref_type: ref_type.clone(),
                             root_type: root_type.map(str::to_string),
                         });
+                } else {
+                    nested_type_references(inner, &mut nested);
                 }
+            }
+        }
+        // A reference inside a block, such as `path = { leads_to_tech = <technology> }`,
+        // counts only where the rules put it, so it carries no root type.
+        for (key, ref_type) in nested {
+            let entries = self
+                .type_reference_rules
+                .entry(key.to_ascii_lowercase())
+                .or_default();
+            if !entries.iter().any(|entry| entry.ref_type == *ref_type) {
+                entries.push(TypeReferenceRule {
+                    ref_type: ref_type.clone(),
+                    root_type: None,
+                });
             }
         }
         self.subtype_rule_key_groups = self
@@ -1406,6 +1423,48 @@ mod tests {
     }
 
     #[test]
+    fn reference_rules_include_references_inside_blocks() {
+        let table = cwtools_string_table::string_table::StringTable::new();
+        let parsed = cwtools_parser::parser::parse_string(
+            r#"
+            types = {
+                type[technology] = { path = "common/technologies" }
+                type[event] = { path = "events" }
+            }
+            technology = {
+                parent = <technology>
+                path = { leads_to_tech = <technology> }
+                subtype[special] = { folder = { name = <technology> } }
+            }
+            alias[effect:war] = { outcome = { on_win = <event> parent = <technology> } }
+        "#,
+            &table,
+        );
+        let rules = crate::rules_converter::ast_to_ruleset(&parsed, &table);
+        let contextual = |ref_type: &str| {
+            Some(
+                [TypeReferenceRule {
+                    ref_type: ref_type.to_string(),
+                    root_type: None,
+                }]
+                .to_vec(),
+            )
+        };
+        let lookup = |key| rules.type_reference_rules_for_key(key).map(<[_]>::to_vec);
+        assert_eq!(lookup("leads_to_tech"), contextual("technology"));
+        assert_eq!(lookup("name"), contextual("technology"));
+        assert_eq!(lookup("on_win"), contextual("event"));
+        // Already a reference at the top of the type, so nothing is added for it.
+        assert_eq!(
+            lookup("parent"),
+            Some(vec![TypeReferenceRule {
+                ref_type: "technology".to_string(),
+                root_type: Some("technology".to_string()),
+            }])
+        );
+    }
+
+    #[test]
     fn reference_rules_include_parsed_aliases_and_single_aliases() {
         let table = cwtools_string_table::string_table::StringTable::new();
         let parsed = cwtools_parser::parser::parse_string(
@@ -1600,6 +1659,25 @@ pub struct ReplaceScopes {
 pub type NewRule = (RuleType, Options);
 
 pub type RuleBody = std::sync::Arc<[NewRule]>;
+
+/// The `key = <type>` rules anywhere inside `rule`'s blocks, its subtypes
+/// included, as `(key, type)`.
+pub fn nested_type_references<'a>(rule: &'a RuleType, out: &mut Vec<(&'a str, &'a String)>) {
+    match rule {
+        RuleType::LeafRule {
+            left: NewField::SpecificField(key),
+            right: NewField::TypeField(TypeType::Simple(ref_type)),
+        } => out.push((key.as_str(), ref_type)),
+        RuleType::NodeRule { rules, .. }
+        | RuleType::ValueClauseRule { rules }
+        | RuleType::SubtypeRule { rules, .. } => {
+            for (inner, _) in rules.iter() {
+                nested_type_references(inner, out);
+            }
+        }
+        RuleType::LeafRule { .. } | RuleType::LeafValueRule { .. } => {}
+    }
+}
 
 /// Bodies at or below this size are cheaper to scan than to index. Reindexing
 /// still walks them so any wide nested Arc body receives a reusable index.
