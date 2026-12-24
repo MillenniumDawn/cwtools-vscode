@@ -1,7 +1,7 @@
 //! The cache-writing subcommands: `serialize`/`deserialize` for a single-file
 //! `.cwb` AST cache, and `cache-vanilla` for a base-game type index.
 
-use cwtools_driver::index_game_dir;
+use cwtools_driver::index_game_dir_with_shadow;
 use cwtools_info::vanilla_cache;
 use cwtools_parser::parser::parse_string;
 use cwtools_string_table::string_table::StringTable;
@@ -51,35 +51,56 @@ pub(super) fn deserialize(input: PathBuf) {
     }
 }
 
-pub(super) fn vanilla(game: String, vanilla: PathBuf, rules: PathBuf, output: PathBuf) {
+pub(super) fn vanilla(
+    game: String,
+    vanilla: PathBuf,
+    rules: PathBuf,
+    directory: Option<PathBuf>,
+    output: PathBuf,
+) {
     let dialect_game = parse_game(&game);
+    if let Some(dir) = &directory
+        && !dir.is_dir()
+    {
+        eprintln!("Error: --directory {} is not a directory", dir.display());
+        std::process::exit(EXIT_DISCOVERY_FAILED);
+    }
+    let shadow = directory
+        .map(|dir| cwtools_driver::vanilla_replacement_shadow(&dir, &[]))
+        .unwrap_or_default();
 
     let rules_table = StringTable::new();
     let ruleset = load_rules(&rules, &rules_table);
     println!("  Loaded {} types from rules", ruleset.types.len());
 
     let var_effects = cwtools_info::variable_defining_effects(&ruleset);
-    let index =
-        index_game_dir(&vanilla, &ruleset, &rules_table, &var_effects).unwrap_or_else(|e| {
+    let index = index_game_dir_with_shadow(&vanilla, &ruleset, &rules_table, &var_effects, &shadow)
+        .unwrap_or_else(|e| {
             eprintln!("Error indexing vanilla {}: {}", vanilla.display(), e);
             std::process::exit(EXIT_DISCOVERY_FAILED);
         });
     // Loc keys + file paths + variable names ride along so a cache hit
     // also skips the loc walk and file-index walk over the install.
-    let aux = cwtools_driver::build_vanilla_cache_aux(&vanilla, &index, Some(dialect_game), None)
-        .unwrap_or_else(|e| {
-            eprintln!(
-                "Error discovering vanilla auxiliary data {}: {}",
-                vanilla.display(),
-                e
-            );
-            std::process::exit(EXIT_DISCOVERY_FAILED);
-        });
+    let aux = cwtools_driver::build_vanilla_cache_aux(
+        &vanilla,
+        &index,
+        Some(dialect_game),
+        Some(&shadow),
+    )
+    .unwrap_or_else(|e| {
+        eprintln!(
+            "Error discovering vanilla auxiliary data {}: {}",
+            vanilla.display(),
+            e
+        );
+        std::process::exit(EXIT_DISCOVERY_FAILED);
+    });
     // Combined fingerprint = game version + ruleset shape, so a cache
     // built against one rules set is treated as stale by another (the
     // cached instances are extracted by the rules; a rules change can
     // change which instances exist and under what name).
-    let fingerprint = vanilla_cache::combined_fingerprint(&vanilla, &ruleset);
+    let fingerprint =
+        cwtools_driver::replacement_aware_vanilla_fingerprint(&vanilla, &ruleset, &shadow);
     println!("  Vanilla fingerprint: {}", fingerprint);
     match vanilla_cache::save(&index, &game, &fingerprint, &output, aux) {
         Ok(n) => println!("Wrote {} base-game instances to {}", n, output.display()),

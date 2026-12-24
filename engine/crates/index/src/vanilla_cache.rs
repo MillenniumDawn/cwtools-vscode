@@ -230,6 +230,15 @@ pub fn combined_fingerprint(dir: &Path, ruleset: &RuleSet) -> String {
     format!("{}|rs:{}", fingerprint(dir), ruleset_shape_hash(ruleset))
 }
 
+/// Whether a cache with this fingerprint was built from rules of another shape. The
+/// install half cannot be checked without the install, but this half always can.
+pub fn built_with_other_rules(fingerprint: &str, ruleset: &RuleSet) -> bool {
+    fingerprint
+        .split('|')
+        .find_map(|part| part.strip_prefix("rs:"))
+        .is_some_and(|hash| hash != ruleset_shape_hash(ruleset))
+}
+
 /// Filename of the cache for `game` at `fingerprint`. One builder, so a writer and
 /// [`is_cache_file`] never disagree about the name. Both halves are sanitized, since a
 /// separator in a fingerprint would otherwise write the cache somewhere else.

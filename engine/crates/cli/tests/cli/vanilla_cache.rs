@@ -627,3 +627,56 @@ fn test_fix_does_not_warn_for_equivalent_vanilla_cache_game_aliases() {
             .stderr(predicate::str::contains("vanilla cache was built").not());
     }
 }
+
+/// CI has no install, so the file `cache-vanilla` wrote must work on its own for a mod
+/// with `replace_path`, hide what the mod replaces, and own up to other rules.
+#[test]
+fn cache_vanilla_for_a_replace_path_mod_works_without_the_install() {
+    let tmp = write_tree(&[
+        ("mod/descriptor.mod", r#"replace_path = "common/things""#),
+        ("mod/script.txt", "anyway_valid = { }\n"),
+        ("rules/things.cwt", THING_RULES),
+        (
+            "other_rules/things.cwt",
+            &THING_RULES.replace("type[thing]", "type[other]"),
+        ),
+        ("vanilla/common/things/x.txt", "vanilla_thing = { }\n"),
+        ("vanilla/common/things/nested/y.txt", "nested_kept = { }\n"),
+    ]);
+    cwtools()
+        .current_dir(tmp.path())
+        .args(["cache-vanilla", "--game", "hoi4", "--vanilla", "vanilla"])
+        .args(["--rules", "rules", "--directory", "mod", "-o", "base.cwv"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Wrote 1 base-game instances"));
+    std::fs::remove_dir_all(tmp.path().join("vanilla")).unwrap();
+
+    let validate = |rules: &str| {
+        cwtools()
+            .current_dir(tmp.path())
+            .args(["validate", "--game", "hoi4", "--directory", "mod"])
+            .args(["--rules", rules, "--vanilla-cache", "base.cwv"])
+            .assert()
+            .success()
+            .stderr(predicate::str::contains("Loaded 1 base-game instances"))
+            .stderr(predicate::str::contains("no base-game data loaded").not())
+    };
+    validate("rules").stderr(predicate::str::contains("other rules").not());
+    validate("other_rules").stderr(predicate::str::contains("was built with other rules"));
+}
+
+#[test]
+fn cache_vanilla_refuses_a_missing_mod_directory() {
+    let tmp = write_tree(&[
+        ("rules/things.cwt", THING_RULES),
+        ("vanilla/common/things/x.txt", "vanilla_thing = { }\n"),
+    ]);
+    cwtools()
+        .current_dir(tmp.path())
+        .args(["cache-vanilla", "--game", "hoi4", "--vanilla", "vanilla"])
+        .args(["--rules", "rules", "--directory", "typo", "-o", "base.cwv"])
+        .assert()
+        .code(3);
+    assert!(!tmp.path().join("base.cwv").exists());
+}
