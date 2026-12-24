@@ -81,6 +81,21 @@ impl NamedValueIndex {
             .is_some_and(|m| m.contains_key(value))
     }
 
+    /// The files whose content gave `name` the value `value`, sorted.
+    pub fn files_with(&self, name: &str, value: &str) -> Vec<&str> {
+        let mut files: Vec<&str> = self
+            .per_file
+            .iter()
+            .filter(|(_, flat)| {
+                flat.iter()
+                    .any(|(n, v)| n.as_ref() == name && v.as_ref() == value)
+            })
+            .map(|(file, _)| file.as_str())
+            .collect();
+        files.sort_unstable();
+        files
+    }
+
     pub fn is_empty(&self) -> bool {
         self.by_name.is_empty()
     }
