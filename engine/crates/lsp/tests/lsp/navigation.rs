@@ -1651,3 +1651,56 @@ fn call_hierarchy_ranges_use_utf16_columns() {
         second_definition_char
     );
 }
+
+#[test]
+fn test_references_and_rename_work_from_a_definition_key() {
+    // The key of `my_effect = { }` is the instance itself. Its rule names the
+    // type, so only the index can say the cursor is on a scripted effect.
+    let rules = format!(
+        "{GOTO_RULES}\nscripted_effect = {{\n    alias_name[effect] = alias_match_left[effect]\n}}\n"
+    );
+    let files = &[
+        ("common/scripted_effects/e.txt", "my_effect = {\n}\n"),
+        (
+            "common/decisions/a.txt",
+            "adec = {\n    complete_effect = { my_effect = yes }\n}\n",
+        ),
+    ];
+    let at_definition = json!({ "position": { "line": 0, "character": 3 } });
+    let request = |method: &str, params: Value| {
+        feature_request(
+            &rules,
+            files,
+            &["common/scripted_effects/e.txt"],
+            json!({}),
+            "common/scripted_effects/e.txt",
+            method,
+            params,
+        )
+    };
+    let mut references = at_definition.clone();
+    references["context"] = json!({ "includeDeclaration": true });
+    let result = request("textDocument/references", references);
+    let uris: Vec<&str> = result
+        .as_array()
+        .expect("references array")
+        .iter()
+        .filter_map(|l| l["uri"].as_str())
+        .collect();
+    assert!(
+        uris.iter().any(|u| u.ends_with("decisions/a.txt"))
+            && uris.iter().any(|u| u.ends_with("scripted_effects/e.txt")),
+        "{result}"
+    );
+    let prepared = request("textDocument/prepareRename", at_definition.clone());
+    assert_eq!(prepared["start"]["character"], 0, "{prepared}");
+    assert_eq!(prepared["end"]["character"], 9, "{prepared}");
+    let mut rename = at_definition;
+    rename["newName"] = json!("renamed_effect");
+    let edit = request("textDocument/rename", rename);
+    let text = edit.to_string();
+    assert!(
+        text.contains("decisions/a.txt") && text.contains("scripted_effects/e.txt"),
+        "{edit}"
+    );
+}
