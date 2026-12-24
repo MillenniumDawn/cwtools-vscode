@@ -48,6 +48,7 @@ pub(crate) fn process_type_node(
         starts_with: None,
         type_per_file: false,
         key_prefix: None,
+        name_prefix: None,
         warning_only: false,
         unique: false,
         should_be_referenced: false,
@@ -117,6 +118,9 @@ pub(crate) fn process_type_node(
                         }
                         "type_key_prefix" => {
                             def.key_prefix = Some(leaf_value_string(l, table));
+                        }
+                        "name_prefix" => {
+                            def.name_prefix = Some(leaf_value_string(l, table));
                         }
                         "severity" => {
                             def.warning_only = leaf_value_string(l, table) == "warning";
