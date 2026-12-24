@@ -5,6 +5,7 @@
 * Hover shows localisation text without its colour codes (`§G`, `§!`), and reads each `\n` as a space, so the text reads as it does in game. (#1863)
 * Completion for a scope value offers only links that lead to the scope the field takes. After `add_state_core = ` it lists 11 scope items, such as `capital_scope`, instead of 129 that mostly led to countries or characters. (#1855)
 * Completion for a scope value, such as after `add_state_core = `, no longer lists the names of scope types like `Aggressive`, `Army` or `Country`, which are not valid there and used to head the list. (#1852)
+* Go to Definition on a country tag used as a scope key, as in `UKR = { annex = yes }`, opens its line in `common/country_tags` instead of icon or portrait files that use the tag as a name. Hover on such a key no longer calls it an effect. (#1867)
 * Go to Definition on a country tag, as in `tag = UKR`, opens its line in `common/country_tags` instead of icon or portrait files that use the tag as a name. Values of other enums collected from the mod, such as technology categories, open where the mod defines them rather than the rules file. On `yes` or `no` it no longer opens a scripted effect of that name. (#1860)
 
 ### 4.2.1
