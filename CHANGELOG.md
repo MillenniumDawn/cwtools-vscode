@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Versions 4.2.0 and older stay on the Hearts of Iron IV rules from before idea pictures were checked. Those rules need 4.2.1, and on 4.2.0 they reported every idea `picture` as unknown, about 10,000 false errors on Millennium Dawn with a base game. Update to 4.2.1 or later for newer HOI4 rules.
+
 ### 4.2.1
 
 * A rules type can now set `name_prefix`, for names the game completes with a prefix. With it the HOI4 rules can offer idea pictures by the name you write, `egy_corrupt_army_idea` for the sprite `GFX_idea_egy_corrupt_army_idea`, check them, and keep the prefix when one is renamed. (#1796)

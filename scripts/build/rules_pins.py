@@ -16,10 +16,11 @@ from paths import EXTENSION_HOST_ROOT, REPO_ROOT
 GAMES_FILE = EXTENSION_HOST_ROOT / "games.ts"
 MANIFEST_FILE = REPO_ROOT / "rules-pins-v2.json"
 
-# Versions up to 4.2.0 read this file, and fetch the frozen games from their old repos,
-# which do not have the commits made in ours.
+# Versions up to 4.2.0 read this file. They fetch Stellaris and EU4 from their old
+# repos, which do not have the commits made in ours, and they cannot read the HOI4
+# rules from 5b29d97 on: those name idea pictures with `name_prefix`, added in 4.2.1.
 LEGACY_MANIFEST_FILE = REPO_ROOT / "rules-pins.json"
-LEGACY_FROZEN = frozenset({"stellaris", "eu4"})
+LEGACY_FROZEN = frozenset({"stellaris", "eu4", "hoi4"})
 
 REVISION_RE = re.compile(r"export const RULES_MANIFEST_REVISION = (\d+);")
 REVISION_LINE_RE = re.compile(r"export const RULES_MANIFEST_REVISION = \d+;")
