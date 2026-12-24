@@ -11,6 +11,7 @@
 * Rename and Find References now include names written inside a block of their rule, such as `path = { leads_to_tech = ... }`, `transport`, ship `module` and the `on_win` and `on_cancel` events of a border war. Renaming one used to leave those uses with the old name. (#1848)
 * `cwtools cache-vanilla --directory <mod>` writes a base game cache that a mod with `replace_path` can use. Without it, `cwtools validate --vanilla-cache` ignored the file for such a mod and checked without the base game.
 * `cwtools validate --vanilla-cache` warns when the cache was built with different rules. It used to say nothing, even though some base game names could be missing.
+* `cwtools validate --inventory <FILE>` writes a JSON list of the script files the run read and of every scripted trigger and effect, each with the layer it comes from (mod, parent or base game). (#1712)
 
 ### 4.2.1
 

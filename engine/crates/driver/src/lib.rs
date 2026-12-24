@@ -431,6 +431,10 @@ pub struct Session {
     registry: Option<Arc<ScopeRegistry>>,
     directory: PathBuf,
     parse_cache: Option<ParseCache>,
+    /// Parent-layer script files as (path, logical path). Their trees are dropped
+    /// after indexing; the names are kept for the workspace inventory.
+    parent_files: Vec<(PathBuf, String)>,
+    vanilla: Option<PathBuf>,
 }
 
 impl Session {
@@ -726,7 +730,10 @@ impl Session {
         let (mut source_files, inline_scripts, inline_incomplete) =
             take_indexed_inline_scripts(parsed);
         discovery_incomplete |= inline_incomplete;
-        source_files.truncate(primary_file_count);
+        let parent_files = source_files
+            .drain(primary_file_count.min(source_files.len())..)
+            .map(|file| (file.path, file.logical_path))
+            .collect();
 
         let mut cache_write_target: Option<(PathBuf, String)> = None;
         let mut force_vanilla_rebuild = false;
@@ -1060,6 +1067,8 @@ impl Session {
             registry,
             directory,
             parse_cache,
+            parent_files,
+            vanilla,
         }
         .with_source_files(
             source_files,
@@ -1400,6 +1409,131 @@ impl SessionWithFiles {
     pub fn parsed_files(&self) -> &[SourceFile] {
         &self.files
     }
+
+    /// The script files this run read, from the mod and its parents, sorted by
+    /// logical path. A parent file the mod overrides or a `replace_path` hides
+    /// was never discovered, so it is not listed.
+    pub fn effective_files(&self) -> Vec<InventoryFile> {
+        let mut files: Vec<InventoryFile> = self
+            .files
+            .iter()
+            .map(|file| InventoryFile {
+                layer: Layer::Mod,
+                logical_path: file.logical_path.clone(),
+                path: file.path.clone(),
+            })
+            .chain(
+                self.session
+                    .parent_files
+                    .iter()
+                    .map(|(path, logical_path)| InventoryFile {
+                        layer: Layer::Parent,
+                        logical_path: logical_path.clone(),
+                        path: path.clone(),
+                    }),
+            )
+            .collect();
+        files.sort_by(|a, b| {
+            (a.logical_path.as_str(), a.layer, &a.path).cmp(&(
+                b.logical_path.as_str(),
+                b.layer,
+                &b.path,
+            ))
+        });
+        files
+    }
+
+    /// Every indexed definition of `type_name` with the layer it comes from,
+    /// sorted by name, then layer (mod first), then file and line.
+    pub fn type_definitions(&self, type_name: &str) -> Vec<InventoryDefinition> {
+        let mut origin: HashMap<String, (Layer, &str)> = HashMap::new();
+        for file in &self.files {
+            origin.insert(
+                cwtools_file_manager::path_identity(&file.path).into_owned(),
+                (Layer::Mod, file.logical_path.as_str()),
+            );
+        }
+        for (path, logical_path) in &self.session.parent_files {
+            origin.insert(
+                cwtools_file_manager::path_identity(path).into_owned(),
+                (Layer::Parent, logical_path.as_str()),
+            );
+        }
+        let Some(instances) = self.session.type_index.map().get(type_name) else {
+            return Vec::new();
+        };
+        let mut definitions: Vec<InventoryDefinition> = instances
+            .iter()
+            .map(|(uri, instance)| {
+                let (layer, logical_path) = match origin.get(uri.as_ref()) {
+                    Some((layer, logical_path)) => (*layer, (*logical_path).to_string()),
+                    None => (Layer::BaseGame, self.base_game_logical_path(uri)),
+                };
+                InventoryDefinition {
+                    name: instance.name.clone(),
+                    layer,
+                    logical_path,
+                    line: instance.location.line,
+                }
+            })
+            .collect();
+        definitions.sort_by(|a, b| {
+            (a.name.as_str(), a.layer, a.logical_path.as_str(), a.line).cmp(&(
+                b.name.as_str(),
+                b.layer,
+                b.logical_path.as_str(),
+                b.line,
+            ))
+        });
+        definitions
+    }
+
+    /// A base-game source relative to `--vanilla`, with `/` separators. A
+    /// source outside it (a cache built from another install) keeps its path.
+    fn base_game_logical_path(&self, uri: &str) -> String {
+        let path = Path::new(uri);
+        self.session
+            .vanilla
+            .as_deref()
+            .and_then(|root| path.strip_prefix(root).ok())
+            .map_or_else(
+                || uri.to_string(),
+                |relative| relative.to_string_lossy().replace('\\', "/"),
+            )
+    }
+}
+
+/// The layer a file or definition comes from, highest priority first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Layer {
+    Mod,
+    Parent,
+    BaseGame,
+}
+
+impl Layer {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Layer::Mod => "mod",
+            Layer::Parent => "parent",
+            Layer::BaseGame => "base_game",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InventoryFile {
+    pub layer: Layer,
+    pub logical_path: String,
+    pub path: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InventoryDefinition {
+    pub name: String,
+    pub layer: Layer,
+    pub logical_path: String,
+    pub line: u32,
 }
 
 fn read_source_snapshot_bytes(file: &SourceFile) -> Result<Vec<u8>, FileError> {

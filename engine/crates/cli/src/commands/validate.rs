@@ -43,6 +43,7 @@ pub(super) fn run(args: ValidateArgs) {
         ignore_hashes,
         output_hashes,
         refresh_hashes,
+        inventory,
         ignore_files,
         ignore_dirs,
         loc_language,
@@ -239,6 +240,14 @@ pub(super) fn run(args: ValidateArgs) {
                 .iter()
                 .map(|d| d.hash.as_str())
                 .chain(known_hashes.iter().map(String::as_str)),
+            report_owns_stdout(report_type, output_file.as_ref()),
+        );
+    }
+
+    if let Some(p) = &inventory {
+        write_failed |= write_inventory(
+            p,
+            &session,
             report_owns_stdout(report_type, output_file.as_ref()),
         );
     }
@@ -785,6 +794,107 @@ mod tests {
     use std::collections::HashSet;
     use std::path::{Path, PathBuf};
 
+    #[test]
+    fn inventory_lists_effective_files_and_definitions_by_layer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let write = |rel: &str, text: &str| {
+            let path = tmp.path().join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write(
+            "rules.cwt",
+            "types = {\n\ttype[scripted_trigger] = { path = \"game/common/scripted_triggers\" }\n\ttype[scripted_effect] = { path = \"game/common/scripted_effects\" }\n}\n",
+        );
+        write(
+            "vanilla/common/scripted_triggers/00_base.txt",
+            "shared = { always = yes }\nbase_only = { always = yes }\n",
+        );
+        write(
+            "vanilla/common/scripted_effects/replaced/hidden.txt",
+            "hidden_effect = { }\n",
+        );
+        write(
+            "parent/common/scripted_effects/parent.txt",
+            "parent_effect = { }\n",
+        );
+        write(
+            "parent/common/scripted_triggers/override.txt",
+            "overridden = { always = yes }\n",
+        );
+        write(
+            "mod/descriptor.mod",
+            "name = \"test\"\nreplace_path = \"common/scripted_effects/replaced\"\n",
+        );
+        write(
+            "mod/common/scripted_triggers/override.txt",
+            "shared = { always = yes }\n",
+        );
+        write("mod/common/scripted_effects/mod.txt", "shared = { }\n");
+
+        let session = cwtools_driver::Session::load(cwtools_driver::SessionConfig {
+            game: Game::Hoi4,
+            rules: cwtools_driver::RulesInput::File(tmp.path().join("rules.cwt")),
+            directory: tmp.path().join("mod"),
+            parent_roots: vec![tmp.path().join("parent")],
+            vanilla: Some(tmp.path().join("vanilla")),
+            vanilla_cache: None,
+            vanilla_cache_auto: None,
+            ignore_files: &[],
+            ignore_dirs: &[],
+            loc_languages: None,
+            case_sensitive_files: false,
+            on_rules_diagnostic: None,
+        });
+        let doc = super::inventory_json(&session);
+        let rows = |key: &str, field: &str| -> Vec<(String, String)> {
+            doc[key]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| {
+                    (
+                        row[field].as_str().unwrap().to_string(),
+                        row["layer"].as_str().unwrap().to_string(),
+                    )
+                })
+                .collect()
+        };
+        let pairs = |items: &[(&str, &str)]| -> Vec<(String, String)> {
+            items
+                .iter()
+                .map(|(a, b)| (a.to_string(), b.to_string()))
+                .collect()
+        };
+        // The parent's override.txt is shadowed by the mod's copy.
+        assert_eq!(
+            rows("files", "path"),
+            pairs(&[
+                ("common/scripted_effects/mod.txt", "mod"),
+                ("common/scripted_effects/parent.txt", "parent"),
+                ("common/scripted_triggers/override.txt", "mod"),
+            ])
+        );
+        assert_eq!(
+            rows("scripted_triggers", "name"),
+            pairs(&[
+                ("base_only", "base_game"),
+                ("shared", "mod"),
+                ("shared", "base_game"),
+            ])
+        );
+        // `replace_path` hides the base game's effect; a trigger and an effect
+        // may share a name.
+        assert_eq!(
+            rows("scripted_effects", "name"),
+            pairs(&[("parent_effect", "parent"), ("shared", "mod")])
+        );
+        assert_eq!(
+            rows("scripted_triggers", "path")[0].0,
+            "common/scripted_triggers/00_base.txt"
+        );
+    }
+
     /// A mod's event files: CW107 only, CW107 and CW121, both with an inline
     /// directive, and nothing to report.
     const FILES: [(&str, &str); 4] = [
@@ -947,6 +1057,71 @@ mod tests {
                 0,
                 "an incomplete validation must not exit successfully"
             );
+        }
+    }
+}
+
+/// The scripted symbol types the inventory lists, by the type names the rules use.
+const INVENTORY_TYPES: [(&str, &str); 2] = [
+    ("scripted_triggers", "scripted_trigger"),
+    ("scripted_effects", "scripted_effect"),
+];
+
+/// The `--inventory` document. Built from the loaded session, so it costs no
+/// second scan.
+fn inventory_json(session: &SessionWithFiles) -> serde_json::Value {
+    let files: Vec<serde_json::Value> = session
+        .effective_files()
+        .into_iter()
+        .map(|file| {
+            serde_json::json!({
+                "path": file.logical_path,
+                "layer": file.layer.as_str(),
+                "source": path_identity(&file.path),
+            })
+        })
+        .collect();
+    let mut doc = serde_json::Map::new();
+    doc.insert("version".into(), 1.into());
+    doc.insert("files".into(), files.into());
+    for (key, type_name) in INVENTORY_TYPES {
+        let definitions: Vec<serde_json::Value> = session
+            .type_definitions(type_name)
+            .into_iter()
+            .map(|definition| {
+                serde_json::json!({
+                    "name": definition.name,
+                    "layer": definition.layer.as_str(),
+                    "path": definition.logical_path,
+                    "line": definition.line,
+                })
+            })
+            .collect();
+        doc.insert(key.into(), definitions.into());
+    }
+    doc.into()
+}
+
+/// Write the inventory, returning whether the write failed.
+fn write_inventory(path: &std::path::Path, session: &SessionWithFiles, divert: bool) -> bool {
+    let doc = inventory_json(session);
+    let mut text = serde_json::to_string_pretty(&doc).expect("inventory serializes");
+    text.push('\n');
+    match std::fs::write(path, text) {
+        Ok(()) => {
+            status(
+                format!(
+                    "Wrote inventory ({} files) to {}",
+                    doc["files"].as_array().map_or(0, Vec::len),
+                    path.display()
+                ),
+                divert,
+            );
+            false
+        }
+        Err(e) => {
+            eprintln!("Error writing inventory {}: {}", path.display(), e);
+            true
         }
     }
 }
