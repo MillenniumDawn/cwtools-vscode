@@ -159,13 +159,32 @@ fn definition_span(
                 return None;
             };
             let leaf = &ast.arena.leaves[*idx as usize];
-            (table
+            if !table
                 .get_string(leaf.key.normal)?
                 .eq_ignore_ascii_case(field)
-                && cwtools_info::leaf_value_string(&leaf.value, table)
-                    .trim_matches('"')
-                    .eq_ignore_ascii_case(&instance.name))
-            .then_some(leaf.value_pos)
+            {
+                return None;
+            }
+            let raw = cwtools_info::leaf_value_string(&leaf.value, table);
+            let value = raw.trim_matches('"');
+            let Some(prefix) = &td.name_prefix else {
+                return value
+                    .eq_ignore_ascii_case(&instance.name)
+                    .then_some(leaf.value_pos);
+            };
+            // Only the part after the prefix is the instance's name, so the
+            // rename edits that part and keeps the prefix.
+            cwtools_info::strip_prefix_ignore_case(value, prefix)
+                .filter(|rest| rest.eq_ignore_ascii_case(&instance.name))?;
+            let skip = u16::from(raw.starts_with('"')) + prefix.chars().count() as u16;
+            let start = cwtools_parser::ast::SourcePos {
+                line: leaf.value_pos.start.line,
+                col: leaf.value_pos.start.col.saturating_add(skip),
+            };
+            Some(SourceRange {
+                start,
+                end: leaf.value_pos.end,
+            })
         })
     } else {
         let key = table.get_string(node.key.normal)?;
