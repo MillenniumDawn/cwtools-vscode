@@ -380,7 +380,7 @@ fn push_hover_translations<'a>(
         md.push_str(&format!(
             "\n- {}: {} ({origin}; {competitors} {definition})",
             lang_display_name(lang),
-            escape_markdown(winner),
+            escape_markdown(&plain_loc_text(winner)),
         ));
     }
 }
@@ -457,6 +457,28 @@ fn append_doc_comment(md: &mut String, doc: &[String]) {
     // Under the title, where a rule's own description goes.
     let at = md.find("\n\n---\n\n").unwrap_or(md.len());
     md.insert_str(at, &format!("\n\n{}", lines.join("  \n")));
+}
+
+/// Localisation text as the game shows it on one line: colour codes (`§G`,
+/// `§!`) dropped and each `\n` escape read as a space.
+fn plain_loc_text(text: &str) -> String {
+    let mut plain = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '§' => {
+                chars.next();
+            }
+            '\\' if chars.peek() == Some(&'n') => {
+                chars.next();
+                if !plain.ends_with(' ') {
+                    plain.push(' ');
+                }
+            }
+            _ => plain.push(ch),
+        }
+    }
+    plain.trim().to_string()
 }
 
 fn escape_markdown(text: &str) -> String {
@@ -759,6 +781,18 @@ mod tests {
             content.value.contains("thing.dds"),
             "resolved hover markdown: {}",
             content.value
+        );
+    }
+
+    #[test]
+    fn localisation_hover_text_drops_colour_codes_and_line_escapes() {
+        assert_eq!(
+            plain_loc_text(r"§GCrimea§! falls.\n\n§YHint:§! hold it"),
+            "Crimea falls. Hint: hold it"
+        );
+        assert_eq!(
+            plain_loc_text(r"[669.GetName] \\ path"),
+            r"[669.GetName] \\ path"
         );
     }
 
