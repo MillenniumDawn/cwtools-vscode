@@ -89,6 +89,11 @@ pub(crate) enum Commands {
         /// Path to a .cwt rules file OR a directory containing .cwt rule files
         #[arg(long, short)]
         rules: PathBuf,
+        /// Mod the cache is for. Leaves out the base-game files its
+        /// `replace_path`s hide, which `validate` requires of a cache for a mod
+        /// that has any.
+        #[arg(long, short)]
+        directory: Option<PathBuf>,
         /// Output cache file to write
         #[arg(long, short)]
         output: PathBuf,

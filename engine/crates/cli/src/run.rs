@@ -302,6 +302,22 @@ pub(crate) fn gate_vanilla_cache_for_replacements(
     (None, None)
 }
 
+/// Without the install there is nothing to rebuild from, so a cache built from other
+/// rules is used, but not silently: definitions the new rules added are missing from it.
+pub(crate) fn warn_if_cache_has_other_rules(
+    session: &cwtools_driver::Session,
+    cache_path: &Path,
+    cached_fingerprint: &str,
+) {
+    if vanilla_cache::built_with_other_rules(cached_fingerprint, session.ruleset()) {
+        eprintln!(
+            "warn: vanilla cache {} was built with other rules, so some base-game names may be \
+             missing; build it again with these rules",
+            cache_path.display()
+        );
+    }
+}
+
 /// Rebuild stale explicit caches with the mod's replacement shadow.
 pub(crate) fn rebuild_vanilla_cache_if_stale(
     session: &cwtools_driver::Session,

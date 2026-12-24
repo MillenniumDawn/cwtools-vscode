@@ -22,6 +22,7 @@ use crate::run::{
     EXIT_USAGE, ModLayers, announce_config, color_enabled, exit_code, exit_if_empty,
     gate_vanilla_cache_for_replacements, load_config, load_ignore_hashes, missing_required, note,
     parse_game, rebuild_vanilla_cache_if_stale, report_owns_stdout, status, vanilla_notice,
+    warn_if_cache_has_other_rules,
 };
 use crate::scope::FileScope;
 use crate::{codes, config, report, scope};
@@ -547,22 +548,23 @@ fn analyze(job: &Job, first_run: bool) -> Analysis {
     // cached data (the cache short-circuits the vanilla walk); the
     // rebuild makes the next run correct.
     let mut rebuild_incomplete = false;
-    if first_run
-        && let (Some(cache_path), Some(fp_loaded), Some(vanilla_dir)) =
-            (vanilla_cache, &cached_fingerprint, vanilla)
-    {
-        rebuild_incomplete = rebuild_vanilla_cache_if_stale(
-            &session,
-            cache_path,
-            fp_loaded,
-            ModLayers {
-                primary: directory,
-                parents: parent_roots,
-            },
-            vanilla_dir,
-            game_id,
-            !*no_vanilla_cache,
-        );
+    if first_run && let (Some(cache_path), Some(fp_loaded)) = (vanilla_cache, &cached_fingerprint) {
+        if let Some(vanilla_dir) = vanilla {
+            rebuild_incomplete = rebuild_vanilla_cache_if_stale(
+                &session,
+                cache_path,
+                fp_loaded,
+                ModLayers {
+                    primary: directory,
+                    parents: parent_roots,
+                },
+                vanilla_dir,
+                game_id,
+                !*no_vanilla_cache,
+            );
+        } else {
+            warn_if_cache_has_other_rules(&session, cache_path, fp_loaded);
+        }
     }
 
     tlog!("load");
