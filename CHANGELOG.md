@@ -1,6 +1,9 @@
 ### Unreleased
 
 * Format Document and Format Selection leave localisation files alone. They used to reformat a `.yml` file as script, which removed the space before every key and every blank line, so formatting on save rewrote the whole file. (#1850)
+
+### 4.2.1
+
 * A rules type can now set `name_prefix`, for names the game completes with a prefix. With it the HOI4 rules can offer idea pictures by the name you write, `egy_corrupt_army_idea` for the sprite `GFX_idea_egy_corrupt_army_idea`, check them, and keep the prefix when one is renamed. (#1796)
 * Hearts of Iron IV `map/railways.txt` and `map/supply_nodes.txt` are now checked. A row with a missing or non-numeric field is reported (CW293), as are a railway that lists fewer provinces than its count (CW294) and a province that is not in the map (CW295). (#1722)
 * Formatting keeps each row of `map/railways.txt` and `map/supply_nodes.txt` on its line. It used to put every number on its own line, which destroyed the file. (#1722)
