@@ -150,6 +150,7 @@ const TYPE_OPTIONS: &[(&str, &str)] = &[
     ("unique", "unique = ${1|yes,no|}"),
     ("skip_root_key", "skip_root_key = ${1:key}"),
     ("type_key_prefix", "type_key_prefix = ${1:prefix}"),
+    ("name_prefix", "name_prefix = ${1:prefix}"),
     ("starts_with", "starts_with = ${1:prefix}"),
     ("severity", "severity = warning"),
     ("should_be_used", "should_be_used = ${1|yes,no|}"),
