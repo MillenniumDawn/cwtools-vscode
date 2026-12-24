@@ -9,6 +9,8 @@
 * Go to Definition on a country tag, as in `tag = UKR`, opens its line in `common/country_tags` instead of icon or portrait files that use the tag as a name. Values of other enums collected from the mod, such as technology categories, open where the mod defines them rather than the rules file. On `yes` or `no` it no longer opens a scripted effect of that name. (#1860)
 * Find All References and Rename work on the key that defines a scripted effect, scripted trigger or other definition, as in `my_effect = { ... }`. They used to find nothing there and only worked from a use. (#1865)
 * Rename and Find References now include names written inside a block of their rule, such as `path = { leads_to_tech = ... }`, `transport`, ship `module` and the `on_win` and `on_cancel` events of a border war. Renaming one used to leave those uses with the old name. (#1848)
+* `cwtools cache-vanilla --directory <mod>` writes a base game cache that a mod with `replace_path` can use. Without it, `cwtools validate --vanilla-cache` ignored the file for such a mod and checked without the base game.
+* `cwtools validate --vanilla-cache` warns when the cache was built with different rules. It used to say nothing, even though some base game names could be missing.
 
 ### 4.2.1
 
