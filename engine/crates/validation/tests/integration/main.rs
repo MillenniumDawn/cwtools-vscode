@@ -25,6 +25,7 @@ mod leafvalue_cardinality;
 mod localisation_field;
 mod log_modifiers;
 mod mathexpr_codes;
+mod modifier_values;
 mod objecttypes_disambiguation;
 mod position_resolver;
 mod rules_engine_codes;
