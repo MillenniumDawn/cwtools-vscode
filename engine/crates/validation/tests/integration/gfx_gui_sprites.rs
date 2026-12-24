@@ -178,6 +178,75 @@ guiTypes = {
 }
 
 #[test]
+fn test_a_prefixed_type_takes_its_names_with_or_without_the_prefix() {
+    let cwt = r#"
+types = {
+    type[idea_picture] = {
+        path = "game/interface"
+        skip_root_key = spriteTypes
+        name_field = "name"
+        name_prefix = GFX_idea_
+    }
+    type[idea] = { path = "game/common/ideas" }
+}
+
+idea = {
+    picture = <idea_picture>
+}
+"#;
+    // As the index holds a `GFX_idea_army_reform` sprite: named without the prefix.
+    let mut idx = TypeIndex::new();
+    let mut map = HashMap::new();
+    map.insert(
+        "idea_picture".to_string(),
+        vec![TypeInstance {
+            name: "army_reform".to_string(),
+            location: SourceLocation {
+                line: 1,
+                col: 0,
+                end: (1, 0),
+            },
+            primary_loc_key: None,
+            required_loc_keys: Vec::new(),
+        }],
+    );
+    idx.merge("game/interface/ideas.gfx", map);
+    idx.complete = true;
+    let opts = Opts {
+        path: "game/common/ideas/i.txt",
+        game: Some(Game::Hoi4),
+        type_index: Some(&idx),
+        ..Opts::DEFAULT
+    };
+    let unknown = |picture: &str| -> Vec<String> {
+        validate(
+            cwt,
+            &format!("my_idea = {{\n    picture = {picture}\n}}\n"),
+            &opts,
+        )
+        .into_iter()
+        .filter(|e| e.code == Some("CW500"))
+        .map(|e| e.message)
+        .collect()
+    };
+    for picture in [
+        "army_reform",
+        "GFX_idea_army_reform",
+        "gfx_idea_army_reform",
+    ] {
+        assert_eq!(unknown(picture), Vec::<String>::new(), "{picture}");
+    }
+    for picture in [
+        "navy_reform",
+        "GFX_idea_navy_reform",
+        "GFX_idea_",
+        "GFX_focus_army_reform",
+    ] {
+        assert_eq!(unknown(picture).len(), 1, "{picture}");
+    }
+}
+
+#[test]
 fn test_gui_container_window_type_parses_and_validates() {
     // Minimal rules matching HOI4 interface/gui.cwt: containerWindowType lives
     // in .gui files under interface/, skipping the guiTypes root key.

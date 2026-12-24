@@ -722,14 +722,30 @@ pub(crate) fn prepare_rename_range(
     // the middle of a dotted event id or localisation key.
     let start = text.map_or(pos, |text| {
         let prefix = line_prefix_with_encoding(text, pos.line, pos.character, encoding);
-        let start_byte = prefix
+        let mut start_byte = prefix
             .char_indices()
             .rev()
             .find_map(|(byte, c)| (!is_ident_char(c)).then_some(byte + c.len_utf8()))
             .unwrap_or(0);
+        // In `GFX_idea_army` the name `army` is the part after the prefix.
+        let line = text.lines().nth(pos.line as usize).unwrap_or("");
+        if let Some(rest) = line.get(start_byte..) {
+            let word_len = rest
+                .char_indices()
+                .find_map(|(byte, c)| (!is_ident_char(c)).then_some(byte))
+                .unwrap_or(rest.len());
+            let skip = word_len.saturating_sub(instance_name.len());
+            if skip > 0
+                && rest
+                    .get(skip..word_len)
+                    .is_some_and(|tail| tail.eq_ignore_ascii_case(instance_name))
+            {
+                start_byte += skip;
+            }
+        }
         Position {
             line: pos.line,
-            character: encoded_position_len(&prefix[..start_byte], encoding),
+            character: encoded_position_len(&line[..start_byte.min(line.len())], encoding),
         }
     });
     Range {
