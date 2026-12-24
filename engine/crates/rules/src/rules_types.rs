@@ -89,6 +89,7 @@ pub struct RuleSet {
     value_set_effect_fields: rustc_hash::FxHashMap<String, Vec<(String, String)>>,
     type_value_set_fields: rustc_hash::FxHashMap<usize, ValueSetBlock>,
     value_set_effect_blocks: rustc_hash::FxHashMap<String, ValueSetBlock>,
+    effects_with_effects: rustc_hash::FxHashSet<String>,
     enum_values_lower: Vec<rustc_hash::FxHashSet<String>>,
     enum_has_at: Vec<bool>,
     value_sets: rustc_hash::FxHashMap<String, rustc_hash::FxHashSet<String>>,
@@ -561,6 +562,7 @@ impl RuleSet {
             value_set_effect_fields: rustc_hash::FxHashMap::default(),
             type_value_set_fields: rustc_hash::FxHashMap::default(),
             value_set_effect_blocks: rustc_hash::FxHashMap::default(),
+            effects_with_effects: rustc_hash::FxHashSet::default(),
             enum_values_lower: Vec::new(),
             enum_has_at: Vec::new(),
             value_sets: rustc_hash::FxHashMap::default(),
@@ -704,6 +706,7 @@ impl RuleSet {
         }
         self.type_value_set_fields = self.type_value_set_field_definitions();
         self.value_set_effect_blocks = self.value_set_effect_block_definitions();
+        self.effects_with_effects = self.effects_with_effects_definitions();
         let reference_roots = self
             .root_rules
             .iter()
@@ -1156,6 +1159,35 @@ impl RuleSet {
         }
         by_key.retain(|_, block| !block.blocks.is_empty());
         by_key
+    }
+
+    /// Whether the effect `key` (lowercase) takes a block of other effects, as HOI4's
+    /// `for_each_loop` does.
+    pub fn effect_holds_effects(&self, key: &str) -> bool {
+        self.assert_reindexed();
+        self.effects_with_effects.contains(key)
+    }
+
+    fn effects_with_effects_definitions(&self) -> rustc_hash::FxHashSet<String> {
+        fn takes_effects(rules: &[NewRule]) -> bool {
+            rules.iter().any(|(rule, _)| match rule {
+                RuleType::LeafRule { left, .. } => {
+                    matches!(left, NewField::AliasField(category) if category == "effect")
+                }
+                RuleType::NodeRule { rules, .. } | RuleType::SubtypeRule { rules, .. } => {
+                    takes_effects(rules)
+                }
+                _ => false,
+            })
+        }
+        self.aliases
+            .iter()
+            .filter_map(|(name, (rule, _))| {
+                let key = name.strip_prefix("effect:")?;
+                matches!(rule, RuleType::NodeRule { rules, .. } if takes_effects(rules))
+                    .then(|| key.to_ascii_lowercase())
+            })
+            .collect()
     }
 
     pub fn value_set_effects(&self) -> &rustc_hash::FxHashMap<String, String> {

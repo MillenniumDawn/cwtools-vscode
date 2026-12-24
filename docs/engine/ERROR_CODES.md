@@ -20,7 +20,7 @@ Each diagnostic the validator emits carries a `CWxxx` code. The codes mirror the
 - **Defined, emission pending (subsystem)** -- the const exists but the check is not wired in; see [Pending subsystems](#currently-not-emitted-pending-subsystems).
 - **Defined, not wired** -- the const exists but nothing emits it yet. Either it's superseded by a more specific code, or a generic check would need a complete registry to stay false-positive-safe (the project never trades correctness for coverage).
 - **Emitted (escape hatch `CWTOOLS_...`)** -- runs by default; the env var disables it.
-- **Emitted (needs a base-game index)** -- runs only when `--vanilla` or `--vanilla-cache` gave the run one. Every check with this status answers against the union of the mod's definitions and the base game's; with only the mod indexed it cannot tell a genuinely missing definition from one the base game supplies, so it reports nothing rather than flagging every vanilla reference. `cwtools validate` says so on stderr when it happens ("no base-game data loaded, so CW113, CW222, CW500 report nothing"), and carries the same line as a `::notice::` in the `github` report and a `toolConfigurationNotifications` entry in the `sarif` one. The codes are CW113, CW222, CW292, CW500 and, for Stellaris, CW227, CW229 and CW250.
+- **Emitted (needs a base-game index)** -- runs only when `--vanilla` or `--vanilla-cache` gave the run one. Every check with this status answers against the union of the mod's definitions and the base game's; with only the mod indexed it cannot tell a genuinely missing definition from one the base game supplies, so it reports nothing rather than flagging every vanilla reference. `cwtools validate` says so on stderr when it happens ("no base-game data loaded, so CW113, CW222, CW500 report nothing"), and carries the same line as a `::notice::` in the `github` report and a `toolConfigurationNotifications` entry in the `sarif` one. The codes are CW113, CW222, CW292, CW296, CW500 and, for Stellaris, CW227, CW229 and CW250.
 
 Every row carries an anchor of its lowercased code, so `#cw113` lands on CW113
 and keeps working when the headings around it change. The editor's "open
@@ -173,7 +173,7 @@ These are the core rules-engine codes. A `## severity` option on the rule overri
 | <a id="cw247"></a>CW247 | Error | Trigger/Effect/Modifier {} used in wrong scope. In {} but expect {} | A trigger, effect, or modifier rule was used in the wrong scope. | Emitted |
 | <a id="cw248"></a>CW248 | Error | Invalid scope command {} | A scope command is not valid here. | Emitted (escape hatch `CWTOOLS_NO_SCOPE_CHECKS=1`) |
 
-### CW250-CW253, CW280-CW295 -- Game-specific and cleanup hints
+### CW250-CW253, CW280-CW296 -- Game-specific and cleanup hints
 
 | ID | Severity | Message | Meaning | Status |
 |---|---|---|---|---|
@@ -196,6 +196,7 @@ These are the core rules-engine codes. A `## severity` option on the rule overri
 | <a id="cw293"></a>CW293 | Error | Malformed row: expected {} | HOI4: a row of `map/railways.txt` or `map/supply_nodes.txt` lacks a level, province count or province ID, or has something there that is not a whole number from 0 up. | Emitted |
 | <a id="cw294"></a>CW294 | Error | Railway declares {} provinces but lists {} | HOI4: a `map/railways.txt` row lists fewer provinces than its count. | Emitted |
 | <a id="cw295"></a>CW295 | Error | Province {} is not in map/definition.csv | HOI4: a railway or supply node names a province that the map in effect lacks. Province 0 is always valid. | Emitted |
+| <a id="cw296"></a>CW296 | Warning | Flag {} is never set | HOI4: a trigger or effect reads or clears a country, state, global or character flag that no loaded file sets. A flag set as `my_flag_@FROM` counts for every name that starts with `my_flag_`, and one set as `my_flag@FROM` counts for `my_flagGER`. | Emitted (needs a base-game index) |
 
 **CW293 to CW295** read one record per line: `<level> <count> <province>...` in
 `map/railways.txt` and `<level> <province>` in `map/supply_nodes.txt`. `#` comments and

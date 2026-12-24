@@ -76,6 +76,9 @@ alias[effect:listed_list] = {
     ## cardinality = 0..inf
     enum[listed_category]
 }
+alias[effect:clr_country_flag] = value[country_flag]
+alias[effect:clr_state_flag] = value[state_flag]
+alias[effect:modify_country_flag] = { flag = value[country_flag] value = int }
 alias[effect:declare_war_on] = {
     target = enum[country_tags]
     target = scope[country]
@@ -143,6 +146,11 @@ fn index() -> TypeIndex {
     }
     idx.value_set_values
         .merge_file("file://targets.txt", names("event_target", "my_target"));
+    let flags = ["my_flag", "against_", "tech_[TYPE]"].map(String::from);
+    idx.value_set_values.merge_file(
+        "file://flags.txt",
+        HashMap::from([("country_flag".to_string(), flags.to_vec())]),
+    );
     idx.value_set_values
         .merge_file("file://tokens.txt", names("advisor_token", "my_advisor"));
     idx.var_index.add_name("my_state");
@@ -245,6 +253,43 @@ fn words_are_not_looked_up_as_countries_without_the_base_game_or_in_other_games(
     idx.complete = false;
     assert!(findings(MISSPELLED_COUNTRIES, Game::Hoi4, &idx).is_empty());
     assert!(findings(MISSPELLED_COUNTRIES, Game::Eu4, &index()).is_empty());
+}
+
+const NEVER_SET: &str = "clr_country_flag = my_flagg
+clr_country_flag = other_@FROM
+modify_country_flag = { flag = nope value = 1 }";
+
+#[test]
+fn flags_that_nothing_sets_are_reported() {
+    assert_eq!(
+        findings(NEVER_SET, Game::Hoi4, &index()),
+        ["1 CW296", "2 CW296", "3 CW296"]
+    );
+}
+
+#[test]
+fn flags_that_something_may_set_pass() {
+    let body = r#"clr_country_flag = my_flag
+clr_country_flag = "MY_FLAG"
+clr_country_flag = my_flag@FROM
+clr_country_flag = my_flagGER
+clr_country_flag = against_@PREV
+clr_country_flag = against_GER
+clr_country_flag = tech_armor
+clr_country_flag = [Root.GetTag]_flag
+clr_country_flag = $FLAG$
+clr_country_flag = { flag = my_flag }
+clr_state_flag = no_state_flag_is_indexed"#;
+    let found = findings(body, Game::Hoi4, &index());
+    assert!(!found.iter().any(|f| f.ends_with("CW296")), "{found:?}");
+}
+
+#[test]
+fn flags_are_not_checked_without_the_base_game_or_in_other_games() {
+    let mut idx = index();
+    idx.complete = false;
+    assert!(findings(NEVER_SET, Game::Hoi4, &idx).is_empty());
+    assert!(findings(NEVER_SET, Game::Eu4, &index()).is_empty());
 }
 
 #[test]

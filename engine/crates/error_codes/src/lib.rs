@@ -533,6 +533,13 @@ pub const CW295_UNKNOWN_ROW_PROVINCE: ErrorCode = ErrorCode {
     message_template: "Province {} is not in map/definition.csv",
 };
 
+/// A HOI4 flag that a trigger or effect reads, and that no loaded file sets. Rust-only.
+pub const CW296_FLAG_NEVER_SET: ErrorCode = ErrorCode {
+    id: "CW296",
+    severity: ErrorSeverity::Warning,
+    message_template: "Flag {} is never set",
+};
+
 // ── Tier B — Stellaris-specific if/else + set_name (per_game::stellaris) ────
 
 /// Nested `if`/`else` in effects, deprecated with Stellaris 2.1. F# `DeprecatedElse`.
@@ -911,6 +918,7 @@ catalog![
     CW293_MALFORMED_ROW,
     CW294_SHORT_RAILWAY,
     CW295_UNKNOWN_ROW_PROVINCE,
+    CW296_FLAG_NEVER_SET,
     CW500_TYPE_NOT_FOUND,
     CW600_RULES_FILE_UNREADABLE,
     CW601_RULES_UNDEFINED_REFERENCE,

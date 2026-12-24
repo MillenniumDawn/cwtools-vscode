@@ -1180,6 +1180,11 @@ alias[effect:set_country_flag] = {
     flag = value_set[country_flag]
     value = int
 }
+alias[effect:for_each_loop] = {
+    array = scalar
+    value = value_set[variable]
+    alias_name[effect] = alias_match_left[effect]
+}
 alias[trigger:find_highest_in_array] = {
     array = scalar
     value = value_set[variable]
@@ -1206,6 +1211,7 @@ second = {
     set_country_flag = { flag = flagged set_variable = { var = in_flag_block } }
 }
 third = {
+    for_each_loop = { array = members value = member set_country_flag = loop_flag }
     find_highest_in_array = { array = scores value = top_score index = i }
     milestones = {
         { set_variable = { var = in_unkeyed_block } set_country_flag = unkeyed_flag }
@@ -1266,6 +1272,8 @@ third = {
                 "holder",
                 "deep_var",
                 "in_flag_block",
+                "members",
+                "member",
                 "scores",
                 "top_score",
                 "in_unkeyed_block"
@@ -1278,6 +1286,7 @@ third = {
                 "block_flag",
                 "nested_flag",
                 "flagged",
+                "loop_flag",
                 "unkeyed_flag"
             ],
             "hidden_flag sits inside a variable-namespace block"

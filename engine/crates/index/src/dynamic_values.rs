@@ -397,7 +397,8 @@ fn collect_generated_advisors(
 }
 
 /// Capture a value-set member for one leaf whose key names a set. Returns the namespace so
-/// the caller can skip a `variable` subtree; `None` means no set (`crate::collect` relies on it).
+/// the caller can skip a `variable` subtree; `None` means no set, or a loop such as
+/// `for_each_loop`, which names a variable and holds effects (`crate::collect` relies on it).
 pub(crate) fn value_set_leaf(
     leaf: &Leaf,
     ast: &ParsedFile,
@@ -497,7 +498,14 @@ pub(crate) fn value_set_leaf(
         }
         _ => {}
     }
-    ns
+    ns.filter(|n| {
+        n != "variable"
+            || !table
+                .with_string(leaf.key.normal, |s| {
+                    ruleset.effect_holds_effects(&s.to_ascii_lowercase())
+                })
+                .unwrap_or(false)
+    })
 }
 
 #[cfg(test)]
