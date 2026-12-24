@@ -28,6 +28,7 @@ mod mathexpr_codes;
 mod modifier_values;
 mod objecttypes_disambiguation;
 mod position_resolver;
+mod required_instances;
 mod rules_engine_codes;
 mod scripted_effect_params;
 mod seg_codes;
