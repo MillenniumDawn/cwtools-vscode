@@ -173,7 +173,7 @@ These are the core rules-engine codes. A `## severity` option on the rule overri
 | <a id="cw247"></a>CW247 | Error | Trigger/Effect/Modifier {} used in wrong scope. In {} but expect {} | A trigger, effect, or modifier rule was used in the wrong scope. | Emitted |
 | <a id="cw248"></a>CW248 | Error | Invalid scope command {} | A scope command is not valid here. | Emitted (escape hatch `CWTOOLS_NO_SCOPE_CHECKS=1`) |
 
-### CW250-CW253, CW280-CW292 -- Game-specific and cleanup hints
+### CW250-CW253, CW280-CW295 -- Game-specific and cleanup hints
 
 | ID | Severity | Message | Meaning | Status |
 |---|---|---|---|---|
@@ -193,6 +193,16 @@ These are the core rules-engine codes. A `## severity` option on the rule overri
 | <a id="cw290"></a>CW290 | Warning | Province {} is listed more than once, also {} | HOI4: a province in more than one strategic region or more than one state, or twice in one list. Reported at each workspace entry. | Emitted |
 | <a id="cw291"></a>CW291 | Warning | Sea province {} cannot be part of a state | HOI4: a `state` lists a sea province. | Emitted |
 | <a id="cw292"></a>CW292 | Warning | Country tag {} is not defined | HOI4: a value or a `TAG = { ... }` block names a country tag that no file in `common/country_tags` or `common/country_tag_aliases` defines. Only three-character names in capitals and digits are read as tags. | Emitted (needs a base-game index) |
+| <a id="cw293"></a>CW293 | Error | Malformed row: expected {} | HOI4: a row of `map/railways.txt` or `map/supply_nodes.txt` lacks a level, province count or province ID, or has something there that is not a whole number from 0 up. | Emitted |
+| <a id="cw294"></a>CW294 | Error | Railway declares {} provinces but lists {} | HOI4: a `map/railways.txt` row lists fewer provinces than its count. | Emitted |
+| <a id="cw295"></a>CW295 | Error | Province {} is not in map/definition.csv | HOI4: a railway or supply node names a province that the map in effect lacks. Province 0 is always valid. | Emitted |
+
+**CW293 to CW295** read one record per line: `<level> <count> <province>...` in
+`map/railways.txt` and `<level> <province>` in `map/supply_nodes.txt`. `#` comments and
+blank lines are skipped. Anything after the last expected province is not read. All
+three need the HOI4 rules, and CW295 also needs a readable `map/definition.csv`.
+Whether the provinces are adjacent or passable is not checked. A multi-mod workspace
+is not checked in the editor.
 
 **CW288 to CW291** need the HOI4 rules and a readable `map/definition.csv`. Province 0
 is exempt, and an ID that is not on the map is left to CW240 or CW264. A multi-mod

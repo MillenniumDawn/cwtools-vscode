@@ -19752,6 +19752,7 @@ map/adjacency_rules.txt,265,Warning,CW100,Localisation key KIEL_CANAL is not def
 map/adjacency_rules.txt,381,Warning,CW100,Localisation key HORMUZ_STRAIT is not defined for any language
 map/adjacency_rules.txt,57,Warning,CW100,Localisation key suez_blocked_tt is not defined for any language
 map/adjacency_rules.txt,66,Warning,CW100,Localisation key GIBRALTAR_STRAIT is not defined for any language
+map/railways.txt,1278,Error,CW294,Railway declares 7 provinces but lists 6
 music/MD_music.asset,145,Warning,CW100,Localisation key Hatikva is not defined for any language
 music/MD_music.asset,195,Warning,CW100,Localisation key Firewall is not defined for any language
 music/MD_music.asset,265,Warning,CW100,Localisation key Broken is not defined for any language
