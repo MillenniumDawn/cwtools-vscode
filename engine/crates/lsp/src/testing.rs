@@ -384,6 +384,8 @@ pub(crate) fn ruleset_with_subtype(
             only_if_not: Vec::new(),
             modifiers: Vec::new(),
             type_key_filter: Vec::new(),
+            required_instances: Vec::new(),
+            severity: None,
         }],
         type_key_filter: None,
         skip_root_key: Vec::new(),

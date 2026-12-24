@@ -572,25 +572,12 @@ pub(super) fn check_required_instances(
     let RuleType::LeafRule { right, .. } = rule_type else {
         return;
     };
-    let Some(idx) = ctx.type_index.filter(|idx| idx.complete) else {
-        return;
-    };
     if !field_matches_value(right, &leaf.value, ctx.table, ctx.ruleset) {
         return;
     }
     with_leaf_value_str(&leaf.value, ctx.table, |raw| {
         let value = raw.trim_matches('"').trim();
-        let dynamic = value.starts_with(['@', '[']) || value.contains('$');
-        if value.is_empty() || dynamic || starts_with_ci(value, "var:") {
-            return;
-        }
-        for required in &opts.required_instances {
-            let name = required.name_for(value);
-            if idx.instances(&required.type_name).is_empty()
-                || idx.contains(&required.type_name, &name)
-            {
-                continue;
-            }
+        for (name, required) in missing_required_instances(ctx, value, &opts.required_instances) {
             let key = ctx
                 .table
                 .with_string(leaf.key.normal, |s| s.to_string())
@@ -612,6 +599,30 @@ pub(super) fn check_required_instances(
             );
         }
     });
+}
+
+/// The names built from `value` that nothing defines. Empty without a complete index, and
+/// for a value only known at run time.
+pub(super) fn missing_required_instances<'r>(
+    ctx: &ValidationCtx,
+    value: &str,
+    required: &'r [RequiredInstance],
+) -> Vec<(String, &'r RequiredInstance)> {
+    let dynamic = value.starts_with(['@', '[']) || value.contains('$');
+    let Some(idx) = ctx.type_index.filter(|idx| idx.complete) else {
+        return Vec::new();
+    };
+    if value.is_empty() || dynamic || starts_with_ci(value, "var:") {
+        return Vec::new();
+    }
+    required
+        .iter()
+        .map(|required| (required.name_for(value), required))
+        .filter(|(name, required)| {
+            !idx.instances(&required.type_name).is_empty()
+                && !idx.contains(&required.type_name, name)
+        })
+        .collect()
 }
 
 /// The severity of a value its rule rejects: the rule's `## severity`, or

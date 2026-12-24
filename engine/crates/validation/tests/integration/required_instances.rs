@@ -107,6 +107,53 @@ fn severity_and_alias_rules_apply() {
     assert!(errors[0].message.contains("'GFX_lost'"), "{errors:?}");
 }
 
+const KEY_RULES: &str = r#"
+types = {
+    type[sprite] = { path = "game/interface" }
+    type[tech] = {
+        path = "game/common/units"
+        skip_root_key = techs
+        subtype[equipment] = { show_equipment = yes }
+        ## only_if_not = { equipment }
+        ## severity = warning
+        ## required_instances = { sprite = GFX_$_medium }
+        subtype[shown] = { folder = scalar }
+    }
+}
+tech = {
+    ## cardinality = 0..1
+    folder = scalar
+    ## cardinality = 0..1
+    show_equipment = bool
+}
+"#;
+
+#[test]
+fn a_subtype_needs_names_built_from_the_definition_key() {
+    let index = index(&["GFX_known_medium"]);
+    let run = |script: &str| {
+        let opts = Opts {
+            path: "game/common/units/a.txt",
+            type_index: Some(&index),
+            ..Opts::DEFAULT
+        };
+        validate(KEY_RULES, script, &opts)
+    };
+    let errors = run("techs = {\n\tknown = { folder = a }\n\tlost = { folder = a }\n}");
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].code, Some("CW500"));
+    assert_eq!(errors[0].severity, ErrorSeverity::Warning);
+    assert_eq!(errors[0].line, 3);
+    assert!(
+        errors[0].message.contains("'GFX_lost_medium'"),
+        "{errors:?}"
+    );
+
+    // Never drawn in the tree, or drawn with the equipment's own icon.
+    assert!(run("techs = { lost = { show_equipment = no } }").is_empty());
+    assert!(run("techs = { lost = { folder = a show_equipment = yes } }").is_empty());
+}
+
 #[test]
 fn nothing_is_reported_without_a_complete_index() {
     let mut partial = index(&["GFX_other"]);

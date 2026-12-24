@@ -720,7 +720,7 @@ pub fn export_name_tokens(info: &cwtools_info::InfoService, uri: &str) -> NameTo
 pub fn collect_doc_tokens(
     ast: &ParsedFile,
     table: &cwtools_string_table::string_table::StringTable,
-    required_instances: &[(String, RequiredInstance)],
+    required_instances: &[(Option<String>, RequiredInstance)],
 ) -> HashSet<u64> {
     use cwtools_parser::ast::Value;
     let arena = &ast.arena;
@@ -743,14 +743,24 @@ pub fn collect_doc_tokens(
         .iter()
         .filter_map(|&id| table.with_string(id, doc_token_hash))
         .collect();
-    // A name the game builds from a value is not in the text, but the file depends on it.
+    // A name the game builds from a value or a key is not in the text, but the file depends on it.
+    let built = |id, required: &RequiredInstance| {
+        table.with_string(id, |value| {
+            name_token_hash(&required.name_for(value.trim_matches('"')))
+        })
+    };
     for (key, required) in required_instances {
+        let Some(key) = key else {
+            let blocks = arena.leaves.iter();
+            let blocks = blocks.filter(|leaf| matches!(leaf.value, Value::Clause(_)));
+            let keys: HashSet<StringId> = blocks.map(|leaf| leaf.key.lower).collect();
+            tokens.extend(keys.into_iter().filter_map(|id| built(id, required)));
+            continue;
+        };
         let key = table.intern(key).lower;
         for leaf in arena.leaves.iter().filter(|leaf| leaf.key.lower == key) {
             if let Value::String(t) | Value::QString(t) = &leaf.value {
-                tokens.extend(table.with_string(t.lower, |value| {
-                    name_token_hash(&required.name_for(value.trim_matches('"')))
-                }));
+                tokens.extend(built(t.lower, required));
             }
         }
     }
