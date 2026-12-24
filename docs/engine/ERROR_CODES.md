@@ -196,7 +196,7 @@ These are the core rules-engine codes. A `## severity` option on the rule overri
 | <a id="cw293"></a>CW293 | Error | Malformed row: expected {} | HOI4: a row of `map/railways.txt` or `map/supply_nodes.txt` lacks a level, province count or province ID, or has something there that is not a whole number from 0 up. | Emitted |
 | <a id="cw294"></a>CW294 | Error | Railway declares {} provinces but lists {} | HOI4: a `map/railways.txt` row lists fewer provinces than its count. | Emitted |
 | <a id="cw295"></a>CW295 | Error | Province {} is not in map/definition.csv | HOI4: a railway or supply node names a province that the map in effect lacks. Province 0 is always valid. | Emitted |
-| <a id="cw296"></a>CW296 | Warning | Flag {} is never set | HOI4: a trigger or effect reads or clears a country, state, global or character flag that no loaded file sets. A flag set as `my_flag_@FROM` counts for every name that starts with `my_flag_`. | Emitted (needs a base-game index) |
+| <a id="cw296"></a>CW296 | Warning | Flag {} is never set | HOI4: a trigger or effect reads or clears a country, state, global or character flag that no loaded file sets. A flag set as `my_flag_@FROM` counts for every name that starts with `my_flag_`, and one set as `my_flag@FROM` counts for `my_flagGER`. | Emitted (needs a base-game index) |
 
 **CW293 to CW295** read one record per line: `<level> <count> <province>...` in
 `map/railways.txt` and `<level> <province>` in `map/supply_nodes.txt`. `#` comments and

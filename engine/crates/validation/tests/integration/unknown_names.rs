@@ -272,6 +272,7 @@ fn flags_that_something_may_set_pass() {
     let body = r#"clr_country_flag = my_flag
 clr_country_flag = "MY_FLAG"
 clr_country_flag = my_flag@FROM
+clr_country_flag = my_flagGER
 clr_country_flag = against_@PREV
 clr_country_flag = against_GER
 clr_country_flag = tech_armor

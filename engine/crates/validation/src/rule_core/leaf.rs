@@ -363,6 +363,13 @@ fn flag_never_set<'v>(ctx: &ValidationCtx, namespace: &str, flag: &'v str) -> Op
     let name = flag.split('@').next().filter(|name| !name.is_empty())?;
     let index = ctx.type_index.filter(|index| index.complete)?;
     let set = &index.value_set_values;
+    // `my_flag@ROOT`, indexed as `my_flag`, sets `my_flagGER`.
+    let without_tag = name
+        .len()
+        .checked_sub(3)
+        .and_then(|at| name.split_at_checked(at))
+        .filter(|(_, tag)| index.complex_enum_values.contains(COUNTRY_TAGS, tag))
+        .map(|(stem, _)| stem);
     let mut names = set.values(namespace).peekable();
     let set_somewhere = names.peek().is_none()
         || set.contains(namespace, name)
@@ -372,6 +379,7 @@ fn flag_never_set<'v>(ctx: &ValidationCtx, namespace: &str, flag: &'v str) -> Op
         || names.any(|known| {
             let known = known.split('[').next().unwrap_or(known);
             name.eq_ignore_ascii_case(known)
+                || without_tag.is_some_and(|stem| stem.eq_ignore_ascii_case(known))
                 || (known.ends_with('_') && starts_with_ci(name, known))
                 || (name.ends_with('_') && starts_with_ci(known, name))
                 || known.is_empty()
