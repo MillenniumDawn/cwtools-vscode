@@ -18,7 +18,8 @@ pub use collect::{
     collect_scripted_gui_callback_names, collect_scripted_loc_names, collect_type_instances,
     collect_type_instances_with_subtypes, collect_type_value_sets,
     collect_variables_and_value_sets, for_each_instance_node, hash_instance_exports,
-    index_discovered_files, mix_export_symbol, skip_root_key_matches, type_key_matches,
+    index_discovered_files, mix_export_symbol, skip_root_key_matches, strip_prefix_ignore_case,
+    type_key_matches,
 };
 pub use derived::{DerivedNames, DuplicateArchetype, InheritedSubtype};
 pub use path_match::{

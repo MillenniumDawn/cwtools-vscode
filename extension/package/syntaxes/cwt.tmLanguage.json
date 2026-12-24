@@ -86,7 +86,7 @@
 			"patterns": [
 				{
 					"name": "keyword.other.block.cwt",
-					"match": "\\b(types|enums|values|path|path_strict|path_file|path_extension|name_field|name|localisation|skip_root_key|type_per_file|unique|starts_with|severity|subtype|modifiers|aliases|single_aliases)\\b"
+					"match": "\\b(types|enums|values|path|path_strict|path_file|path_extension|name_field|name|localisation|skip_root_key|type_per_file|unique|starts_with|name_prefix|severity|subtype|modifiers|aliases|single_aliases)\\b"
 				}
 			]
 		},

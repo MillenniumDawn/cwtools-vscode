@@ -522,6 +522,7 @@ fn bench_synthetic_many_type_index_edit(c: &mut Criterion) {
             starts_with: None,
             type_per_file: false,
             key_prefix: None,
+            name_prefix: None,
             warning_only: false,
             unique: false,
             should_be_referenced: false,

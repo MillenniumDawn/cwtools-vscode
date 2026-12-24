@@ -1489,6 +1489,10 @@ pub struct TypeDefinition {
     pub starts_with: Option<String>,
     pub type_per_file: bool,
     pub key_prefix: Option<String>,
+    /// `name_prefix = GFX_idea_`: only names that begin with it are instances,
+    /// and they are named without it, for values the game completes with a
+    /// prefix (an idea's `picture = x` is the sprite `GFX_idea_x`).
+    pub name_prefix: Option<String>,
     pub warning_only: bool,
     pub unique: bool,
     pub should_be_referenced: bool,
