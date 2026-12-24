@@ -1,5 +1,6 @@
 //! HOI4 country tags, states, characters and ideas that nothing defines (#1821). The rules also
-//! allow scopes and variables in most of these places, which used to accept any name.
+//! allow scopes and variables in most of these places, which used to accept any name. So did
+//! some plain lists (#1823).
 
 use std::collections::HashMap;
 
@@ -20,6 +21,7 @@ enums = {
         path = "game/common/country_tags"
         name = { enum_name = scalar }
     }
+    enum[listed_category] = { cat_listed }
 }
 scopes = {
     Country = { aliases = { country } }
@@ -41,6 +43,38 @@ alias[effect:add_ideas] = {
     <idea>
     ## cardinality = 0..inf
     value[advisor_token]
+}
+alias[effect:categories] = {
+    ## cardinality = 0..inf
+    enum[tech_category]
+}
+alias[effect:either_category] = {
+    ## cardinality = 0..inf
+    enum[tech_category]
+    ## cardinality = 0..inf
+    enum[unit_category]
+}
+alias[effect:category_or_idea] = {
+    ## cardinality = 0..inf
+    enum[tech_category]
+    ## cardinality = 0..inf
+    <idea>
+}
+alias[effect:other_lists] = {
+    ## cardinality = 0..inf
+    enum[never_collected]
+}
+alias[effect:tag_list] = {
+    ## cardinality = 0..inf
+    enum[country_tags]
+}
+alias[effect:province_list] = {
+    ## cardinality = 0..inf
+    enum[provinces]
+}
+alias[effect:listed_list] = {
+    ## cardinality = 0..inf
+    enum[listed_category]
 }
 alias[effect:declare_war_on] = {
     target = enum[country_tags]
@@ -81,6 +115,15 @@ fn index() -> TypeIndex {
     );
     idx.complex_enum_values
         .merge_file("file://tags.txt", names("country_tags", "GER"));
+    for (set, name) in [
+        ("tech_category", "cat_air"),
+        ("unit_category", "cat_infantry"),
+        ("provinces", "1"),
+        ("listed_category", "cat_found"),
+    ] {
+        idx.complex_enum_values
+            .merge_file(&format!("file://{set}.txt"), names(set, name));
+    }
     idx.value_set_values
         .merge_file("file://targets.txt", names("event_target", "my_target"));
     idx.value_set_values
@@ -189,6 +232,39 @@ fn nothing_is_reported_without_the_base_game_or_the_tag_list() {
 fn other_games_keep_their_behaviour() {
     let unknown = "set_owner = ZZZ\nZZZ = { set_owner = GER }\ntransfer_state = 999";
     assert!(findings(unknown, Game::Eu4, &index()).is_empty());
+}
+
+const UNKNOWN_IN_LISTS: &str = "categories = { missing_category }
+either_category = { missing_category }
+category_or_idea = { nobody }";
+
+#[test]
+fn names_a_collected_enum_lacks_are_reported_in_plain_lists() {
+    assert_eq!(
+        findings(UNKNOWN_IN_LISTS, Game::Hoi4, &index()),
+        ["1 CW264", "2 CW264", "3 CW500"]
+    );
+}
+
+#[test]
+fn plain_lists_keep_accepting_names_that_cannot_be_disproved() {
+    let body = r#"categories = { cat_air CAT_AIR "cat_air" }
+categories = { $CATEGORY$ @category "[Category]" var:category }
+either_category = { cat_air cat_infantry }
+category_or_idea = { cat_air my_idea }
+other_lists = { anything }
+tag_list = { ZZZ }
+province_list = { 999 "999" }
+listed_list = { cat_listed }"#;
+    assert_eq!(findings(body, Game::Hoi4, &index()), Vec::<String>::new());
+}
+
+#[test]
+fn plain_lists_are_not_checked_without_the_base_game_or_in_other_games() {
+    let mut idx = index();
+    idx.complete = false;
+    assert!(findings(UNKNOWN_IN_LISTS, Game::Hoi4, &idx).is_empty());
+    assert!(findings(UNKNOWN_IN_LISTS, Game::Eu4, &index()).is_empty());
 }
 
 const TECH_RULES: &str = r#"

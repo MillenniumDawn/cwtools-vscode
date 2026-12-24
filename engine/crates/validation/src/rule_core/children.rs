@@ -797,6 +797,7 @@ fn count_and_validate_children<'r>(
                         };
                         if !field_matches_value(right, &lv.value, table, ruleset)
                             || is_off_map(right, &lv.value, table, type_index)
+                            || super::matching::is_uncollected_enum_value(ctx, right, &lv.value)
                         {
                             continue;
                         }

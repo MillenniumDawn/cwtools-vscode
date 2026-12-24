@@ -17,7 +17,7 @@ use super::children::validate_math_clause;
 use super::suggest::best_suggestion;
 
 /// The `complex_enum` holding every HOI4 country tag and tag alias.
-const COUNTRY_TAGS: &str = "country_tags";
+pub(super) const COUNTRY_TAGS: &str = "country_tags";
 
 pub(crate) fn is_builtin_variable(ruleset: &RuleSet, token: &str) -> bool {
     let token_base = token.split('@').next().unwrap_or(token);
