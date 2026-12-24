@@ -1,5 +1,6 @@
 ### Unreleased
 
+* Hearts of Iron IV modifiers accept variables, constants and `yes` or `no` when the base game is not loaded, as they do when it is. `war_support_factor = var:my_var` and `weekly_manpower = yes` were reported as not being a number. A plain word such as `stability_factor = high` is still reported. (#1842)
 * Hearts of Iron IV `map/railways.txt` and `map/supply_nodes.txt` are now checked. A row with a missing or non-numeric field is reported (CW293), as are a railway that lists fewer provinces than its count (CW294) and a province that is not in the map (CW295). (#1722)
 * Formatting keeps each row of `map/railways.txt` and `map/supply_nodes.txt` on its line. It used to put every number on its own line, which destroyed the file. (#1722)
 * Format Selection no longer deletes what stands before the selection on the same line, such as `a = 1` when only `b = 2` is selected in `a = 1 b = 2`.

@@ -473,6 +473,18 @@ pub(super) fn accepts_unknown_name(ctx: &ValidationCtx, rule: &RuleType, value: 
     matches!(rule, RuleType::LeafRule { right, .. } if field_accepts_unknown_name(ctx, right, value))
 }
 
+/// Whether `name` is scoped, indexed or substituted, so only the game can resolve it.
+fn is_runtime_name(name: &str) -> bool {
+    name.contains(['@', '[', '$', ':', '?', '^', '.'])
+}
+
+fn is_known_variable(ctx: &ValidationCtx, name: &str) -> bool {
+    ctx.type_index
+        .is_some_and(|index| index.var_index.contains(name))
+        || is_builtin_variable(ctx.ruleset, name)
+        || ctx.is_loop_var(name)
+}
+
 pub(super) fn field_accepts_unknown_name(
     ctx: &ValidationCtx,
     field: &NewField,
@@ -489,14 +501,11 @@ pub(super) fn field_accepts_unknown_name(
         (NewField::VariableGetField(namespace), Value::String(_) | Value::QString(_)) => {
             with_leaf_value_str(value, ctx.table, |raw| {
                 let name = unquote(raw);
-                if name.is_empty() || name.contains(['@', '[', '$', ':', '?', '^', '.']) {
+                if name.is_empty() || is_runtime_name(name) {
                     return false;
                 }
                 if namespace == "variable" {
-                    return !index.var_index.is_empty()
-                        && !index.var_index.contains(name)
-                        && !is_builtin_variable(ctx.ruleset, name)
-                        && !ctx.is_loop_var(name);
+                    return !index.var_index.is_empty() && !is_known_variable(ctx, name);
                 }
                 // The index does not collect every set. An empty one says nothing.
                 let set = &index.value_set_values;
@@ -572,6 +581,25 @@ static MODIFIER_VALUE: NewField = NewField::ValueField(ValueType::Float {
     max: 1e12,
 });
 
+/// Some modifiers are switches, and `Yes` or `"no"` parse as words.
+fn is_switch(ctx: &ValidationCtx, value: &Value) -> bool {
+    with_leaf_value_str(value, ctx.table, |raw| {
+        let word = unquote(raw);
+        word.eq_ignore_ascii_case("yes") || word.eq_ignore_ascii_case("no")
+    })
+}
+
+/// Whether a HOI4 modifier takes `value` in place of a number: a switch, or a
+/// variable that is defined or that only the game can resolve.
+pub(super) fn is_modifier_switch_or_variable(ctx: &ValidationCtx, value: &Value) -> bool {
+    !matches!(value, Value::Clause(_))
+        && (is_switch(ctx, value)
+            || with_leaf_value_str(value, ctx.table, |raw| {
+                let name = unquote(raw);
+                is_runtime_name(name) || is_known_variable(ctx, name)
+            }))
+}
+
 /// Reports a word on a HOI4 modifier that no rule matched, unless it may name a variable.
 pub(super) fn check_modifier_value(
     ctx: &ValidationCtx,
@@ -579,13 +607,8 @@ pub(super) fn check_modifier_value(
     errors: &mut Vec<ValidationError>,
 ) {
     let value = &leaf.value;
-    // Some modifiers are switches, and `Yes` or `"no"` parse as words.
-    let is_switch = with_leaf_value_str(value, ctx.table, |raw| {
-        let word = unquote(raw);
-        word.eq_ignore_ascii_case("yes") || word.eq_ignore_ascii_case("no")
-    });
     // Without the base game its variables are unknown.
-    if !is_switch
+    if !is_switch(ctx, value)
         && ctx.type_index.is_some_and(|index| index.complete)
         && !field_matches_value(&MODIFIER_VALUE, value, ctx.table, ctx.ruleset)
         && field_accepts_unknown_name(ctx, &NewField::VariableGetField("variable".into()), value)
