@@ -557,6 +557,63 @@ pub(super) fn field_scope_error(
     })
 }
 
+/// Report the instances `## required_instances` asks for that nothing defines. This is on
+/// top of the value check: a second overload that accepts the value does not waive it.
+pub(super) fn check_required_instances(
+    ctx: &ValidationCtx,
+    leaf: &cwtools_parser::ast::Leaf,
+    rule_type: &RuleType,
+    opts: &Options,
+    errors: &mut Vec<ValidationError>,
+) {
+    if opts.required_instances.is_empty() || matches!(leaf.value, Value::Clause(_)) {
+        return;
+    }
+    let RuleType::LeafRule { right, .. } = rule_type else {
+        return;
+    };
+    let Some(idx) = ctx.type_index.filter(|idx| idx.complete) else {
+        return;
+    };
+    if !field_matches_value(right, &leaf.value, ctx.table, ctx.ruleset) {
+        return;
+    }
+    with_leaf_value_str(&leaf.value, ctx.table, |raw| {
+        let value = raw.trim_matches('"').trim();
+        let dynamic = value.starts_with(['@', '[']) || value.contains('$');
+        if value.is_empty() || dynamic || starts_with_ci(value, "var:") {
+            return;
+        }
+        for required in &opts.required_instances {
+            let name = required.name_for(value);
+            if idx.instances(&required.type_name).is_empty()
+                || idx.contains(&required.type_name, &name)
+            {
+                continue;
+            }
+            let key = ctx
+                .table
+                .with_string(leaf.key.normal, |s| s.to_string())
+                .unwrap_or_default();
+            let code = &error_codes::CW500_TYPE_NOT_FOUND;
+            errors.push(
+                ValidationError::from_code_with(
+                    code,
+                    rule_severity(opts, code.severity),
+                    ctx.file_path,
+                    leaf.pos.start.line,
+                    leaf.pos.start.col,
+                    format!(
+                        "Field '{key}' with value '{value}' needs '{name}', which is not a known instance of type '{}'",
+                        required.type_name
+                    ),
+                )
+                .with_end(leaf.pos.end),
+            );
+        }
+    });
+}
+
 /// The severity of a value its rule rejects: the rule's `## severity`, or
 /// `default`. With `error_if_only_match`, the option belongs to that message.
 fn rule_severity(opts: &Options, default: ErrorSeverity) -> ErrorSeverity {

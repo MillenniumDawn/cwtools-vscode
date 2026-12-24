@@ -56,7 +56,7 @@ fn bench_keystroke_validate(c: &mut Criterion) {
 
     let mut group = c.benchmark_group("keystroke_validate");
     group.bench_function("collect_doc_tokens", |b| {
-        b.iter(|| collect_doc_tokens(black_box(&parsed), &table).len())
+        b.iter(|| collect_doc_tokens(black_box(&parsed), &table, &[]).len())
     });
     group.bench_function("logical_path_from_uri_x1000", |b| {
         b.iter(|| {

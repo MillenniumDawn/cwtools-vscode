@@ -19,9 +19,10 @@ const INLINE_SCRIPT: &str = "inline_script";
 
 use super::alias::validate_alias_usage;
 use super::leaf::{
-    accepts_unknown_name, check_modifier_value, check_variable_get, field_accepts_unknown_name,
-    field_matches_value, field_scope_error, is_off_map, missing_instance, missing_instance_error,
-    missing_value_quotes, only_unknown_names, validate_leaf, value_quote_error,
+    accepts_unknown_name, check_modifier_value, check_required_instances, check_variable_get,
+    field_accepts_unknown_name, field_matches_value, field_scope_error, is_off_map,
+    missing_instance, missing_instance_error, missing_value_quotes, only_unknown_names,
+    validate_leaf, value_quote_error,
 };
 use super::matching::{
     KeptMatch, MatchingCandidatesIndex, get_rule_key, rule_matches_keeping_alias, scan_candidates,
@@ -749,6 +750,9 @@ fn count_and_validate_children<'r>(
                         &candidates,
                         &leaf.value,
                     );
+                    for (rule_type, opts) in &candidates {
+                        check_required_instances(ctx, leaf, rule_type, opts, errors);
+                    }
                 }
             }
             Child::LeafValue(lvidx) => {

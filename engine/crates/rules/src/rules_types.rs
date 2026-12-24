@@ -97,6 +97,7 @@ pub struct RuleSet {
     pretriggers: rustc_hash::FxHashMap<String, rustc_hash::FxHashSet<String>>,
     subtype_rule_key_groups: Vec<Vec<Vec<SubtypeRuleKeyGroup>>>,
     supplies_scripted_effect_params: bool,
+    required_instances: Vec<(String, RequiredInstance)>,
     pub def_positions: Vec<CwtDefPosition>,
 }
 
@@ -568,6 +569,7 @@ impl RuleSet {
             pretriggers: rustc_hash::FxHashMap::default(),
             subtype_rule_key_groups: Vec::new(),
             supplies_scripted_effect_params: false,
+            required_instances: Vec::new(),
             def_positions: Vec::new(),
         }
     }
@@ -771,6 +773,7 @@ impl RuleSet {
             })
             .collect();
         self.rule_body_candidate_indexes = build_rule_body_candidate_indexes(self);
+        self.required_instances = self.required_instance_definitions();
         self.supplies_scripted_effect_params = self.uses_undefined_enum(SCRIPTED_EFFECT_PARAMS);
     }
 
@@ -778,6 +781,27 @@ impl RuleSet {
     /// some rule uses the enum and the config defines no enum of that name.
     pub fn supplies_scripted_effect_params(&self) -> bool {
         self.supplies_scripted_effect_params
+    }
+
+    /// Every `## required_instances` entry in the rules, with the key of the field it is on.
+    pub fn required_instances(&self) -> &[(String, RequiredInstance)] {
+        self.assert_reindexed();
+        &self.required_instances
+    }
+
+    fn required_instance_definitions(&self) -> Vec<(String, RequiredInstance)> {
+        let mut out = Vec::new();
+        for root in &self.root_rules {
+            let (RootRule::AliasRule(_, rule)
+            | RootRule::SingleAliasRule(_, rule)
+            | RootRule::TypeRule(_, rule)) = root;
+            collect_required_instances(rule, None, &mut out);
+        }
+        for (name, rule) in self.aliases.iter().chain(&self.single_aliases) {
+            let key = name.split_once(':').map(|(_, key)| key);
+            collect_required_instances(rule, key, &mut out);
+        }
+        out
     }
 
     fn uses_undefined_enum(&self, name: &str) -> bool {
@@ -1702,6 +1726,38 @@ fn build_rule_body_candidate_indexes(ruleset: &RuleSet) -> RuleBodyCandidateInde
     indexes
 }
 
+/// `alias_key` is the script key of an alias rule, whose own left side does not name it.
+fn collect_required_instances(
+    (rule_type, opts): &NewRule,
+    alias_key: Option<&str>,
+    out: &mut Vec<(String, RequiredInstance)>,
+) {
+    match rule_type {
+        RuleType::LeafRule { left, .. } => {
+            let key = alias_key.or(match left {
+                NewField::SpecificField(key) => Some(key),
+                _ => None,
+            });
+            if let Some(key) = key {
+                for required in &opts.required_instances {
+                    let entry = (key.to_string(), required.clone());
+                    if !out.contains(&entry) {
+                        out.push(entry);
+                    }
+                }
+            }
+        }
+        RuleType::LeafValueRule { .. } => {}
+        RuleType::NodeRule { rules, .. }
+        | RuleType::ValueClauseRule { rules }
+        | RuleType::SubtypeRule { rules, .. } => {
+            for rule in rules.iter() {
+                collect_required_instances(rule, None, out);
+            }
+        }
+    }
+}
+
 fn rule_uses_enum(rule_type: &RuleType, name: &str) -> bool {
     let is_enum = |field: &NewField| matches!(field, NewField::ValueField(ValueType::Enum(used)) if used == name);
     let body_uses_enum =
@@ -1850,6 +1906,7 @@ pub struct Options {
     pub reference_details: Option<Box<ReferenceDetail>>,
     pub error_if_only_match: Option<String>,
     pub default_bool: Option<bool>,
+    pub required_instances: Vec<RequiredInstance>,
 }
 
 impl Default for Options {
@@ -1869,7 +1926,23 @@ impl Default for Options {
             reference_details: None,
             error_if_only_match: None,
             default_bool: None,
+            required_instances: Vec::new(),
         }
+    }
+}
+
+/// An instance the game looks up by a name it builds from the field's value, such as
+/// `GFX_unit_<sprite>_icon_medium_black`. `## required_instances` lists them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RequiredInstance {
+    pub type_name: String,
+    pub prefix: String,
+    pub suffix: String,
+}
+
+impl RequiredInstance {
+    pub fn name_for(&self, value: &str) -> String {
+        format!("{}{value}{}", self.prefix, self.suffix)
     }
 }
 
