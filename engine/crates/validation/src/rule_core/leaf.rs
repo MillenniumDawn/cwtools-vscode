@@ -14,6 +14,7 @@ use crate::scope::scope_target_error;
 use cwtools_error_codes as error_codes;
 
 use super::children::validate_math_clause;
+use super::matching::is_uncollected_enum_value;
 use super::suggest::best_suggestion;
 
 /// The `complex_enum` holding every HOI4 country tag and tag alias.
@@ -330,6 +331,7 @@ pub(super) fn validate_leaf(
 
         if !field_matches_value(right, &leaf.value, table, ctx.ruleset)
             || is_off_map(right, &leaf.value, table, type_index)
+            || is_uncollected_enum_value(ctx, right, &leaf.value)
         {
             report_unexpected_value(ctx, leaf, right, opts, errors);
         }
