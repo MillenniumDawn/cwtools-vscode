@@ -1,5 +1,11 @@
 ### Unreleased
 
+* Hearts of Iron IV modifiers accept variables, constants and `yes` or `no` when the base game is not loaded, as they do when it is. `war_support_factor = var:my_var` and `weekly_manpower = yes` were reported as not being a number. A plain word such as `stability_factor = high` is still reported. (#1842)
+* Mistakes inside a Hearts of Iron IV equipment module slot are now reported, such as a module category that does not exist. The rules let a slot be a block or the word `inherit`, and the `inherit` rule used to accept any block. (#1841)
+* HOI4: mistakes inside an event's `title = { ... }` and `desc = { ... }` are reported, including unknown triggers in `trigger = { ... }`. Nothing in those blocks was checked before.
+* HOI4: report a misspelled country or scope where a country is expected, such as `original_tag = GERM` or `has_war_with = ROOTT`. Only names shaped like a tag, such as `ZZZ`, were reported before. This needs the base game loaded.
+* HOI4: warn about a flag that is checked or cleared but that nothing sets (CW296), such as a misspelled `has_country_flag = my_flagg`. This needs the base game loaded.
+* HOI4: flags, event targets and other names set inside `for_each_loop`, `for_loop_effect` and similar loops are now known, so completion offers them. The base game is read again once after this update.
 * Versions 4.2.0 and older stay on the Hearts of Iron IV rules from before idea pictures were checked. Those rules need 4.2.1, and on 4.2.0 they reported every idea `picture` as unknown, about 10,000 false errors on Millennium Dawn with a base game. Update to 4.2.1 or later for newer HOI4 rules.
 * Format Document and Format Selection leave localisation files alone. They used to reformat a `.yml` file as script, which removed the space before every key and every blank line, so formatting on save rewrote the whole file. (#1850)
 * Hover shows localisation text without its colour codes (`§G`, `§!`), and reads each `\n` as a space, so the text reads as it does in game. (#1863)
@@ -12,12 +18,6 @@
 * `cwtools cache-vanilla --directory <mod>` writes a base game cache that a mod with `replace_path` can use. Without it, `cwtools validate --vanilla-cache` ignored the file for such a mod and checked without the base game.
 * `cwtools validate --vanilla-cache` warns when the cache was built with different rules. It used to say nothing, even though some base game names could be missing.
 * `cwtools validate --inventory <FILE>` writes a JSON list of the script files the run read and of every scripted trigger and effect, each with the layer it comes from (mod, parent or base game). (#1712)
-* Hearts of Iron IV modifiers accept variables, constants and `yes` or `no` when the base game is not loaded, as they do when it is. `war_support_factor = var:my_var` and `weekly_manpower = yes` were reported as not being a number. A plain word such as `stability_factor = high` is still reported. (#1842)
-* Mistakes inside a Hearts of Iron IV equipment module slot are now reported, such as a module category that does not exist. The rules let a slot be a block or the word `inherit`, and the `inherit` rule used to accept any block. (#1841)
-* HOI4: mistakes inside an event's `title = { ... }` and `desc = { ... }` are reported, including unknown triggers in `trigger = { ... }`. Nothing in those blocks was checked before.
-* HOI4: report a misspelled country or scope where a country is expected, such as `original_tag = GERM` or `has_war_with = ROOTT`. Only names shaped like a tag, such as `ZZZ`, were reported before. This needs the base game loaded.
-* HOI4: warn about a flag that is checked or cleared but that nothing sets (CW296), such as a misspelled `has_country_flag = my_flagg`. This needs the base game loaded.
-* HOI4: flags, event targets and other names set inside `for_each_loop`, `for_loop_effect` and similar loops are now known, so completion offers them. The base game is read again once after this update.
 
 ### 4.2.1
 
