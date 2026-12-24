@@ -271,10 +271,18 @@ fn select_span<'a>(
             last = i;
         }
     }
-    match first {
-        Some(f) => (indent, &children[f..=last]),
-        None => (indent, &[]),
+    let Some(mut first) = first else {
+        return (indent, &[]);
+    };
+    // The edit starts at column 0, so it has to reprint everything on that line.
+    while first > 0 && on_one_line(arena, &children[first - 1], &children[first]) {
+        first -= 1;
     }
+    (indent, &children[first..=last])
+}
+
+fn on_one_line(arena: &Arena, prev: &Child, next: &Child) -> bool {
+    child_span(arena, prev).end.line == child_span(arena, next).start.line
 }
 
 fn child_span(arena: &Arena, child: &Child) -> SourceRange {
@@ -374,9 +382,11 @@ impl<'a> Printer<'a> {
 
     fn emit_children(&mut self, children: &[Child]) {
         for (i, child) in children.iter().enumerate() {
-            if self.is_eol_comment(children, i) {
+            if self.is_eol_comment(children, i)
+                || (i > 0 && self.continues_row(&children[i - 1], child))
+            {
                 self.push_char(' ');
-                self.emit_comment(child);
+                self.emit_child(child);
                 continue;
             }
             if i > 0 {
@@ -401,17 +411,9 @@ impl<'a> Printer<'a> {
             Child::Comment(i) => {
                 let arena = self.arena;
                 if let Some(text) = arena.comment_text(&arena.comments[*i as usize]) {
-                    self.push_str(text);
+                    // The text runs up to the `\n`, so it holds the `\r` of a CRLF.
+                    self.push_str(text.trim_end_matches('\r'));
                 }
-            }
-        }
-    }
-
-    fn emit_comment(&mut self, child: &Child) {
-        if let Child::Comment(i) = child {
-            let arena = self.arena;
-            if let Some(text) = arena.comment_text(&arena.comments[*i as usize]) {
-                self.push_str(text);
             }
         }
     }
@@ -687,9 +689,15 @@ impl<'a> Printer<'a> {
         let Child::Comment(_) = children[i] else {
             return false;
         };
-        let prev = child_span(self.arena, &children[i - 1]);
-        let cur = child_span(self.arena, &children[i]);
-        prev.end.line == cur.start.line
+        on_one_line(self.arena, &children[i - 1], &children[i])
+    }
+
+    /// Whether `next` belongs to a top-level row of values such as `1 2 3030 3133` in HOI4
+    /// `map/railways.txt`, where each line is a record.
+    fn continues_row(&self, prev: &Child, next: &Child) -> bool {
+        self.indent == 0
+            && (matches!(prev, Child::LeafValue(_)) || matches!(next, Child::LeafValue(_)))
+            && on_one_line(self.arena, prev, next)
     }
 
     fn had_blank_line(&self, prev: &Child, next: &Child) -> bool {
@@ -1372,6 +1380,46 @@ mod tests {
             format("a = { b = { c = d } e = { f = g } }\n"),
             "a = {\n    b = { c = d }\n    e = { f = g }\n}\n"
         );
+    }
+
+    #[test]
+    fn top_level_rows_of_values_stay_on_their_line() {
+        // HOI4 `map/railways.txt` holds one record per line.
+        let rows = "# level count provinces\r\n1 4 3277 11251 317 6389\r\n1 2 3030 3133 # note\r\n\r\n3 2 13202 741\r\n";
+        assert_eq!(fmt(rows), rows);
+        assert_eq!(fmt("1  2\t3030 3133 \n1 70\n"), "1 2 3030 3133\n1 70\n");
+        assert_eq!(fmt("1 1 4=5 6\n1 1 7\n"), "1 1 4 = 5 6\n1 1 7\n");
+
+        let narrow = FormatOptions {
+            max_line_width: 10,
+            ..FormatOptions::default()
+        };
+        assert_eq!(fmt_opts(rows, narrow), rows, "a long row is not wrapped");
+        assert_eq!(fmt("a=1 b=2\n"), "a = 1\nb = 2\n", "statements still split");
+    }
+
+    #[test]
+    fn range_format_keeps_what_precedes_the_selection_on_its_line() {
+        let table = table();
+        for (src, line, cols, expected) in [
+            ("1 4 3277 11251\n", 1, (4, 8), "1 4 3277 11251\n"),
+            ("1 70\n1  4  3277\n", 2, (6, 10), "1 70\n1 4 3277\n"),
+            ("a=1 b=2\n", 1, (4, 7), "a = 1\nb = 2\n"),
+            (
+                "root = {\n    a=1 b=2\n}\n",
+                2,
+                (8, 11),
+                "root = {\n    a = 1\n    b = 2\n}\n",
+            ),
+        ] {
+            let range = SourceRange {
+                start: SourcePos { line, col: cols.0 },
+                end: SourcePos { line, col: cols.1 },
+            };
+            let edits =
+                format_range_edits(src, &table, &FormatOptions::default(), range).expect("parse");
+            assert_eq!(crate::fix::apply_edits(src, &edits), expected, "{src:?}");
+        }
     }
 
     #[test]
