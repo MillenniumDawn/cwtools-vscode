@@ -143,7 +143,7 @@ pub fn ruleset_shape_hash(ruleset: &RuleSet) -> String {
                     Some(format!("{field}|{}|{}|{}", l.primary, l.required, l.optional))
                 })
                 .collect::<Vec<_>>();
-            format!(
+            let mut shape = format!(
                 "{}|nf={}|paths={}|strict={}|file={}|ext={}|loc={}|skip={}|sw={}|tpf={}|kp={}|tkf={:?}|uniq={}|subs={}",
                 t.name,
                 t.name_field.as_deref().unwrap_or(""),
@@ -159,7 +159,13 @@ pub fn ruleset_shape_hash(ruleset: &RuleSet) -> String {
                 t.type_key_filter,
                 t.unique,
                 subs.join(";"),
-            )
+            );
+            // Added only when set, so caches built from rules without it stay valid.
+            if let Some(prefix) = &t.name_prefix {
+                shape.push_str("|np=");
+                shape.push_str(prefix);
+            }
+            shape
         })
         .collect();
     parts.extend(ruleset.complex_enums.iter().map(complex_enum_shape));
@@ -1295,6 +1301,7 @@ mod tests {
             starts_with: None,
             type_per_file: false,
             key_prefix: None,
+            name_prefix: None,
             warning_only: false,
             unique: false,
             should_be_referenced: false,
@@ -1356,6 +1363,14 @@ mod tests {
                 "path_extension",
                 types(
                     "path_extension = .gfx",
+                    "size = big",
+                    "## primary\nname = \"$\"",
+                ),
+            ),
+            (
+                "name_prefix",
+                types(
+                    "name_prefix = GFX_",
                     "size = big",
                     "## primary\nname = \"$\"",
                 ),
