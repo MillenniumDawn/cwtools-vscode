@@ -1,5 +1,6 @@
 ### Unreleased
 
+* Go to Definition on a country tag used as a scope key, as in `UKR = { annex = yes }`, opens its line in `common/country_tags` instead of icon or portrait files that use the tag as a name. Hover on such a key no longer calls it an effect. (#1867)
 * Go to Definition on a country tag, as in `tag = UKR`, opens its line in `common/country_tags` instead of icon or portrait files that use the tag as a name. Values of other enums collected from the mod, such as technology categories, open where the mod defines them rather than the rules file. On `yes` or `no` it no longer opens a scripted effect of that name. (#1860)
 * Hearts of Iron IV `map/railways.txt` and `map/supply_nodes.txt` are now checked. A row with a missing or non-numeric field is reported (CW293), as are a railway that lists fewer provinces than its count (CW294) and a province that is not in the map (CW295). (#1722)
 * Formatting keeps each row of `map/railways.txt` and `map/supply_nodes.txt` on its line. It used to put every number on its own line, which destroyed the file. (#1722)

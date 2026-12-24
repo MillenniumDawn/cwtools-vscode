@@ -18,7 +18,7 @@ use cwtools_validation::position::rules_at_pos;
 
 use crate::cursor::{
     CursorResolution, RuleCursorInfo, enum_has_value, hint_from_rule_left, hint_from_rule_right,
-    scope_link_key_type, scope_value_type_ref,
+    scope_link_key_hint, scope_value_type_ref,
 };
 use crate::paths::{canonicalize_uri_string, canonicalize_url, logical_path_from_uri};
 use crate::state::{
@@ -295,13 +295,13 @@ impl Backend {
         }
         if !leaf.in_value
             && !leaf.key.is_empty()
-            && !matches!(hint, ReferenceHint::TypeRef { .. })
-            && let Some(type_name) = scope_link_key_type(rs, &info_guard.type_index, &leaf.key)
+            && !matches!(
+                hint,
+                ReferenceHint::TypeRef { .. } | ReferenceHint::EnumRef { .. }
+            )
+            && let Some(key_hint) = scope_link_key_hint(rs, &info_guard.type_index, &leaf.key)
         {
-            hint = ReferenceHint::TypeRef {
-                type_name,
-                value: leaf.key.clone(),
-            };
+            hint = key_hint;
             description = None;
             scope_link_key = true;
         }
