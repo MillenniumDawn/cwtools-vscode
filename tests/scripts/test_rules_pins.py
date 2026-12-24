@@ -198,10 +198,12 @@ def test_the_checked_in_legacy_manifest_still_suits_old_versions() -> None:
     assert set(pins) == set(PINS), "4.2.0 rejects any other game list"
     assert pins["stellaris"] == "99147efe8072b331005b50536762dcc0b8573224"
     assert pins["eu4"] == "a85622d368bbb7afca938ed70fdd5eda44aec769"
+    assert pins["hoi4"] == "c357fb322f58ed287f0c1f520e933e30701f64f6"
 
 
 @pytest.mark.parametrize(
-    ("game", "legacy_moves"), [("hoi4", True), ("stellaris", False), ("eu4", False)]
+    ("game", "legacy_moves"),
+    [("ck3", True), ("hoi4", False), ("stellaris", False), ("eu4", False)],
 )
 def test_a_refresh_leaves_the_frozen_legacy_pins_alone(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, game: str, legacy_moves: bool
