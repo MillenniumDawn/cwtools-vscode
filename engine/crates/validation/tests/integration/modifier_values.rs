@@ -1,5 +1,6 @@
 //! The value of a HOI4 modifier that only the modifier list names, so that no
-//! rule matches it once the base game is loaded (#1822).
+//! rule matches it once the base game is loaded (#1822). Without it, a rule that
+//! cannot tell takes the modifier (#1842).
 
 use std::collections::{HashMap, HashSet};
 
@@ -71,6 +72,10 @@ fn modifier(body: &str) -> Vec<String> {
     findings(&format!("modifier = {{\n{body}\n}}"), Game::Hoi4, true)
 }
 
+fn modifier_without_base_game(body: &str) -> Vec<String> {
+    findings(&format!("modifier = {{\n{body}\n}}"), Game::Hoi4, false)
+}
+
 #[test]
 fn a_wrong_value_is_reported_with_and_without_the_base_game() {
     let body = "modifier = { stability_factor = high }";
@@ -113,6 +118,7 @@ stability_factor = my_var
 stability_factor = MY_VAR
 stability_factor = faction_leader";
     assert_eq!(modifier(body), Vec::<String>::new());
+    assert_eq!(modifier_without_base_game(body), Vec::<String>::new());
 }
 
 #[test]
@@ -128,6 +134,11 @@ fn a_loop_variable_passes() {
         Vec::<String>::new()
     );
     assert_eq!(findings(&body("high"), Game::Hoi4, true), [WRONG]);
+    assert_eq!(
+        findings(&body("counter"), Game::Hoi4, false),
+        Vec::<String>::new()
+    );
+    assert_eq!(findings(&body("high"), Game::Hoi4, false), [WRONG]);
 }
 
 /// The word may be a base-game variable.
@@ -147,6 +158,7 @@ stability_factor = no
 stability_factor = Yes
 stability_factor = \"no\"";
     assert_eq!(modifier(body), Vec::<String>::new());
+    assert_eq!(modifier_without_base_game(body), Vec::<String>::new());
 }
 
 #[test]
