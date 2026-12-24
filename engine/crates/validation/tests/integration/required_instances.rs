@@ -1,0 +1,164 @@
+//! `## required_instances = { type = prefix$suffix }`: the value is fine on its own, but the
+//! game builds a name from it, and that name has to be defined.
+
+use cwtools_index::{SourceLocation, TypeIndex, TypeInstance};
+use cwtools_validation::{ErrorSeverity, ValidationError};
+
+use super::common::{Opts, validate};
+
+const RULES: &str = r#"
+types = {
+    type[sprite] = { path = "game/interface" }
+    type[unit] = {
+        path = "game/common/units"
+        subtype[ship] = { icon = ship }
+    }
+}
+unit = {
+    icon = scalar
+    sprite = scalar
+    subtype[ship] = {
+        ## required_instances = { sprite = GFX_$_white sprite = GFX_$_black }
+        sprite = scalar
+        ## severity = warning
+        ## required_instances = { sprite = GFX_$ }
+        flag = scalar
+    }
+    alias_name[effect] = alias_match_left[effect]
+}
+## required_instances = { sprite = GFX_$ }
+alias[effect:show] = scalar
+"#;
+
+fn index(sprites: &[&str]) -> TypeIndex {
+    let mut index = TypeIndex::new();
+    let instances = sprites
+        .iter()
+        .map(|name| TypeInstance {
+            name: name.to_string(),
+            location: SourceLocation {
+                line: 1,
+                col: 0,
+                end: (1, 0),
+            },
+            primary_loc_key: None,
+            required_loc_keys: Vec::new(),
+        })
+        .collect();
+    index.merge(
+        "game/interface/a.gfx",
+        [("sprite".to_string(), instances)].into_iter().collect(),
+    );
+    index.complete = true;
+    index
+}
+
+fn run(script: &str, index: &TypeIndex) -> Vec<ValidationError> {
+    validate(
+        RULES,
+        script,
+        &Opts {
+            path: "game/common/units/a.txt",
+            type_index: Some(index),
+            ..Opts::DEFAULT
+        },
+    )
+}
+
+#[test]
+fn each_missing_name_is_reported_even_beside_a_plain_rule_for_the_key() {
+    let index = index(&[
+        "GFX_destroyer_white",
+        "GFX_destroyer_black",
+        "GFX_stealth_white",
+    ]);
+    let errors = run("a = { icon = ship sprite = stealth }", &index);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].code, Some("CW500"));
+    assert_eq!(errors[0].severity, ErrorSeverity::Error);
+    assert!(
+        errors[0].message.contains("'GFX_stealth_black'"),
+        "{errors:?}"
+    );
+
+    assert_eq!(run("a = { icon = ship sprite = other }", &index).len(), 2);
+    assert!(run("a = { icon = ship sprite = destroyer }", &index).is_empty());
+    assert!(run("a = { icon = ship sprite = \"Destroyer\" }", &index).is_empty());
+}
+
+#[test]
+fn only_the_subtype_with_the_option_needs_the_names() {
+    let index = index(&["GFX_other"]);
+    assert!(run("a = { icon = tank sprite = stealth }", &index).is_empty());
+}
+
+#[test]
+fn severity_and_alias_rules_apply() {
+    let index = index(&["GFX_known"]);
+    let errors = run("a = { icon = ship sprite = $S$ flag = lost }", &index);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].severity, ErrorSeverity::Warning);
+
+    let errors = run(
+        "a = { icon = tank sprite = x show = lost show = known }",
+        &index,
+    );
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].message.contains("'GFX_lost'"), "{errors:?}");
+}
+
+const KEY_RULES: &str = r#"
+types = {
+    type[sprite] = { path = "game/interface" }
+    type[tech] = {
+        path = "game/common/units"
+        skip_root_key = techs
+        subtype[equipment] = { show_equipment = yes }
+        ## only_if_not = { equipment }
+        ## severity = warning
+        ## required_instances = { sprite = GFX_$_medium }
+        subtype[shown] = { folder = scalar }
+    }
+}
+tech = {
+    ## cardinality = 0..1
+    folder = scalar
+    ## cardinality = 0..1
+    show_equipment = bool
+}
+"#;
+
+#[test]
+fn a_subtype_needs_names_built_from_the_definition_key() {
+    let index = index(&["GFX_known_medium"]);
+    let run = |script: &str| {
+        let opts = Opts {
+            path: "game/common/units/a.txt",
+            type_index: Some(&index),
+            ..Opts::DEFAULT
+        };
+        validate(KEY_RULES, script, &opts)
+    };
+    let errors = run("techs = {\n\tknown = { folder = a }\n\tlost = { folder = a }\n}");
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].code, Some("CW500"));
+    assert_eq!(errors[0].severity, ErrorSeverity::Warning);
+    assert_eq!(errors[0].line, 3);
+    assert!(
+        errors[0].message.contains("'GFX_lost_medium'"),
+        "{errors:?}"
+    );
+
+    // Never drawn in the tree, or drawn with the equipment's own icon.
+    assert!(run("techs = { lost = { show_equipment = no } }").is_empty());
+    assert!(run("techs = { lost = { folder = a show_equipment = yes } }").is_empty());
+}
+
+#[test]
+fn nothing_is_reported_without_a_complete_index() {
+    let mut partial = index(&["GFX_other"]);
+    partial.complete = false;
+    let script = "a = { icon = ship sprite = stealth }";
+    assert!(run(script, &partial).is_empty());
+    assert!(run(script, &index(&[])).is_empty());
+}
