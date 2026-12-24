@@ -382,7 +382,7 @@ pub fn vanilla_gated_checks(game: Game, has_vanilla: bool) -> &'static [&'static
     }
     match game {
         Game::Stellaris => &["CW113", "CW222", "CW227", "CW229", "CW250", "CW500"],
-        Game::Hoi4 => &["CW113", "CW222", "CW292", "CW500"],
+        Game::Hoi4 => &["CW113", "CW222", "CW292", "CW296", "CW500"],
         _ => &["CW113", "CW222", "CW500"],
     }
 }
@@ -3103,7 +3103,7 @@ mod tests {
     fn vanilla_gated_checks_name_the_families_that_go_quiet() {
         assert_eq!(
             vanilla_gated_checks(Game::Hoi4, false),
-            ["CW113", "CW222", "CW292", "CW500"]
+            ["CW113", "CW222", "CW292", "CW296", "CW500"]
         );
         assert_eq!(
             vanilla_gated_checks(Game::Stellaris, false),

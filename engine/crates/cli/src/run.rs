@@ -777,7 +777,10 @@ mod tests {
     #[test]
     fn vanilla_notice_names_the_disabled_checks_and_the_flags() {
         let msg = vanilla_notice(Game::Hoi4, false).expect("notice without vanilla data");
-        assert!(msg.contains("CW113, CW222, CW292, CW500"), "got: {msg}");
+        assert!(
+            msg.contains("CW113, CW222, CW292, CW296, CW500"),
+            "got: {msg}"
+        );
         assert!(msg.contains("--vanilla-cache"), "got: {msg}");
         // Stellaris adds the ship-design and planet-killer families.
         let stl = vanilla_notice(Game::Stellaris, false).expect("notice without vanilla data");

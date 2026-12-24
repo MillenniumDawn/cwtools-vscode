@@ -303,6 +303,21 @@ pub(super) fn validate_leaf(
 
         if let NewField::VariableGetField(ns) = right {
             with_leaf_value_str(&leaf.value, table, |raw| {
+                if ns.ends_with("_flag")
+                    && !matches!(leaf.value, Value::Clause(_))
+                    && let Some(flag) = flag_never_set(ctx, ns, unquote(raw))
+                {
+                    errors.push(
+                        ValidationError::from_code(
+                            &error_codes::CW296_FLAG_NEVER_SET,
+                            file_path,
+                            leaf.pos.start.line,
+                            leaf.pos.start.col,
+                            &[flag],
+                        )
+                        .with_end(leaf.pos.end),
+                    );
+                }
                 check_variable_get(
                     ctx,
                     ns,
@@ -337,6 +352,31 @@ pub(super) fn validate_leaf(
             report_unexpected_value(ctx, leaf, right, opts, errors);
         }
     }
+}
+
+/// `flag` when nothing sets a HOI4 flag that could have this name.
+fn flag_never_set<'v>(ctx: &ValidationCtx, namespace: &str, flag: &'v str) -> Option<&'v str> {
+    // `[...]` and `$PARAM$` complete the name only at run time.
+    if ctx.game != Some(Game::Hoi4) || flag.contains(['[', '$']) {
+        return None;
+    }
+    let name = flag.split('@').next().filter(|name| !name.is_empty())?;
+    let index = ctx.type_index.filter(|index| index.complete)?;
+    let set = &index.value_set_values;
+    let mut names = set.values(namespace).peekable();
+    let set_somewhere = names.peek().is_none()
+        || set.contains(namespace, name)
+        || ctx.ruleset.value_set_lookup(namespace, name) == Some(true)
+        // `my_flag_@FROM`, indexed as `my_flag_`, sets `my_flag_GER`. A literal may likewise be
+        // read as `my_flag_@FROM`.
+        || names.any(|known| {
+            let known = known.split('[').next().unwrap_or(known);
+            name.eq_ignore_ascii_case(known)
+                || (known.ends_with('_') && starts_with_ci(name, known))
+                || (name.ends_with('_') && starts_with_ci(known, name))
+                || known.is_empty()
+        });
+    (!set_somewhere).then_some(flag)
 }
 
 fn names_a_country(field: &NewField) -> bool {
