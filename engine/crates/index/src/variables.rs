@@ -425,6 +425,12 @@ fn variable_def(name: String, value: Option<String>, pos: SourceRange) -> Define
     }
 }
 
+/// The variable that a field such as `value = my_var` of a loop names. `v` and `i` are every
+/// loop's default names, not definitions.
+pub(crate) fn named_variable(name: String, pos: SourceRange) -> Option<DefinedVariable> {
+    (!matches!(name.as_str(), "" | "v" | "i")).then(|| variable_def(name, None, pos))
+}
+
 /// Nonrecursive core for one effect body: collect explicit `var`/`variable`
 /// forms (and `array`) or shorthand assignments. `outputs` pairs each field the
 /// rules give the effect with the value set it fills, so
@@ -442,33 +448,31 @@ pub(crate) fn extract_set_variable_defs_block(
     for child in children {
         if let Child::Leaf(li) = child {
             let leaf = &arena.leaves[*li as usize];
-            let is_var_key = table
+            let (is_var_key, is_array_key, is_output) = table
                 .with_string(leaf.key.normal, |k| {
-                    k.eq_ignore_ascii_case("var")
-                        || k.eq_ignore_ascii_case("variable")
-                        || k.eq_ignore_ascii_case("array")
+                    let fills = |(field, ns): &(String, String)| {
+                        matches!(ns.as_str(), "variable" | "array") && k.eq_ignore_ascii_case(field)
+                    };
+                    (
+                        k.eq_ignore_ascii_case("var") || k.eq_ignore_ascii_case("variable"),
+                        k.eq_ignore_ascii_case("array"),
+                        outputs.iter().any(fills),
+                    )
                 })
-                .unwrap_or(false);
-            if is_var_key {
+                .unwrap_or_default();
+            // `for_each_loop = { array = my_array }` reads the array, and its rules say so.
+            if is_var_key || (is_array_key && (is_output || outputs.is_empty())) {
                 let v = leaf_value_string(&leaf.value, table);
                 if !v.is_empty() {
                     out.push(variable_def(v, sibling_value.clone(), leaf.pos));
                 }
-                explicit = true;
-            } else if table
-                .with_string(leaf.key.normal, |k| {
-                    outputs
-                        .iter()
-                        .any(|(field, ns)| ns == "variable" && k.eq_ignore_ascii_case(field))
-                })
-                .unwrap_or(false)
-            {
-                // `v` and `i` are every loop's default names, not definitions.
-                let v = leaf_value_string(&leaf.value, table);
-                if !matches!(v.as_str(), "" | "v" | "i") {
-                    out.push(variable_def(v, None, leaf.pos));
-                }
+            } else if is_output {
+                out.extend(named_variable(
+                    leaf_value_string(&leaf.value, table),
+                    leaf.pos,
+                ));
             }
+            explicit |= is_var_key || is_array_key;
         }
     }
     if explicit {

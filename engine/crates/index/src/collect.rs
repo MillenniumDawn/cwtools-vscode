@@ -1,10 +1,11 @@
-use cwtools_parser::ast::{Arena, Child, ParsedFile, Value};
+use cwtools_parser::ast::{Arena, Child, ParsedFile, SourceRange, Value};
 use cwtools_parser::unquote;
 use cwtools_rules::rules_types::{RuleSet, SkipRootKey, TypeDefinition};
 use cwtools_string_table::string_table::StringTable;
 use std::collections::{HashMap, HashSet};
 
 use crate::dynamic_values;
+use crate::variables::named_variable;
 use crate::{
     DefinedVariable, DerivedNames, DuplicateArchetype, NormalizedPath, SourceLocation, TypeIndex,
     TypeInstance, check_path_dir_norm, get_string_or_empty, leaf_value_string,
@@ -502,26 +503,33 @@ fn collect_type_instances_inner(
     result
 }
 
-/// Add the members of value sets that a type's own fields declare, such as
-/// `slot = value_set[idea_slot]` in HOI4 idea categories or `idea_token` in the `advisor`
-/// blocks of a character. Only the file's instances of
-/// that type count, so the same key elsewhere adds nothing.
+/// Add the names that a type's own fields give value sets, such as `slot = value_set[idea_slot]`
+/// in HOI4 idea categories, `idea_token` in the `advisor` blocks of a character or the variables
+/// of a scripted GUI's `dynamic_lists`. Only the file's instances of that type count, so the
+/// same key elsewhere adds nothing.
 pub fn collect_type_value_sets(
     ruleset: &RuleSet,
     file: &ParsedFile,
     logical_path: &str,
     table: &StringTable,
-    out: &mut HashMap<String, Vec<String>>,
+    out: &mut CollectedVariablesAndValueSets,
 ) {
     let np = NormalizedPath::new(logical_path);
     let arena = &file.arena;
+    let mut add = |ns: &str, name: &str, pos: SourceRange| {
+        if ns == "variable" {
+            out.variables.extend(named_variable(name.to_string(), pos));
+        } else {
+            dynamic_values::push_member(&mut out.value_sets, ns.to_string(), name);
+        }
+    };
     for (&type_idx, fields) in ruleset.type_value_set_fields() {
         let td = &ruleset.types[type_idx];
         if !check_path_dir_norm(&td.path_options, &np) {
             continue;
         }
         let mut read_body = |children: &[Child]| {
-            dynamic_values::collect_value_set_block(fields, children, arena, table, out);
+            dynamic_values::collect_value_set_block(fields, children, arena, table, &mut add);
         };
         if td.type_per_file {
             read_body(&file.root_children);
@@ -686,11 +694,12 @@ pub fn index_discovered_files(
                     ..CollectedTypeInstances::default()
                 },
             };
+            let mut names = collect_variables_and_value_sets(&pf, ruleset, table, var_effects);
+            collect_type_value_sets(ruleset, &pf, &file.logical_path, table, &mut names);
             let CollectedVariablesAndValueSets {
                 variables,
-                mut value_sets,
-            } = collect_variables_and_value_sets(&pf, ruleset, table, var_effects);
-            collect_type_value_sets(ruleset, &pf, &file.logical_path, table, &mut value_sets);
+                value_sets,
+            } = names;
             let var_names = variables.into_iter().map(|d| d.name).collect();
             let complex = dynamic_values::collect_complex_enum_values(
                 ruleset,
@@ -1190,6 +1199,13 @@ alias[trigger:find_highest_in_array] = {
     value = value_set[variable]
     index = value_set[variable]
 }
+alias[effect:add_to_array] = {
+    array = value_set[array]
+    value = scalar
+}
+alias[effect:add_to_array] = {
+    value_set[array] = scalar
+}
 "#;
         const SCRIPT: &str = r#"
 first = {
@@ -1213,6 +1229,8 @@ second = {
 third = {
     for_each_loop = { array = members value = member set_country_flag = loop_flag }
     find_highest_in_array = { array = scores value = top_score index = i }
+    add_to_array = { array = ROOT.long_form value = 1 }
+    add_to_array = { global.short_form = 1 }
     milestones = {
         { set_variable = { var = in_unkeyed_block } set_country_flag = unkeyed_flag }
     }
@@ -1272,13 +1290,15 @@ third = {
                 "holder",
                 "deep_var",
                 "in_flag_block",
-                "members",
                 "member",
-                "scores",
                 "top_score",
+                "ROOT.long_form",
+                "global.short_form",
                 "in_unkeyed_block"
-            ]
+            ],
+            "the loop and the search read their array"
         );
+        assert_eq!(both.value_sets["array"], ["long_form", "global.short_form"]);
         assert_eq!(
             both.value_sets["country_flag"],
             [
@@ -1326,10 +1346,10 @@ character = {
             "characters = {\n\tTAG_x = {\n\t\tidea_token = outside\n\t\tadvisor = { idea_token = one }\n\t\tadvisor = { idea_token = two }\n\t\tinstance = { advisor = { idea_token = three } }\n\t}\n}\n",
             &table,
         );
-        let mut got = HashMap::new();
+        let mut got = CollectedVariablesAndValueSets::default();
         collect_type_value_sets(&rs, &file, "common/characters/TAG.txt", &table, &mut got);
         assert_eq!(
-            got,
+            got.value_sets,
             HashMap::from([(
                 "advisor_token".to_string(),
                 ["one", "two", "three"].map(String::from).to_vec()
@@ -1370,18 +1390,20 @@ idea_category = {
             "idea_categories = {\n\tpolitical = {\n\t\tslot = corruption\n\t\tslot = \"education_budget\"\n\t\tcost = 150\n\t\ttracker = x\n\t}\n}\n",
             &table,
         );
-        let mut got = HashMap::new();
+        let mut got = CollectedVariablesAndValueSets::default();
         collect_type_value_sets(&rs, &tags, "common/idea_tags/00_idea.txt", &table, &mut got);
         assert_eq!(
-            got,
+            got.value_sets,
             HashMap::from([(
                 "idea_slot".to_string(),
                 vec!["corruption".to_string(), "education_budget".to_string()]
             )])
         );
+        let variables: Vec<_> = got.variables.iter().map(|v| v.name.as_str()).collect();
+        assert_eq!(variables, ["x"]);
 
         // The same text outside the type's folder adds nothing.
-        let mut elsewhere = HashMap::new();
+        let mut elsewhere = CollectedVariablesAndValueSets::default();
         collect_type_value_sets(
             &rs,
             &tags,
@@ -1389,6 +1411,55 @@ idea_category = {
             &table,
             &mut elsewhere,
         );
-        assert!(elsewhere.is_empty(), "{elsewhere:?}");
+        assert!(elsewhere.value_sets.is_empty() && elsewhere.variables.is_empty());
+    }
+
+    #[test]
+    fn a_type_block_under_a_free_key_names_variables() {
+        let table = StringTable::new();
+        let rs = cwtools_rules::rules_converter::ast_to_ruleset(
+            &parse_string(
+                r#"
+types = {
+	type[scripted_gui] = {
+		path = "game/common/scripted_guis"
+		skip_root_key = scripted_gui
+	}
+}
+scripted_gui = {
+	dynamic_lists = {
+		header = scalar
+		value[grid_box] = {
+			index = value_set[variable]
+			value = value_set[variable]
+		}
+	}
+}
+"#,
+                &table,
+            ),
+            &table,
+        );
+        let file = parse_string(
+            "scripted_gui = {
+	my_gui = {
+		dynamic_lists = {
+			header = { index = outside }
+			my_grid = { index = my_i value = v }
+			other_grid = { value = my_v }
+		}
+	}
+}
+",
+            &table,
+        );
+        let mut got = CollectedVariablesAndValueSets::default();
+        collect_type_value_sets(&rs, &file, "common/scripted_guis/a.txt", &table, &mut got);
+        let named: Vec<_> = got
+            .variables
+            .iter()
+            .map(|v| (v.name.as_str(), v.location.line))
+            .collect();
+        assert_eq!(named, [("my_i", 5), ("my_v", 6)]);
     }
 }

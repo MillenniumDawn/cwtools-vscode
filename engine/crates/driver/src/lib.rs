@@ -382,7 +382,9 @@ pub fn vanilla_gated_checks(game: Game, has_vanilla: bool) -> &'static [&'static
     }
     match game {
         Game::Stellaris => &["CW113", "CW222", "CW227", "CW229", "CW250", "CW500"],
-        Game::Hoi4 => &["CW113", "CW222", "CW292", "CW296", "CW297", "CW500"],
+        Game::Hoi4 => &[
+            "CW113", "CW222", "CW292", "CW296", "CW297", "CW298", "CW500",
+        ],
         _ => &["CW113", "CW222", "CW500"],
     }
 }
@@ -621,10 +623,7 @@ impl Session {
                     &rules_table,
                     cwtools_validation::subtype_membership_for_instance,
                 );
-                let CollectedVariablesAndValueSets {
-                    variables,
-                    mut value_sets,
-                } = collect_variables_and_value_sets(
+                let mut names = collect_variables_and_value_sets(
                     &src.parsed,
                     &ruleset,
                     &rules_table,
@@ -635,8 +634,12 @@ impl Session {
                     &src.parsed,
                     &src.logical_path,
                     &rules_table,
-                    &mut value_sets,
+                    &mut names,
                 );
+                let CollectedVariablesAndValueSets {
+                    variables,
+                    value_sets,
+                } = names;
                 let var_names = variables.into_iter().map(|d| d.name).collect();
                 let complex = cwtools_index::dynamic_values::collect_complex_enum_values(
                     &ruleset,
@@ -3103,7 +3106,9 @@ mod tests {
     fn vanilla_gated_checks_name_the_families_that_go_quiet() {
         assert_eq!(
             vanilla_gated_checks(Game::Hoi4, false),
-            ["CW113", "CW222", "CW292", "CW296", "CW297", "CW500"]
+            [
+                "CW113", "CW222", "CW292", "CW296", "CW297", "CW298", "CW500"
+            ]
         );
         assert_eq!(
             vanilla_gated_checks(Game::Stellaris, false),

@@ -20,7 +20,7 @@ Each diagnostic the validator emits carries a `CWxxx` code. The codes mirror the
 - **Defined, emission pending (subsystem)** -- the const exists but the check is not wired in; see [Pending subsystems](#currently-not-emitted-pending-subsystems).
 - **Defined, not wired** -- the const exists but nothing emits it yet. Either it's superseded by a more specific code, or a generic check would need a complete registry to stay false-positive-safe (the project never trades correctness for coverage).
 - **Emitted (escape hatch `CWTOOLS_...`)** -- runs by default; the env var disables it.
-- **Emitted (needs a base-game index)** -- runs only when `--vanilla` or `--vanilla-cache` gave the run one. Every check with this status answers against the union of the mod's definitions and the base game's; with only the mod indexed it cannot tell a genuinely missing definition from one the base game supplies, so it reports nothing rather than flagging every vanilla reference. `cwtools validate` says so on stderr when it happens ("no base-game data loaded, so CW113, CW222, CW500 report nothing"), and carries the same line as a `::notice::` in the `github` report and a `toolConfigurationNotifications` entry in the `sarif` one. The codes are CW113, CW222, CW292, CW296, CW297, CW500 and, for Stellaris, CW227, CW229 and CW250.
+- **Emitted (needs a base-game index)** -- runs only when `--vanilla` or `--vanilla-cache` gave the run one. Every check with this status answers against the union of the mod's definitions and the base game's; with only the mod indexed it cannot tell a genuinely missing definition from one the base game supplies, so it reports nothing rather than flagging every vanilla reference. `cwtools validate` says so on stderr when it happens ("no base-game data loaded, so CW113, CW222, CW500 report nothing"), and carries the same line as a `::notice::` in the `github` report and a `toolConfigurationNotifications` entry in the `sarif` one. The codes are CW113, CW222, CW292, CW296, CW297, CW298, CW500 and, for Stellaris, CW227, CW229 and CW250.
 
 Every row carries an anchor of its lowercased code, so `#cw113` lands on CW113
 and keeps working when the headings around it change. The editor's "open
@@ -173,7 +173,7 @@ These are the core rules-engine codes. A `## severity` option on the rule overri
 | <a id="cw247"></a>CW247 | Error | Trigger/Effect/Modifier {} used in wrong scope. In {} but expect {} | A trigger, effect, or modifier rule was used in the wrong scope. | Emitted |
 | <a id="cw248"></a>CW248 | Error | Invalid scope command {} | A scope command is not valid here. | Emitted (escape hatch `CWTOOLS_NO_SCOPE_CHECKS=1`) |
 
-### CW250-CW253, CW280-CW297 -- Game-specific and cleanup hints
+### CW250-CW253, CW280-CW298 -- Game-specific and cleanup hints
 
 | ID | Severity | Message | Meaning | Status |
 |---|---|---|---|---|
@@ -198,6 +198,7 @@ These are the core rules-engine codes. A `## severity` option on the rule overri
 | <a id="cw295"></a>CW295 | Error | Province {} is not in map/definition.csv | HOI4: a railway or supply node names a province that the map in effect lacks. Province 0 is always valid. | Emitted |
 | <a id="cw296"></a>CW296 | Warning | Flag {} is never set | HOI4: a trigger or effect reads or clears a country, state, global or character flag that no loaded file sets. A flag set as `my_flag_@FROM` counts for every name that starts with `my_flag_`, and one set as `my_flag@FROM` counts for `my_flagGER`. | Emitted (needs a base-game index) |
 | <a id="cw297"></a>CW297 | Error | Event namespace {} is not declared with add_namespace | HOI4: an event ID such as `my_mod.1` uses a namespace that no loaded event file declares with `add_namespace`. Reported once per file, on the first event that uses it. | Emitted (needs a base-game index) |
+| <a id="cw298"></a>CW298 | Warning | Array {} is never filled | HOI4: a trigger or effect reads or clears an array that no loaded file fills, for example with `add_to_array` or `set_variable = { my_array^0 = 1 }`, and that is not one of the game's own. The scope in front of the name does not matter, so `my_array` counts for `global.my_array`. | Emitted (needs a base-game index) |
 
 **CW293 to CW295** read one record per line: `<level> <count> <province>...` in
 `map/railways.txt` and `<level> <province>` in `map/supply_nodes.txt`. `#` comments and

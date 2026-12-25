@@ -1,5 +1,6 @@
 use cwtools_game::constants::Game;
 use cwtools_game::scope_engine::ScopeContext;
+use cwtools_index::dynamic_values::member_name;
 use cwtools_parser::{
     ast::{SourcePos, SourceRange, Value},
     unquote,
@@ -110,7 +111,12 @@ pub(super) fn validate_leaf(
     let table = ctx.table;
     let file_path = ctx.file_path;
     let type_index = ctx.type_index;
-    if let RuleType::LeafRule { right, .. } = rule_type {
+    if let RuleType::LeafRule { left, right } = rule_type {
+        if let NewField::VariableGetField(ns) = left {
+            table.with_string(leaf.key.normal, |key| {
+                check_never_set(ctx, ns, key, leaf.pos, errors);
+            });
+        }
         if missing_value_quotes(opts, &leaf.value) {
             errors.push(value_quote_error(ctx, leaf.value_pos));
             return;
@@ -303,20 +309,8 @@ pub(super) fn validate_leaf(
 
         if let NewField::VariableGetField(ns) = right {
             with_leaf_value_str(&leaf.value, table, |raw| {
-                if ns.ends_with("_flag")
-                    && !matches!(leaf.value, Value::Clause(_))
-                    && let Some(flag) = flag_never_set(ctx, ns, unquote(raw))
-                {
-                    errors.push(
-                        ValidationError::from_code(
-                            &error_codes::CW296_FLAG_NEVER_SET,
-                            file_path,
-                            leaf.pos.start.line,
-                            leaf.pos.start.col,
-                            &[flag],
-                        )
-                        .with_end(leaf.pos.end),
-                    );
+                if !matches!(leaf.value, Value::Clause(_)) {
+                    check_never_set(ctx, ns, unquote(raw), leaf.pos, errors);
                 }
                 check_variable_get(
                     ctx,
@@ -354,14 +348,39 @@ pub(super) fn validate_leaf(
     }
 }
 
-/// `flag` when nothing sets a HOI4 flag that could have this name.
-fn flag_never_set<'v>(ctx: &ValidationCtx, namespace: &str, flag: &'v str) -> Option<&'v str> {
-    // `[...]` and `$PARAM$` complete the name only at run time.
-    if ctx.game != Some(Game::Hoi4) || flag.contains(['[', '$']) {
-        return None;
+/// Reports a HOI4 flag that no loaded file sets, or an array that none fills.
+fn check_never_set(
+    ctx: &ValidationCtx,
+    namespace: &str,
+    name: &str,
+    pos: SourceRange,
+    errors: &mut Vec<ValidationError>,
+) {
+    let code = if namespace == "array" {
+        &error_codes::CW298_ARRAY_NEVER_FILLED
+    } else if namespace.ends_with("_flag") {
+        &error_codes::CW296_FLAG_NEVER_SET
+    } else {
+        return;
+    };
+    if !may_be_set(ctx, namespace, name) {
+        let start = pos.start;
+        let error = ValidationError::from_code(code, ctx.file_path, start.line, start.col, &[name]);
+        errors.push(error.with_end(pos.end));
     }
-    let name = flag.split('@').next().filter(|name| !name.is_empty())?;
-    let index = ctx.type_index.filter(|index| index.complete)?;
+}
+
+/// Whether something sets a flag or fills an array that could have the name `raw`. Also true
+/// when that cannot be known: no base game, or a name built at run time.
+fn may_be_set(ctx: &ValidationCtx, namespace: &str, raw: &str) -> bool {
+    let Some(index) = ctx.type_index.filter(|index| index.complete) else {
+        return true;
+    };
+    let name = without_global(member_name(namespace, raw));
+    // `[...]` and `$PARAM$` complete the name only at run time.
+    if ctx.game != Some(Game::Hoi4) || name.is_empty() || raw.contains(['[', '$']) {
+        return true;
+    }
     let set = &index.value_set_values;
     // `my_flag@ROOT`, indexed as `my_flag`, sets `my_flagGER`.
     let without_tag = name
@@ -371,20 +390,30 @@ fn flag_never_set<'v>(ctx: &ValidationCtx, namespace: &str, flag: &'v str) -> Op
         .filter(|(_, tag)| index.complex_enum_values.contains(COUNTRY_TAGS, tag))
         .map(|(stem, _)| stem);
     let mut names = set.values(namespace).peekable();
-    let set_somewhere = names.peek().is_none()
+    names.peek().is_none()
         || set.contains(namespace, name)
         || ctx.ruleset.value_set_lookup(namespace, name) == Some(true)
+        // `set_variable = { my_array^0 = 1 }` fills an array as well.
+        || (namespace == "array" && is_known_variable(ctx, name))
         // `my_flag_@FROM`, indexed as `my_flag_`, sets `my_flag_GER`. A literal may likewise be
         // read as `my_flag_@FROM`.
         || names.any(|known| {
+            let known = without_global(known);
             let known = known.split('[').next().unwrap_or(known);
             name.eq_ignore_ascii_case(known)
                 || without_tag.is_some_and(|stem| stem.eq_ignore_ascii_case(known))
                 || (known.ends_with('_') && starts_with_ci(name, known))
                 || (name.ends_with('_') && starts_with_ci(known, name))
                 || known.is_empty()
-        });
-    (!set_somewhere).then_some(flag)
+        })
+}
+
+fn without_global(array: &str) -> &str {
+    if starts_with_ci(array, "global.") {
+        &array["global.".len()..]
+    } else {
+        array
+    }
 }
 
 fn names_a_country(field: &NewField) -> bool {

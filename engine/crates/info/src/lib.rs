@@ -273,11 +273,13 @@ impl FileCollector {
             InfoService::index_child_heuristic(child, &ast.arena, table, type_names, &mut info);
         }
 
+        let mut names =
+            collect_variables_and_value_sets(ast, ruleset, table, Some(self.var_effects.as_ref()));
+        cwtools_index::collect_type_value_sets(ruleset, ast, logical_path, table, &mut names);
         let CollectedVariablesAndValueSets {
             variables: set_vars,
-            mut value_sets,
-        } = collect_variables_and_value_sets(ast, ruleset, table, Some(self.var_effects.as_ref()));
-        cwtools_index::collect_type_value_sets(ruleset, ast, logical_path, table, &mut value_sets);
+            value_sets,
+        } = names;
         let complex_enum_values = cwtools_index::dynamic_values::collect_complex_enum_values(
             ruleset,
             ast,

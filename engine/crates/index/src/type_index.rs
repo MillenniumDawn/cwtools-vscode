@@ -369,10 +369,10 @@ impl VarIndex {
         len
     }
 
-    /// Normalized lookup key for a raw variable token: lowercased, unquoted, the base
-    /// before any `@`-concatenation, the last `.`- or `:`-segment of that base, and before
-    /// any `?`/`^` selector. Mirrors F# `getVariableFromString` plus the read-side split:
-    /// `GER.x`, `var:x` and `my_card:x` all name `x`, in a scope read another way.
+    /// Normalized lookup key for a raw variable token: lowercased, unquoted, and the last
+    /// `.`- or `:`-segment of what precedes any `@`-concatenation and `?`/`^` selector.
+    /// Mirrors F# `getVariableFromString` plus the read-side split: `GER.x`, `var:x`,
+    /// `my_card:x` and `x^GER.y` all name `x`, in a scope read another way.
     pub fn normalize(raw: &str) -> String {
         let mut buf = String::new();
         Self::normalize_into(raw, &mut buf);
@@ -381,11 +381,10 @@ impl VarIndex {
 
     pub fn normalize_into(raw: &str, buf: &mut String) {
         let s = raw.trim().trim_matches('"');
-        let before_amp = s.split('@').next().unwrap_or(s);
-        let last_seg = before_amp.rsplit(['.', ':']).next().unwrap_or(before_amp);
-        let core = last_seg.split(['?', '^']).next().unwrap_or(last_seg);
+        let base = s.split(['@', '?', '^']).next().unwrap_or(s);
+        let last_seg = base.rsplit(['.', ':']).next().unwrap_or(base);
         buf.clear();
-        buf.extend(core.trim().chars().map(|c| c.to_ascii_lowercase()));
+        buf.extend(last_seg.trim().chars().map(|c| c.to_ascii_lowercase()));
     }
 
     pub fn add_name(&mut self, raw: &str) {
@@ -2453,6 +2452,9 @@ mod tests {
         assert!(vi.contains("bar"));
         vi.add_name("baz^2");
         assert!(vi.contains("baz"));
+        vi.add_name("ROOT.costs^ROOT.project");
+        assert!(vi.contains("costs"));
+        assert!(!vi.contains("project"));
     }
 
     #[test]
