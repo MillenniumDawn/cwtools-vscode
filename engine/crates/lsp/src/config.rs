@@ -1,3 +1,6 @@
+//! Client settings: `initialize`, configuration and workspace-folder changes, loading the rules,
+//! and the `workspace/executeCommand` handlers.
+
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

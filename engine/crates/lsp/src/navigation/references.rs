@@ -1,3 +1,5 @@
+//! Find references. Uses in open documents come from their current text, the rest from the index.
+
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 

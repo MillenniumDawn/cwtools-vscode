@@ -1,3 +1,6 @@
+//! Validation of one document, from its text to the diagnostics sent to the client. Also decides
+//! which other open documents an edit makes stale.
+
 use std::collections::HashSet;
 use std::sync::Arc;
 

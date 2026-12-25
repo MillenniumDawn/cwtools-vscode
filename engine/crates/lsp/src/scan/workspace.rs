@@ -1,3 +1,6 @@
+//! The full workspace scan: find the files, parse and index them, load the base game and
+//! localisation, validate, publish. `validate_entire_workspace_inner` runs the phases in order.
+
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -434,6 +437,9 @@ impl Backend {
         });
     }
 
+    /// Run one scan, phase by phase in the order of [`Phase`]. `quiet` is the background rescan:
+    /// it shows no progress and skips work whose inputs have not changed. Returns `false` when the
+    /// scan was cancelled or its result went stale and has to run again.
     #[tracing::instrument(skip_all)]
     async fn validate_entire_workspace_inner(
         &self,

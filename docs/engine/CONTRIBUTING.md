@@ -155,7 +155,7 @@ change nothing is easy to believe and hard to prove.
 It validates the pinned Millennium Dawn mod and diffs the report against a
 committed baseline (`scripts/md-baseline.csv`). Why it stays plain CSV is
 recorded in
-[`DIAGNOSTIC_BASELINE_STORAGE.md`](DIAGNOSTIC_BASELINE_STORAGE.md).
+[`DECISIONS.md`](DECISIONS.md).
 Run it from the repo root:
 
 ```sh

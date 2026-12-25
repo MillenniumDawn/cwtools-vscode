@@ -1,3 +1,6 @@
+//! Finds a mod's files and reads them. Applies the ignore lists, `replace_path` and parent-mod
+//! layering, detects the encoding, and keeps a scan inside its size budget.
+
 use cwtools_parser::ast::{Arena, Child, ParseError};
 use cwtools_parser::parser::{parse_string, parse_string_without_comments};
 use cwtools_string_table::fnv::{FNV_OFFSET, fnv1a};

@@ -1,3 +1,5 @@
+//! Hover text: rule descriptions, localisation, doc comments and scope context.
+
 use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::{
     Hover, HoverContents, HoverParams, MarkupContent, MarkupKind, Position, Range,
