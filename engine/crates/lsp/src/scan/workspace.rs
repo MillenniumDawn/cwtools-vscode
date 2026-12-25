@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -25,6 +26,7 @@ use crate::validate::{
     validation_error_to_diagnostic,
 };
 
+use super::loc::LocDiscovery;
 use super::vanilla::is_publication_retry;
 use super::{
     OpenDocSnapshot, ScanGuard, ScanSummary, ScannedFile, hold_parse_blocking_for_tests,
@@ -203,6 +205,90 @@ impl IndexCollector {
     }
 }
 
+/// What a scan phase hands on. `Break` ends the scan there and carries whether it completed.
+type PhaseResult<T> = ControlFlow<bool, T>;
+
+/// What every phase of one scan needs.
+struct ScanRun<'a> {
+    quiet: bool,
+    progress: Option<&'a CommandProgress>,
+    cancel: CancelFlag,
+    /// One ticker at a time, handed from phase to phase. It owns the bar between the
+    /// boundary reports, so the percentage keeps moving inside a phase (the startup scan
+    /// used to sit on "Validating workspace… 70%" for the whole of pass 2, #221).
+    ticker: PhaseTicker,
+}
+
+impl<'a> ScanRun<'a> {
+    fn new(quiet: bool, progress: Option<&'a CommandProgress>) -> Self {
+        Self {
+            quiet,
+            progress,
+            cancel: cancel_flag_of(progress),
+            ticker: PhaseTicker::inert(),
+        }
+    }
+
+    fn stop_if_cancelled(&self) -> PhaseResult<()> {
+        if self.cancel.is_cancelled() {
+            ControlFlow::Break(false)
+        } else {
+            ControlFlow::Continue(())
+        }
+    }
+}
+
+/// The scan's file set, and what the later phases need to know about how it was found.
+struct Discovery {
+    /// The mod's own `primary_len` files, then those of its parent mods.
+    files: Vec<ScannedFile>,
+    primary_len: usize,
+    extra_file_globs: Vec<String>,
+    extra_dir_globs: Vec<String>,
+    loc: Option<LocDiscovery>,
+    loc_signature: Option<u64>,
+    /// Files were skipped or the base game is missing, so no later pass may take this scan
+    /// for a complete picture.
+    scripts_incomplete: bool,
+    /// File signature and settings generation, stored when the scan completes.
+    fingerprint: (u64, u64),
+    /// Parse cache directory and settings fingerprint, `None` when there is no usable cache.
+    cache: Option<(std::path::PathBuf, u64)>,
+}
+
+/// What the parse phase keeps of each file. The four vectors are parallel to
+/// [`Discovery::files`].
+struct ParsedScan {
+    files: Vec<Option<Arc<cwtools_parser::ast::ParsedFile>>>,
+    source_hashes: Vec<Option<u64>>,
+    source_keys: Vec<Option<workspace_cache::SourceCacheKey>>,
+    inline_ignores: Vec<InlineIgnoreMap>,
+    /// The buffers open when the phase began. Their disk files were not read.
+    open_uris: HashSet<String>,
+    workspace_prefix: Option<Arc<str>>,
+}
+
+impl ParsedScan {
+    fn truncate(&mut self, len: usize) {
+        self.files.truncate(len);
+        self.source_hashes.truncate(len);
+        self.source_keys.truncate(len);
+        self.inline_ignores.truncate(len);
+    }
+}
+
+/// One validated file, ready to publish.
+type FileReport = (String, Vec<Diagnostic>, Option<u64>, InlineIgnoreMap);
+
+/// [`FileReport`] while the pass still collects each file's `<type>` uses.
+type ValidationOutcome = (
+    String,
+    Vec<Diagnostic>,
+    Option<UsedInstances>,
+    Option<u64>,
+    InlineIgnoreMap,
+);
+
 /// One line for a walk's failures: how many it skipped, and the first.
 fn summarize_failures(
     failures: &[cwtools_file_manager::file_manager::DiscoveryFailure],
@@ -305,15 +391,9 @@ impl Backend {
         }
     }
 
-    async fn enter_phase(
-        &self,
-        ticker: &mut PhaseTicker,
-        progress: Option<&CommandProgress>,
-        quiet: bool,
-        phase: Phase,
-        total: usize,
-    ) {
-        self.end_phase(ticker).await;
+    async fn enter_phase(&self, run: &mut ScanRun<'_>, phase: Phase, total: usize) {
+        self.end_phase(&mut run.ticker).await;
+        let (quiet, progress) = (run.quiet, run.progress);
         let token = progress.and_then(CommandProgress::token);
         if quiet && token.is_none() {
             return;
@@ -331,7 +411,7 @@ impl Backend {
             )
             .await;
         }
-        *ticker = start_phase(self, progress, quiet, phase, total);
+        run.ticker = start_phase(self, progress, quiet, phase, total);
     }
 
     /// End a scan that failed rather than was cancelled. The first scan's failure
@@ -441,14 +521,89 @@ impl Backend {
         progress: Option<&CommandProgress>,
         publish_throttle: WorkspacePublishThrottle,
     ) -> bool {
-        let cancel = cancel_flag_of(progress);
+        let mut run = ScanRun::new(quiet, progress);
         cwtools_profiling::log_rss("workspace_scan_start");
-        // One ticker at a time, handed from phase to phase. It owns the bar between the
-        // boundary reports, so the percentage keeps moving inside a phase (the startup scan
-        // used to sit on "Validating workspace… 70%" for the whole of pass 2, #221).
-        let mut phase = PhaseTicker::inert();
-        self.enter_phase(&mut phase, progress, quiet, Phase::Discover, 0)
-            .await;
+        match self.run_scan_phases(&mut run, publish_throttle).await {
+            ControlFlow::Continue(()) => true,
+            ControlFlow::Break(completed) => completed,
+        }
+    }
+
+    async fn run_scan_phases(
+        &self,
+        run: &mut ScanRun<'_>,
+        publish_throttle: WorkspacePublishThrottle,
+    ) -> PhaseResult<()> {
+        let mut discovery = self.discover_phase(run).await?;
+        let mut parsed = self.parse_phase(run, &discovery).await?;
+        let vanilla_revision = self
+            .vanilla_phase(run, &mut discovery.scripts_incomplete)
+            .await?;
+        let loc_incomplete = self
+            .localisation_phase(run, discovery.loc.take(), discovery.loc_signature)
+            .await?;
+
+        // Rebuild the inline-script registry from this scan (#259), so a script changed outside
+        // a watched event is picked up. A full rebuild is the only way a deleted one drops out.
+        // Buffer refreshes and watched deletes keep landing while it builds and while pass 2
+        // runs, so this window captures them and the install below replays them over the
+        // snapshot instead of clobbering them (#1239). Dropping the window before the install
+        // — a cancelled or failed pass — clears them with the snapshot they belonged to.
+        let inline_mutations =
+            InlineScriptMutationWindow::open(&self.state.inline_script_mutations);
+        let inline_scripts = (!discovery.files.is_empty()).then(|| {
+            tokio::task::block_in_place(|| {
+                self.rebuild_inline_scripts(
+                    &discovery.files,
+                    &parsed.files,
+                    &parsed.source_keys,
+                    &parsed.source_hashes,
+                    discovery.cache.as_ref(),
+                )
+            })
+        });
+
+        // Parent-mod files were only needed for the index and inline scripts;
+        // they are never validated or listed as workspace files (#786).
+        discovery.files.truncate(discovery.primary_len);
+        parsed.truncate(discovery.primary_len);
+
+        self.state
+            .index_ready
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+
+        let reports = self
+            .validate_phase(run, &discovery.files, &parsed, inline_scripts.as_ref())
+            .await?;
+        if let Some(inline_scripts) = inline_scripts {
+            self.install_inline_scripts(inline_scripts, inline_mutations);
+        } else {
+            drop(inline_mutations);
+        }
+        cwtools_profiling::log_rss("validation_done");
+        run.stop_if_cancelled()?;
+
+        let summary = self
+            .publish_phase(
+                run,
+                reports,
+                discovery.files.len(),
+                &parsed.open_uris,
+                publish_throttle,
+            )
+            .await?;
+        // Sampled on both sides of the drop; the first also closes publication.
+        cwtools_profiling::log_rss("publication_done");
+        drop(parsed);
+        cwtools_profiling::log_rss("parsed_files_dropped");
+
+        self.finish_scan(run, &discovery, loc_incomplete, vanilla_revision, summary)
+            .await
+    }
+
+    /// Find the files to scan and open the parse cache.
+    async fn discover_phase(&self, run: &mut ScanRun<'_>) -> PhaseResult<Discovery> {
+        self.enter_phase(run, Phase::Discover, 0).await;
         hold_scan_for_tests().await;
 
         let workspace_uri = self.state.config.read().workspace_uri.clone();
@@ -465,7 +620,7 @@ impl Backend {
                 self.state
                     .index_ready
                     .store(true, std::sync::atomic::Ordering::Relaxed);
-                return true;
+                return ControlFlow::Break(true);
             }
         };
 
@@ -515,13 +670,12 @@ impl Backend {
                         ),
                     )
                     .await;
-                return self.fail_scan();
+                return ControlFlow::Break(self.fail_scan());
             }
         };
         // Discovery that skips files or hits a cap is reported and the scan goes on with what
         // it found, but no later pass may take this one for a complete picture of the mod.
         let mut scripts_incomplete = false;
-        let mut loc_incomplete = false;
         if let Some(problem) = summarize_failures(&primary_report.failures) {
             scripts_incomplete = true;
             self.warn_incomplete("script discovery", &problem).await;
@@ -562,7 +716,7 @@ impl Backend {
                 }
             }
         };
-        let (loc_discovery, loc_signature) = match tokio::task::block_in_place(|| {
+        let (loc, loc_signature) = match tokio::task::block_in_place(|| {
             self.discover_loc(
                 &root_path,
                 cwtools_file_manager::file_manager::ScanBudget::default(),
@@ -575,7 +729,6 @@ impl Backend {
             Ok((discovery, signature)) => (Some(discovery), Some(signature)),
             Err(error) => {
                 // A partial discovery may not replace the last good localisation index.
-                loc_incomplete = true;
                 self.warn_incomplete("localisation discovery", &error.to_string())
                     .await;
                 (None, None)
@@ -598,7 +751,7 @@ impl Backend {
             .settings_generation
             .load(std::sync::atomic::Ordering::SeqCst);
         if quiet_pass_can_skip(
-            quiet,
+            run.quiet,
             files_to_validate.is_empty(),
             (scan_fingerprint, scan_generation),
             *self.state.last_scan_fingerprint.lock(),
@@ -608,12 +761,10 @@ impl Backend {
                 files = files_to_validate.len(),
                 "quiet scan: workspace fingerprint unchanged, skipping reindex"
             );
-            return true;
+            return ControlFlow::Break(true);
         }
 
-        if cancel.is_cancelled() {
-            return false;
-        }
+        run.stop_if_cancelled()?;
         // Lists are replaced one by one below, so nothing is judged missing until all are in.
         // Should this scan not finish, the next quiet pass must not skip.
         if self.set_province_snapshot(None) {
@@ -621,7 +772,7 @@ impl Backend {
         }
 
         let parent_count = parent_files.len();
-        let mut scan_files: Vec<ScannedFile> = files_to_validate
+        let files: Vec<ScannedFile> = files_to_validate
             .into_iter()
             .map(|path| ScannedFile {
                 uri: path_to_uri(&path),
@@ -656,7 +807,7 @@ impl Backend {
                 .await;
         }
 
-        let (cache_info, cache_status) = {
+        let (cache, cache_status) = {
             let (cache_dir, language) = {
                 let cfg = self.state.config.read();
                 (cfg.cache_dir.clone(), cfg.language.clone())
@@ -680,8 +831,28 @@ impl Backend {
             .log_message(MessageType::INFO, cache_status)
             .await;
 
-        self.enter_phase(&mut phase, progress, quiet, Phase::Parse, scan_files.len())
-            .await;
+        ControlFlow::Continue(Discovery {
+            files,
+            primary_len,
+            extra_file_globs,
+            extra_dir_globs,
+            loc,
+            loc_signature,
+            scripts_incomplete,
+            fingerprint: (scan_fingerprint, scan_generation),
+            cache,
+        })
+    }
+
+    /// Parse every file no buffer has open, merge it into the index, and drop from the
+    /// index what is no longer on disk.
+    async fn parse_phase(
+        &self,
+        run: &mut ScanRun<'_>,
+        discovery: &Discovery,
+    ) -> PhaseResult<ParsedScan> {
+        let scan_files = &discovery.files;
+        self.enter_phase(run, Phase::Parse, scan_files.len()).await;
         hold_parse_for_tests().await;
         cwtools_profiling::log_rss("parse_collect_start");
         let open_uris: HashSet<String> = {
@@ -689,8 +860,108 @@ impl Backend {
             docs.keys().cloned().collect()
         };
 
+        let workspace_prefix = self.state.config.read().workspace_prefix.clone();
+        let outcomes = self.parse_scan_files(run, discovery, &open_uris, &workspace_prefix);
+        cwtools_profiling::log_rss("parse_collect_done");
+        // Before the cancel check, so a cancelled scan still prunes what it wrote.
+        let wrote_cache = outcomes
+            .iter()
+            .any(|outcome| outcome.as_ref().is_some_and(|outcome| !outcome.cache_hit));
+        if wrote_cache && let Some((cache_dir, fingerprint)) = discovery.cache.as_ref() {
+            workspace_cache::prune(cache_dir, *fingerprint);
+        }
+        run.stop_if_cancelled()?;
+
+        #[cfg(test)]
+        self.hold_from_async(crate::state::HoldPoint::ScanBeforeMerge);
         let mut cache_hits = 0u64;
         let mut cache_misses = 0u64;
+        let mut files = Vec::with_capacity(scan_files.len());
+        let mut source_hashes = Vec::with_capacity(scan_files.len());
+        let mut source_keys = Vec::with_capacity(scan_files.len());
+        let mut inline_ignores = Vec::with_capacity(scan_files.len());
+        for (i, (file, outcome)) in scan_files.iter().zip(outcomes).enumerate() {
+            let parsed = match outcome {
+                Some(ParseOutcome {
+                    cache_hit,
+                    parsed,
+                    source_hash,
+                    source_key,
+                    inline_ignored,
+                    ignored,
+                    collected,
+                }) => {
+                    if ignored {
+                        self.clear_ignored_file_state(&file.uri);
+                    } else {
+                        self.merge_scanned_file(file, &workspace_prefix, &parsed, collected);
+                    }
+                    if cache_hit {
+                        cache_hits += 1;
+                    } else {
+                        cache_misses += 1;
+                    }
+                    source_hashes.push(source_hash);
+                    source_keys.push(source_key);
+                    inline_ignores.push(inline_ignored);
+                    Some(Arc::new(parsed))
+                }
+                None => {
+                    if !open_uris.contains(&file.uri) {
+                        self.forget_province_list(&file.uri);
+                    }
+                    source_hashes.push(None);
+                    source_keys.push(None);
+                    inline_ignores.push(InlineIgnoreMap::new());
+                    None
+                }
+            };
+            files.push(parsed);
+            if run.quiet && i % 64 == 63 {
+                tokio::task::yield_now().await;
+            }
+            if i % 64 == 63 {
+                run.stop_if_cancelled()?;
+            }
+        }
+        // A file opened since `open_uris` was read was merged from disk. Put its buffer
+        // back, so the alias-key cache knows its unsaved sites (#1674).
+        tokio::task::block_in_place(|| self.reindex_open_scripts(&open_uris));
+        cwtools_profiling::log_rss("index_merge_done");
+
+        self.client
+            .log_message(
+                MessageType::INFO,
+                format!(
+                    "Indexing pass: {} cache hits, {} misses",
+                    cache_hits, cache_misses
+                ),
+            )
+            .await;
+
+        self.prune_missing_files(scan_files, &open_uris, discovery.scripts_incomplete)
+            .await;
+        run.stop_if_cancelled()?;
+
+        ControlFlow::Continue(ParsedScan {
+            files,
+            source_hashes,
+            source_keys,
+            inline_ignores,
+            open_uris,
+            workspace_prefix,
+        })
+    }
+
+    /// Load, or parse and cache, each file in parallel and collect its index entry. `None`
+    /// for a file that is open in a buffer, could not be read, or came after a cancel.
+    fn parse_scan_files(
+        &self,
+        run: &ScanRun<'_>,
+        discovery: &Discovery,
+        open_uris: &HashSet<String>,
+        workspace_prefix: &Option<Arc<str>>,
+    ) -> Vec<Option<ParseOutcome>> {
         use rayon::prelude::*;
         type LoadedFile = (
             bool,
@@ -702,7 +973,6 @@ impl Backend {
         // Nothing inside the parallel pass may take a `Backend` lock: the locks
         // are fair, so a queued writer would stall every worker that reads.
         let index_collector = self.index_collector();
-        let workspace_prefix = self.state.config.read().workspace_prefix.clone();
         let baseline_files: HashSet<_> = self
             .state
             .baseline
@@ -714,12 +984,12 @@ impl Backend {
         let finish =
             |file: &ScannedFile,
              (cache_hit, parsed, source_hash, inline_ignored, source_key): LoadedFile| {
-                let logical_path = scan_logical_path(file, &workspace_prefix);
+                let logical_path = scan_logical_path(file, workspace_prefix);
                 let ignored = baseline_files.contains(&file.path)
                     || cwtools_file_manager::file_manager::is_ignored_path(
                         &logical_path,
-                        &extra_file_globs,
-                        &extra_dir_globs,
+                        &discovery.extra_file_globs,
+                        &discovery.extra_dir_globs,
                     );
                 let collected = index_collector
                     .as_ref()
@@ -750,15 +1020,16 @@ impl Backend {
             .workspace_scan_budget_override
             .lock()
             .unwrap_or(max_scan_bytes);
-        let outcomes: Vec<Option<ParseOutcome>> = tokio::task::block_in_place(|| {
+        tokio::task::block_in_place(|| {
             hold_parse_blocking_for_tests();
-            scan_files
+            discovery
+                .files
                 .par_iter()
                 .map(|file| {
-                    if cancel.is_cancelled() {
+                    if run.cancel.is_cancelled() {
                         return None;
                     }
-                    phase.tick();
+                    run.ticker.tick();
                     if open_uris.contains(&file.uri) {
                         return None;
                     }
@@ -799,7 +1070,7 @@ impl Backend {
                         );
                         return None;
                     }
-                    if let Some((cd, fp)) = cache_info.as_ref()
+                    if let Some((cd, fp)) = discovery.cache.as_ref()
                         && let Some(key) = source_key.as_ref()
                         && let Some((parsed, source)) = workspace_cache::load_path_with_key(
                             cd,
@@ -839,7 +1110,7 @@ impl Backend {
                         }
                     };
                     if use_content_cache
-                        && let Some((cd, fp)) = cache_info.as_ref()
+                        && let Some((cd, fp)) = discovery.cache.as_ref()
                         && let Some(parsed) = workspace_cache::load(
                             cd,
                             *fp,
@@ -863,7 +1134,7 @@ impl Backend {
                         &text,
                         extract_inline_ignored_codes(&text),
                     );
-                    if let Some((cd, fp)) = cache_info.as_ref() {
+                    if let Some((cd, fp)) = discovery.cache.as_ref() {
                         if let Some(source_key) = source_key.as_ref() {
                             workspace_cache::store_path(
                                 cd,
@@ -896,85 +1167,16 @@ impl Backend {
                     )
                 })
                 .collect()
-        });
-        cwtools_profiling::log_rss("parse_collect_done");
-        // Before the cancel check, so a cancelled scan still prunes what it wrote.
-        let wrote_cache = outcomes
-            .iter()
-            .any(|outcome| outcome.as_ref().is_some_and(|outcome| !outcome.cache_hit));
-        if wrote_cache && let Some((cache_dir, fingerprint)) = cache_info.as_ref() {
-            workspace_cache::prune(cache_dir, *fingerprint);
-        }
-        if cancel.is_cancelled() {
-            return false;
-        }
+        })
+    }
 
-        #[cfg(test)]
-        self.hold_from_async(crate::state::HoldPoint::ScanBeforeMerge);
-        let mut parsed_files: Vec<Option<Arc<cwtools_parser::ast::ParsedFile>>> =
-            Vec::with_capacity(scan_files.len());
-        let mut source_hashes: Vec<Option<u64>> = Vec::with_capacity(scan_files.len());
-        let mut source_keys = Vec::with_capacity(scan_files.len());
-        let mut inline_ignores: Vec<InlineIgnoreMap> = Vec::with_capacity(scan_files.len());
-        for (i, (file, outcome)) in scan_files.iter().zip(outcomes).enumerate() {
-            let parsed = match outcome {
-                Some(ParseOutcome {
-                    cache_hit,
-                    parsed,
-                    source_hash,
-                    source_key,
-                    inline_ignored,
-                    ignored,
-                    collected,
-                }) => {
-                    if ignored {
-                        self.clear_ignored_file_state(&file.uri);
-                    } else {
-                        self.merge_scanned_file(file, &workspace_prefix, &parsed, collected);
-                    }
-                    if cache_hit {
-                        cache_hits += 1;
-                    } else {
-                        cache_misses += 1;
-                    }
-                    source_hashes.push(source_hash);
-                    source_keys.push(source_key);
-                    inline_ignores.push(inline_ignored);
-                    Some(Arc::new(parsed))
-                }
-                None => {
-                    if !open_uris.contains(&file.uri) {
-                        self.forget_province_list(&file.uri);
-                    }
-                    source_hashes.push(None);
-                    source_keys.push(None);
-                    inline_ignores.push(InlineIgnoreMap::new());
-                    None
-                }
-            };
-            parsed_files.push(parsed);
-            if quiet && i % 64 == 63 {
-                tokio::task::yield_now().await;
-            }
-            if i % 64 == 63 && cancel.is_cancelled() {
-                return false;
-            }
-        }
-        // A file opened since `open_uris` was read was merged from disk. Put its buffer
-        // back, so the alias-key cache knows its unsaved sites (#1674).
-        tokio::task::block_in_place(|| self.reindex_open_scripts(&open_uris));
-        cwtools_profiling::log_rss("index_merge_done");
-
-        self.client
-            .log_message(
-                MessageType::INFO,
-                format!(
-                    "Indexing pass: {} cache hits, {} misses",
-                    cache_hits, cache_misses
-                ),
-            )
-            .await;
-
+    /// Drop the index entries, overlays and diagnostics of files the walk no longer found.
+    async fn prune_missing_files(
+        &self,
+        scan_files: &[ScannedFile],
+        open_uris: &HashSet<String>,
+        scripts_incomplete: bool,
+    ) {
         let discovered_uris: HashSet<String> =
             scan_files.iter().map(|file| file.uri.clone()).collect();
         // A walk that skipped files cannot say which indexed files are gone, so nothing is pruned.
@@ -1026,27 +1228,31 @@ impl Backend {
                 }
             }
         }
+    }
 
-        if cancel.is_cancelled() {
-            return false;
-        }
-
-        self.enter_phase(&mut phase, progress, quiet, Phase::Vanilla, 0)
-            .await;
-        if let Err(error) = self.ensure_vanilla_index(progress, false, quiet).await {
+    /// Load and merge the base game, then rebuild what is derived from the whole index.
+    /// Returns the publication revision the rest of the scan is checked against.
+    async fn vanilla_phase(
+        &self,
+        run: &mut ScanRun<'_>,
+        scripts_incomplete: &mut bool,
+    ) -> PhaseResult<u64> {
+        self.enter_phase(run, Phase::Vanilla, 0).await;
+        if let Err(error) = self
+            .ensure_vanilla_index(run.progress, false, run.quiet)
+            .await
+        {
             // Without the base game the scan still validates the mod, against an index that
             // says it is incomplete. The next pass retries the base-game load.
             tracing::warn!(error = %error, "base-game indexing failed");
-            scripts_incomplete = true;
+            *scripts_incomplete = true;
             self.report_file_index_failure(self.client.log_message(
                 MessageType::WARNING,
                 format!("warning: base-game indexing incomplete: {error}"),
             ))
             .await;
         }
-        if cancel.is_cancelled() {
-            return false;
-        }
+        run.stop_if_cancelled()?;
 
         let vanilla_revision =
             match tokio::task::block_in_place(|| self.merge_pending_vanilla_index_versioned()) {
@@ -1058,12 +1264,12 @@ impl Backend {
                         format!("error: file index discovery failed: {error}"),
                     ))
                     .await;
-                    return self.fail_scan();
+                    return ControlFlow::Break(self.fail_scan());
                 }
                 Err(error) => {
                     // The staged payload is kept for the next pass, which retries the merge.
                     tracing::warn!(error = %error, "file index discovery failed");
-                    scripts_incomplete = true;
+                    *scripts_incomplete = true;
                     self.report_file_index_failure(self.client.log_message(
                         MessageType::WARNING,
                         format!("warning: file index discovery incomplete: {error}"),
@@ -1072,7 +1278,7 @@ impl Backend {
                     self.state.vanilla_state.lock().publication_revision
                 }
             };
-        self.settle_index_completeness(scripts_incomplete);
+        self.settle_index_completeness(*scripts_incomplete);
         // After the base game, whose directory the load above may have discovered.
         tokio::task::block_in_place(|| self.reload_province_map());
         tokio::task::block_in_place(|| self.reload_province_snapshot());
@@ -1083,13 +1289,24 @@ impl Backend {
         self.rebuild_modifier_keys();
         cwtools_profiling::log_rss("vanilla_done");
 
-        self.enter_phase(&mut phase, progress, quiet, Phase::Localisation, 0)
-            .await;
+        ControlFlow::Continue(vanilla_revision)
+    }
+
+    /// Rebuild the localisation index unless a quiet scan finds it unchanged. Returns
+    /// whether it is incomplete; `discovery` is `None` when the walk failed.
+    async fn localisation_phase(
+        &self,
+        run: &mut ScanRun<'_>,
+        discovery: Option<LocDiscovery>,
+        loc_signature: Option<u64>,
+    ) -> PhaseResult<bool> {
+        self.enter_phase(run, Phase::Localisation, 0).await;
+        let mut loc_incomplete = discovery.is_none();
         let loc_unchanged =
             loc_signature.is_some() && *self.state.last_loc_signature.lock() == loc_signature;
-        if quiet && loc_unchanged {
+        if run.quiet && loc_unchanged {
             tracing::info!("quiet scan: loc signature unchanged, skipping loc rebuild");
-        } else if let Some(discovery) = &loc_discovery
+        } else if let Some(discovery) = &discovery
             && !self
                 .rebuild_and_publish_discovered_loc(
                     discovery,
@@ -1100,60 +1317,25 @@ impl Backend {
             // The rebuild keeps the previous localisation index and diagnostics.
             loc_incomplete = true;
         }
-        if cancel.is_cancelled() {
-            return false;
-        }
+        run.stop_if_cancelled()?;
         *self.state.last_loc_signature.lock() = if loc_incomplete { None } else { loc_signature };
         // Taken even when a quiet scan skipped the rebuild, so every scan has the same samples.
         cwtools_profiling::log_rss("localisation_done");
+        ControlFlow::Continue(loc_incomplete)
+    }
 
-        // Rebuild the inline-script registry from this scan (#259), so a script changed outside
-        // a watched event is picked up. A full rebuild is the only way a deleted one drops out.
-        // Buffer refreshes and watched deletes keep landing while it builds and while pass 2
-        // runs, so this window captures them and the install below replays them over the
-        // snapshot instead of clobbering them (#1239). Dropping the window before the install
-        // — a cancelled or failed pass — clears them with the snapshot they belonged to.
-        let inline_mutations =
-            InlineScriptMutationWindow::open(&self.state.inline_script_mutations);
-        let fresh_inline_scripts = if scan_files.is_empty() {
-            None
-        } else {
-            Some(tokio::task::block_in_place(|| {
-                self.rebuild_inline_scripts(
-                    &scan_files,
-                    &parsed_files,
-                    &source_keys,
-                    &source_hashes,
-                    cache_info.as_ref(),
-                )
-            }))
-        };
+    /// Validate the mod's own files against the finished index.
+    async fn validate_phase(
+        &self,
+        run: &mut ScanRun<'_>,
+        scan_files: &[ScannedFile],
+        parsed: &ParsedScan,
+        inline_scripts: Option<&cwtools_validation::InlineScripts>,
+    ) -> PhaseResult<Vec<FileReport>> {
+        use rayon::prelude::*;
 
-        // Parent-mod files were only needed for the index and inline scripts;
-        // they are never validated or listed as workspace files (#786).
-        scan_files.truncate(primary_len);
-        parsed_files.truncate(primary_len);
-        source_hashes.truncate(primary_len);
-        inline_ignores.truncate(primary_len);
-
-        self.state
-            .index_ready
-            .store(true, std::sync::atomic::Ordering::Relaxed);
-
-        self.enter_phase(
-            &mut phase,
-            progress,
-            quiet,
-            Phase::Validate,
-            scan_files.len(),
-        )
-        .await;
-        let mut total_errors = 0usize;
-        let mut total_warnings = 0usize;
-        let mut total_infos = 0usize;
-        let mut total_hints = 0usize;
-        let mut files_with_errors = 0usize;
-        let total_files = scan_files.len();
+        self.enter_phase(run, Phase::Validate, scan_files.len())
+            .await;
         let scan_game = self.state.config.read().game();
         let (scan_ruleset, scan_registry, modifier_keys_snap): (
             Option<Arc<RuleSet>>,
@@ -1186,21 +1368,14 @@ impl Backend {
         } else {
             Vec::new()
         };
-        type ValidationOutcome = (
-            String,
-            Vec<Diagnostic>,
-            Option<UsedInstances>,
-            Option<u64>,
-            InlineIgnoreMap,
-        );
         let type_index_snap = Arc::clone(&self.state.info_service.read().type_index);
         let loc_index_snap = self.state.loc_index.read().clone();
         // Parallel vectors built lock-step in the index phase; `chunks().zip()` truncates to
         // the shortest on mismatch, so fail fast and let a length bug surface instead of
         // silently dropping diagnostics.
-        assert_eq!(scan_files.len(), parsed_files.len());
-        assert_eq!(scan_files.len(), source_hashes.len());
-        assert_eq!(scan_files.len(), inline_ignores.len());
+        assert_eq!(scan_files.len(), parsed.files.len());
+        assert_eq!(scan_files.len(), parsed.source_hashes.len());
+        assert_eq!(scan_files.len(), parsed.inline_ignores.len());
         let registry = scan_registry.as_ref();
         let prepared = scan_ruleset.as_ref().map(|ruleset| {
             make_prepared(
@@ -1211,19 +1386,19 @@ impl Backend {
                 &modifier_keys_snap,
                 loc_index_snap.as_deref(),
                 None,
-                fresh_inline_scripts.as_ref(),
+                inline_scripts,
                 registry,
                 scope_checks,
                 var_checks,
             )
         });
         let Some(mut results): Option<Vec<ValidationOutcome>> = chunked_par_filter_map(
-            &scan_files,
-            &parsed_files,
-            &source_hashes,
-            &inline_ignores,
+            scan_files,
+            &parsed.files,
+            &parsed.source_hashes,
+            &parsed.inline_ignores,
             PASS2_CHUNK_SIZE,
-            &cancel,
+            &run.cancel,
             ChunkMapper {
                 map: |file: &ScannedFile,
                       parsed_opt: &Option<Arc<cwtools_parser::ast::ParsedFile>>,
@@ -1231,12 +1406,12 @@ impl Backend {
                       inline_ignored: &InlineIgnoreMap| {
                     #[cfg(test)]
                     self.hold(crate::state::HoldPoint::Pass2Mid);
-                    if cancel.is_cancelled() {
+                    if run.cancel.is_cancelled() {
                         return None;
                     }
-                    phase.tick();
-                    let parsed = parsed_opt.as_ref()?;
-                    if open_uris.contains(&file.uri) {
+                    run.ticker.tick();
+                    let parsed_file = parsed_opt.as_ref()?;
+                    if parsed.open_uris.contains(&file.uri) {
                         return None;
                     }
                     let no_lines = DocLines::none();
@@ -1244,14 +1419,17 @@ impl Backend {
                         Some(prepared) => validate_parsed_with_indexes(
                             FilePaths {
                                 identity: &file.uri,
-                                logical: &scan_logical_path(file, &workspace_prefix),
+                                logical: &scan_logical_path(file, &parsed.workspace_prefix),
                             },
-                            parsed,
+                            parsed_file,
                             prepared,
                             &no_lines,
                             track_uses,
                         ),
-                        None => (parse_errors_to_diagnostics(&parsed.errors, &no_lines), None),
+                        None => (
+                            parse_errors_to_diagnostics(&parsed_file.errors, &no_lines),
+                            None,
+                        ),
                     };
                     Some((
                         file.uri.clone(),
@@ -1273,10 +1451,10 @@ impl Backend {
         )
         .await
         else {
-            return false;
+            return ControlFlow::Break(false);
         };
         if track_uses
-            && !cancel.is_cancelled()
+            && !run.cancel.is_cancelled()
             && let Some(prepared) = &prepared
         {
             let unrecorded: Vec<(String, Arc<cwtools_parser::ast::ParsedFile>)> = {
@@ -1294,7 +1472,7 @@ impl Backend {
                     .map(|(u, ast)| {
                         #[cfg(test)]
                         self.hold(crate::state::HoldPoint::OpenUses);
-                        let logical = logical_path_from_uri(u, &workspace_prefix);
+                        let logical = logical_path_from_uri(u, &parsed.workspace_prefix);
                         let paths = FilePaths {
                             identity: u,
                             logical: &logical,
@@ -1321,7 +1499,7 @@ impl Backend {
             }
             let (merged, revision) = {
                 let mut store = self.state.type_uses.write();
-                store.retain(|uri, _| open_uris.contains(uri));
+                store.retain(|uri, _| parsed.open_uris.contains(uri));
                 for (uri, uses) in &*store {
                     if !owned.contains_key(uri) {
                         merged.merge_from(uses);
@@ -1355,21 +1533,30 @@ impl Backend {
         drop(type_index_snap);
         #[cfg(test)]
         self.hold_from_async(crate::state::HoldPoint::Pass2SnapshotDropped);
-        if let Some(inline_scripts) = fresh_inline_scripts {
-            self.install_inline_scripts(inline_scripts, inline_mutations);
-        } else {
-            drop(inline_mutations);
-        }
-        let mut results: Vec<(String, Vec<Diagnostic>, Option<u64>, InlineIgnoreMap)> = results
-            .into_iter()
-            .map(|(uri, diagnostics, _, source_hash, inline_ignored)| {
-                (uri, diagnostics, source_hash, inline_ignored)
-            })
-            .collect();
-        cwtools_profiling::log_rss("validation_done");
-        if cancel.is_cancelled() {
-            return false;
-        }
+        ControlFlow::Continue(
+            results
+                .into_iter()
+                .map(|(uri, diagnostics, _, source_hash, inline_ignored)| {
+                    (uri, diagnostics, source_hash, inline_ignored)
+                })
+                .collect(),
+        )
+    }
+
+    /// Publish what the scan found, and clear the files that no longer have anything.
+    async fn publish_phase(
+        &self,
+        run: &mut ScanRun<'_>,
+        mut results: Vec<FileReport>,
+        total_files: usize,
+        open_uris: &HashSet<String>,
+        publish_throttle: WorkspacePublishThrottle,
+    ) -> PhaseResult<ScanSummary> {
+        let mut total_errors = 0usize;
+        let mut total_warnings = 0usize;
+        let mut total_infos = 0usize;
+        let mut total_hints = 0usize;
+        let mut files_with_errors = 0usize;
         let validated_files = results.len();
         // Provinces in no region or state are reported on the map, which is not a scanned file.
         let province_revision = self.province_revision();
@@ -1389,12 +1576,11 @@ impl Backend {
         let capture_baseline = self.state.baseline.lock().capturing();
         let mut published_this_scan = std::collections::HashSet::with_capacity(publish_total);
 
-        self.enter_phase(&mut phase, progress, quiet, Phase::Publish, publish_total)
-            .await;
+        self.enter_phase(run, Phase::Publish, publish_total).await;
         for (i, (uri, mut diagnostics, source_hash, inline_ignored)) in
             results.into_iter().enumerate()
         {
-            phase.tick();
+            run.ticker.tick();
             crate::validate::drop_inline_suppressed(&mut diagnostics, &inline_ignored);
             // Before the count, so the summary matches what Problems lists.
             diagnostics
@@ -1437,9 +1623,7 @@ impl Backend {
             if publish_throttle.should_wait_after(i) {
                 publish_throttle.wait().await;
                 tokio::task::yield_now().await;
-                if cancel.is_cancelled() {
-                    return false;
-                }
+                run.stop_if_cancelled()?;
             }
         }
 
@@ -1459,13 +1643,11 @@ impl Backend {
             if publish_throttle.should_wait_after(i) {
                 publish_throttle.wait().await;
                 tokio::task::yield_now().await;
-                if cancel.is_cancelled() {
-                    return false;
-                }
+                run.stop_if_cancelled()?;
             }
         }
 
-        let summary = ScanSummary {
+        ControlFlow::Continue(ScanSummary {
             total_files,
             validated_files,
             files_with_errors,
@@ -1473,29 +1655,36 @@ impl Backend {
             total_warnings,
             total_infos,
             total_hints,
-        };
+        })
+    }
 
-        // Sampled on both sides of the drop; the first also closes publication.
-        cwtools_profiling::log_rss("publication_done");
-        drop(parsed_files);
-        cwtools_profiling::log_rss("parsed_files_dropped");
-
-        self.end_phase(&mut phase).await;
+    /// Report the finished scan, refresh the open buffers, and commit its summary and
+    /// fingerprint unless a base-game publication overtook it.
+    async fn finish_scan(
+        &self,
+        run: &mut ScanRun<'_>,
+        discovery: &Discovery,
+        loc_incomplete: bool,
+        vanilla_revision: u64,
+        summary: ScanSummary,
+    ) -> PhaseResult<()> {
+        self.end_phase(&mut run.ticker).await;
         if self.publication_moved(vanilla_revision) {
-            return false;
+            return ControlFlow::Break(false);
         }
         self.client
             .log_message(
                 MessageType::INFO,
                 format!(
                     "Workspace validation complete: {} errors across {} files",
-                    total_errors, total_files
+                    summary.total_errors, summary.total_files
                 ),
             )
             .await;
 
         let ws_prefix = self.state.config.read().workspace_prefix.clone();
-        let file_list: Vec<serde_json::Value> = scan_files
+        let file_list: Vec<serde_json::Value> = discovery
+            .files
             .iter()
             .map(|file| {
                 let logical_path = logical_path_from_uri(&file.uri, &ws_prefix);
@@ -1554,16 +1743,16 @@ impl Backend {
         let vanilla = self.state.vanilla_state.lock();
         if vanilla.publication_revision != vanilla_revision {
             *self.state.last_scan_fingerprint.lock() = None;
-            return false;
+            return ControlFlow::Break(false);
         }
         *self.state.last_scan_summary.lock() = Some(summary);
-        if scripts_incomplete || loc_incomplete {
+        if discovery.scripts_incomplete || loc_incomplete {
             // An earlier fingerprint must not let a quiet pass skip the retry.
             *self.state.last_scan_fingerprint.lock() = None;
-        } else if !scan_files.is_empty() {
-            *self.state.last_scan_fingerprint.lock() = Some((scan_fingerprint, scan_generation));
+        } else if !discovery.files.is_empty() {
+            *self.state.last_scan_fingerprint.lock() = Some(discovery.fingerprint);
         }
-        true
+        ControlFlow::Continue(())
     }
 
     /// Build a fresh inline registry. Open buffers take precedence; otherwise share the

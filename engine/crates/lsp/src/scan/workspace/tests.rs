@@ -2214,15 +2214,13 @@ async fn a_quiet_phase_with_a_token_still_reports_against_it() {
         false,
     )
     .await;
-    let mut ticker = PhaseTicker::inert();
-    backend
-        .enter_phase(&mut ticker, Some(&progress), true, Phase::Validate, 4)
-        .await;
+    let mut run = ScanRun::new(true, Some(&progress));
+    backend.enter_phase(&mut run, Phase::Validate, 4).await;
     assert!(
         progress.reports_sent() >= 1,
         "the phase boundary must reach the command token"
     );
-    ticker.tick();
+    run.ticker.tick();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     while progress.reports_sent() < 2 && std::time::Instant::now() < deadline {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
@@ -2231,7 +2229,8 @@ async fn a_quiet_phase_with_a_token_still_reports_against_it() {
         progress.reports_sent() >= 2,
         "a sampler tick must reach the command token"
     );
-    let summary = ticker
+    let summary = run
+        .ticker
         .stop()
         .expect("a quiet phase carrying a command token must still be sampled");
     assert!(
@@ -2250,13 +2249,11 @@ async fn a_quiet_phase_with_a_token_still_reports_against_it() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_quiet_phase_with_no_token_stays_inert() {
     let backend = test_backend();
-    let mut ticker = PhaseTicker::inert();
-    backend
-        .enter_phase(&mut ticker, None, true, Phase::Validate, 4)
-        .await;
-    ticker.tick();
+    let mut run = ScanRun::new(true, None);
+    backend.enter_phase(&mut run, Phase::Validate, 4).await;
+    run.ticker.tick();
     assert!(
-        ticker.stop().is_none(),
+        run.ticker.stop().is_none(),
         "a quiet pass with no command token must get an inert ticker"
     );
     assert!(!backend.state.loading_bar_active.load(Ordering::SeqCst));
