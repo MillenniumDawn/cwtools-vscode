@@ -50,6 +50,7 @@ pub(crate) fn run_game_validators(ctx: &ValidationCtx, game: Game) -> Vec<Valida
             focus_anchors::check(ast, table, file_path, &mut errors);
             hoi4::provinces::check(ctx, &mut errors);
             hoi4::map_rows::check(ctx, &mut errors);
+            hoi4::events::check(ctx, &mut errors);
         }
         _ => {}
     }
