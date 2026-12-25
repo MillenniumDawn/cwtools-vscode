@@ -21,7 +21,7 @@ pub use filter::{CONTEXT_CAP, CONTEXT_COMPLETE_THRESHOLD, prepare_context_items}
 pub(crate) use filter::{
     anchor_items, anchor_names, best_matches, filter_by_token, sort_for_kind, subsequence_match,
 };
-pub(crate) use snippets::generate_node_snippet;
+pub(crate) use snippets::{generate_node_snippet, keep_typed_operator};
 
 #[cfg(test)]
 mod tests {

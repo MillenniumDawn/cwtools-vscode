@@ -2,6 +2,7 @@
 
 * Completion treats a name with a dot, colon, dash, slash or `@` as one name. After `country_event = { id = belarus_LTB.` it lists the events of that namespace instead of 1,000 events of other files, and picking one no longer adds it behind the text that is already there. The same goes for event texts, `global.` variables and arrays, `mio:` names, names such as `GER_hans-peter_von_kirchbach`, constants such as `@my_const`, and file paths. A decimal such as `0.` no longer opens a list. (#1899)
 * Completion offers a variable that is only set as `ROOT.my_var` by its own name, so it also completes after `THIS.` or a country tag. (#1899)
+* Completing a key that already has its operator inserts only the key. Correcting `add_stabil = 0.05` used to give `add_stability =  = 0.05`, and on a block it inserted a second block. (#1904)
 
 ### 4.2.2
 
