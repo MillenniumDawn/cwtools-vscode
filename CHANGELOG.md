@@ -1,6 +1,7 @@
 ### Unreleased
 
 * Hearts of Iron IV: completion suggests the tank and plane variants that `duplicate_archetypes` copies, such as `medium_tank_flame_chassis_2`, and variants that are a plane or a ship only through their archetype. Go to Definition on a copied name opens the variant it was copied from and the `duplicate_archetypes` entry. (#1889)
+* Hearts of Iron IV: renaming such a copied name is refused, and the message names the `duplicate_archetypes` entry it comes from. It used to change every use of the name, 94 places for `medium_tank_flame_chassis_2` in Millennium Dawn, and leave them all without a definition. (#1889)
 
 ### 4.2.2
 
