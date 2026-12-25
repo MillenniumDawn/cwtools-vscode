@@ -39,8 +39,8 @@ use cwtools_game::constants::Game;
 use cwtools_game::scope_registry::ScopeRegistry;
 use cwtools_index::vanilla_cache::{self, VanillaCacheData};
 use cwtools_index::{
-    CollectedVariablesAndValueSets, FileIndex, TypeIndex, collect_type_instances_with_subtypes,
-    collect_variables_and_value_sets, index_discovered_files, variable_defining_effects,
+    FileIndex, FileSymbols, TypeIndex, collect_type_instances_with_subtypes,
+    index_discovered_files, variable_defining_effects,
 };
 use cwtools_localization::{Lang, LocDiagnostic, LocIndex, LocService};
 use cwtools_parser::ast::{ParseError, ParsedFile};
@@ -599,129 +599,39 @@ impl Session {
         parsed.extend(parsed_parents);
 
         use rayon::prelude::*;
-        type PerFileResult = (
-            HashMap<String, Vec<cwtools_index::TypeInstance>>,
-            HashMap<String, Vec<cwtools_index::TypeInstance>>,
-            cwtools_index::DerivedNames,
-            Vec<String>,
-            HashMap<String, Vec<String>>,
-            HashMap<String, Vec<String>>,
-            Vec<String>,
-            Vec<String>,
-            Option<cwtools_index::ProvinceList>,
-        );
         let var_effects = variable_defining_effects(&ruleset);
-        let per_file: Vec<PerFileResult> = parsed
+        let per_file: Vec<FileSymbols> = parsed
             .par_iter()
             .map(|src| {
-                let collected = collect_type_instances_with_subtypes(
+                let types = collect_type_instances_with_subtypes(
                     &ruleset,
                     &src.parsed,
                     &src.logical_path,
                     &rules_table,
                     cwtools_validation::subtype_membership_for_instance,
                 );
-                let CollectedVariablesAndValueSets {
-                    variables,
-                    mut value_sets,
-                } = collect_variables_and_value_sets(
-                    &src.parsed,
+                let mut symbols = FileSymbols::collect(
                     &ruleset,
+                    &src.parsed,
+                    &src.logical_path,
                     &rules_table,
                     Some(&var_effects),
+                    types,
                 );
-                cwtools_index::collect_type_value_sets(
-                    &ruleset,
-                    &src.parsed,
-                    &src.logical_path,
-                    &rules_table,
-                    &mut value_sets,
-                );
-                let var_names = variables.into_iter().map(|d| d.name).collect();
-                let complex = cwtools_index::dynamic_values::collect_complex_enum_values(
-                    &ruleset,
-                    &src.parsed,
-                    &src.logical_path,
-                    &rules_table,
-                );
-                let scripted_locs = cwtools_index::collect_scripted_loc_names(
-                    &src.parsed,
-                    &src.logical_path,
-                    &rules_table,
-                );
-                let scripted_guis = cwtools_index::collect_scripted_gui_callback_names(
-                    &src.parsed,
-                    &src.logical_path,
-                    &rules_table,
-                );
-                let provinces = cwtools_validation::per_game::hoi4::collect_province_list(
+                symbols.provinces = cwtools_validation::per_game::hoi4::collect_province_list(
                     &src.parsed,
                     &rules_table,
                     &src.logical_path,
                 );
-                (
-                    collected.instances,
-                    collected.subtype_instances,
-                    collected.derived,
-                    var_names,
-                    value_sets,
-                    complex,
-                    scripted_locs,
-                    scripted_guis,
-                    provinces,
-                )
+                symbols
             })
             .collect();
 
         let mut type_index = TypeIndex::new();
-        for (
-            (file_index, src),
-            (
-                instances,
-                subtype_instances,
-                derived,
-                var_names,
-                value_sets,
-                complex,
-                scripted_locs,
-                scripted_guis,
-                provinces,
-            ),
-        ) in parsed.iter().enumerate().zip(per_file)
-        {
+        for (file_index, (src, symbols)) in parsed.iter().zip(per_file).enumerate() {
             let file_uri = cwtools_file_manager::path_identity(&src.path);
             let is_parent = file_index >= primary_file_count;
-            if is_parent {
-                type_index.merge_base_game(&file_uri, instances);
-            } else {
-                type_index.merge(&file_uri, instances);
-                if let Some(provinces) = provinces {
-                    type_index.province_lists.merge_file(&file_uri, provinces);
-                }
-            }
-            if !subtype_instances.is_empty() {
-                if is_parent {
-                    type_index.merge_base_game(&file_uri, subtype_instances);
-                } else {
-                    type_index.merge(&file_uri, subtype_instances);
-                }
-            }
-            type_index.merge_derived(&file_uri, derived);
-            for n in &var_names {
-                type_index.var_index.add_name(n);
-            }
-            type_index
-                .value_set_values
-                .merge_file(&file_uri, value_sets);
-            type_index
-                .complex_enum_values
-                .merge_file(&file_uri, complex);
-            type_index
-                .scripted_loc_index
-                .merge_file(&file_uri, scripted_locs);
-            type_index
-                .scripted_gui_index
-                .merge_file(&file_uri, scripted_guis);
+            type_index.merge_file_symbols(&file_uri, symbols, is_parent);
         }
         // The indexing parse is already the correct tree for closed inline
         // scripts. Move only those trees into the registry; other ASTs are

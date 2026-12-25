@@ -7,6 +7,7 @@ pub mod vanilla_cache;
 
 mod collect;
 mod derived;
+mod file_symbols;
 mod path_match;
 mod province_lists;
 mod provinces;
@@ -22,6 +23,7 @@ pub use collect::{
     type_key_matches,
 };
 pub use derived::{DerivedNames, DuplicateArchetype, InheritedSubtype};
+pub use file_symbols::FileSymbols;
 pub use path_match::{
     NormalizedPath, check_path_dir, check_path_dir_norm, dir_matches_pattern,
     path_contains_segment, path_matcher,

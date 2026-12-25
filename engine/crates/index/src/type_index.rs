@@ -1032,7 +1032,7 @@ impl TypeIndex {
         self.merge_from(file_uri, per_type, true);
     }
 
-    fn merge_from(
+    pub(crate) fn merge_from(
         &mut self,
         file_uri: &str,
         per_type: HashMap<String, Vec<TypeInstance>>,

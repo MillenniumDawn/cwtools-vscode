@@ -321,6 +321,8 @@ The largest areas are directory modules, each a thin `mod`/`lib` over focused fi
   index), `lib` (InfoService + FileInfo).
 - `index/src/`: `type_index`, `path_match`, `collect`, `variables`, `dynamic_values`,
   `vanilla_cache`, behind a thin `lib.rs` that re-exports the public surface.
+  `file_symbols` is what one file adds to the index: the driver, the base-game index and
+  `InfoService` all collect and merge through it.
 
 ## Localisation subsystem
 

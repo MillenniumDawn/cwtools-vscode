@@ -227,14 +227,7 @@ pub struct CollectedFile {
     collector: Arc<FileCollector>,
     uri: String,
     info: FileInfo,
-    instances: HashMap<String, Vec<TypeInstance>>,
-    subtype_instances: HashMap<String, Vec<TypeInstance>>,
-    derived: DerivedNames,
-    complex_enum_values: HashMap<String, Vec<String>>,
-    value_sets: HashMap<String, Vec<String>>,
-    scripted_locs: Vec<String>,
-    scripted_guis: Vec<String>,
-    provinces: Option<cwtools_index::ProvinceList>,
+    symbols: FileSymbols,
     type_refs: Vec<CollectedRef>,
     alias_sites: FileAliasSites,
 }
@@ -261,11 +254,6 @@ impl FileCollector {
         logical_path: &str,
         types: CollectedTypeInstances,
     ) -> CollectedFile {
-        let CollectedTypeInstances {
-            instances,
-            subtype_instances,
-            derived,
-        } = types;
         let mut info = FileInfo::default();
 
         let type_names = ruleset.type_by_name();
@@ -273,34 +261,29 @@ impl FileCollector {
             InfoService::index_child_heuristic(child, &ast.arena, table, type_names, &mut info);
         }
 
-        let CollectedVariablesAndValueSets {
-            variables: set_vars,
-            mut value_sets,
-        } = collect_variables_and_value_sets(ast, ruleset, table, Some(self.var_effects.as_ref()));
-        cwtools_index::collect_type_value_sets(ruleset, ast, logical_path, table, &mut value_sets);
-        let complex_enum_values = cwtools_index::dynamic_values::collect_complex_enum_values(
+        let mut symbols = FileSymbols::collect(
             ruleset,
             ast,
             logical_path,
             table,
+            Some(self.var_effects.as_ref()),
+            types,
         );
-
-        let scripted_locs = cwtools_index::collect_scripted_loc_names(ast, logical_path, table);
-        let scripted_guis =
-            cwtools_index::collect_scripted_gui_callback_names(ast, logical_path, table);
-        for name in &scripted_locs {
+        for name in &symbols.scripted_locs {
             info.export_loc_registry_hash = info
                 .export_loc_registry_hash
                 .wrapping_add(mix_export_symbol(&["l", &name.to_ascii_lowercase()]));
         }
-        for name in &scripted_guis {
+        for name in &symbols.scripted_guis {
             info.export_loc_registry_hash = info
                 .export_loc_registry_hash
                 .wrapping_add(mix_export_symbol(&["g", &name.to_ascii_lowercase()]));
         }
 
-        info.export_instances_hash = hash_instance_exports(&instances);
-        info.export_instance_names = instances
+        info.export_instances_hash = hash_instance_exports(&symbols.types.instances);
+        info.export_instance_names = symbols
+            .types
+            .instances
             .values()
             .flat_map(|v| v.iter())
             .map(|inst| inst.name.to_ascii_lowercase())
@@ -318,6 +301,8 @@ impl FileCollector {
             .collect();
         info.defined_variables_ns =
             collect_defined_variables_from_rules(ruleset, ast, logical_path, table, Some(at_vars));
+        // Merged with their locations below, so the shared merge has none left to add.
+        let set_vars = std::mem::take(&mut symbols.variables);
         if !set_vars.is_empty() {
             info.defined_variables_ns
                 .entry("variable".to_string())
@@ -358,21 +343,14 @@ impl FileCollector {
         );
         let alias_sites = FileAliasSites::new(uri, candidates, &self.type_patterns);
 
-        let provinces =
+        symbols.provinces =
             cwtools_validation::per_game::hoi4::collect_province_list(ast, table, logical_path);
 
         CollectedFile {
             collector: Arc::clone(self),
             uri: uri.to_string(),
             info,
-            instances,
-            subtype_instances,
-            derived,
-            complex_enum_values,
-            value_sets,
-            scripted_locs,
-            scripted_guis,
-            provinces,
+            symbols,
             type_refs,
             alias_sites,
         }
@@ -511,42 +489,13 @@ impl InfoService {
             collector,
             uri,
             info,
-            instances,
-            subtype_instances,
-            derived,
-            complex_enum_values,
-            value_sets,
-            scripted_locs,
-            scripted_guis,
-            provinces,
+            symbols,
             type_refs,
             alias_sites,
         } = collected;
         let uri = uri.as_str();
 
-        let type_index = Arc::make_mut(&mut self.type_index);
-        type_index
-            .complex_enum_values
-            .merge_file(uri, complex_enum_values);
-        type_index.value_set_values.merge_file(uri, value_sets);
-        type_index.scripted_loc_index.merge_file(uri, scripted_locs);
-        type_index.scripted_gui_index.merge_file(uri, scripted_guis);
-        if base_game {
-            type_index.merge_base_game(uri, instances);
-            if !subtype_instances.is_empty() {
-                type_index.merge_base_game(uri, subtype_instances);
-            }
-        } else {
-            type_index.merge(uri, instances);
-            if !subtype_instances.is_empty() {
-                type_index.merge(uri, subtype_instances);
-            }
-            // A parent mod's lists are read with the province snapshot instead.
-            if let Some(provinces) = provinces {
-                type_index.province_lists.merge_file(uri, provinces);
-            }
-        }
-        type_index.merge_derived(uri, derived);
+        Arc::make_mut(&mut self.type_index).merge_file_symbols(uri, symbols, base_game);
 
         for (type_name, locs) in &info.type_definitions {
             self.all_type_defs
