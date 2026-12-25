@@ -200,38 +200,19 @@ impl Backend {
             })
             .collect();
             let response = tokio::task::block_in_place(|| {
-                let candidates_with_locations = {
-                    let info = self.state.info_service.read();
-                    candidates
-                        .iter()
-                        .map(|symbol| {
-                            let instances = info
-                                .type_index
-                                .instance_locations(symbol)
-                                .into_iter()
-                                .map(|(uri, loc)| (uri.to_string(), loc))
-                                .collect::<Vec<_>>();
-                            let definitions = if instances.is_empty() {
-                                info.find_definitions(symbol).cloned().unwrap_or_default()
-                            } else {
-                                Vec::new()
-                            };
-                            (symbol.clone(), instances, definitions)
-                        })
-                        .collect::<Vec<_>>()
-                };
-                for (symbol, instances, definitions) in candidates_with_locations {
-                    let pairs = if instances.is_empty() {
-                        definitions
-                    } else {
-                        instances
+                candidates.iter().find_map(|symbol| {
+                    let instances: Vec<_> = {
+                        let info = self.state.info_service.read();
+                        info.type_index
+                            .instance_locations(symbol)
+                            .into_iter()
+                            .map(|(uri, loc)| (uri.to_string(), loc))
+                            .collect()
                     };
-                    let locations = dedup_locations(locations_at(self, pairs, &symbol, fallback));
-                    if !locations.is_empty() {
-                        return Some(GotoDefinitionResponse::Array(locations));
-                    }
-                }
-                None
+                    let locations =
+                        dedup_locations(locations_at(self, instances, symbol, fallback));
+                    (!locations.is_empty()).then_some(GotoDefinitionResponse::Array(locations))
+                })
             });
             return Ok(response);
         }

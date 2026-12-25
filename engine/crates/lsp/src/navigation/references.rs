@@ -5,8 +5,6 @@ use cwtools_parser::ast::ParsedFile;
 use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::*;
 
-use cwtools_info::PositionElement;
-
 use crate::lines::{DocLines, index_snapshots};
 use crate::navigation::helpers::{
     REQUEST_FAILED, TokenCase, code_token_cols_in_line, loc_def_site, word_in_line,
@@ -692,39 +690,6 @@ impl Backend {
             }
         }
 
-        let symbol_sites = tokio::task::block_in_place(|| {
-            let symbol = match self.element_at_cursor(&uri, pos)? {
-                PositionElement::Leaf { key, .. } => key,
-                PositionElement::LeafValue { value } => value,
-            };
-            let (definitions, references) = {
-                let info = self.state.info_service.read();
-                (
-                    if include_declaration {
-                        info.find_definitions(&symbol).cloned().unwrap_or_default()
-                    } else {
-                        Vec::new()
-                    },
-                    info.find_references(&symbol).unwrap_or_default(),
-                )
-            };
-            let mut pairs = definitions;
-            pairs.extend(references);
-            let text_uris: Vec<String> =
-                pairs.iter().map(|(file_uri, _)| file_uri.clone()).collect();
-            Some((symbol, pairs, text_uris))
-        });
-        if let Some((symbol, pairs, text_uris)) = symbol_sites {
-            let fallback = &params.text_document_position.text_document.uri;
-            let texts = self.file_text_snapshots_for_navigation(&text_uris).await?;
-            let all_locs = tokio::task::block_in_place(|| {
-                let indexed = index_snapshots(&texts, &self.position_encoding());
-                locations_at_with_lines(self, pairs, &symbol, fallback, &indexed)
-            });
-            if !all_locs.is_empty() {
-                return Ok(Some(all_locs));
-            }
-        }
         Ok(None)
     }
 

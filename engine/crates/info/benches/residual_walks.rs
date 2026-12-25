@@ -67,12 +67,8 @@ fn bench_residual_collection(c: &mut Criterion) {
     );
     assert!(check.merge_collected_file(first, false));
     let signature = format!(
-        "bytes={bytes} file_info={} type_refs={} variables={} complex_values={} scripted_guis={}",
-        check.files[URI]
-            .type_references
-            .values()
-            .map(Vec::len)
-            .sum::<usize>(),
+        "bytes={bytes} event_targets={} type_refs={} variables={} complex_values={} scripted_guis={}",
+        check.files[URI].saved_event_targets.len(),
         check
             .reference_index
             .references("scripted_effect", "effect_0000")

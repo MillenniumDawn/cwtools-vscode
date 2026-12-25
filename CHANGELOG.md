@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Go to Definition and Find All References no longer list every block named like the key when the value has no definition. In Millennium Dawn, `state = var:target_state` listed all 40,162 `state` blocks. The language server also needs about 40 MB less memory there.
+
 ### 4.2.2
 
 * Versions 4.2.0 and older stay on the Hearts of Iron IV rules from before idea pictures were checked. Those rules need 4.2.1, and on 4.2.0 they reported every idea `picture` as unknown, about 10,000 false errors on Millennium Dawn with a base game. Update to 4.2.1 or later for newer HOI4 rules.
