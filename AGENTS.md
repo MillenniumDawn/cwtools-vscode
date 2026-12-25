@@ -1,6 +1,6 @@
-# CLAUDE.md
+# AGENTS.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository. `AGENTS.md` and `CLAUDE.md` are the same document; change one and copy it to the other.
+Guidance for AI coding agents working in this repository. `CLAUDE.md` imports this file, so edit this one.
 
 ## Project Overview
 

@@ -48,8 +48,8 @@ Decide which of these the issue is about, and say so in the plan:
 | --- | --- | --- |
 | Engine | `engine/crates/{parser,rules,index,validation,driver,lsp,cli,cache,info}` | `docs/engine/ARCHITECTURE.md` (crate map, CLI-vs-LSP split, "Adding an error code") |
 | Diagnostic code `CWxxx` | the validator that emits it | `docs/engine/ERROR_CODES.md` entry for that code |
-| Extension host / webview | `extension/src/host`, `extension/src/webview` | `CLAUDE.md` frontend section, `extension/test/` |
-| Tooling | `scripts/`, `tests/scripts/`, `.github/workflows` | `CLAUDE.md` "The Python helpers" |
+| Extension host / webview | `extension/src/host`, `extension/src/webview` | `AGENTS.md` frontend section, `extension/test/` |
+| Tooling | `scripts/`, `tests/scripts/`, `.github/workflows` | `AGENTS.md` "The Python helpers" |
 | Rules | `../cwtools-hoi4-config` (sibling checkout, `CWTOOLS_PROJECTS` overrides) | the `.cwt` file the diagnostic points at |
 
 The last row matters more than it looks. The `.cwt` rules are not bundled, so
