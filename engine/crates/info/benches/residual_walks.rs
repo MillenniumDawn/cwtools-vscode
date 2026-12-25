@@ -69,10 +69,7 @@ fn bench_residual_collection(c: &mut Criterion) {
     let signature = format!(
         "bytes={bytes} event_targets={} type_refs={} variables={} complex_values={} scripted_guis={}",
         check.files[URI].saved_event_targets.len(),
-        check
-            .reference_index
-            .references("scripted_effect", "effect_0000")
-            .len(),
+        check.uses_of("scripted_effect", "effect_0000").count(),
         check.files[URI]
             .defined_variables_ns
             .values()

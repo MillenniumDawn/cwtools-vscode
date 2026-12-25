@@ -609,10 +609,10 @@ pub struct TypeIndex {
     map: FxHashMap<String, Vec<(Arc<str>, TypeInstance)>>,
     name_counts: FxHashMap<Arc<str>, usize>,
     instance_sets: FxHashMap<String, FxHashMap<Arc<str>, NameRefs>>,
-    /// Membership changes since the alias-key consumer last drained them.
-    /// Shared and lockable so draining through `&self` never copy-on-writes
-    /// an `Arc<TypeIndex>` that a snapshot still holds.
-    instance_name_changes: Arc<std::sync::Mutex<InstanceNameChanges>>,
+    /// Names that came or went since the last drain. Shared and lockable so
+    /// draining through `&self` never copy-on-writes an `Arc<TypeIndex>` that a
+    /// snapshot still holds.
+    instance_name_changes: Arc<std::sync::Mutex<InstanceNames>>,
     /// Names touched by the current atomic file replacement, paired with their
     /// membership before its first transition.
     file_replacement: Option<FileReplacementChanges>,
@@ -639,15 +639,8 @@ struct FileReplacementChanges {
     touched: FxHashMap<(String, Arc<str>), bool>,
 }
 
-#[derive(Debug, Default)]
-struct InstanceNameChanges {
-    /// Net membership changes. Opposing transitions coalesce within a file
-    /// replacement, so an unchanged export set causes no refresh work.
-    changed: FxHashMap<String, FxHashSet<Arc<str>>>,
-    /// Names whose alias classification became dirty while absent. Unlike
-    /// `changed`, these survive a later add/remove parity cancellation.
-    dirty: FxHashMap<String, FxHashSet<Arc<str>>>,
-}
+/// Lowercased instance names by type.
+type InstanceNames = FxHashMap<String, FxHashSet<Arc<str>>>;
 
 impl TypeIndex {
     pub fn new() -> Self {
@@ -751,72 +744,28 @@ impl TypeIndex {
         self.map.get(type_name).map(|v| v.as_slice()).unwrap_or(&[])
     }
 
+    /// Which of [`instances`](Self::instances) are named `name` (ASCII
+    /// case-insensitive), unordered.
+    fn positions_named(&self, type_name: &str, name: &str) -> &[usize] {
+        self.instance_sets
+            .get(type_name)
+            .and_then(|names| names.get(ascii_lowercase_if_needed(name).as_ref()))
+            .map_or(&[], |refs| &refs.positions)
+    }
+
     /// The instances of `type_name` named `name` (ASCII case-insensitive), in
     /// definition order. Reads the per-type name index instead of scanning the type.
     pub fn instances_named(&self, type_name: &str, name: &str) -> Vec<&(Arc<str>, TypeInstance)> {
-        let name = ascii_lowercase_if_needed(name);
-        let (Some(entries), Some(refs)) = (
-            self.map.get(type_name),
-            self.instance_sets
-                .get(type_name)
-                .and_then(|names| names.get(name.as_ref())),
-        ) else {
-            return Vec::new();
-        };
-        let mut positions = refs.positions.clone();
-        positions.sort_unstable();
-        positions
-            .into_iter()
-            .map(|position| &entries[position])
-            .collect()
+        let entries = self.instances(type_name);
+        let mut found: Vec<usize> = self.positions_named(type_name, name).to_vec();
+        found.sort_unstable();
+        found.into_iter().map(|index| &entries[index]).collect()
     }
 
-    /// Drain the names whose membership changed or was marked dirty since the
-    /// last drain, sorted and deduplicated.
-    pub fn take_instance_name_changes(&self) -> Vec<(String, Arc<str>)> {
-        let mut changes = self.instance_name_changes.lock().unwrap();
-        let InstanceNameChanges { changed, dirty } = std::mem::take(&mut *changes);
-        let mut out: Vec<(String, Arc<str>)> = changed
-            .into_iter()
-            .chain(dirty)
-            .flat_map(|(type_name, names)| {
-                names.into_iter().map(move |name| (type_name.clone(), name))
-            })
-            .collect();
-        out.sort();
-        out.dedup();
-        out
-    }
-
-    /// Whether [`TypeIndex::take_instance_name_changes`] would return anything.
-    pub fn has_instance_name_changes(&self) -> bool {
-        let changes = self.instance_name_changes.lock().unwrap();
-        !changes.changed.is_empty() || !changes.dirty.is_empty()
-    }
-
-    /// Whether one specific name is waiting for alias reclassification.
-    pub fn has_pending_instance_name_change(&self, type_name: &str, lower_name: &str) -> bool {
-        let changes = self.instance_name_changes.lock().unwrap();
-        changes
-            .changed
-            .get(type_name)
-            .is_some_and(|names| names.contains(lower_name))
-            || changes
-                .dirty
-                .get(type_name)
-                .is_some_and(|names| names.contains(lower_name))
-    }
-
-    /// Mark a name for reclassification when an alias candidate was indexed
-    /// while the export was absent. This survives a later restore of the name.
-    pub fn mark_instance_name_dirty(&self, type_name: &str, lower_name: Arc<str>) {
-        self.instance_name_changes
-            .lock()
-            .unwrap()
-            .dirty
-            .entry(type_name.to_string())
-            .or_default()
-            .insert(lower_name);
+    /// Drain the names that came or went since the last drain. Opposing changes
+    /// within a file replacement cancel out, so an unchanged set of exports gives none.
+    pub fn take_instance_name_changes(&self) -> InstanceNames {
+        std::mem::take(&mut self.instance_name_changes.lock().unwrap())
     }
 
     /// Begin an atomic remove/reindex/merge operation for one file. Membership
@@ -841,7 +790,7 @@ impl TypeIndex {
         let mut changes = self.instance_name_changes.lock().unwrap();
         for ((type_name, name), was_present) in replacement.touched {
             if self.contains(&type_name, &name) != was_present {
-                changes.changed.entry(type_name).or_default().insert(name);
+                changes.entry(type_name).or_default().insert(name);
             }
         }
     }
@@ -857,13 +806,13 @@ impl TypeIndex {
             self.instance_name_changes
                 .lock()
                 .unwrap()
-                .changed
                 .entry(type_name.to_string())
                 .or_default()
                 .insert(lower_name);
         }
     }
 
+    /// Whether `uri` defines the instance `name` of `type_name` at this very place.
     pub fn is_instance_at(
         &self,
         type_name: &str,
@@ -872,21 +821,11 @@ impl TypeIndex {
         line: u32,
         col: u16,
     ) -> bool {
-        let Some(positions) = self
-            .file_positions
-            .get(uri)
-            .and_then(|types| types.get(type_name))
-        else {
-            return false;
-        };
-        let Some(entries) = self.map.get(type_name) else {
-            return false;
-        };
-        positions.iter().any(|&idx| {
-            let (_, inst) = &entries[idx];
-            inst.location.line == line
-                && inst.location.col == col
-                && inst.name.eq_ignore_ascii_case(name)
+        let entries = self.instances(type_name);
+        self.positions_named(type_name, name).iter().any(|&index| {
+            let (file, instance) = &entries[index];
+            let location = instance.location;
+            (location.line, location.col) == (line, col) && **file == *uri
         })
     }
 
@@ -1732,23 +1671,34 @@ mod tests {
                 vec![inst("Alpha", 0), inst("ALPHA", 1), inst("Beta", 2)],
             )]),
         );
-        let added = idx.take_instance_name_changes();
-        assert_eq!(added.len(), 2, "case-only duplicate is not a new name");
+        let changed = |idx: &TypeIndex| {
+            let mut names: Vec<_> = idx
+                .take_instance_name_changes()
+                .into_iter()
+                .flat_map(|(kind, names)| {
+                    names.into_iter().map(move |name| format!("{kind} {name}"))
+                })
+                .collect();
+            names.sort();
+            names
+        };
+        assert_eq!(
+            changed(&idx),
+            ["effect alpha", "effect beta"],
+            "case-only duplicate is not a new name"
+        );
 
         idx.merge(
             "b.txt",
             HashMap::from([("effect".to_string(), vec![inst("alpha", 0)])]),
         );
-        assert!(idx.take_instance_name_changes().is_empty());
+        assert!(changed(&idx).is_empty());
         idx.remove_file("a.txt");
-        let removed_beta = idx.take_instance_name_changes();
-        assert_eq!(removed_beta.len(), 1);
-        assert_eq!(removed_beta[0].0, "effect");
-        assert_eq!(removed_beta[0].1.as_ref(), "beta");
+        assert_eq!(changed(&idx), ["effect beta"]);
         assert!(idx.contains("effect", "alpha"));
 
         idx.remove_file("b.txt");
-        assert_eq!(idx.take_instance_name_changes().len(), 1);
+        assert_eq!(changed(&idx), ["effect alpha"]);
         assert!(!idx.contains("effect", "alpha"));
     }
 
@@ -2633,7 +2583,7 @@ mod tests {
     }
 
     #[test]
-    fn clone_preserves_replacement_coalescing_and_shares_the_alias_journal() {
+    fn clone_preserves_replacement_coalescing_and_shares_the_name_changes() {
         let mut idx = TypeIndex::new();
         idx.merge(
             "file://a.txt",
@@ -2653,16 +2603,14 @@ mod tests {
             HashMap::from([("state".to_string(), vec![inst("kept", 5)])]),
         );
         cloned.finish_file_replacement("file://a.txt");
-        assert!(!cloned.has_instance_name_changes());
+        assert!(cloned.take_instance_name_changes().is_empty());
         assert_eq!(cloned.instance_locations("kept")[0].1.line, 5);
         assert!(idx.instance_locations("kept").is_empty());
 
         cloned.remove_file("file://a.txt");
-        assert_eq!(
-            idx.take_instance_name_changes(),
-            vec![("state".to_string(), Arc::<str>::from("kept"))],
-        );
-        assert!(!cloned.has_instance_name_changes());
+        let changes = idx.take_instance_name_changes();
+        assert_eq!(changes["state"], FxHashSet::from_iter([Arc::from("kept")]));
+        assert!(cloned.take_instance_name_changes().is_empty());
     }
 
     /// A release drops a workspace-only key and keeps one a lower layer also

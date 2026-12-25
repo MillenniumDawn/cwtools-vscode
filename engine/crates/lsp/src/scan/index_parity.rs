@@ -162,7 +162,6 @@ fn serial_reference(root: &std::path::Path, relative: &[String]) -> InfoService 
         );
         info.finish_file_replacement(&uri);
     }
-    info.rebuild_alias_key_index(&ruleset);
     info
 }
 

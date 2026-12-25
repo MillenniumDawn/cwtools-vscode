@@ -549,7 +549,7 @@ impl Backend {
         drop(vanilla);
         self.bump_info_revision();
         if merged_index && !self.state.scan_in_progress.load(Ordering::SeqCst) {
-            self.rebuild_alias_key_index();
+            self.refresh_open_reference_sites();
         }
         Ok(revision)
     }

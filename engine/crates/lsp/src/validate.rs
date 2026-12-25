@@ -1015,8 +1015,8 @@ impl Backend {
     }
 
     /// Swap `uri`'s index entry for whatever `index` puts back, under one
-    /// `info_service` write lock. Returns whether alias publication requires an
-    /// unlocked overlay refresh.
+    /// `info_service` write lock. Returns whether the references kept for open
+    /// buffers have to be renewed, which needs the lock released.
     pub(crate) fn replace_indexed_file(
         &self,
         uri: &str,
@@ -1072,47 +1072,17 @@ impl Backend {
         if exports_changed {
             self.bump_info_revision();
         }
-        self.refresh_alias_key_index()
+        self.take_key_name_changes()
     }
 
-    pub(crate) fn refresh_alias_key_index(&self) -> bool {
-        if self
+    /// Whether the references kept for open buffers are out of date, because a name
+    /// that some file has as a key came or went. A scan leaves the changes for its end.
+    fn take_key_name_changes(&self) -> bool {
+        !self
             .state
             .scan_in_progress
             .load(std::sync::atomic::Ordering::SeqCst)
-        {
-            return false;
-        }
-        let Some(ruleset) = self.state.rules.read().ruleset.clone() else {
-            return false;
-        };
-        // Most edits change no instance name; skip the write lock for those.
-        if !self
-            .state
-            .info_service
-            .read()
-            .type_index
-            .has_instance_name_changes()
-        {
-            return false;
-        }
-        // A name no cached alias-key site mentions leaves every open buffer's
-        // sites as they were, so only a visit is worth an open-buffer refresh.
-        self.state
-            .info_service
-            .write()
-            .refresh_alias_key_names(&ruleset)
-            .is_some_and(|visited| visited > 0)
-    }
-
-    pub(crate) fn rebuild_alias_key_index(&self) {
-        let Some(ruleset) = self.state.rules.read().ruleset.clone() else {
-            return;
-        };
-        let mut info = self.state.info_service.write();
-        info.rebuild_alias_key_index(&ruleset);
-        drop(info);
-        self.refresh_open_reference_sites();
+            && self.state.info_service.read().take_key_name_changes()
     }
 
     /// References from open buffers can be reclassified after a workspace scan
@@ -1139,6 +1109,12 @@ impl Backend {
     }
 
     pub(crate) fn refresh_open_reference_sites(&self) {
+        // Everything is classified below, so the changes up to here are dealt with.
+        self.state
+            .info_service
+            .read()
+            .type_index
+            .take_instance_name_changes();
         let open_docs: Vec<(String, i32, Arc<ParsedFile>)> = self
             .state
             .documents

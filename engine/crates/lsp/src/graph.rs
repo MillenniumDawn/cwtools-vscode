@@ -1033,9 +1033,8 @@ impl Backend {
                     .find(|t| t.name.eq_ignore_ascii_case(&requested_type))
             });
         // File replacement uses Arc::make_mut. A weak handle detects it without
-        // making a concurrent edit copy the entire index. Alias reclassification
-        // can separately drain pending names after the file write lock drops.
-        let (entity_type, index, aliases_pending) = {
+        // making a concurrent edit copy the entire index.
+        let (entity_type, index) = {
             let info = self.state.info_service.read();
             if info.type_index.map().values().all(Vec::is_empty) {
                 return Err(graph_not_ready(
@@ -1049,11 +1048,7 @@ impl Backend {
                     .find(|k| k.eq_ignore_ascii_case(&requested_type))
                     .cloned()
             });
-            (
-                resolved,
-                Arc::downgrade(&info.type_index),
-                info.type_index.has_instance_name_changes(),
-            )
+            (resolved, Arc::downgrade(&info.type_index))
         };
         let entity_type = entity_type.ok_or_else(|| {
             Error::invalid_params(format!(
@@ -1091,7 +1086,6 @@ impl Backend {
                 .as_ref()
                 .is_none_or(|rs| !Arc::ptr_eq(rs, &ruleset))
                 || !index.ptr_eq(&Arc::downgrade(&info.type_index))
-                || aliases_pending != info.type_index.has_instance_name_changes()
             {
                 return Err(Error {
                     code: ErrorCode::ContentModified,
@@ -1722,8 +1716,8 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn graph_rejects_mid_walk_file_replacement_alias_refresh_or_rules_reload() {
-        let edits: [fn(&Backend); 3] = [
+    async fn graph_rejects_mid_walk_file_replacement_or_rules_reload() {
+        let edits: [fn(&Backend); 2] = [
             |backend| {
                 let mut info = backend
                     .state
@@ -1731,13 +1725,6 @@ mod tests {
                     .try_write()
                     .expect("walk released index");
                 info.clear_file("file:///mod/common/national_focus/2.txt");
-            },
-            |backend| {
-                let rules = backend.state.rules.read().ruleset.clone().unwrap();
-                let mut info = backend.state.info_service.write();
-                let index = Arc::downgrade(&info.type_index);
-                assert!(info.refresh_alias_key_names(&rules).is_some());
-                assert!(index.ptr_eq(&Arc::downgrade(&info.type_index)));
             },
             |backend| {
                 let mut rules = backend

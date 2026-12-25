@@ -76,7 +76,7 @@ pub(super) fn has_ascii_case_insensitive_substring(text: &str, needle: &str) -> 
     false
 }
 
-/// Exact value references precede case-insensitive alias keys. Open text wins over both.
+/// The first `limit` uses in files that are not open, and how many there are.
 fn closed_use_sites(
     info: &cwtools_info::InfoService,
     type_name: &str,
@@ -84,17 +84,12 @@ fn closed_use_sites(
     open_uris: &HashSet<String>,
     limit: usize,
 ) -> (Vec<cwtools_info::UseSite>, usize) {
-    let (mut sites, total) =
-        info.reference_index
-            .references_bounded(type_name, instance_name, limit, open_uris);
-    let (aliases, alias_total) = info.alias_key_index.references_ci_bounded(
-        type_name,
-        instance_name,
-        limit - sites.len(),
-        open_uris,
-    );
-    sites.extend(aliases);
-    (sites, total + alias_total)
+    let mut closed = info
+        .uses_of(type_name, instance_name)
+        .filter(|site| !open_uris.contains(&*site.file));
+    let sites: Vec<_> = closed.by_ref().take(limit).collect();
+    let total = sites.len() + closed.count();
+    (sites, total)
 }
 
 struct OpenSiteSnapshot {
