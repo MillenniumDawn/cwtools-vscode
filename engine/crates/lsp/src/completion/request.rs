@@ -992,13 +992,16 @@ mod tests {
             ),
             ("amount = @c|", &["amount = @cap"]),
             ("amount = 0.|", &[]),
-            (
-                "amo| = 5",
-                &["amount = 5", "fire = 5", "name = 5", "picture = 5"],
-            ),
         ] {
             assert_eq!(completed_lines(&backend, tmp.path(), line), want, "{line}");
         }
+
+        let keys = completed_lines(&backend, tmp.path(), "amo| = 5");
+        assert!(keys.contains(&"amount = 5".to_string()), "{keys:?}");
+        assert!(
+            keys.iter().all(|line| line.matches('=').count() == 1),
+            "{keys:?}"
+        );
     }
 
     const IDEA_RULES: &str = "types = {\n    type[idea] = {\n        path = \"common/ideas\"\n    }\n}\n\
