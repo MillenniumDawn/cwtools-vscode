@@ -262,6 +262,7 @@ The Rust side has its own suite and its own gates:
 cd engine
 cargo fmt --all
 cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo doc --workspace --no-deps --document-private-items
 cargo test --workspace
 ```
 

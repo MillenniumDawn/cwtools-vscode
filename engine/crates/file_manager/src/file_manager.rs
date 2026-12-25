@@ -31,7 +31,7 @@ pub fn path_identity(path: &Path) -> std::borrow::Cow<'_, str> {
 }
 
 /// Windows-1252 to Unicode mappings for bytes 0x80-0x9F, which differ from Latin-1.
-/// Source: https://encoding.spec.whatwg.org/index-windows-1252.txt
+/// Source: <https://encoding.spec.whatwg.org/index-windows-1252.txt>
 const CP1252_HIGH: [char; 32] = [
     '\u{20AC}', // 0x80 €
     '\u{FFFD}', // 0x81 (undefined → replacement char)

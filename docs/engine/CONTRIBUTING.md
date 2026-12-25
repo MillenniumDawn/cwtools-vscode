@@ -87,6 +87,7 @@ sidecars are rejected and rebuilt from source. Because the sidecar stores what
 ```sh
 cargo fmt --all
 cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo doc --workspace --no-deps --document-private-items
 cargo test --workspace
 ```
 
