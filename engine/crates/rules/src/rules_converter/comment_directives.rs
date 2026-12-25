@@ -4,16 +4,25 @@ use cwtools_error_codes::CW603_RULES_INVALID_DIRECTIVE;
 use std::path::Path;
 
 pub(crate) fn extract_description_from_comments(comments: &[String]) -> Option<String> {
-    let desc_lines: Vec<String> = comments
+    let mut in_code = false;
+    let lines: Vec<&str> = comments
         .iter()
         .filter(|s| s.starts_with("###"))
-        .map(|s| s.trim_start_matches('#').trim().to_string())
+        .map(|s| {
+            let line = s.trim_start_matches('#').trim_end();
+            let is_fence = line.matches("```").count() % 2 == 1;
+            // Only a code block keeps its indentation. Elsewhere Markdown would
+            // read an indented line as a code block of its own.
+            let line = if in_code && !is_fence {
+                line.strip_prefix(' ').unwrap_or(line)
+            } else {
+                line.trim_start()
+            };
+            in_code ^= is_fence;
+            line
+        })
         .collect();
-    match desc_lines.len() {
-        0 => None,
-        1 => Some(desc_lines[0].clone()),
-        _ => Some(desc_lines.join("\n")),
-    }
+    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
 fn directive_bodies(comments: &[String]) -> impl Iterator<Item = &str> {

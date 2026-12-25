@@ -529,6 +529,36 @@ mod description_tests {
     }
 
     #[test]
+    fn code_blocks_keep_their_indentation() {
+        let comments = [
+            "###   Checks a collection.",
+            "### ```",
+            "### any_collection_element = {",
+            "### \tcollection = {",
+            "###\t\tinput = game:all_countries",
+            "### \t}",
+            "### }",
+            "### ```",
+            "###   ```one = line```",
+            "###   The end.",
+        ]
+        .map(str::to_string);
+        assert_eq!(
+            extract_description_from_comments(&comments).unwrap(),
+            "Checks a collection.\n\
+             ```\n\
+             any_collection_element = {\n\
+             \tcollection = {\n\
+             \t\tinput = game:all_countries\n\
+             \t}\n\
+             }\n\
+             ```\n\
+             ```one = line```\n\
+             The end."
+        );
+    }
+
+    #[test]
     fn no_doc_lines_yields_none() {
         let comments = vec![
             "## cardinality = 0..1".to_string(),
