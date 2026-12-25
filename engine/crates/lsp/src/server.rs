@@ -18,7 +18,7 @@ use cwtools_validation::position::rules_at_pos;
 
 use crate::cursor::{
     CursorResolution, RuleCursorInfo, enum_has_value, hint_from_rule_left, hint_from_rule_right,
-    scope_link_key_hint, scope_value_type_ref, value_sets_at,
+    linked_type_ref, scope_link_key_hint, scope_value_type_ref, value_sets_at,
 };
 use crate::paths::{canonicalize_uri_string, canonicalize_url, logical_path_from_uri};
 use crate::state::{
@@ -258,6 +258,11 @@ impl Backend {
         }
         let mut scope_link_key = false;
         let info_guard = self.state.info_service.read();
+        if leaf.in_value
+            && let Some(linked) = linked_type_ref(&leaf.value, rs, &info_guard.type_index)
+        {
+            hint = linked;
+        }
         // `owns_state = 669` matches `scope[state]` before `<state>`, and
         // `state = 698` in a special project has only `scope[state]`. A value that
         // names an existing instance, through another overload or a link such as
@@ -452,7 +457,7 @@ impl Backend {
 
     /// The parse of `text` at `version`, memoized per `(uri, version)`, so validation
     /// of the same version reuses it.
-    fn parse_current(&self, uri: &str, version: i32, text: &str) -> Arc<ParsedFile> {
+    pub(crate) fn parse_current(&self, uri: &str, version: i32, text: &str) -> Arc<ParsedFile> {
         if let Some(ast) = self.memoized_parse(uri, version, text) {
             return ast;
         }
@@ -480,13 +485,7 @@ impl Backend {
         uri: &str,
         pos: tower_lsp::lsp_types::Position,
     ) -> Option<PositionElement> {
-        let ast = self.ast_for(uri)?;
-        let text = {
-            let docs = self.state.documents.lock();
-            docs.get(uri).map(|doc| doc.text.clone())
-        }?;
-        let position_encoding = self.state.config.read().position_encoding.clone();
-        let (line, col) = crate::paths::lsp_pos_to_source_in_text(&text, pos, &position_encoding);
+        let (ast, line, col) = self.ast_at_cursor(uri, pos)?;
         cwtools_info::element_at_position(&ast, line, col, &self.state.string_table)
     }
 
@@ -496,6 +495,16 @@ impl Backend {
         uri: &str,
         pos: tower_lsp::lsp_types::Position,
     ) -> Option<bool> {
+        let (ast, line, col) = self.ast_at_cursor(uri, pos)?;
+        cwtools_info::position_is_on_key(&ast, line, col)
+    }
+
+    /// An open document's AST with the cursor's place in it.
+    pub(crate) fn ast_at_cursor(
+        &self,
+        uri: &str,
+        pos: tower_lsp::lsp_types::Position,
+    ) -> Option<(Arc<ParsedFile>, u32, u16)> {
         let ast = self.ast_for(uri)?;
         let text = {
             let docs = self.state.documents.lock();
@@ -503,7 +512,7 @@ impl Backend {
         }?;
         let position_encoding = self.state.config.read().position_encoding.clone();
         let (line, col) = crate::paths::lsp_pos_to_source_in_text(&text, pos, &position_encoding);
-        cwtools_info::position_is_on_key(&ast, line, col)
+        Some((ast, line, col))
     }
 
     pub(crate) fn resolve_at_cursor(

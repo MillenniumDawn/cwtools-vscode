@@ -1,11 +1,10 @@
-use std::cell::OnceCell;
 use std::collections::HashSet;
 use std::sync::Arc;
 
 #[cfg(test)]
 thread_local! {
     static AST_LEAF_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static POSITION_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static CLASSIFIED_FILES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static GRAPH_PREPARATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -19,7 +18,9 @@ pub(crate) fn ast_leaf_visits() -> usize {
     AST_LEAF_VISITS.get()
 }
 
-use cwtools_parser::{ast::ParsedFile, unquote};
+use cwtools_info::{SourceLocation, UseSite};
+use cwtools_parser::ast::{Child, Leaf, ParsedFile, Value};
+use cwtools_parser::unquote;
 use cwtools_rules::rules_types::RuleSet;
 use cwtools_string_table::string_table::StringTable;
 
@@ -27,9 +28,8 @@ use crate::paths::logical_path_from_uri;
 
 #[derive(Debug, Default)]
 pub(crate) struct BoundedUseSites {
-    pub(crate) sites: Vec<cwtools_info::UseSite>,
+    pub(crate) sites: Vec<UseSite>,
     pub(crate) total: usize,
-    limit: usize,
 }
 
 struct OpenScript {
@@ -47,51 +47,6 @@ pub(crate) struct PreparedOpenSites<'a> {
     table: &'a StringTable,
 }
 
-trait UseSiteSink {
-    fn push(
-        &mut self,
-        file_uri: &str,
-        key: cwtools_info::SourceLocation,
-        value: cwtools_info::SourceLocation,
-    );
-}
-
-impl UseSiteSink for Vec<cwtools_info::UseSite> {
-    fn push(
-        &mut self,
-        file_uri: &str,
-        key: cwtools_info::SourceLocation,
-        value: cwtools_info::SourceLocation,
-    ) {
-        Vec::push(
-            self,
-            cwtools_info::UseSite {
-                file: Arc::from(file_uri),
-                key,
-                value,
-            },
-        );
-    }
-}
-
-impl UseSiteSink for BoundedUseSites {
-    fn push(
-        &mut self,
-        file_uri: &str,
-        key: cwtools_info::SourceLocation,
-        value: cwtools_info::SourceLocation,
-    ) {
-        self.total += 1;
-        if self.sites.len() < self.limit {
-            self.sites.push(cwtools_info::UseSite {
-                file: Arc::from(file_uri),
-                key,
-                value,
-            });
-        }
-    }
-}
-
 /// Walk open documents' ASTs for use sites of `instance_name`.
 ///
 /// `docs` is a snapshot of `(uri, ast)` pairs rather than the document store
@@ -103,33 +58,25 @@ pub(crate) fn scan_use_sites(
     docs: &[(String, Arc<ParsedFile>)],
     ruleset: &RuleSet,
     workspace_prefix: &Option<Arc<str>>,
-    string_table: &cwtools_string_table::string_table::StringTable,
-    definitions: &[(String, cwtools_info::SourceLocation)],
-) -> Vec<cwtools_info::UseSite> {
-    let mut results = Vec::new();
+    string_table: &StringTable,
+    definitions: &[(String, SourceLocation)],
+) -> Vec<UseSite> {
     let patterns = cwtools_info::build_type_patterns(ruleset);
-
+    let mut results = Vec::new();
     for (file_uri, ast) in docs {
-        let logical_path = logical_path_from_uri(file_uri, workspace_prefix);
-
-        scan_ast_for_type_ref(
-            &ast.root_children,
-            &TypeRefSearch {
-                type_name,
-                instance_name,
-                file_uri,
-                ruleset,
-                logical_path: &logical_path,
-                table: string_table,
-                patterns: &patterns,
-                definitions,
-                ast,
-                references: OnceCell::new(),
-            },
-            &mut results,
-        );
+        let search = TypeRefSearch {
+            type_name,
+            instance_name,
+            file_uri,
+            ruleset,
+            logical_path: &logical_path_from_uri(file_uri, workspace_prefix),
+            table: string_table,
+            patterns: &patterns,
+            definitions,
+            ast,
+        };
+        results.extend(search.use_sites(search.locations()));
     }
-
     results
 }
 
@@ -165,39 +112,33 @@ impl<'a> PreparedOpenSites<'a> {
         &self,
         type_name: &str,
         instance_name: &str,
-        definitions: &[(String, cwtools_info::SourceLocation)],
+        definitions: &[(String, SourceLocation)],
         limit: usize,
     ) -> BoundedUseSites {
-        let mut results = BoundedUseSites {
-            sites: Vec::with_capacity(limit),
-            total: 0,
-            limit,
-        };
+        let mut results = BoundedUseSites::default();
         for script in &self.scripts {
-            scan_ast_for_type_ref(
-                &script.ast.root_children,
-                &TypeRefSearch {
-                    type_name,
-                    instance_name,
-                    file_uri: &script.uri,
-                    ruleset: self.ruleset,
-                    logical_path: &script.logical_path,
-                    table: self.table,
-                    patterns: &self.patterns,
-                    definitions,
-                    ast: &script.ast,
-                    references: OnceCell::new(),
-                },
-                &mut results,
-            );
+            let search = TypeRefSearch {
+                type_name,
+                instance_name,
+                file_uri: &script.uri,
+                ruleset: self.ruleset,
+                logical_path: &script.logical_path,
+                table: self.table,
+                patterns: &self.patterns,
+                definitions,
+                ast: &script.ast,
+            };
+            let mut found = search.locations();
+            results.total += found.len();
+            found.truncate(limit - results.sites.len());
+            results.sites.extend(search.use_sites(found));
         }
         results
     }
 }
 
-/// What [`scan_ast_for_type_ref`] is looking for: the reference target plus the
-/// rules/table/path needed to classify a candidate. Invariant across the walk of
-/// one file, so it is threaded by reference through the recursion.
+/// What to look for in one file: the reference target plus the rules, table and
+/// path needed to classify a candidate.
 struct TypeRefSearch<'a> {
     type_name: &'a str,
     instance_name: &'a str,
@@ -206,124 +147,101 @@ struct TypeRefSearch<'a> {
     logical_path: &'a str,
     table: &'a StringTable,
     patterns: &'a [cwtools_info::TypePatternAlias],
-    definitions: &'a [(String, cwtools_info::SourceLocation)],
+    definitions: &'a [(String, SourceLocation)],
     ast: &'a ParsedFile,
-    /// Key locations of the file's references to the target, classified as the
-    /// reference index classifies them, sorted by position. Filled by the first
-    /// leaf whose value names the target, so a file that never does costs only
-    /// the walk.
-    references: OnceCell<Vec<cwtools_info::SourceLocation>>,
 }
 
-fn scan_ast_for_type_ref<S: UseSiteSink>(
-    children: &[cwtools_parser::ast::Child],
-    search: &TypeRefSearch,
-    out: &mut S,
-) {
-    use cwtools_parser::ast::{Child, Value};
-    let &TypeRefSearch {
-        type_name,
-        instance_name,
-        file_uri,
-        ruleset,
-        logical_path,
-        table,
-        patterns,
-        definitions,
-        ast,
-        ref references,
-    } = search;
+impl TypeRefSearch<'_> {
+    /// The key and name location of every use in the file, in file order.
+    fn locations(&self) -> Vec<(SourceLocation, SourceLocation)> {
+        let mut keys = Vec::new();
+        let mut sites = if self.walk(&self.ast.root_children, &mut keys) {
+            #[cfg(test)]
+            CLASSIFIED_FILES.set(CLASSIFIED_FILES.get() + 1);
+            cwtools_info::type_ref_locations(
+                self.ast,
+                self.table,
+                self.ruleset,
+                self.logical_path,
+                self.type_name,
+                self.instance_name,
+            )
+        } else {
+            Vec::new()
+        };
+        sites.append(&mut keys);
+        sites.sort_by_key(|(key, _)| (key.line, key.col));
+        sites
+    }
 
-    for child in children {
-        let Child::Leaf(idx) = child else { continue };
-        #[cfg(test)]
-        AST_LEAF_VISITS.set(AST_LEAF_VISITS.get() + 1);
-        let leaf = &ast.arena.leaves[*idx as usize];
-        let key_loc = cwtools_info::SourceLocation {
+    fn use_sites(
+        &self,
+        locations: Vec<(SourceLocation, SourceLocation)>,
+    ) -> impl Iterator<Item = UseSite> {
+        let file: Arc<str> = Arc::from(self.file_uri);
+        locations.into_iter().map(move |(key, value)| UseSite {
+            file: Arc::clone(&file),
+            key,
+            value,
+        })
+    }
+
+    /// Collect the keys that use the target, and tell whether a value ends with
+    /// its name. Only then is classifying the file's references worth its cost.
+    fn walk(&self, children: &[Child], keys: &mut Vec<(SourceLocation, SourceLocation)>) -> bool {
+        let mut named = false;
+        for child in children {
+            let value = match child {
+                Child::Leaf(idx) => {
+                    #[cfg(test)]
+                    AST_LEAF_VISITS.set(AST_LEAF_VISITS.get() + 1);
+                    let leaf = &self.ast.arena.leaves[*idx as usize];
+                    keys.extend(self.key_use(leaf));
+                    &leaf.value
+                }
+                Child::LeafValue(idx) => &self.ast.arena.leaf_values[*idx as usize].value,
+                Child::Comment(_) | Child::ConditionalParam(_) => continue,
+            };
+            named |= match value {
+                Value::Clause(nested) => self.walk(nested, keys),
+                Value::String(text) | Value::QString(text) => self
+                    .table
+                    .with_string(text.normal, |raw| {
+                        unquote(raw).ends_with(self.instance_name)
+                    })
+                    .unwrap_or(false),
+                _ => false,
+            };
+        }
+        named
+    }
+
+    /// The locations of `leaf`'s key and of the target's name in it, unless the
+    /// leaf is a definition of the target.
+    fn key_use(&self, leaf: &Leaf) -> Option<(SourceLocation, SourceLocation)> {
+        let key = SourceLocation {
             line: leaf.pos.start.line,
             col: leaf.pos.start.col,
             end: (leaf.pos.end.line, leaf.pos.end.col),
         };
-        // Value first: `with_string` borrows from the table instead of
-        // allocating a `String` per leaf, and the reference check below runs
-        // only once the cheap name comparison has passed (#472). An
-        // unresolvable id is no match — no caller passes an empty name.
-        // How far into the value the name starts: past a quote, and past the
-        // type's `name_prefix` in `GFX_idea_army`.
-        let found = match &leaf.value {
-            Value::String(t) | Value::QString(t) => table
-                .with_string(t.normal, |raw| {
-                    let val = unquote(raw);
-                    let unprefixed = ruleset.unprefixed_name(type_name, val);
-                    (val == instance_name || unprefixed == instance_name).then(|| {
-                        let skip = if val == instance_name {
-                            0
-                        } else {
-                            val.len() - unprefixed.len()
-                        };
-                        (val.len() != raw.len(), skip as u16)
-                    })
-                })
-                .flatten(),
-            _ => None,
-        };
-        if let Some((quoted, skip)) = found
-            && is_reference(
-                references.get_or_init(|| {
-                    let mut keys = cwtools_info::type_ref_key_locations(
-                        ast,
-                        table,
-                        ruleset,
-                        logical_path,
-                        type_name,
-                        instance_name,
-                    );
-                    // The collector's order is not part of its contract.
-                    keys.sort_unstable_by_key(position);
-                    keys
-                }),
-                &key_loc,
-            )
-        {
-            let mut value = cwtools_info::value_location(&leaf.value_pos, quoted);
-            value.col = value.col.saturating_add(skip);
-            value.end = (value.line, value.col);
-            out.push(file_uri, key_loc, value);
-        }
-        let is_definition = definitions.iter().any(|(uri, loc)| {
-            uri == file_uri && loc.line == key_loc.line && loc.col == key_loc.col
-        });
-        if !is_definition
-            && table
-                .with_string(leaf.key.normal, |key| {
-                    cwtools_info::key_matches_type_pattern(patterns, type_name, instance_name, key)
-                })
-                .unwrap_or(false)
-        {
-            out.push(file_uri, key_loc, key_loc);
-        }
-        if let Value::Clause(ch) = &leaf.value {
-            scan_ast_for_type_ref(ch, search, out);
-        }
+        let name = self
+            .table
+            .with_string(leaf.key.normal, |text| {
+                cwtools_info::name_in_type_pattern(
+                    self.patterns,
+                    self.type_name,
+                    self.instance_name,
+                    text,
+                    key,
+                )
+            })
+            .flatten()?;
+        let is_definition = self
+            .definitions
+            .iter()
+            .any(|(uri, at)| uri == self.file_uri && at.line == key.line && at.col == key.col);
+        (!is_definition).then_some((key, name))
     }
-}
-
-fn position(loc: &cwtools_info::SourceLocation) -> (u32, u16) {
-    (loc.line, loc.col)
-}
-
-/// Whether `key` starts at one of the `references`, which are sorted by position.
-fn is_reference(
-    references: &[cwtools_info::SourceLocation],
-    key: &cwtools_info::SourceLocation,
-) -> bool {
-    references
-        .binary_search_by_key(&position(key), |site| {
-            #[cfg(test)]
-            POSITION_PROBES.set(POSITION_PROBES.get() + 1);
-            position(site)
-        })
-        .is_ok()
 }
 
 #[cfg(test)]
@@ -446,32 +364,6 @@ alias[effect:country_event] = { id = <event> }
             .collect()
     }
 
-    /// Walks `source` like [`scan_use_sites`] for one document, and also reports
-    /// whether the walk classified the file's references.
-    fn walk(source: &str) -> (Vec<cwtools_info::UseSite>, bool) {
-        let table = StringTable::new();
-        let ast = parse_string(source, &table);
-        let ruleset = type_ref_ruleset();
-        let ws_uri: Option<Arc<str>> = Some("file:///".into());
-        let logical_path = logical_path_from_uri(IN_PATH, &ws_uri);
-        let patterns = cwtools_info::build_type_patterns(&ruleset);
-        let search = TypeRefSearch {
-            type_name: "my_type",
-            instance_name: "my_instance",
-            file_uri: IN_PATH,
-            ruleset: &ruleset,
-            logical_path: &logical_path,
-            table: &table,
-            patterns: &patterns,
-            definitions: &[],
-            ast: &ast,
-            references: OnceCell::new(),
-        };
-        let mut sites = Vec::new();
-        scan_ast_for_type_ref(&ast.root_children, &search, &mut sites);
-        (sites, search.references.get().is_some())
-    }
-
     #[test]
     fn high_fanout_scan_keeps_ordered_sites_and_bounded_totals() {
         let source = fanout_source();
@@ -494,18 +386,6 @@ alias[effect:country_event] = { id = <event> }
     }
 
     #[test]
-    fn high_fanout_membership_cost_grows_with_the_log_of_the_references() {
-        POSITION_PROBES.set(0);
-        scan(&fanout_source());
-        // Every `my_instance` value is looked up once, and a binary search over
-        // the references reads at most `log2(n) + 1` of them.
-        let lookups = 2 * FANOUT;
-        let bound = lookups * (FANOUT.ilog2() as usize + 1);
-        let probes = POSITION_PROBES.get();
-        assert!(probes <= bound, "{probes} probes for {lookups} lookups");
-    }
-
-    #[test]
     fn several_references_on_one_line_are_told_apart_by_column() {
         let source = "a = { base = my_instance } b = { other = my_instance } \
             c = { base = \"my_instance\" base = my_instance }\n";
@@ -524,14 +404,13 @@ alias[effect:country_event] = { id = <event> }
         let source: String = (0..FANOUT)
             .map(|idx| format!("foo_{idx} = {{ base = other_{idx} }}\n"))
             .collect();
-        POSITION_PROBES.set(0);
-        let (sites, classified) = walk(&source);
+        CLASSIFIED_FILES.set(0);
+        let sites = scan(&source);
         assert!(sites.is_empty(), "no value names the target: {sites:?}");
-        assert!(!classified, "classifying waits for a value that names it");
-        assert_eq!(POSITION_PROBES.get(), 0);
+        assert_eq!(CLASSIFIED_FILES.get(), 0);
 
-        let (_, classified) = walk("foo = { base = my_instance }\n");
-        assert!(classified, "the first value naming the target classifies");
+        assert_eq!(scan("foo = { base = my_instance }\n").len(), 1);
+        assert_eq!(CLASSIFIED_FILES.get(), 1);
     }
 
     #[test]
