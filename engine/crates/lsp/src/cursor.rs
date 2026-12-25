@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use cwtools_info::{PositionElement, ReferenceHint};
-use cwtools_rules::rules_types::{NewField, RuleSet, RuleType, TypeType, ValueType};
+use cwtools_rules::rules_types::{NewField, NewRule, RuleSet, RuleType, TypeType, ValueType};
 
 pub(crate) struct CursorResolution {
     pub(crate) rctx: cwtools_validation::position::RuleContext,
@@ -11,6 +11,8 @@ pub(crate) struct CursorResolution {
 pub(crate) struct RuleCursorInfo {
     pub(crate) element: PositionElement,
     pub(crate) hint: ReferenceHint,
+    /// The value sets that a name under the cursor can belong to: see [`value_sets_at`].
+    pub(crate) value_sets: Vec<String>,
     pub(crate) category: Option<String>,
     pub(crate) description: Option<String>,
     pub(crate) required_scopes: Vec<String>,
@@ -49,6 +51,36 @@ pub(crate) fn hint_from_rule_left(rule_type: &RuleType, key: &str) -> ReferenceH
         }
         _ => ReferenceHint::Unknown,
     }
+}
+
+/// The value sets that `rules` take a name from on the cursor's side of the leaf: `country_flag`
+/// in `has_country_flag = x`, and `variable` wherever they take a number, a scope or any text.
+/// None for a key that they spell out.
+pub(crate) fn value_sets_at(rules: &[NewRule], on_value: bool) -> Vec<String> {
+    let mut sets: Vec<String> = Vec::new();
+    for (rule, _) in rules {
+        let field = match rule {
+            RuleType::LeafRule { right, .. } | RuleType::LeafValueRule { right } if on_value => {
+                right
+            }
+            RuleType::LeafRule { left, .. } | RuleType::NodeRule { left, .. } if !on_value => left,
+            _ => continue,
+        };
+        let set = match field {
+            NewField::SpecificField(_) if !on_value => return Vec::new(),
+            NewField::VariableGetField(set) | NewField::VariableSetField(set) => set,
+            NewField::ScalarField
+            | NewField::ScopeField(_)
+            | NewField::VariableField { .. }
+            | NewField::ValueScopeField { .. }
+            | NewField::ValueScopeMarkerField { .. } => "variable",
+            _ => continue,
+        };
+        if !sets.iter().any(|known| known == set) {
+            sets.push(set.to_string());
+        }
+    }
+    sets
 }
 
 fn field_to_hint_simple(field: &NewField, value: &str) -> ReferenceHint {

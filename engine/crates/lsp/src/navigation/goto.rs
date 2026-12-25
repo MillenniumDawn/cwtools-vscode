@@ -6,6 +6,7 @@ use cwtools_parser::unquote;
 use cwtools_info::PositionElement;
 use cwtools_info::ReferenceHint;
 
+use crate::cursor::scope_link_key_hint;
 use crate::lines::DocLines;
 use crate::paths::{logical_path_from_uri, parse_uri};
 use crate::{Backend, RuleCursorInfo};
@@ -104,66 +105,45 @@ impl Backend {
         let fallback = &params.text_document_position_params.text_document.uri;
 
         if crate::paths::is_loc_file(&uri) {
-            return Ok(self.loc_ref_goto(&uri, pos, fallback).await);
+            if let Some(response) = self.loc_ref_goto(&uri, pos, fallback).await {
+                return Ok(Some(response));
+            }
+            let named = self.named_locations(&uri, pos, None, fallback).await;
+            return Ok(goto_response(named));
         }
 
         if crate::paths::is_cwt_file(&uri) {
             return Ok(self.cwt_goto(&uri, pos, fallback).await);
         }
 
-        let (rule_info, indexed) = tokio::task::block_in_place(|| {
+        let (info, on_key) = tokio::task::block_in_place(|| {
             #[cfg(test)]
             self.hold(crate::state::HoldPoint::GotoWalk);
-            let info = self.rule_info_at_cursor(&uri, pos, &logical_path);
-            let indexed = info
-                .as_ref()
-                .and_then(|info| self.indexed_hint_locations(&info.hint, fallback));
-            (info, indexed)
+            (
+                self.rule_info_at_cursor(&uri, pos, &logical_path),
+                self.cursor_on_key(&uri, pos).unwrap_or(false),
+            )
         });
-        if let Some(info) = rule_info {
-            let locations = match (indexed, &info.hint) {
-                (Some(locations), _) => locations,
-                (None, ReferenceHint::LocRef { key }) => {
-                    self.loc_key_locations(&key.to_lowercase(), fallback).await
-                }
-                (None, ReferenceHint::FileRef { path }) => {
-                    self.file_ref_locations(path, fallback).await
-                }
-                (None, ReferenceHint::EnumRef { enum_name, value }) => {
-                    let collected = self
-                        .collected_enum_value_locations(enum_name, unquote(value), fallback)
-                        .await;
-                    if collected.is_empty() {
-                        self.cwt_def_location(
-                            cwtools_rules::rules_types::CwtDefKind::Enum,
-                            enum_name,
-                            Some(unquote(value)),
-                            fallback,
-                        )
-                        .await
-                        .into_iter()
-                        .collect()
-                    } else {
-                        collected
-                    }
-                }
-                (None, _) => Vec::new(),
-            };
-            let locations = dedup_locations(locations);
-            if !locations.is_empty() {
-                return Ok(Some(GotoDefinitionResponse::Array(locations)));
-            }
+        // The hint on a key is about its value, so there the name itself goes first:
+        // `my_var` in `set_variable = { my_var = some_idea }`.
+        let named = || self.named_locations(&uri, pos, info.as_ref(), fallback);
+        let mut locations = if on_key { named().await } else { Vec::new() };
+        if locations.is_empty()
+            && let Some(info) = &info
+        {
+            locations = self.hint_locations(&info.hint, fallback).await;
+        }
+        if locations.is_empty() && !on_key {
+            locations = named().await;
+        }
+        if !locations.is_empty() {
+            return Ok(goto_response(locations));
         }
 
         // Fallback: try the token under the cursor first, then the other one. On the
         // value, an event reference like `id = some.1` resolves by its dotted id; on
         // the key, a definition node (e.g. `decision = { … }`) resolves (#39).
-        let (element, on_key) = tokio::task::block_in_place(|| {
-            (
-                self.element_at_cursor(&uri, pos),
-                self.cursor_on_key(&uri, pos).unwrap_or(false),
-            )
-        });
+        let element = tokio::task::block_in_place(|| self.element_at_cursor(&uri, pos));
         if let Some(element) = element {
             // HOI4 scripted loc files are often untyped (#725).
             if let PositionElement::Leaf { key, value } = &element
@@ -179,9 +159,11 @@ impl Backend {
             }
             // Numbers are left out: they name states, strategic regions and
             // supply areas, so `cost = 1` would open map files (#1812). A real
-            // state reference resolves through the rules above. So are `yes` and
-            // `no`: a mod that defines a `yes` scripted effect would otherwise
-            // open it from every `= yes`.
+            // state reference resolves through the rules above. So are `yes`,
+            // `no` and the scope words: a mod that defines scripted effects
+            // called `yes` and `from` would otherwise open them from every
+            // `= yes` and `FROM = {`.
+            const NOT_NAMES: [&str; 6] = ["yes", "no", "this", "root", "prev", "from"];
             let candidates: Vec<String> = match &element {
                 PositionElement::Leaf { key, value } if on_key => {
                     vec![key.clone(), unquote(value).to_string()]
@@ -195,8 +177,9 @@ impl Backend {
             .filter(|symbol| {
                 !symbol.is_empty()
                     && !is_plain_number(symbol)
-                    && !symbol.eq_ignore_ascii_case("yes")
-                    && !symbol.eq_ignore_ascii_case("no")
+                    && !NOT_NAMES
+                        .iter()
+                        .any(|word| symbol.eq_ignore_ascii_case(word))
             })
             .collect();
             let response = tokio::task::block_in_place(|| {
@@ -209,9 +192,7 @@ impl Backend {
                             .map(|(uri, loc)| (uri.to_string(), loc))
                             .collect()
                     };
-                    let locations =
-                        dedup_locations(locations_at(self, instances, symbol, fallback));
-                    (!locations.is_empty()).then_some(GotoDefinitionResponse::Array(locations))
+                    goto_response(locations_at(self, instances, symbol, fallback))
                 })
             });
             return Ok(response);
@@ -219,9 +200,81 @@ impl Backend {
         Ok(None)
     }
 
-    /// Definitions of a type or variable reference, which the index answers
-    /// without an await. `None` for the hints that read files. Call inside
-    /// `block_in_place`.
+    /// What a hint from the rules points at.
+    async fn hint_locations(&self, hint: &ReferenceHint, fallback: &Url) -> Vec<Location> {
+        if let Some(indexed) =
+            tokio::task::block_in_place(|| self.indexed_hint_locations(hint, fallback))
+        {
+            return indexed;
+        }
+        match hint {
+            ReferenceHint::LocRef { key } => {
+                self.loc_key_locations(&key.to_lowercase(), fallback).await
+            }
+            ReferenceHint::FileRef { path } => self.file_ref_locations(path, fallback).await,
+            ReferenceHint::EnumRef { enum_name, value } => {
+                let value = unquote(value);
+                let collected = self
+                    .collected_enum_value_locations(enum_name, value, fallback)
+                    .await;
+                if !collected.is_empty() {
+                    return collected;
+                }
+                let kind = cwtools_rules::rules_types::CwtDefKind::Enum;
+                self.cwt_def_location(kind, enum_name, Some(value), fallback)
+                    .await
+                    .into_iter()
+                    .collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Where a name is defined that the rules give no type: one that script
+    /// sets, a scripted localisation in `[...]`, or a scope such as `GER`.
+    async fn named_locations(
+        &self,
+        uri: &str,
+        pos: Position,
+        info: Option<&RuleCursorInfo>,
+        fallback: &Url,
+    ) -> Vec<Location> {
+        let Some(name) = self.set_name_at_cursor(uri, pos, info).await else {
+            return Vec::new();
+        };
+        let locations = self.set_name_locations(&name, uri, pos, fallback).await;
+        if !locations.is_empty() {
+            return locations;
+        }
+        let (texts, scope) = {
+            let ruleset = self.state.rules.read().ruleset.clone();
+            let index = &self.state.info_service.read().type_index;
+            let texts: Vec<_> = if name.in_command {
+                index
+                    .instance_locations(&name.word)
+                    .into_iter()
+                    .filter(|(uri, _)| crate::paths::is_scripted_loc_file(uri))
+                    .map(|(uri, location)| (uri.to_string(), location))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let scope = ruleset
+                .as_deref()
+                .and_then(|ruleset| scope_link_key_hint(ruleset, index, &name.word));
+            (texts, scope)
+        };
+        if !texts.is_empty() {
+            return locations_at(self, texts, &name.word, fallback);
+        }
+        match scope {
+            Some(scope) => self.hint_locations(&scope, fallback).await,
+            None => Vec::new(),
+        }
+    }
+
+    /// Definitions of a type reference, which the index answers without an
+    /// await. `None` for the other hints. Call inside `block_in_place`.
     fn indexed_hint_locations(
         &self,
         hint: &ReferenceHint,
@@ -240,13 +293,6 @@ impl Backend {
                         .collect::<Vec<_>>()
                 };
                 Some(locations_at(self, defs, value, fallback))
-            }
-            ReferenceHint::Variable { name, .. } => {
-                let defs = {
-                    let svc = self.state.info_service.read();
-                    svc.find_variable_definitions(name)
-                };
-                Some(locations_at(self, defs, name, fallback))
             }
             _ => None,
         }
@@ -394,8 +440,13 @@ impl Backend {
     }
 }
 
+fn goto_response(locations: Vec<Location>) -> Option<GotoDefinitionResponse> {
+    let locations = dedup_locations(locations);
+    (!locations.is_empty()).then_some(GotoDefinitionResponse::Array(locations))
+}
+
 /// 0-based line and char column of `value` in `text`: a line that starts with
-/// it as a key first, else its first whole-word occurrence. `None` if absent.
+/// it as a key first, else its first whole-word occurrence outside a comment. `None` if absent.
 fn enum_value_position(text: &str, value: &str) -> Option<(u32, u32)> {
     let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '.' || c == ':';
     let whole_word_at = |line: &str, byte: usize| {
@@ -411,7 +462,8 @@ fn enum_value_position(text: &str, value: &str) -> Option<(u32, u32)> {
         }
     }
     text.lines().enumerate().find_map(|(n, line)| {
-        line.match_indices(value)
+        let code = line.split('#').next().unwrap_or(line);
+        code.match_indices(value)
             .find(|(byte, _)| whole_word_at(line, *byte))
             .map(|(byte, _)| (n as u32, char_col(line, byte)))
     })
@@ -441,6 +493,15 @@ mod tests {
     use crate::access::{MAX_URI_READ_BYTES, read_authorized_text, recorded_reads_under};
     use crate::paths::path_to_uri;
     use crate::testing::{open_document, workspace_backend};
+
+    #[test]
+    fn an_enum_value_is_found_as_a_key_first_and_never_in_a_comment() {
+        let listed = "# GER\nall = { GER }\n";
+        assert_eq!(enum_value_position(listed, "GER"), Some((1, 8)));
+        let keyed = format!("{listed}GER = {{ }}\n");
+        assert_eq!(enum_value_position(&keyed, "GER"), Some((2, 0)));
+        assert_eq!(enum_value_position("# GER\n", "GER"), None);
+    }
 
     fn at(line: u32, col: u16) -> SourceLocation {
         SourceLocation {

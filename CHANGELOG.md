@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Go to Definition works on names that script sets. A variable opens what sets it, starting with the closest `set_temp_variable` in the same block, and an array entry such as `party_pop_array^21` opens what writes that entry. An `@` constant opens its line in the same file. A flag, event target or game rule option opens every place that sets it. In localisation it works on `[?my_var]`, on a scripted text such as `[my_text]` and on `[GER.GetName]`. Before, most of these opened nothing. The game's own values, such as `THIS.id`, still have no definition to open.
+* Go to Definition on a country tag inside a value, such as `influence_target = GER` or `GER.my_var`, opens its line in `common/country_tags` instead of icon or portrait files that use the tag as a name. A scope word such as `FROM` no longer opens a scripted effect of that name.
 * Go to Definition and Find All References no longer list every block named like the key when the value has no definition. In Millennium Dawn, `state = var:target_state` listed all 40,162 `state` blocks. The language server also needs about 40 MB less memory there.
 
 ### 4.2.2

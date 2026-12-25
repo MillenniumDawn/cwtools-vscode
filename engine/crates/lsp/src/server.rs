@@ -18,7 +18,7 @@ use cwtools_validation::position::rules_at_pos;
 
 use crate::cursor::{
     CursorResolution, RuleCursorInfo, enum_has_value, hint_from_rule_left, hint_from_rule_right,
-    scope_link_key_hint, scope_value_type_ref,
+    scope_link_key_hint, scope_value_type_ref, value_sets_at,
 };
 use crate::paths::{canonicalize_uri_string, canonicalize_url, logical_path_from_uri};
 use crate::state::{
@@ -232,6 +232,7 @@ impl Backend {
             }
         };
 
+        let value_sets = value_sets_at(&rctx.value_rules, leaf.in_value);
         let mut hint = ReferenceHint::Unknown;
         let mut description: Option<String> = None;
         let mut scopes: Vec<String> = Vec::new();
@@ -357,6 +358,7 @@ impl Backend {
         Some(RuleCursorInfo {
             element,
             hint,
+            value_sets,
             category,
             description,
             required_scopes: scopes,

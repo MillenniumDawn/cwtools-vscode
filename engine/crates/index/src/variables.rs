@@ -12,9 +12,52 @@ use crate::{
 #[derive(Debug, Clone)]
 pub struct DefinedVariable {
     pub name: String,
-    pub namespace: Option<String>, // value_set namespace, if any
     pub location: SourceLocation,
     pub value: Option<String>,
+    pub write: VariableWrite,
+}
+
+/// How script writes a variable. The default is a plain definition, such as `set_variable`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct VariableWrite {
+    /// The effect changes a value, as `add_to_variable` does, instead of giving one.
+    pub changes: bool,
+    /// Only the script around it sees the value: `set_temp_variable`, the `value` of a loop,
+    /// an `@` constant.
+    pub local: bool,
+}
+
+impl VariableWrite {
+    /// An `@` constant, which holds for its file.
+    pub const CONSTANT: Self = Self {
+        changes: false,
+        local: true,
+    };
+
+    /// Rules do not tell `set_variable`, `add_to_variable` and `set_temp_variable` apart, so
+    /// this reads the effect's lowercase name. `outputs` are the fields that name a variable:
+    /// an effect that hands out an `index` is a loop or a search.
+    pub(crate) fn of_effect(effect: &str, outputs: &[(String, String)]) -> Self {
+        const CHANGES: &[&str] = &[
+            "add_to_",
+            "subtract_from_",
+            "change_",
+            "multiply_",
+            "divide_",
+            "modulo_",
+            "clamp_",
+            "round_",
+            "remove_from_",
+        ];
+        // `add_to_array` is how an array gets its values.
+        let fills = effect.starts_with("add_to_") && effect.ends_with("array");
+        Self {
+            changes: !fills && CHANGES.iter().any(|verb| effect.starts_with(verb)),
+            local: effect.contains("temp")
+                || effect.contains("local")
+                || outputs.iter().any(|(field, _)| field == "index"),
+        }
+    }
 }
 
 /// `at_vars` are the file's `@` definitions when the caller already walked for
@@ -87,7 +130,7 @@ pub fn collect_defined_variables_from_rules(
         ordered.sort_by(|a, b| a.order.cmp(&b.order));
         for definition in ordered {
             result
-                .entry(definition.variable.namespace.clone().unwrap_or_default())
+                .entry(definition.namespace)
                 .or_default()
                 .push(definition.variable);
         }
@@ -115,13 +158,13 @@ fn collect_at_vars(
                     .or_default()
                     .push(DefinedVariable {
                         name: key.clone(),
-                        namespace: None,
                         location: SourceLocation {
                             line: leaf.pos.start.line,
                             col: leaf.pos.start.col,
                             end: (leaf.pos.end.line, leaf.pos.end.col),
                         },
                         value: (!value.is_empty()).then_some(value),
+                        write: VariableWrite::CONSTANT,
                     });
             }
             if let Value::Clause(ch) = &leaf.value {
@@ -166,6 +209,7 @@ struct RuleBody<'a> {
 
 struct OrderedDefinition {
     order: SmallVec<[usize; 8]>,
+    namespace: String,
     variable: DefinedVariable,
 }
 
@@ -251,15 +295,16 @@ fn scan_children_for_varset(
                         {
                             out.push(OrderedDefinition {
                                 order,
+                                namespace: namespace.to_string(),
                                 variable: DefinedVariable {
                                     name,
-                                    namespace: Some(namespace.to_string()),
                                     location: SourceLocation {
                                         line: kc.pos.start.line,
                                         col: kc.pos.start.col,
                                         end: (kc.pos.end.line, kc.pos.end.col),
                                     },
                                     value: None,
+                                    write: VariableWrite::default(),
                                 },
                             });
                         }
@@ -337,11 +382,12 @@ fn scan_children_for_varset(
                     };
                     out.push(OrderedDefinition {
                         order,
+                        namespace: namespace.to_string(),
                         variable: DefinedVariable {
                             name,
-                            namespace: Some(namespace.to_string()),
                             location,
                             value,
+                            write: VariableWrite::default(),
                         },
                     });
                 }
@@ -362,15 +408,16 @@ fn scan_children_for_varset(
                                     order.extend([child_index, rule_index]);
                                     out.push(OrderedDefinition {
                                         order,
+                                        namespace: ns.clone(),
                                         variable: DefinedVariable {
                                             name: val.to_string(),
-                                            namespace: Some(ns.clone()),
                                             location: SourceLocation {
                                                 line: lv.pos.start.line,
                                                 col: lv.pos.start.col,
                                                 end: (lv.pos.end.line, lv.pos.end.col),
                                             },
                                             value: None,
+                                            write: VariableWrite::default(),
                                         },
                                     });
                                 }
@@ -415,13 +462,13 @@ pub fn variable_defining_effects(ruleset: &RuleSet) -> HashSet<String> {
 fn variable_def(name: String, value: Option<String>, pos: SourceRange) -> DefinedVariable {
     DefinedVariable {
         name,
-        namespace: Some("variable".to_string()),
         location: SourceLocation {
             line: pos.start.line,
             col: pos.start.col,
             end: (pos.end.line, pos.end.col),
         },
         value,
+        write: VariableWrite::default(),
     }
 }
 

@@ -43,6 +43,7 @@ impl Backend {
                 prev_scope,
                 from_scopes,
                 resolved_scope,
+                value_sets: _,
             }) = self.rule_info_at_cursor(&uri, pos, &logical_path)
             {
                 let debug = self
@@ -65,7 +66,9 @@ impl Backend {
                     debug,
                     self.state.rules.read().ruleset.as_deref(),
                 );
-                if let ReferenceHint::Variable { name, .. } = &hint {
+                if let ReferenceHint::Variable { name, namespace } = &hint
+                    && matches!(namespace.as_str(), "variable" | "array")
+                {
                     let info_guard = self.state.info_service.read();
                     let (values, more) = info_guard.variable_values(name, 5);
                     append_indexed_variable_values(&mut md, &values, more);

@@ -1203,9 +1203,9 @@ fn exports(
             .or_default()
             .push(cwtools_info::DefinedVariable {
                 name: name.to_string(),
-                namespace: None,
                 location,
                 value: None,
+                write: Default::default(),
             });
     }
     file
