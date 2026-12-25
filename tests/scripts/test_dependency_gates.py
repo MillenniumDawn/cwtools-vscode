@@ -20,18 +20,6 @@ FUZZ_MANIFEST = REPO_ROOT / "engine" / "fuzz" / "Cargo.toml"
 FUZZ_LOCK = REPO_ROOT / "engine" / "fuzz" / "Cargo.lock"
 DENY_CONFIG = REPO_ROOT / "engine" / "deny.toml"
 
-FUZZ_RUN_STEPS = (
-    "parse_rules over pinned upstream configs",
-    "parse_string over seed corpus",
-    "parse_loc_text over seed corpus",
-    "format_text over seed corpus",
-    "fix_edits over seed corpus",
-    "decode_capped over seed corpus",
-    "with_archived_file over seed corpus",
-    "read_errors_from_file over seed corpus",
-    "vanilla_cache_load over seed corpus",
-)
-
 
 def workflow_triggers(workflow: str) -> str:
     """Return the top-level `on:` block, up to the next top-level key."""
@@ -69,7 +57,7 @@ def test_scheduled_lint_sweeps_cargo_deny_over_engine_and_fuzz_lockfiles() -> No
 
     # lint-rs carries no event gate, so it runs on the weekly schedule. Its
     # only gate is the change scope, which is full on every event but a PR.
-    assert "\n    if: needs.scope.outputs.full == 'true'\n" in lint
+    assert "\n    if: needs.scope.outputs.engine == 'true'\n" in lint
     assert "github.event_name" not in lint.split("steps:", 1)[0]
 
     engine = workflow_step(lint, "cargo-deny")
@@ -93,7 +81,7 @@ def test_npm_audit_runs_on_the_schedule_dependabot_cannot_cover() -> None:
 
     # The PR path keeps its own gate at the same floor; the npm sweep is for
     # the schedule and manual dispatch only.
-    review = job_scope(workflow, "dependency-review")
+    review = workflow_step(job_scope(workflow, "python"), "Dependency review")
     assert "if: github.event_name == 'pull_request'" in review
     assert "fail-on-severity: moderate" in review
     assert "fail-on-scopes: runtime, development" in review
@@ -101,7 +89,7 @@ def test_npm_audit_runs_on_the_schedule_dependabot_cannot_cover() -> None:
 
 def test_fuzz_smoke_pins_the_committed_lockfile_and_never_libfuzzer_args() -> None:
     workflow = CI.read_text(encoding="utf-8")
-    smoke = job_scope(workflow, "fuzz-smoke")
+    smoke = job_scope(workflow, "rust-tests")
 
     metadata_step = workflow_step(
         smoke, "fuzz lockfile matches the committed manifests"
@@ -112,16 +100,22 @@ def test_fuzz_smoke_pins_the_committed_lockfile_and_never_libfuzzer_args() -> No
     assert "--format-version 1" in metadata_step
     assert "--manifest-path fuzz/Cargo.toml" in metadata_step
 
-    # Whole step bodies, continuation lines included: a --locked appended on
-    # a folded `run: >-` line would reach libFuzzer, which has no such flag.
-    for name in FUZZ_RUN_STEPS:
-        assert "--locked" not in workflow_step(smoke, name)
-
-    first_run = workflow_step(smoke, "parse_rules over pinned upstream configs")
-    assert "-- -runs=0" in first_run
+    replay = workflow_step(smoke, "Replay the fuzz seeds")
+    run = next(line for line in replay.splitlines() if " fuzz run " in line)
+    assert "-- -runs=0" in run
+    # A --locked here would reach libFuzzer, which has no such flag.
+    assert "--locked" not in run
     assert smoke.index("fuzz lockfile matches the committed manifests") < smoke.index(
-        "parse_rules over pinned upstream configs"
+        "Replay the fuzz seeds"
     )
+
+
+def test_every_fuzz_target_has_seeds_to_replay() -> None:
+    manifest = tomllib.loads(FUZZ_MANIFEST.read_text(encoding="utf-8"))
+    targets = {target["name"] for target in manifest["bin"]}
+    # parse_rules replays the pinned upstream configs instead.
+    for target in targets - {"parse_rules"}:
+        assert any((FUZZ_MANIFEST.parent / "seeds" / target).iterdir()), target
 
 
 def test_dependabot_places_uv_beside_the_other_ecosystems() -> None:

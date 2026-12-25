@@ -391,8 +391,8 @@ provides one).
 
 ### In CI
 
-The `fuzz-smoke` job replays the seed corpus on every PR with `-runs=0`, which
-executes each seed once and exits. It takes seconds and is deterministic.
+The `Rust tests, coverage & fuzz seeds` job replays the seed corpus on every PR
+that touches the engine, with `-runs=0`, which executes each seed once and exits. It takes seconds and is deterministic.
 
 It is not a fuzzing campaign, deliberately. A long run finds new inputs, which
 means it fails on PRs that had nothing to do with the bug, and the failure isn't

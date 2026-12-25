@@ -1,5 +1,7 @@
 ### Unreleased
 
+* CI: a pull request that changes the engine runs 12 jobs instead of 21, and one that leaves the engine alone runs 7 to 9. The same checks run in fewer jobs: the three diagnostics guards share one build, the Linux engine tests run once under coverage, and `PR checks` posts the coverage comment.
+
 ### 4.2.2
 
 * Versions 4.2.0 and older stay on the Hearts of Iron IV rules from before idea pictures were checked. Those rules need 4.2.1, and on 4.2.0 they reported every idea `picture` as unknown, about 10,000 false errors on Millennium Dawn with a base game. Update to 4.2.1 or later for newer HOI4 rules.

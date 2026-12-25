@@ -1,7 +1,13 @@
 """Regression guards for the client workflow's host-test gates."""
 
+import os
 import re
+import subprocess
+import sys
+import textwrap
 from pathlib import Path
+
+import pytest
 
 from workflow_helpers import job_scope, workflow_step
 
@@ -12,14 +18,18 @@ LIVE_SETTINGS = REPO_ROOT / "extension" / "test" / "host" / "liveSettings.test.t
 
 
 def test_stellaris_guard_uses_resolved_pins_and_retains_failures() -> None:
-    workflow = CI.read_text(encoding="utf-8")
-    job = workflow.split("  stellaris:\n", 1)[1].split("  # One PR comment", 1)[0]
-    assert "needs: [pins, guard-cli]" in job
-    assert "needs.pins.outputs.stellaris_corpus_rev" in job
-    assert "needs.pins.outputs.stellaris_rules_rev" in job
+    job = job_scope(CI.read_text(encoding="utf-8"), "guards")
+    assert "steps.pins.outputs.stellaris_corpus_rev" in job
+    assert "steps.pins.outputs.stellaris_rules_rev" in job
     # Empty pins fail the tier before any checkout can fall back to a default
     # branch.
-    assert job.index("Require resolved Stellaris pins") < job.index("actions/checkout")
+    assert "id: stellaris-pins" in workflow_step(job, "Require resolved Stellaris pins")
+    for step in (
+        "Check out the Stellaris corpus at the pinned revision",
+        "Check out the Stellaris rules at the pinned revision",
+        "Run Stellaris guard",
+    ):
+        assert "steps.stellaris-pins.outcome == 'success'" in workflow_step(job, step)
     assert "scripts/guard.py stellaris --no-build" in job
     assert "ui-prescripted-countries/ui-prescripted-countries" in job
     assert "cwtools-stellaris-config/config" in job
@@ -85,29 +95,70 @@ def test_pr_gate_requires_all_pr_jobs_including_aggregate_producers() -> None:
         "notify-publish",  # main pushes only
         "npm-audit",  # schedule and manual dispatch only
     }
-    assert "always() && github.event_name == 'pull_request'" in gate
+    assert "    if: always() && github.event_name != 'schedule'\n" in gate
     assert 'all(.[]; .result == "success" or .result == "skipped")' in gate
 
 
 def test_scope_keeps_every_event_but_pull_requests_on_the_full_suite() -> None:
     workflow = CI.read_text(encoding="utf-8")
     scope = job_scope(workflow, "scope")
-    assert "full=true\n          build=true\n" in scope
+    defaults = "engine=true\n          client=true\n          build=true\n"
+    assert defaults in scope
     assert 'if [ "$EVENT" = pull_request ]; then' in scope
     assert '[ "$SAME_REPO" = true ]' in scope
-    for job in (
-        "non-ui-native",
-        "lint-rs",
-        "test-rs",
-        "msrv-rs",
-        "fuzz-smoke",
-        "coverage-rs",
-        "vanilla",
-        "guard-cli",
-        "pins",
-    ):
-        assert "needs.scope.outputs.full == 'true'" in job_scope(workflow, job), job
+    for job in ("lint-rs", "test-rs", "rust-tests", "guards"):
+        assert "needs.scope.outputs.engine == 'true'" in job_scope(workflow, job), job
+    assert "needs.scope.outputs.client == 'true'" in job_scope(
+        workflow, "non-ui-native"
+    )
     assert "needs.scope.outputs.build == 'true'" in job_scope(workflow, "build")
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the step runs in bash on Ubuntu")
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        (["engine/crates/lsp/src/lib.rs", "CHANGELOG.md"], (True, False, True)),
+        (["extension/src/host/engine.ts", "package.json"], (False, True, True)),
+        (["scripts/build/build.py", "tests/scripts/test_x.py"], (False, True, True)),
+        (["scripts/guard.py"], (True, True, True)),
+        ([".github/workflows/ci.yml"], (True, True, True)),
+        (["engine/Cargo.toml", "extension/src/host/a.ts"], (True, True, True)),
+        # An engine test reads this one.
+        (["extension/test/fixtures/file-list-entry.json"], (True, True, True)),
+        (["docs/CONTRIBUTING.md", "CLAUDE.md"], (False, False, False)),
+        # The CLI embeds this page.
+        (["docs/engine/ERROR_CODES.md"], (True, False, True)),
+        ([], (True, True, True)),
+    ],
+)
+def test_scope_picks_the_jobs_a_change_needs(
+    tmp_path: Path, files: list[str], expected: tuple[bool, bool, bool]
+) -> None:
+    scope = job_scope(CI.read_text(encoding="utf-8"), "scope")
+    script = textwrap.dedent(scope.split("        run: |\n", 1)[1])
+    listing = tmp_path / "files"
+    listing.write_text("".join(f"{name}\n" for name in files), encoding="utf-8")
+    output = tmp_path / "output"
+    subprocess.run(
+        ["bash", "-eo", "pipefail", "-c", f'gh() {{ cat "{listing}"; }}\n{script}'],
+        check=True,
+        env={
+            **os.environ,
+            "EVENT": "pull_request",
+            "HEAD_REF": "fix/something",
+            "SAME_REPO": "true",
+            "PR": "1",
+            "GITHUB_REPOSITORY": "owner/repo",
+            "GITHUB_OUTPUT": str(output),
+            "GITHUB_STEP_SUMMARY": os.devnull,
+        },
+    )
+    names = ("engine", "client", "build")
+    assert output.read_text(encoding="utf-8").splitlines() == [
+        f"{name}={str(value).lower()}"
+        for name, value in zip(names, expected, strict=True)
+    ]
 
 
 def test_docs_the_engine_embeds_are_not_docs_only() -> None:
@@ -143,32 +194,25 @@ def test_macos_runs_outside_the_ci_run_that_gates_a_release() -> None:
         assert commands <= set(re.findall(r"run: (.+)", job_scope(ci, job)))
 
 
-def test_linux_guards_consume_one_cli_without_a_cross_run_cache() -> None:
-    workflow = CI.read_text(encoding="utf-8")
-    producer = job_scope(workflow, "guard-cli")
-    build = producer.index("cargo build --locked --release -p cwtools_cli")
-    upload = producer.index("path: engine/target/release/cwtools")
-    vanilla = producer.index("run: python3 scripts/guard.py vanilla --no-build")
-    assert build < upload < vanilla
-    assert "name: linux-guard-cli" in producer
-    assert "artifact: ${{ steps.upload.outputs.artifact-id }}" in producer
-    assert "actions/download-artifact" not in producer
-    md = job_scope(workflow, "millennium-dawn")
-    stellaris = job_scope(workflow, "stellaris")
-    assert "if: &corpus-ready" in md and "if: *corpus-ready" in stellaris
-    assert "!cancelled() && needs.pins.result == 'success'" in md
-    assert "needs.guard-cli.outputs.artifact != ''" in md
-    assert "&download-guard-cli" in md and "name: linux-guard-cli" in md
-    assert "&chmod-guard-cli" in md and "chmod +x engine/target/release/cwtools" in md
-    assert "*download-guard-cli" in stellaris and "*chmod-guard-cli" in stellaris
-    for consumer in (md, stellaris):
-        assert "needs: [pins, guard-cli]" in consumer
-        assert "setup-rust" not in consumer and "actions/cache" not in consumer
+def test_guards_share_one_cli_and_do_not_hide_each_other() -> None:
+    guards = job_scope(CI.read_text(encoding="utf-8"), "guards")
+    assert guards.count("run: cargo build") == 1
+    assert "id: build\n" in workflow_step(guards, "Build the CLI")
+    for tier in ("vanilla", "stellaris", "md"):
+        assert f"scripts/guard.py {tier} --no-build" in guards
+    # Drift in an earlier tier must not skip a later one.
+    for step in ("Read and resolve baseline pins", "Run Millennium Dawn guard"):
+        assert "!cancelled() && steps.build.outcome == 'success'" in workflow_step(
+            guards, step
+        )
+    # Each tier starts from its own empty parse cache.
+    caches = re.findall(r"XDG_CACHE_HOME: (.+)", guards)
+    assert len(caches) == len(set(caches)) == 3
 
 
 def test_rust_coverage_cleans_stale_instrumented_binaries_before_reporting() -> None:
     workflow = CI.read_text(encoding="utf-8")
-    job = job_scope(workflow, "coverage-rs")
+    job = job_scope(workflow, "rust-tests")
     install = workflow_step(job, "Install cargo-llvm-cov")
     cleanup = workflow_step(job, "Clean instrumented coverage artifacts")
     report = workflow_step(job, "Run coverage (94.4% line floor)")

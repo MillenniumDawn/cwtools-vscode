@@ -17,16 +17,17 @@ def test_workflows_lock_engine_compilation() -> None:
     assert "cargo clippy --locked --workspace" in ci
     assert "cargo build --locked --workspace --all-targets --all-features" in ci
     assert "cargo test --locked --workspace --all-features" in ci
-    assert 'cargo +"$MSRV" build --locked --workspace' in ci
+    assert 'cargo +"$MSRV" check --locked --workspace' in ci
     # Check every direct engine compilation/test command rather than freezing
     # the number of guard jobs. Additional CI tiers must also be locked.
     commands = re.findall(
-        r'(?m)^\s*(?:run:\s*)?cargo (?:\+"\$MSRV"\s+)?(?:build|test|clippy)\b[^\n]*',
+        r'(?m)^\s*(?:run:\s*)?cargo (?:\+"\$MSRV"\s+)?'
+        r"(?:build|check|test|clippy)\b[^\n]*",
         ci,
     )
     assert commands
     assert all("--locked" in command for command in commands)
-    assert ci.count("run: cargo build --locked --release -p cwtools_cli") >= 2
+    assert "run: cargo build --locked --release -p cwtools_cli" in ci
     assert "metadata --locked --format-version 1" in ci  # separate fuzz workspace
     server_step = publish.split("- name: Build server", 1)[1].split(
         "- name: Upload binary", 1

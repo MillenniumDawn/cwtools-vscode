@@ -111,7 +111,7 @@ updates:
           - "*"
 
   # The Python helpers under scripts/ and tests/scripts/ are their own
-  # toolchain, locked in uv.lock; CI's Python lint & tests job
+  # toolchain, locked in uv.lock; CI's Python, workflows & dependencies job
   # is the behavior gate for these PRs.
   - package-ecosystem: uv
     directory: /
