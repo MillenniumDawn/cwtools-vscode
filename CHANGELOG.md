@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Rules can ask for one of several names the game may look up, with `## required_any_instance = { spriteType = GFX_EMI_$ spriteType = GFX_SMI_$ }`. The Hearts of Iron IV rules will use it to warn about ship, plane and tank modules with no icon.
+
 ### 4.2.2
 
 * Versions 4.2.0 and older stay on the Hearts of Iron IV rules from before idea pictures were checked. Those rules need 4.2.1, and on 4.2.0 they reported every idea `picture` as unknown, about 10,000 false errors on Millennium Dawn with a base game. Update to 4.2.1 or later for newer HOI4 rules.

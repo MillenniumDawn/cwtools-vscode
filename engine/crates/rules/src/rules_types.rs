@@ -803,7 +803,7 @@ impl RuleSet {
         self.supplies_scripted_effect_params
     }
 
-    /// Every `## required_instances` entry in the rules, with the key of the field it is on,
+    /// Every `## required_instances` and `## required_any_instance` entry in the rules, with the key of the field it is on,
     /// or `None` for a subtype, which names them from the definition's own key.
     pub fn required_instances(&self) -> &[(Option<String>, RequiredInstance)] {
         self.assert_reindexed();
@@ -2070,12 +2070,15 @@ impl Default for Options {
 }
 
 /// An instance the game looks up by a name it builds from the field's value, such as
-/// `GFX_unit_<sprite>_icon_medium_black`. `## required_instances` lists them.
+/// `GFX_unit_<sprite>_icon_medium_black`. `## required_instances` lists the ones it needs,
+/// `## required_any_instance` the ones of which it needs any.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RequiredInstance {
     pub type_name: String,
     pub prefix: String,
     pub suffix: String,
+    /// One of the names is enough, among those with this set on the same field or subtype.
+    pub any: bool,
 }
 
 impl RequiredInstance {

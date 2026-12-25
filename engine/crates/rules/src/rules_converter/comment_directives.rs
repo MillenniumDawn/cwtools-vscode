@@ -160,10 +160,11 @@ pub(crate) fn options_from_comments(comments: &[String], is_comparison: bool) ->
         }
     });
 
-    let required_instances = directives
-        .get("required_instances")
-        .and_then(|rhs| parse_required_instances(rhs))
-        .unwrap_or_default();
+    let required_instances = REQUIRED_INSTANCE_DIRECTIVES
+        .iter()
+        .filter_map(|name| parse_required_instances(name, directives.get(name)?))
+        .flatten()
+        .collect();
 
     Options {
         min,
@@ -248,9 +249,18 @@ fn parse_replace_scopes(rhs: &str) -> Option<ReplaceScopes> {
     })
 }
 
-/// The value of a `required_instances` directive: `{ type = prefix$suffix ... }`, where `$`
-/// stands for the field's value. `None` when any entry is malformed.
-pub(crate) fn parse_required_instances(rhs: &str) -> Option<Vec<RequiredInstance>> {
+const REQUIRED_ANY_INSTANCE: &str = "required_any_instance";
+
+/// The directives that list instances the game looks up by a name it builds.
+pub(crate) const REQUIRED_INSTANCE_DIRECTIVES: [&str; 2] =
+    ["required_instances", REQUIRED_ANY_INSTANCE];
+
+/// The value of one of [`REQUIRED_INSTANCE_DIRECTIVES`]: `{ type = prefix$suffix ... }`,
+/// where `$` stands for the field's value. `None` when any entry is malformed.
+pub(crate) fn parse_required_instances(
+    directive: &str,
+    rhs: &str,
+) -> Option<Vec<RequiredInstance>> {
     let pairs = rhs.strip_prefix('{')?.strip_suffix('}')?;
     let tokens: Vec<&str> = pairs.split_whitespace().collect();
     if tokens.is_empty() {
@@ -267,6 +277,7 @@ pub(crate) fn parse_required_instances(rhs: &str) -> Option<Vec<RequiredInstance
                 type_name: type_name.to_string(),
                 prefix: prefix.to_string(),
                 suffix: suffix.to_string(),
+                any: directive == REQUIRED_ANY_INSTANCE,
             })
         })
         .collect()
@@ -325,9 +336,13 @@ pub(crate) fn validate_comment_directives(ast: &ParsedFile, path: &Path) -> Vec<
             "severity" if severity_value_is_unrecognized(rhs) => {
                 Some(format!("unrecognized `severity` value `{rhs}`"))
             }
-            "required_instances" if parse_required_instances(rhs).is_none() => Some(format!(
-                "malformed `required_instances` value `{rhs}`, expected `{{ type = prefix$suffix }}`"
-            )),
+            _ if REQUIRED_INSTANCE_DIRECTIVES.contains(&key)
+                && parse_required_instances(key, rhs).is_none() =>
+            {
+                Some(format!(
+                    "malformed `{key}` value `{rhs}`, expected `{{ type = prefix$suffix }}`"
+                ))
+            }
             _ => None,
         };
         if let Some(message) = message {
@@ -588,10 +603,12 @@ mod tests {
             ("GFX_$", false),
         ] {
             let table = StringTable::new();
-            let source = format!("## required_instances = {value}\nr = scalar\n");
-            let ast = cwtools_parser::parser::parse_string(&source, &table);
-            let errors = validate_comment_directives(&ast, Path::new("r.cwt"));
-            assert_eq!(errors.is_empty(), valid, "{value}");
+            for directive in REQUIRED_INSTANCE_DIRECTIVES {
+                let source = format!("## {directive} = {value}\nr = scalar\n");
+                let ast = cwtools_parser::parser::parse_string(&source, &table);
+                let errors = validate_comment_directives(&ast, Path::new("r.cwt"));
+                assert_eq!(errors.is_empty(), valid, "{directive} {value}");
+            }
         }
     }
 
