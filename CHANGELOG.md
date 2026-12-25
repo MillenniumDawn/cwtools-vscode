@@ -1,6 +1,6 @@
 ### Unreleased
 
-* CI: a pull request that changes the engine runs 12 jobs instead of 21, and one that leaves the engine alone runs 7 to 9. The same checks run in fewer jobs: the three diagnostics guards share one build, the Linux engine tests run once under coverage, and `PR checks` posts the coverage comment.
+* CI: a pull request that changes the engine runs 10 jobs instead of 21, and one that leaves the engine alone runs 7 or 8. The same checks run in fewer jobs: the three diagnostics guards share one build, the Linux engine tests run once under coverage, and `PR checks` posts the coverage comment.
 
 ### 4.2.2
 
