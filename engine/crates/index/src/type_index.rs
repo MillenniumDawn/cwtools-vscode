@@ -2452,9 +2452,6 @@ mod tests {
         assert!(vi.contains("bar"));
         vi.add_name("baz^2");
         assert!(vi.contains("baz"));
-        vi.add_name("ROOT.costs^ROOT.project");
-        assert!(vi.contains("costs"));
-        assert!(!vi.contains("project"));
     }
 
     #[test]

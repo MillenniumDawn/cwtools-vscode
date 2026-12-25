@@ -870,4 +870,12 @@ mod tests {
             .collect();
         assert_eq!(rows, [("yes", Some("no")), ("enabled", Some("yes"))]);
     }
+
+    #[test]
+    fn an_index_in_another_scope_does_not_name_the_variable() {
+        assert_eq!(
+            crate::VarIndex::normalize("ROOT.costs^ROOT.project"),
+            "costs"
+        );
+    }
 }
