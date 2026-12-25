@@ -1,10 +1,9 @@
 //! Names a game creates from other definitions instead of declaring them.
 
-use rustc_hash::{FxHashMap, FxHashSet};
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::sync::Arc;
 
-use crate::{SourceLocation, TypeInstance};
+use crate::{SourceLocation, TypeInstance, base_type_name, strip_prefix_ignore_case};
 
 /// `name` is a member of `subtype` (`type.subtype`) when `via_name` is an
 /// instance of `via_type`. HOI4 equipment is `naval_equip` through
@@ -55,9 +54,17 @@ struct Inherited {
 #[derive(Debug, Clone)]
 struct Duplicate {
     uri: Arc<str>,
-    name_lower: String,
+    name: String,
     source_lower: String,
     location: SourceLocation,
+}
+
+/// A name the game derives, or one it derives a name from, and where it is defined.
+#[derive(Debug, Clone)]
+pub struct NameOrigin {
+    pub name: String,
+    pub uri: Arc<str>,
+    pub location: SourceLocation,
 }
 
 /// Every file's [`DerivedNames`], keyed for lookup on a [`crate::TypeIndex`]
@@ -101,7 +108,7 @@ impl DerivedIndex {
                 .or_default()
                 .push(Duplicate {
                     uri: Arc::clone(&uri),
-                    name_lower: record.name.to_ascii_lowercase(),
+                    name: record.name,
                     source_lower: record.source.to_ascii_lowercase(),
                     location: record.location,
                 });
@@ -141,90 +148,74 @@ impl DerivedIndex {
         inherited
             || self
                 .duplicate_sources(type_name, name)
-                .any(|source| known(type_name, &source))
+                .any(|(_, source)| known(type_name, &source))
     }
 
-    /// The names `name` was renamed from, one per duplicate it could come from.
-    fn duplicate_sources<'a>(
-        &'a self,
-        type_name: &str,
-        name: &'a str,
-    ) -> impl Iterator<Item = String> + 'a {
-        let base = type_name
-            .split_once('.')
-            .map_or(type_name, |(base, _)| base);
-        self.duplicates
-            .get(base)
-            .into_iter()
-            .flatten()
-            .filter_map(move |d| {
-                let rest = name.strip_prefix(d.name_lower.as_str())?;
-                (!rest.is_empty()).then(|| format!("{}{rest}", d.source_lower))
-            })
+    fn duplicates_of(&self, type_name: &str) -> impl Iterator<Item = &Duplicate> {
+        let base = base_type_name(type_name);
+        self.duplicates.get(base).into_iter().flatten()
     }
 
-    /// Every derived membership as instances to merge per defining file, for an
-    /// index stored as plain instances (the base-game cache), which drops this
-    /// side table. `declared` lists a type's own lowercased names, and
-    /// `is_declared` and `contains` answer for a lowercased name without and
-    /// with derivations.
-    pub(crate) fn materialize<'a>(
+    /// Each duplicate that lowercased `name` could come from, with the name it was renamed
+    /// from.
+    fn duplicate_sources(
         &self,
-        type_names: &[&'a str],
-        declared: impl Fn(&str) -> Vec<&'a str>,
-        is_declared: impl Fn(&str, &str) -> bool,
-        contains: impl Fn(&str, &str) -> bool,
-    ) -> FxHashMap<Arc<str>, HashMap<String, Vec<TypeInstance>>> {
-        let mut out: FxHashMap<Arc<str>, HashMap<String, Vec<TypeInstance>>> = FxHashMap::default();
-        let mut seen: FxHashSet<(String, String)> = FxHashSet::default();
-        let mut push = |uri: &Arc<str>, type_name: &str, name: &str, location| {
-            let lower = name.to_ascii_lowercase();
-            if is_declared(type_name, &lower)
-                || !contains(type_name, &lower)
-                || !seen.insert((type_name.to_string(), lower))
-            {
-                return;
-            }
-            out.entry(Arc::clone(uri))
-                .or_default()
-                .entry(type_name.to_string())
-                .or_default()
-                .push(TypeInstance {
-                    name: name.to_string(),
-                    location,
-                    primary_loc_key: None,
-                    required_loc_keys: Vec::new(),
-                });
-        };
-        for (subtype, by_name) in &self.inherited {
-            for records in by_name.values() {
-                for r in records {
-                    push(&r.uri, subtype, &r.name, r.location);
-                }
-            }
+        type_name: &str,
+        name: &str,
+    ) -> impl Iterator<Item = (&Duplicate, String)> {
+        self.duplicates_of(type_name).filter_map(move |d| {
+            let rest = strip_prefix_ignore_case(name, &d.name)?;
+            (!rest.is_empty()).then(|| (d, format!("{}{rest}", d.source_lower)))
+        })
+    }
+
+    /// The `duplicate_archetypes` entries that lowercased `name` could come from, each with
+    /// the name it was renamed from.
+    pub(crate) fn duplicate_entries(
+        &self,
+        type_name: &str,
+        name: &str,
+    ) -> impl Iterator<Item = (NameOrigin, String)> {
+        self.duplicate_sources(type_name, name)
+            .map(|(d, source)| (d.origin(d.name.clone()), source))
+    }
+
+    /// The subtypes that have inherited members.
+    pub(crate) fn inherited_subtypes(&self) -> impl Iterator<Item = &str> {
+        self.inherited.keys().map(String::as_str)
+    }
+
+    /// Every name a derivation could add to `type_name`, given the declared instances of its
+    /// base type. The caller checks each one with [`Self::contains`].
+    pub(crate) fn candidates(
+        &self,
+        type_name: &str,
+        declared: &[(Arc<str>, TypeInstance)],
+    ) -> impl Iterator<Item = NameOrigin> {
+        let inherited = self.inherited.get(type_name).into_iter();
+        let inherited = inherited.flat_map(FxHashMap::values).flatten();
+        let renamed = self.duplicates_of(type_name).flat_map(move |d| {
+            declared.iter().filter_map(move |(_, source)| {
+                let rest = strip_prefix_ignore_case(&source.name, &d.source_lower)?;
+                (!rest.is_empty()).then(|| d.origin(format!("{}{rest}", d.name)))
+            })
+        });
+        inherited
+            .map(|r| NameOrigin {
+                name: r.name.clone(),
+                uri: Arc::clone(&r.uri),
+                location: r.location,
+            })
+            .chain(renamed)
+    }
+}
+
+impl Duplicate {
+    fn origin(&self, name: String) -> NameOrigin {
+        NameOrigin {
+            name,
+            uri: Arc::clone(&self.uri),
+            location: self.location,
         }
-        for (base, duplicates) in &self.duplicates {
-            let keys: Vec<&str> = type_names
-                .iter()
-                .copied()
-                .filter(|t| t.split_once('.').map_or(*t, |(b, _)| b) == base)
-                .collect();
-            let sources = declared(base);
-            for d in duplicates {
-                for source in &sources {
-                    let Some(rest) = source.strip_prefix(d.source_lower.as_str()) else {
-                        continue;
-                    };
-                    if rest.is_empty() {
-                        continue;
-                    }
-                    let name = format!("{}{rest}", d.name_lower);
-                    for key in &keys {
-                        push(&d.uri, key, &name, d.location);
-                    }
-                }
-            }
-        }
-        out
     }
 }

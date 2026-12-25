@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Hearts of Iron IV: completion suggests the tank and plane variants that `duplicate_archetypes` copies, such as `medium_tank_flame_chassis_2`, and variants that are a plane or a ship only through their archetype. Go to Definition on a copied name opens the variant it was copied from and the `duplicate_archetypes` entry. (#1889)
+
 ### 4.2.2
 
 * Versions 4.2.0 and older stay on the Hearts of Iron IV rules from before idea pictures were checked. Those rules need 4.2.1, and on 4.2.0 they reported every idea `picture` as unknown, about 10,000 false errors on Millennium Dawn with a base game. Update to 4.2.1 or later for newer HOI4 rules.

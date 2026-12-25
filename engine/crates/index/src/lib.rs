@@ -21,7 +21,7 @@ pub use collect::{
     index_discovered_files, mix_export_symbol, skip_root_key_matches, strip_prefix_ignore_case,
     type_key_matches,
 };
-pub use derived::{DerivedNames, DuplicateArchetype, InheritedSubtype};
+pub use derived::{DerivedNames, DuplicateArchetype, InheritedSubtype, NameOrigin};
 pub use path_match::{
     NormalizedPath, check_path_dir, check_path_dir_norm, dir_matches_pattern,
     path_contains_segment, path_matcher,
