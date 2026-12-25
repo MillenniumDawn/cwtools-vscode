@@ -330,6 +330,9 @@ they see different things:
   scan, starting from an unknown scope. There are no game files to name a
   reference site, so only what is wrong in *every* scope is reported.
 
+A text from the base game is never judged: a mod cannot fix it, and the base-game
+cache holds only its key.
+
 CW226's scripted-variable registry follows the same split. The two passes that
 walk the game files collect one (the config's built-in `value[variable]` reads
 plus every name the mod sets), so they check what a `?`-marked read names.

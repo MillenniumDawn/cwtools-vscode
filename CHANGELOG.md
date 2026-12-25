@@ -1,5 +1,7 @@
 ### Unreleased
 
+* The commands inside a base-game localisation text are no longer checked where a mod uses the text (CW226, CW260, CW266, CW283). A mod cannot fix them. The editor checked them, `cwtools validate --vanilla` only did on its first run, so the results changed once the base game was cached.
+
 ### 4.2.2
 
 * Versions 4.2.0 and older stay on the Hearts of Iron IV rules from before idea pictures were checked. Those rules need 4.2.1, and on 4.2.0 they reported every idea `picture` as unknown, about 10,000 false errors on Millennium Dawn with a base game. Update to 4.2.1 or later for newer HOI4 rules.

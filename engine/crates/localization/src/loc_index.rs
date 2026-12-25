@@ -22,19 +22,28 @@ impl LocIndex {
     }
 
     pub fn build_scoped(service: &LocService, langs: Option<&[Lang]>) -> Self {
-        let files = service.files();
-        let mut languages_with_data = service.languages();
-        let (union, per_language) = Self::index_keys(files, &languages_with_data);
-        let entries = Self::index_entries(files, &union, per_language.get(&Lang::English));
-
+        let mut index = Self::build_keys(service);
+        index.entries = Self::index_entries(
+            service.files(),
+            &index.union,
+            index.per_language.get(&Lang::English),
+        );
         if let Some(set) = langs {
-            languages_with_data.retain(|l| set.contains(l));
+            index.languages_with_data.retain(|l| set.contains(l));
         }
+        index
+    }
+
+    /// The keys without any text, for the base game: a mod cannot fix a command in one of
+    /// its texts, so those are not checked where the mod uses them.
+    pub fn build_keys(service: &LocService) -> Self {
+        let languages_with_data = service.languages();
+        let (union, per_language) = Self::index_keys(service.files(), &languages_with_data);
         Self {
             per_language,
             union,
             languages_with_data,
-            entries,
+            entries: FxHashMap::default(),
         }
     }
 

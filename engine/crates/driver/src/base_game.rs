@@ -323,7 +323,7 @@ impl BaseGameLoader<'_> {
                 read_vanilla_loc(paths, self.loc_languages, Some(self.game))
             }
         };
-        let base_game = LocIndex::build_scoped(&service, None);
+        let base_game = LocIndex::build_keys(&service);
         loc_index.merge_from(&base_game, self.loc_languages);
     }
 }
