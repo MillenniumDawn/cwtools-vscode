@@ -14,7 +14,7 @@ use cwtools_rules::rules_types::{
 };
 use cwtools_validation::scope_matches_required;
 
-use super::filter::{item_rank_key, kind_prefix, rank_key};
+use super::filter::{after_scope, is_global, item_rank_key, kind_prefix, rank_key};
 use super::generate_node_snippet;
 use super::scope_names::scope_completion_names;
 use super::snippets::{alias_completion_snippet, leaf_right_placeholder, quote_if_needed};
@@ -48,7 +48,8 @@ impl ScopeRank {
 }
 
 pub(crate) struct BuildFilter<'a> {
-    token: &'a str,
+    /// The name typed so far, with its scope: `global.EU_mem`.
+    typed: &'a str,
     dropped: usize,
     /// The most items the request returns, so one ranked past it need not be built.
     keep: usize,
@@ -70,9 +71,9 @@ impl<'a> BuildFilter<'a> {
     /// labels among them cannot leave the list short.
     const THINNED: usize = 4 * super::CONTEXT_CAP;
 
-    pub(crate) fn new(token: &'a str) -> Self {
+    pub(crate) fn new(typed: &'a str) -> Self {
         Self {
-            token,
+            typed,
             dropped: 0,
             keep: super::CONTEXT_CAP,
             pruned: FxHashSet::default(),
@@ -81,10 +82,10 @@ impl<'a> BuildFilter<'a> {
 
     /// For a caller that returns every item it gets, with no cap behind it. It gets the best
     /// [`Self::THINNED`].
-    pub(crate) fn uncapped(token: &'a str) -> Self {
+    pub(crate) fn uncapped(typed: &'a str) -> Self {
         Self {
             keep: Self::THINNED,
-            ..Self::new(token)
+            ..Self::new(typed)
         }
     }
 
@@ -110,7 +111,7 @@ impl<'a> BuildFilter<'a> {
             let mut keys: Vec<_> = candidates
                 .iter()
                 .enumerate()
-                .map(|(i, candidate)| (rank_key(candidate.prefix, &candidate.label, self.token), i))
+                .map(|(i, candidate)| (rank_key(candidate.prefix, &candidate.label, self.typed), i))
                 .collect();
             // Selecting costs far less than the hashing below, so thin out a huge source first.
             if keys.len() > Self::THINNED {
@@ -126,7 +127,7 @@ impl<'a> BuildFilter<'a> {
             for item in items {
                 if !self.pruned.contains(item.label.as_str())
                     && taken.insert(&item.label)
-                    && let Some(key) = item_rank_key(item, self.token)
+                    && let Some(key) = item_rank_key(item, self.typed)
                 {
                     // Built already, so no candidate index.
                     ranked.push((key, usize::MAX));
@@ -207,7 +208,7 @@ impl<'a> BuildFilter<'a> {
             .collect()
     }
 
-    /// Whether `label` matches the typed token. A miss counts as dropped, so the caller still
+    /// Whether `label` matches the typed name. A miss counts as dropped, so the caller still
     /// marks the list incomplete.
     fn admit(&mut self, label: &str) -> bool {
         let ok = self.matches(label);
@@ -223,14 +224,18 @@ impl<'a> BuildFilter<'a> {
     }
 
     fn matches(&self, label: &str) -> bool {
-        self.token.is_empty() || super::subsequence_match(label, self.token)
+        let part = after_scope(self.typed, |separator| label.contains(separator));
+        super::subsequence_match(label, part)
     }
 
     fn matches_parts(&self, parts: &[&str]) -> bool {
-        if self.token.is_empty() {
+        let typed = after_scope(self.typed, |separator| {
+            parts.iter().any(|part| part.contains(separator))
+        });
+        if typed.is_empty() {
             return true;
         }
-        let mut needle = self.token.chars().flat_map(char::to_lowercase).peekable();
+        let mut needle = typed.chars().flat_map(char::to_lowercase).peekable();
         for ch in parts
             .iter()
             .flat_map(|part| part.chars())
@@ -317,6 +322,23 @@ pub(crate) fn apply_label_details(items: &mut [CompletionItem]) {
     }
 }
 
+/// The names of the variables to offer. One written as `ROOT.treasury` is `treasury` in any
+/// scope, while `global.treasury` is a variable of its own.
+pub(crate) fn variable_names(info: &InfoService) -> impl Iterator<Item = &str> {
+    info.variable_counts.keys().map(|written| unscoped(written))
+}
+
+fn unscoped(written: &str) -> &str {
+    if !written.contains('.') {
+        return written;
+    }
+    let name = written.split(['@', '^', '?', '[']).next().unwrap_or("");
+    match name.rsplit_once('.') {
+        Some((scope, _)) if !is_global(scope) => &written[scope.len() + 1..],
+        _ => written,
+    }
+}
+
 #[tracing::instrument(skip_all, fields(rules = rules.len()))]
 #[allow(clippy::too_many_arguments)]
 pub fn completions_from_rules(
@@ -328,7 +350,7 @@ pub fn completions_from_rules(
     modifier_scopes: &ModifierScopes,
     registry: Option<&cwtools_game::scope_registry::ScopeRegistry>,
     current_scope: Option<ScopeId>,
-    token: &str,
+    typed: &str,
 ) -> (Vec<CompletionItem>, usize) {
     completions_from_rules_with(
         rules,
@@ -339,7 +361,7 @@ pub fn completions_from_rules(
         modifier_scopes,
         registry,
         current_scope,
-        BuildFilter::new(token),
+        BuildFilter::new(typed),
     )
 }
 
@@ -1308,7 +1330,7 @@ pub fn value_completions(
     language: &str,
     sets: ValueCompletionSets<'_>,
     current_scope: Option<ScopeId>,
-    token: &str,
+    typed: &str,
 ) -> (Vec<CompletionItem>, usize) {
     value_completions_with(
         value_rules,
@@ -1318,7 +1340,7 @@ pub fn value_completions(
         language,
         sets,
         current_scope,
-        BuildFilter::new(token),
+        BuildFilter::new(typed),
     )
 }
 
@@ -1527,7 +1549,7 @@ fn value_completions_with<'a>(
             NewField::VariableGetField(ns) | NewField::VariableSetField(ns) => {
                 let member_iter: Box<dyn Iterator<Item = &str>> = match ns.as_str() {
                     "event_target" => Box::new(info.event_target_counts.keys().map(String::as_str)),
-                    "variable" => Box::new(info.variable_counts.keys().map(String::as_str)),
+                    "variable" => Box::new(variable_names(info)),
                     other => Box::new(
                         ruleset
                             .values
@@ -1576,8 +1598,8 @@ fn value_completions_with<'a>(
                 }
             }
             NewField::VariableField { .. } => {
-                let names = info.variable_counts.keys().map(String::as_str);
-                for v in flt.admit_best(CompletionItemKind::CONSTANT, names, &items) {
+                for v in flt.admit_best(CompletionItemKind::CONSTANT, variable_names(info), &items)
+                {
                     push(
                         v.into_owned(),
                         CompletionItemKind::CONSTANT,
@@ -1589,8 +1611,8 @@ fn value_completions_with<'a>(
                 }
             }
             NewField::ValueField(ValueType::MathExpr) => {
-                let names = info.variable_counts.keys().map(String::as_str);
-                for v in flt.admit_best(CompletionItemKind::CONSTANT, names, &items) {
+                for v in flt.admit_best(CompletionItemKind::CONSTANT, variable_names(info), &items)
+                {
                     push(
                         v.into_owned(),
                         CompletionItemKind::CONSTANT,
@@ -1629,7 +1651,7 @@ fn value_completions_with<'a>(
                     language,
                     sets,
                     current_scope,
-                    BuildFilter::uncapped(flt.token),
+                    BuildFilter::uncapped(flt.typed),
                 );
                 flt.dropped += nested_dropped;
                 items.extend(nested);
@@ -2687,6 +2709,23 @@ mod resolve_data_tests {
             type_instance_detail(None, &info, "state", "STATE_1").as_deref(),
             Some("state instance")
         );
+    }
+
+    #[test]
+    fn a_variable_is_offered_without_the_scope_it_was_written_in() {
+        for (written, offered) in [
+            ("treasury", "treasury"),
+            ("ROOT.treasury", "treasury"),
+            ("event_target:home.treasury", "treasury"),
+            ("CZE.fund^0", "fund^0"),
+            ("global.EU_member", "global.EU_member"),
+            ("Global.EU_member^0", "Global.EU_member^0"),
+            ("popular_@ROOT.party", "popular_@ROOT.party"),
+            ("slot^THIS.index", "slot^THIS.index"),
+            ("[ROOT.GetTag]_opinion", "[ROOT.GetTag]_opinion"),
+        ] {
+            assert_eq!(unscoped(written), offered);
+        }
     }
 
     fn merge_one_instance(info: &mut InfoService, key: &str, name: &str) {

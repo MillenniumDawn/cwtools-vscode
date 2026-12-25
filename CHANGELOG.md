@@ -1,5 +1,8 @@
 ### Unreleased
 
+* Completion treats a name with a dot, colon, dash or slash as one name. After `country_event = { id = belarus_LTB.` it lists the events of that namespace instead of 1,000 events of other files, and picking one no longer adds it behind the text that is already there. The same goes for event texts, `global.` variables and arrays, `mio:` names, names such as `GER_hans-peter_von_kirchbach`, and file paths. A decimal such as `0.` no longer opens a list. (#1899)
+* Completion offers a variable that is only set as `ROOT.my_var` by its own name, so it also completes after `THIS.` or a country tag. (#1899)
+
 ### 4.2.2
 
 * Versions 4.2.0 and older stay on the Hearts of Iron IV rules from before idea pictures were checked. Those rules need 4.2.1, and on 4.2.0 they reported every idea `picture` as unknown, about 10,000 false errors on Millennium Dawn with a base game. Update to 4.2.1 or later for newer HOI4 rules.

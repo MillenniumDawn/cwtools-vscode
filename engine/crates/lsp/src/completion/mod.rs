@@ -9,7 +9,7 @@ mod snippets;
 
 pub(crate) use builders::{
     BuildFilter, apply_label_details, completions_from_rules_with, root_type_snippets,
-    value_rules_need_loc_keys,
+    value_rules_need_loc_keys, variable_names,
 };
 pub use builders::{
     ValueCompletionSets, completions_from_rules, expanded_modifier_scopes, value_completions,
@@ -19,7 +19,7 @@ pub(crate) use scope_names::loc_completions;
 
 pub use filter::{CONTEXT_CAP, CONTEXT_COMPLETE_THRESHOLD, prepare_context_items};
 pub(crate) use filter::{
-    anchor_items, best_matches, filter_by_token, sort_for_kind, subsequence_match,
+    anchor_items, anchor_names, best_matches, filter_by_token, sort_for_kind, subsequence_match,
 };
 pub(crate) use snippets::generate_node_snippet;
 

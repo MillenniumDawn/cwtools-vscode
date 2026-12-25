@@ -340,6 +340,7 @@ fn bench_completion_value_set(c: &mut Criterion) {
     for (name, count, token) in [
         ("13k/prefix", 13_000, "CR"),
         ("13k/no_token", 13_000, ""),
+        ("13k/scope_prefix", 13_000, "ROOT.CR"),
         ("just_past_cap", 1_050, ""),
         ("small", 100, ""),
     ] {
