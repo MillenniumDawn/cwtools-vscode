@@ -1,5 +1,9 @@
 ### Unreleased
 
+* The Problems panel keeps the problems of a `.cwt` rules file when you open or close it. Opening one used to hide problems in `##` comments and alias names, so a mistake in them never showed while you were writing the rule, and closing it hid the rest. (#1907)
+* A warning in the rules no longer raises the "rules-config error(s)" message at startup. It is still listed in the Problems panel and in the log. (#1907)
+* `cwtools rules` and the startup check of the editor respect a `# cwtools-ignore` comment in a `.cwt` file, as `cwtools validate` does. (#1907)
+
 ### 4.2.2
 
 * Versions 4.2.0 and older stay on the Hearts of Iron IV rules from before idea pictures were checked. Those rules need 4.2.1, and on 4.2.0 they reported every idea `picture` as unknown, about 10,000 false errors on Millennium Dawn with a base game. Update to 4.2.1 or later for newer HOI4 rules.

@@ -1142,7 +1142,14 @@ impl Backend {
 
         cwtools_profiling::log_rss("did_close");
         if !self.state.documents.lock().contains_key(&uri) {
-            self.publish_if_closed(params.text_document.uri, vec![], None)
+            let from_rules_load = self
+                .state
+                .rule_diagnostics
+                .lock()
+                .get(&uri)
+                .cloned()
+                .unwrap_or_default();
+            self.publish_if_closed(params.text_document.uri, from_rules_load, None)
                 .await;
             if let Some(text) = disk_loc_text
                 && !self.state.documents.lock().contains_key(&uri)
@@ -1236,8 +1243,8 @@ impl LanguageServer for Backend {
         let deferred_msgs = std::mem::take(&mut *self.state.deferred_rules_messages.lock());
         for msg in deferred_msgs {
             match msg {
-                DeferredRulesMessage::Log(text) => {
-                    self.client.log_message(MessageType::ERROR, text).await;
+                DeferredRulesMessage::Log(kind, text) => {
+                    self.client.log_message(kind, text).await;
                 }
                 DeferredRulesMessage::Toast(text) => {
                     self.client.show_message(MessageType::ERROR, text).await;

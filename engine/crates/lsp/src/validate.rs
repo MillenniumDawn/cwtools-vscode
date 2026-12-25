@@ -4,12 +4,14 @@ use std::sync::Arc;
 use tower_lsp::lsp_types::*;
 use tracing::Instrument;
 
+use cwtools_error_codes::CW602_RULES_UNEXPANDED_ALIAS;
 use cwtools_game::constants::Game;
 use cwtools_localization::CsvDialect;
 use cwtools_parser::ast::{ParseError, ParsedFile};
 use cwtools_parser::parser::{parse_string, parse_string_without_comments};
+use cwtools_rules::config_validation::validate_ruleset_references;
 use cwtools_rules::rules_types::{RequiredInstance, RuleSet};
-use cwtools_rules::ruleset_loader::RuleParseError;
+use cwtools_rules::ruleset_loader::{RuleParseError, validate_rules_file};
 use cwtools_string_table::string_table::StringId;
 use cwtools_validation::references::{UsedInstances, check_unused_instances, needs_use_tracking};
 use cwtools_validation::{
@@ -2541,19 +2543,24 @@ impl Backend {
         if crate::paths::is_cwt_file(uri) {
             let parsed = parse_string(text, &self.state.string_table);
             let path = std::path::PathBuf::from(uri_to_path_str(uri));
-            diagnostics.extend(parsed.errors.iter().map(|e| {
-                rule_parse_error_to_diagnostic(&RuleParseError::syntax(&path, e), &lines)
-            }));
-            let rules_guard = self.state.rules.read();
-            if let Some(ruleset) = rules_guard.ruleset.as_ref() {
+            let to_diagnostic = |err: &RuleParseError| rule_parse_error_to_diagnostic(err, &lines);
+            let table = &self.state.string_table;
+            let own = validate_rules_file(&path, &parsed, table);
+            diagnostics.extend(own.iter().map(to_diagnostic));
+            // A `single_alias` that cannot be expanded only shows in the merged rules, so the
+            // last load reports it.
+            let unexpanded = NumberOrString::String(CW602_RULES_UNEXPANDED_ALIAS.id.to_string());
+            if let Some(last) = self.state.rule_diagnostics.lock().get(uri) {
+                diagnostics.extend(
+                    last.iter()
+                        .filter(|d| d.code.as_ref() == Some(&unexpanded))
+                        .cloned(),
+                );
+            }
+            if let Some(ruleset) = self.state.rules.read().ruleset.as_ref() {
                 let files = [(path, parsed)];
-                for err in cwtools_rules::config_validation::validate_ruleset_references(
-                    &files,
-                    ruleset,
-                    &self.state.string_table,
-                ) {
-                    diagnostics.push(rule_parse_error_to_diagnostic(&err, &lines));
-                }
+                let undefined = validate_ruleset_references(&files, ruleset, table);
+                diagnostics.extend(undefined.iter().map(to_diagnostic));
             }
             drop_inline_suppressed(&mut diagnostics, &inline_ignored);
             truncate_diagnostics(&mut diagnostics, &lines);
