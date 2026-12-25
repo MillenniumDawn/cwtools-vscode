@@ -322,10 +322,45 @@ pub(crate) fn apply_label_details(items: &mut [CompletionItem]) {
     }
 }
 
-/// The names of the variables to offer. One written as `ROOT.treasury` is `treasury` in any
-/// scope, while `global.treasury` is a variable of its own.
+/// The names of the variables that the files set. One written as `ROOT.treasury` is `treasury` in
+/// any scope, while `global.treasury` is a variable of its own.
 pub(crate) fn variable_names(info: &InfoService) -> impl Iterator<Item = &str> {
     info.variable_counts.keys().map(|written| unscoped(written))
+}
+
+/// [`variable_names`], and those the game sets itself. One with a placeholder ends where that
+/// starts: `opinion@` for `opinion@enum[country_tags]`.
+fn readable_variables<'a>(
+    ruleset: &'a RuleSet,
+    info: &'a InfoService,
+) -> impl Iterator<Item = &'a str> {
+    let built_in = ruleset.values.get("variable").into_iter().flatten();
+    variable_names(info).chain(built_in.map(|name| {
+        let placeholder = ["<", "enum[", "scope[", "value["]
+            .into_iter()
+            .filter_map(|open| name.find(open))
+            .min();
+        &name[..placeholder.unwrap_or(name.len())]
+    }))
+}
+
+/// The names that a `value[namespace]` field takes, or a `value_set[namespace]` one if `sets`.
+fn value_set_names<'n, 'a: 'n>(
+    ruleset: &'a RuleSet,
+    info: &'a InfoService,
+    namespace: &'n str,
+    sets: bool,
+) -> Box<dyn Iterator<Item = &'a str> + 'n> {
+    match namespace {
+        "event_target" => Box::new(info.event_target_counts.keys().map(String::as_str)),
+        "variable" if sets => Box::new(variable_names(info)),
+        "variable" => Box::new(readable_variables(ruleset, info)),
+        other => {
+            let listed = ruleset.values.get(other).into_iter().flatten();
+            let collected = info.type_index.value_set_values.values(other);
+            Box::new(listed.map(String::as_str).chain(collected))
+        }
+    }
 }
 
 fn unscoped(written: &str) -> &str {
@@ -395,6 +430,7 @@ pub(crate) fn completions_from_rules_with<'a>(
     // Overloads repeat a type or enum, and a repeat has no label left to offer.
     let mut seen_types: HashSet<&str> = HashSet::new();
     let mut seen_enums: HashSet<&str> = HashSet::new();
+    let mut seen_value_sets: HashSet<&str> = HashSet::new();
 
     for (rule_type, opts) in rules {
         let start = items.len();
@@ -453,6 +489,26 @@ pub(crate) fn completions_from_rules_with<'a>(
                 };
                 if seen_types.insert(t) {
                     push_type_instances(&mut items, info, t, style, &mut flt);
+                }
+            }
+            RuleType::LeafRule {
+                left: left @ (NewField::VariableGetField(ns) | NewField::VariableSetField(ns)),
+                ..
+            }
+            | RuleType::NodeRule {
+                left: left @ (NewField::VariableGetField(ns) | NewField::VariableSetField(ns)),
+                ..
+            } => {
+                if seen_value_sets.insert(ns) {
+                    let sets = matches!(left, NewField::VariableSetField(_));
+                    let opens_block = matches!(rule_type, RuleType::NodeRule { .. });
+                    push_value_set_keys(&mut items, ruleset, info, ns, sets, opens_block, &mut flt);
+                    // The scope of the name can come first: `ROOT.treasury`.
+                    if matches!(ns.as_str(), "variable" | "array") {
+                        let names = scope_names
+                            .get_or_insert_with(|| scope_completion_names(language, registry));
+                        push_scope_names(&mut items, names.iter());
+                    }
                 }
             }
             RuleType::LeafValueRule {
@@ -667,6 +723,33 @@ fn push_enum_leaf_values<'a>(
             data: ResolveData::Enum { id: e.to_string() }.into_value(),
             sort_text: sort_for_kind(Some(CompletionItemKind::ENUM_MEMBER), &v),
             label: v.into_owned(),
+            ..Default::default()
+        });
+    }
+}
+
+/// The names of a value set as keys, such as `treasury` in `check_variable = { treasury > 1 }`.
+/// No operator follows the name, since `<` and `>` can be as right as `=`.
+fn push_value_set_keys<'a>(
+    items: &mut Vec<CompletionItem>,
+    ruleset: &'a RuleSet,
+    info: &'a InfoService,
+    namespace: &str,
+    sets: bool,
+    opens_block: bool,
+    flt: &mut BuildFilter<'a>,
+) {
+    let kind = CompletionItemKind::CONSTANT;
+    let names = value_set_names(ruleset, info, namespace, sets);
+    for name in flt.admit_best(kind, names, items) {
+        let insert_text = opens_block.then(|| format!("{name} = {{\n\t$0\n}}"));
+        items.push(CompletionItem {
+            kind: Some(kind),
+            detail: Some(format!("value[{namespace}]")),
+            insert_text_format: insert_text.as_ref().map(|_| InsertTextFormat::SNIPPET),
+            insert_text,
+            sort_text: sort_for_kind(Some(kind), &name),
+            label: name.into_owned(),
             ..Default::default()
         });
     }
@@ -1547,20 +1630,9 @@ fn value_completions_with<'a>(
                 }
             }
             NewField::VariableGetField(ns) | NewField::VariableSetField(ns) => {
-                let member_iter: Box<dyn Iterator<Item = &str>> = match ns.as_str() {
-                    "event_target" => Box::new(info.event_target_counts.keys().map(String::as_str)),
-                    "variable" => Box::new(variable_names(info)),
-                    other => Box::new(
-                        ruleset
-                            .values
-                            .get(other)
-                            .into_iter()
-                            .flatten()
-                            .map(String::as_str)
-                            .chain(info.type_index.value_set_values.values(other)),
-                    ),
-                };
-                for v in flt.admit_best(CompletionItemKind::CONSTANT, member_iter, &items) {
+                let sets = matches!(right, NewField::VariableSetField(_));
+                let names = value_set_names(ruleset, info, ns, sets);
+                for v in flt.admit_best(CompletionItemKind::CONSTANT, names, &items) {
                     push(
                         v.into_owned(),
                         CompletionItemKind::CONSTANT,
@@ -1598,8 +1670,8 @@ fn value_completions_with<'a>(
                 }
             }
             NewField::VariableField { .. } => {
-                for v in flt.admit_best(CompletionItemKind::CONSTANT, variable_names(info), &items)
-                {
+                let names = readable_variables(ruleset, info);
+                for v in flt.admit_best(CompletionItemKind::CONSTANT, names, &items) {
                     push(
                         v.into_owned(),
                         CompletionItemKind::CONSTANT,
@@ -1611,8 +1683,8 @@ fn value_completions_with<'a>(
                 }
             }
             NewField::ValueField(ValueType::MathExpr) => {
-                for v in flt.admit_best(CompletionItemKind::CONSTANT, variable_names(info), &items)
-                {
+                let names = readable_variables(ruleset, info);
+                for v in flt.admit_best(CompletionItemKind::CONSTANT, names, &items) {
                     push(
                         v.into_owned(),
                         CompletionItemKind::CONSTANT,
@@ -2358,6 +2430,65 @@ mod resolve_data_tests {
     }
 
     #[test]
+    fn the_games_own_variables_are_offered_where_one_is_read() {
+        let mut info = InfoService::new();
+        info.variable_counts.insert("score".into(), 1);
+        let mut ruleset = RuleSet::new();
+        let built_in = ["political_power", "opinion@enum[tags]", "sabotaged_<oil>"];
+        ruleset
+            .values
+            .insert("variable".into(), built_in.map(String::from).to_vec());
+        let variable = |set: bool| match set {
+            true => NewField::VariableSetField("variable".into()),
+            false => NewField::VariableGetField("variable".into()),
+        };
+        let own = |label| (label, CompletionItemKind::CONSTANT, None);
+        let (items, _) = field_value_items(variable(false), &ruleset, &info, "");
+        assert_completion_items(
+            &items,
+            &["score", "political_power", "opinion@", "sabotaged_"].map(own),
+        );
+        let (items, _) = field_value_items(variable(true), &ruleset, &info, "");
+        assert_completion_items(&items, &[own("score")]);
+    }
+
+    #[test]
+    fn the_names_of_a_value_set_are_offered_as_keys() {
+        let mut info = InfoService::new();
+        info.variable_counts.insert("ROOT.score".into(), 1);
+        let mut ruleset = RuleSet::new();
+        ruleset.values.insert("flag".into(), vec!["a_flag".into()]);
+        let keys = |rule| rule_key_items(rule, &ruleset, &info, "").0;
+        let (constant, value) = (CompletionItemKind::CONSTANT, CompletionItemKind::VALUE);
+        let scopes = ["THIS", "ROOT", "PREV", "FROM"].map(|scope| (scope, value, None));
+
+        for left in [
+            NewField::VariableGetField("variable".into()),
+            NewField::VariableSetField("variable".into()),
+        ] {
+            let items = keys(RuleType::LeafRule {
+                left,
+                right: NewField::ScalarField,
+            });
+            let mut expected = scopes.to_vec();
+            expected.push(("score", constant, None));
+            assert_completion_items(&items, &expected);
+        }
+        let items = keys(RuleType::NodeRule {
+            left: NewField::VariableGetField("variable".into()),
+            rules: Arc::default(),
+        });
+        let mut expected = scopes.to_vec();
+        expected.push(("score", constant, Some("score = {\n\t$0\n}")));
+        assert_completion_items(&items, &expected);
+        let items = keys(RuleType::LeafRule {
+            left: NewField::VariableGetField("flag".into()),
+            right: NewField::ScalarField,
+        });
+        assert_completion_items(&items, &[("a_flag", constant, None)]);
+    }
+
+    #[test]
     fn math_value_completion_includes_prefixed_event_targets() {
         let mut info = InfoService::new();
         info.variable_counts.insert("score".into(), 1);
@@ -2414,7 +2545,7 @@ mod resolve_data_tests {
             left: NewField::ValueField(ValueType::Enum("unit".into())),
             rules: Vec::new().into(),
         };
-        let (items, dropped) = rule_key_items(rule, &ruleset, "army");
+        let (items, dropped) = rule_key_items(rule, &ruleset, &InfoService::new(), "army");
         assert_completion_items(
             &items,
             &[(
@@ -2433,7 +2564,7 @@ mod resolve_data_tests {
         let rule = RuleType::LeafValueRule {
             right: NewField::ScopeField(vec!["country".into()]),
         };
-        let (items, dropped) = rule_key_items(rule, &RuleSet::new(), "");
+        let (items, dropped) = rule_key_items(rule, &RuleSet::new(), &InfoService::new(), "");
         assert_completion_items(
             &items,
             &[
@@ -2456,7 +2587,7 @@ mod resolve_data_tests {
         let rule = RuleType::LeafValueRule {
             right: NewField::ValueField(ValueType::Bool),
         };
-        let (items, dropped) = rule_key_items(rule, &RuleSet::new(), "");
+        let (items, dropped) = rule_key_items(rule, &RuleSet::new(), &InfoService::new(), "");
         assert_completion_items(
             &items,
             &[
@@ -2580,12 +2711,13 @@ mod resolve_data_tests {
     fn rule_key_items(
         rule: RuleType,
         ruleset: &RuleSet,
+        info: &InfoService,
         token: &str,
     ) -> (Vec<CompletionItem>, usize) {
         completions_from_rules(
             &[(rule, Options::default())],
             ruleset,
-            &InfoService::new(),
+            info,
             "hoi4",
             &HashSet::new(),
             &HashMap::new(),

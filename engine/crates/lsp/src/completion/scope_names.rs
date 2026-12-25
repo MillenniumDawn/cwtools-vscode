@@ -196,8 +196,8 @@ fn scope_prelude(language: &str) -> &'static [&'static str] {
 
 /// Derive scope completion names from the loaded registry when available; without one,
 /// only the prelude keywords are offered (#373: scope names come solely from the
-/// config-built registry now). Only links are offered: a scope type's own name, such as
-/// `Country`, is not something a script or a data function can write.
+/// config-built registry now). Only [`ScopeRegistry::scope_words`] are offered: a scope type's own
+/// name, such as `Country`, is not something a script or a data function can write.
 pub(crate) fn scope_completion_names(
     language: &str,
     registry: Option<&cwtools_game::scope_registry::ScopeRegistry>,
@@ -208,7 +208,7 @@ pub(crate) fn scope_completion_names(
         .collect();
 
     if let Some(reg) = registry {
-        names.extend(reg.links.keys().cloned());
+        names.extend(reg.scope_words.iter().cloned());
     }
 
     let prelude_len = scope_prelude(language).len();
@@ -363,28 +363,36 @@ mod tests {
     }
 
     #[test]
-    fn scope_completion_names_offer_links_but_not_scope_types() {
+    fn scope_completion_names_offer_only_what_a_script_can_write() {
         use cwtools_game::scope_registry::{LinkInput, ScopeInput, ScopeRegistry};
+        let overlord = LinkInput {
+            name: "overlord".to_string(),
+            output_scope: Some("country".to_string()),
+            input_scopes: vec!["country".to_string()],
+            prefix: None,
+            from_data: false,
+            data_source: Vec::new(),
+        };
+        let any_tag = LinkInput {
+            name: "country".to_string(),
+            from_data: true,
+            data_source: vec!["enum[country_tags]".to_string()],
+            ..overlord.clone()
+        };
         let reg = ScopeRegistry::from_config(
             &[ScopeInput {
                 name: "Country".to_string(),
                 aliases: vec!["country".to_string()],
                 is_subscope_of: Vec::new(),
             }],
-            &[LinkInput {
-                name: "overlord".to_string(),
-                output_scope: Some("country".to_string()),
-                input_scopes: vec!["country".to_string()],
-                prefix: None,
-                from_data: false,
-                data_source: Vec::new(),
-            }],
-            cwtools_game::constants::Game::Hoi4,
+            &[overlord, any_tag],
+            Game::Hoi4,
         );
-        let names = scope_completion_names("HOI4", Some(&reg));
-        assert!(names.iter().any(|s| s == "overlord"), "{names:?}");
-        assert!(names.iter().any(|s| s == "ROOT"), "{names:?}");
-        assert!(!names.iter().any(|s| s == "Country"), "{names:?}");
+        assert!(reg.links.contains_key("country") && reg.links.contains_key("every_country"));
+        assert_eq!(
+            scope_completion_names("HOI4", Some(&reg)),
+            ["THIS", "ROOT", "PREV", "FROM", "overlord"]
+        );
     }
 
     #[test]

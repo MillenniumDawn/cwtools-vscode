@@ -2,6 +2,9 @@
 
 * Completion treats a name with a dot, colon, dash, slash or `@` as one name. After `country_event = { id = belarus_LTB.` it lists the events of that namespace instead of 1,000 events of other files, and picking one no longer adds it behind the text that is already there. The same goes for event texts, `global.` variables and arrays, `mio:` names, names such as `GER_hans-peter_von_kirchbach`, constants such as `@my_const`, and file paths. A decimal such as `0.` no longer opens a list. (#1899)
 * Completion offers a variable that is only set as `ROOT.my_var` by its own name, so it also completes after `THIS.` or a country tag. (#1899)
+* Completion offers variables and arrays in the short forms, such as `check_variable = { treasury > 5 }`, `set_variable = { treasury = 5 }`, `add_to_array = { members = THIS }` and `random_list = { my_chance = { ... } }`. It used to list only `var`, `value` and `tooltip` there. Some Hearts of Iron IV effects need the next rules update as well. (#1902)
+* Completion for a variable offers the game's own, such as `political_power` and `opinion@`, and no longer mixes in other names a mod defines, such as military industrial organization traits and focus filters. (#1902)
+* Completion for a scope no longer lists `any_country`, `every_state` and similar names, which cannot be written as a scope. After `has_war_with = ` it lists 6 scope items instead of 21. (#1902)
 
 ### 4.2.2
 
