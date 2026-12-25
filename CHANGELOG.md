@@ -1,5 +1,8 @@
 ### Unreleased
 
+* HOI4: a misspelled block name in a `.gfx`, `.gui` or event file is reported, with a fix for the spelling, as in `spritTypes = { ... }`, `containerWindwType = { ... }` or `contry_event = { ... }`. The whole block used to be skipped without a word.
+* Mistakes inside a flag block, such as `set_country_flag = { flg = my_flag value = 1 }`, are reported. The plain `set_country_flag = my_flag` form used to accept any block.
+
 ### 4.2.2
 
 * Versions 4.2.0 and older stay on the Hearts of Iron IV rules from before idea pictures were checked. Those rules need 4.2.1, and on 4.2.0 they reported every idea `picture` as unknown, about 10,000 false errors on Millennium Dawn with a base game. Update to 4.2.1 or later for newer HOI4 rules.
