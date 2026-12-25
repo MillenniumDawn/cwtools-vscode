@@ -17,7 +17,7 @@ use crate::rule_core::{
     flattened_subtype_rules, matching_candidates, matching_candidates_from_refs,
     merged_rules_for_type,
 };
-use crate::scope::{enter_block_scope, seed_root_scope};
+use crate::scope::{BlockKey, enter_block_scope, seed_root_scope};
 use crate::{Prepared, initial_scope_context};
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -700,7 +700,7 @@ fn collect_scope_children(
         let key = unquote(&raw_key);
         let candidates = matcher.candidates(key, ctx.ruleset, ctx.type_index);
         let mut next = Vec::new();
-        let mut scope_options: Vec<(&Options, bool)> = Vec::new();
+        let mut scope_options: Vec<(&Options, BlockKey)> = Vec::new();
         let mut math_expression = false;
         let mut ambiguous_body = false;
         for (rule, opts) in candidates {
@@ -744,13 +744,15 @@ fn collect_scope_children(
                                 first_node_alias = Some(alias.0.clone());
                             }
                             next.extend(body.iter().cloned());
-                            scope_options.push((&alias.1, true));
+                            scope_options.push((&alias.1, BlockKey::Scope));
                         }
                     }
                 }
-                RuleType::NodeRule { rules: body, .. } => {
+                RuleType::NodeRule {
+                    left, rules: body, ..
+                } => {
                     next.extend(body.iter().cloned());
-                    scope_options.push((opts, false));
+                    scope_options.push((opts, BlockKey::of(left)));
                 }
                 rule if crate::rule_core::rule_right_is_math_expr(rule) => {
                     next.extend(crate::rule_core::math_clause_rules().iter().cloned());
@@ -780,16 +782,9 @@ fn collect_scope_children(
         let ambient = scope_context.current();
         let mut resolved_context = None;
         let mut conflict = false;
-        for (opts, numeric_state_ok) in &scope_options {
+        for (opts, role) in &scope_options {
             scope_context.restore(saved.clone());
-            enter_block_scope(
-                scope_context,
-                key,
-                opts,
-                ctx.game,
-                *numeric_state_ok,
-                ctx.type_index,
-            );
+            enter_block_scope(scope_context, key, *role, opts, ctx.game, ctx.type_index);
             // Probes never change the registry, so the saved state is the whole comparison.
             let candidate = scope_context.save();
             if let Some(previous) = &resolved_context {
@@ -984,8 +979,7 @@ fn descend(
                     }
                     let candidates = matcher.candidates(&key, ctx.ruleset, ctx.type_index);
                     let mut next: Vec<(RuleType, Options)> = Vec::new();
-                    let mut entered: Option<&Options> = None;
-                    let mut entered_via_alias = false;
+                    let mut entered: Option<(&Options, BlockKey)> = None;
                     for (rule_type, opts) in &candidates {
                         match rule_type {
                             RuleType::NodeRule {
@@ -1001,20 +995,19 @@ fn descend(
                                 {
                                     if let RuleType::NodeRule { rules: body, .. } = ort {
                                         next.extend(body.iter().cloned());
-                                        if entered.is_none() {
-                                            entered_via_alias = true;
-                                        }
-                                        entered.get_or_insert(oopts);
+                                        entered.get_or_insert((oopts, BlockKey::Scope));
                                     }
                                 }
                             }
-                            RuleType::NodeRule { rules: body, .. } => {
+                            RuleType::NodeRule {
+                                left, rules: body, ..
+                            } => {
                                 next.extend(body.iter().cloned());
-                                entered.get_or_insert(opts);
+                                entered.get_or_insert((opts, BlockKey::of(left)));
                             }
                             rt if crate::rule_core::rule_right_is_math_expr(rt) => {
                                 next.extend(crate::rule_core::math_clause_rules().iter().cloned());
-                                entered.get_or_insert(opts);
+                                entered.get_or_insert((opts, BlockKey::Field));
                             }
                             _ => {}
                         }
@@ -1025,15 +1018,8 @@ fn descend(
                             ..Default::default()
                         };
                     }
-                    if let (Some(sc), Some(opts)) = (scope_context.as_mut(), entered) {
-                        enter_block_scope(
-                            sc,
-                            &key,
-                            opts,
-                            ctx.game,
-                            entered_via_alias,
-                            ctx.type_index,
-                        );
+                    if let (Some(sc), Some((opts, role))) = (scope_context.as_mut(), entered) {
+                        enter_block_scope(sc, &key, role, opts, ctx.game, ctx.type_index);
                     }
                     return descend(ctx, clause_children, &next, scope_context, line, col);
                 }

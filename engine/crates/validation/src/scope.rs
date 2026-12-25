@@ -1,6 +1,6 @@
 use cwtools_game::constants::Game;
 use cwtools_game::scope_engine::{SCOPE_ANY, ScopeContext, ScopeId, ScopeResult};
-use cwtools_game::scope_registry::ScopeRegistry;
+use cwtools_game::scope_registry::{DataSource, ScopeRegistry};
 use cwtools_rules::rules_types::*;
 
 use crate::common::{ValidationError, looks_like_data_ref};
@@ -174,47 +174,92 @@ pub(crate) fn push_named_scope(ctx: &mut ScopeContext, push: &str) {
     }
 }
 
+/// What a rule takes the key of a block for.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum BlockKey {
+    /// The name of a scope: `25` is a state and `GER` a country.
+    Scope,
+    /// The field's own name.
+    Field,
+    /// A number or a name from the data, such as the weight `25` in `random_list`.
+    Data,
+}
+
+impl BlockKey {
+    pub(crate) fn of(left: &NewField) -> Self {
+        match left {
+            NewField::AliasField(_) | NewField::ScopeField(_) | NewField::ScopeGroupField(_) => {
+                Self::Scope
+            }
+            NewField::SpecificField(_) => Self::Field,
+            _ => Self::Data,
+        }
+    }
+}
+
+/// Enter the scope of the block that `key` opens.
 pub(crate) fn enter_block_scope(
     ctx: &mut ScopeContext,
     key: &str,
+    role: BlockKey,
     opts: &Options,
     game: Option<Game>,
-    numeric_state_ok: bool,
     type_index: Option<&cwtools_index::TypeIndex>,
 ) {
-    if key.contains(':') {
-        let before = ctx.scope_depth();
-        ctx.change_scope(key);
-        if ctx.scope_depth() == before {
-            ctx.push_scope(SCOPE_ANY);
-        }
-    } else if let Some(ref push) = opts.push_scope {
+    let is_reference = role != BlockKey::Data && key.contains(':');
+    if let Some(push) = opts.push_scope.as_ref().filter(|_| !is_reference) {
         push_named_scope(ctx, push);
-    } else {
+    } else if role != BlockKey::Data {
         let before = ctx.scope_depth();
         let result = ctx.change_scope(key);
-        let indexed_instance = type_index.is_some_and(|index| index.is_any_instance(key));
-        if ctx.scope_depth() == before && (looks_like_data_ref(key) || indexed_instance) {
-            // `OR`, `AND` and `NOT` pass for a country tag but add no scope
-            // level, so a `PREV` inside them must still reach the outer scope.
-            if matches!(result, ScopeResult::NewScope { .. }) {
-                ctx.scopes.pop();
-            }
-            let state_id = if numeric_state_ok
-                && game == Some(Game::Hoi4)
-                && !key.is_empty()
-                && key.bytes().all(|b| b.is_ascii_digit())
-            {
-                ctx.registry.id_of("state")
-            } else {
-                None
+        if ctx.scope_depth() == before {
+            let scope = match role {
+                BlockKey::Scope => unlinked_scope(&ctx.registry, key, &result, game, type_index),
+                _ => is_reference.then_some(SCOPE_ANY),
             };
-            ctx.push_scope(state_id.unwrap_or(SCOPE_ANY));
+            if let Some(scope) = scope {
+                ctx.push_scope(scope);
+            }
         }
     }
     if let Some(ref replace) = opts.replace_scopes {
         apply_replace_scopes(ctx, replace, game);
     }
+}
+
+/// The scope of a name that is not a link's: `25` is a state, `GER` a country and
+/// `GER_angela_merkel` a character. `None` where the block keeps the scope it is in.
+fn unlinked_scope(
+    registry: &ScopeRegistry,
+    name: &str,
+    result: &ScopeResult,
+    game: Option<Game>,
+    type_index: Option<&cwtools_index::TypeIndex>,
+) -> Option<ScopeId> {
+    // `OR` and `NOT` keep the scope. So does `NOR`, but here that is Norway.
+    let norway = name == "NOR" && matches!(game, Some(Game::Hoi4 | Game::Eu4));
+    if matches!(result, ScopeResult::NewScope { .. }) && !norway {
+        return None;
+    }
+    if game == Some(Game::Hoi4)
+        && !name.is_empty()
+        && name.bytes().all(|b| b.is_ascii_digit())
+        && let Some(state) = registry.id_of("state")
+    {
+        return Some(state);
+    }
+    let from_data = type_index.and_then(|index| {
+        registry.data_links.iter().find(|(source, _)| match source {
+            DataSource::Type(t) => index.contains(t, name),
+            DataSource::Enum(e) => index.complex_enum_values.contains(e, name),
+            DataSource::ValueSet(v) => index.value_set_values.contains(v, name),
+        })
+    });
+    if let Some((_, scope)) = from_data {
+        return Some(*scope);
+    }
+    let known = looks_like_data_ref(name) || type_index.is_some_and(|i| i.is_any_instance(name));
+    known.then_some(SCOPE_ANY)
 }
 
 pub(crate) fn apply_replace_scopes(

@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Wrong scopes are now reported inside `OR`, `AND` and `NOT`, inside the block of a country tag or a character such as `GER = { ... }`, and inside the weights of `random_list`. There the scope counted as unknown, so `NOT = { is_coastal = yes }` passed on a country. The same goes for blocks named after something the mod defines, such as an upgrade in `common/ai_equipment`. Completion and hover know the scope in these blocks too, and completion lists what fits first. `PREV` inside a weight of `random_list` leads to the right scope.
+
 ### 4.2.2
 
 * Versions 4.2.0 and older stay on the Hearts of Iron IV rules from before idea pictures were checked. Those rules need 4.2.1, and on 4.2.0 they reported every idea `picture` as unknown, about 10,000 false errors on Millennium Dawn with a base game. Update to 4.2.1 or later for newer HOI4 rules.

@@ -18,6 +18,19 @@ const HOI4: Opts<'static> = Opts {
     ..Opts::DEFAULT
 };
 
+fn instance(name: &str) -> TypeInstance {
+    TypeInstance {
+        name: name.to_string(),
+        location: SourceLocation {
+            line: 1,
+            col: 0,
+            end: (1, 0),
+        },
+        primary_loc_key: None,
+        required_loc_keys: Vec::new(),
+    }
+}
+
 /// `foo` validates at the default country scope. A `## scope = state` trigger
 /// used directly in it must produce CW104; a `## scope = country` one stays clean.
 const SCOPE_RULES: &str = r#"
@@ -84,16 +97,7 @@ fn indexed_instance_block_remains_lenient() {
         "file://characters.txt",
         HashMap::from([(
             "character".to_string(),
-            vec![TypeInstance {
-                name: "RUS_known_character".to_string(),
-                location: SourceLocation {
-                    line: 1,
-                    col: 0,
-                    end: (1, 0),
-                },
-                primary_loc_key: None,
-                required_loc_keys: Vec::new(),
-            }],
+            vec![instance("RUS_known_character")],
         )]),
     );
     let c = codes(
@@ -815,19 +819,9 @@ alias[effect:switch] = {
 alias[effect:add_tax] = int
 "#;
     let mut index = TypeIndex::new();
-    let religion = TypeInstance {
-        name: "anglican".to_string(),
-        location: SourceLocation {
-            line: 1,
-            col: 0,
-            end: (1, 0),
-        },
-        primary_loc_key: None,
-        required_loc_keys: Vec::new(),
-    };
     index.merge(
         "file://religions.txt",
-        HashMap::from([("religion".to_string(), vec![religion])]),
+        HashMap::from([("religion".to_string(), vec![instance("anglican")])]),
     );
     let opts = Opts {
         type_index: Some(&index),
@@ -1318,6 +1312,109 @@ fn random_list_weight_keeps_current_scope() {
         "country_only in random_list weight should be clean: {:?}",
         c
     );
+}
+
+/// Effects that take one scope each, in the kinds of block whose key is not a link of links.cwt.
+const BLOCK_KEY_RULES: &str = r#"
+scopes = {
+    Country = { aliases = { country } }
+    State = { aliases = { state } }
+    Character = { aliases = { character } }
+}
+links = {
+    country = { output_scope = country from_data = yes data_source = enum[country_tags] }
+    character = { output_scope = character from_data = yes data_source = <character> }
+    var = { from_data = yes prefix = var: data_source = value[variable] }
+}
+types = { type[foo] = { path = "game/common/foo" } }
+foo = {
+    alias_name[effect] = alias_match_left[effect]
+}
+alias[effect:scope_field] = {
+    alias_name[effect] = alias_match_left[effect]
+}
+## push_scope = state
+alias[effect:every_state] = {
+    alias_name[effect] = alias_match_left[effect]
+}
+alias[effect:random_list] = {
+    variable_field = {
+        alias_name[effect] = alias_match_left[effect]
+    }
+}
+alias[effect:upgrades] = {
+    <upgrade> = {
+        alias_name[effect] = alias_match_left[effect]
+    }
+}
+## scope = country
+alias[effect:country_only] = bool
+## scope = state
+alias[effect:state_only] = bool
+## scope = character
+alias[effect:character_only] = bool
+"#;
+
+#[test]
+fn wrong_scopes_are_reported_in_every_kind_of_block() {
+    let mut index = TypeIndex::new();
+    index.complex_enum_values.merge_file(
+        "file://tags.txt",
+        HashMap::from([(
+            "country_tags".to_string(),
+            vec!["GER".to_string(), "NOR".to_string()],
+        )]),
+    );
+    index.merge(
+        "file://names.txt",
+        [("character", "GER_leader"), ("upgrade", "radar")]
+            .map(|(kind, name)| (kind.to_string(), vec![instance(name)]))
+            .into(),
+    );
+    let opts = Opts {
+        type_index: Some(&index),
+        ..HOI4
+    };
+    for (blocks, scope) in [
+        ("OR = {", "country"),
+        ("NOT = {", "country"),
+        ("every_state = { AND = {", "state"),
+        ("every_state = { NOT = { PREV = {", "country"),
+        ("every_state = { GER = {", "country"),
+        ("every_state = { NOR = {", "country"),
+        ("every_state = { GER = { PREV = {", "state"),
+        ("GER_leader = {", "character"),
+        ("random_list = { 25 = {", "country"),
+        ("random_list = { var:chance = {", "country"),
+        ("every_state = { random_list = { 25 = { PREV = {", "country"),
+        ("upgrades = { radar = {", "country"),
+    ] {
+        let end = "}".repeat(blocks.matches('{').count());
+        for effect in ["country", "state", "character"] {
+            let script = format!("foo = {{ {blocks} {effect}_only = yes {end} }}");
+            let found = codes(BLOCK_KEY_RULES, &script, &opts);
+            let reported = found.iter().any(|code| code == "CW105");
+            assert_eq!(reported, effect != scope, "{script}: {found:?}");
+        }
+    }
+}
+
+/// Without the base game its tags are unknown, and no link says which scope an upgrade is.
+#[test]
+fn a_block_whose_scope_is_unknown_takes_any_effect() {
+    let mut index = TypeIndex::new();
+    index.merge(
+        "file://names.txt",
+        HashMap::from([("upgrade".to_string(), vec![instance("radar")])]),
+    );
+    let opts = Opts {
+        type_index: Some(&index),
+        ..HOI4
+    };
+    for key in ["GER", "NOR", "radar", "var:target"] {
+        let script = format!("foo = {{ {key} = {{ state_only = yes character_only = yes }} }}");
+        assert_eq!(codes(BLOCK_KEY_RULES, &script, &opts), [""; 0], "{script}");
+    }
 }
 
 /// An event's `## push_scope` must seed ROOT, not just the current scope: a

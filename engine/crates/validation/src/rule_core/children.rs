@@ -12,7 +12,7 @@ use std::sync::{Arc, LazyLock};
 use crate::common::*;
 use crate::ctx::ValidationCtx;
 use crate::inline_script;
-use crate::scope::{enter_block_scope, scope_matches_required};
+use crate::scope::{BlockKey, enter_block_scope, scope_matches_required};
 use cwtools_error_codes as error_codes;
 
 const INLINE_SCRIPT: &str = "inline_script";
@@ -163,11 +163,7 @@ fn validate_leaf_against_rule<'a>(
             } else if let Value::Clause(clause_children) = &leaf.value {
                 let saved = scope_context.as_ref().map(|sc| sc.save());
                 if let Some(sc) = scope_context.as_mut() {
-                    // A free-text key may match an instance's name without naming a scope.
-                    let instances = ctx
-                        .type_index
-                        .filter(|_| !matches!(left, NewField::ScalarField));
-                    enter_block_scope(sc, key, opts, ctx.game, false, instances);
+                    enter_block_scope(sc, key, BlockKey::of(left), opts, ctx.game, ctx.type_index);
                 }
                 validate_children(
                     ctx,

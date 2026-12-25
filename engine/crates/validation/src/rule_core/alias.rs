@@ -9,7 +9,7 @@ use smallvec::SmallVec;
 
 use crate::common::*;
 use crate::ctx::ValidationCtx;
-use crate::scope::{enter_block_scope, scope_matches_required};
+use crate::scope::{BlockKey, enter_block_scope, scope_matches_required};
 use cwtools_error_codes as error_codes;
 
 use super::children::{rule_right_is_math_expr, validate_children};
@@ -440,7 +440,7 @@ fn validate_alias_usage_uncached<'a>(
                 if let Some(children) = children {
                     let saved = scope_context.as_ref().map(|sc| sc.save());
                     if let Some(sc) = scope_context.as_mut() {
-                        enter_block_scope(sc, key, opts, ctx.game, true, ctx.type_index);
+                        enter_block_scope(sc, key, BlockKey::Scope, opts, ctx.game, ctx.type_index);
                     }
                     let loop_var_base = ctx.loop_vars.borrow().len();
                     let seeded = collect_loop_vars(alias_inner, children, ctx.ast, table);
