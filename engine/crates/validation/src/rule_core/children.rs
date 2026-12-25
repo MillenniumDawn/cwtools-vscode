@@ -19,9 +19,9 @@ const INLINE_SCRIPT: &str = "inline_script";
 
 use super::alias::validate_alias_usage;
 use super::leaf::{
-    accepts_unknown_name, check_modifier_value, check_required_instances, check_variable_get,
-    field_accepts_unknown_name, field_matches_value, field_scope_error, is_off_map,
-    missing_instance, missing_instance_error, missing_value_quotes, only_unknown_names,
+    accepts_unknown_name, check_key_is_set, check_modifier_value, check_required_instances,
+    check_variable_get, field_accepts_unknown_name, field_matches_value, field_scope_error,
+    is_off_map, missing_instance, missing_instance_error, missing_value_quotes, only_unknown_names,
     validate_leaf, value_quote_error,
 };
 use super::matching::{
@@ -61,10 +61,16 @@ fn validate_leaf_against_rule<'a>(
     if rule_left_is_ignore(rule_type) {
         return;
     }
-    if let RuleType::LeafRule { left, .. } | RuleType::NodeRule { left, .. } = rule_type
-        && let NewField::TypeField(type_type) = left
-    {
-        crate::references::mark_type_field_use(ctx, type_type, key);
+    if let RuleType::LeafRule { left, .. } | RuleType::NodeRule { left, .. } = rule_type {
+        match left {
+            NewField::TypeField(type_type) => {
+                crate::references::mark_type_field_use(ctx, type_type, key);
+            }
+            NewField::VariableGetField(namespace) => {
+                check_key_is_set(ctx, namespace, leaf, key, errors);
+            }
+            _ => {}
+        }
     }
     if let Some(sc) = scope_context.as_ref()
         && !opts.required_scopes.is_empty()

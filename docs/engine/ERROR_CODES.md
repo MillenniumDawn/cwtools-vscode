@@ -169,7 +169,7 @@ These are the core rules-engine codes. A `## severity` option on the rule overri
 | <a id="cw243"></a>CW243 | Error | Target "{}" has incorrect scope. Is {} but expect {} | A scope target resolves to a scope the field doesn't expect. | Emitted (escape hatch `CWTOOLS_NO_SCOPE_CHECKS=1`) |
 | <a id="cw244"></a>CW244 | Error | {} is not a target. Expected a target in scope(s) {} | A value is not a valid target in any of the expected scopes. | Emitted (escape hatch `CWTOOLS_NO_SCOPE_CHECKS=1`) |
 | <a id="cw245"></a>CW245 | Error | Error in target. Link {} was used in scope {} but expected {} | A scope link inside a target chain was used in the wrong scope. | Emitted (escape hatch `CWTOOLS_NO_SCOPE_CHECKS=1`) |
-| <a id="cw246"></a>CW246 | Warning | The variable {} has not been set | A referenced variable hasn't been assigned anywhere the engine can see. | Emitted (escape hatch `CWTOOLS_NO_VAR_CHECKS=1`) |
+| <a id="cw246"></a>CW246 | Warning | The variable {} has not been set | A referenced variable hasn't been assigned anywhere the engine can see. A variable named by a key, as in `check_variable = { my_var > 1 }`, is checked only with a base-game index. | Emitted (escape hatch `CWTOOLS_NO_VAR_CHECKS=1`) |
 | <a id="cw247"></a>CW247 | Error | Trigger/Effect/Modifier {} used in wrong scope. In {} but expect {} | A trigger, effect, or modifier rule was used in the wrong scope. | Emitted |
 | <a id="cw248"></a>CW248 | Error | Invalid scope command {} | A scope command is not valid here. | Emitted (escape hatch `CWTOOLS_NO_SCOPE_CHECKS=1`) |
 

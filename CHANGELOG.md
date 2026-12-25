@@ -2,6 +2,8 @@
 
 * HOI4: an event whose ID uses a namespace that no event file declares with `add_namespace` is reported (CW297), once per file. This needs the base game loaded, and takes effect with the next Hearts of Iron IV rules update.
 * HOI4: warn about an array that is read or cleared but that nothing fills (CW298), such as a misspelled `for_each_scope_loop = { array = global.EU_membr }`. This needs the base game loaded. (#1893)
+* HOI4: warn about a variable that nothing sets when `check_variable` reads it or `random_list` uses it as a weight, such as a misspelled `check_variable = { my_vra > 5 }` (CW246). This needs the base game loaded and updated HOI4 rules. (#1896)
+* HOI4: no longer warn that the game's own `sabotaged_<resource>` and `ai_desire_<resource>` variables are not set. (#1896)
 * Completion for an array, such as after `for_each_scope_loop = { array = `, offers arrays filled with the short form `add_to_array = { my_array = 1 }`. It offered only the long form `add_to_array = { array = my_array value = 1 }`, so `global.EU_member` was missing in Millennium Dawn. The base game is read again once after this update. (#1893)
 * HOI4: the variables that `dynamic_lists` of a scripted GUI name with `index` and `value` are known, so completion offers them and using one is no longer reported as an unset variable. (#1893)
 

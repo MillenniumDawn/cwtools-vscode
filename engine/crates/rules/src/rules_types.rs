@@ -120,6 +120,7 @@ pub struct RuleSet {
     value_sets: rustc_hash::FxHashMap<String, rustc_hash::FxHashSet<String>>,
     rule_body_candidate_indexes: RuleBodyCandidateIndexCache,
     builtin_variable_bases: rustc_hash::FxHashSet<String>,
+    builtin_variable_prefixes: Vec<String>,
     pretriggers: rustc_hash::FxHashMap<String, rustc_hash::FxHashSet<String>>,
     subtype_rule_key_groups: Vec<Vec<Vec<SubtypeRuleKeyGroup>>>,
     supplies_scripted_effect_params: bool,
@@ -593,6 +594,7 @@ impl RuleSet {
             value_sets: rustc_hash::FxHashMap::default(),
             rule_body_candidate_indexes: RuleBodyCandidateIndexCache::default(),
             builtin_variable_bases: rustc_hash::FxHashSet::default(),
+            builtin_variable_prefixes: Vec::new(),
             pretriggers: rustc_hash::FxHashMap::default(),
             subtype_rule_key_groups: Vec::new(),
             supplies_scripted_effect_params: false,
@@ -704,19 +706,17 @@ impl RuleSet {
                 )
             })
             .collect();
-        self.builtin_variable_bases = self
-            .values
-            .get("variable")
-            .map(|members| {
-                members
-                    .iter()
-                    .map(|m| {
-                        let base = m.split('@').next().unwrap_or(m);
-                        base.to_ascii_lowercase()
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        self.builtin_variable_bases.clear();
+        self.builtin_variable_prefixes.clear();
+        for member in self.values.get("variable").into_iter().flatten() {
+            let (start, is_prefix) = builtin_variable_start(member);
+            let start = start.to_ascii_lowercase();
+            if is_prefix {
+                self.builtin_variable_prefixes.push(start);
+            } else {
+                self.builtin_variable_bases.insert(start);
+            }
+        }
         self.type_rules_idx.clear();
         self.root_type_rules_idx.clear();
         self.type_reference_rules.clear();
@@ -949,16 +949,25 @@ impl RuleSet {
 
     pub fn is_builtin_variable_base(&self, base: &str) -> bool {
         if self.builtin_variable_bases.is_empty() {
-            return match self.values.get("variable") {
-                Some(members) => members.iter().any(|m| {
-                    let b = m.split('@').next().unwrap_or(m);
-                    b.eq_ignore_ascii_case(base)
-                }),
-                None => false,
-            };
+            return self.values.get("variable").is_some_and(|members| {
+                members.iter().any(|member| {
+                    let (start, is_prefix) = builtin_variable_start(member);
+                    (is_prefix || base.len() == start.len())
+                        && base
+                            .get(..start.len())
+                            .is_some_and(|b| b.eq_ignore_ascii_case(start))
+                })
+            });
         }
+        let known = |base: &str| {
+            self.builtin_variable_bases.contains(base)
+                || self
+                    .builtin_variable_prefixes
+                    .iter()
+                    .any(|prefix| base.starts_with(prefix.as_str()))
+        };
         if !base.bytes().any(|b| b.is_ascii_uppercase()) {
-            return self.builtin_variable_bases.contains(base);
+            return known(base);
         }
         thread_local! {
             static LOWER_BUF: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
@@ -967,7 +976,7 @@ impl RuleSet {
             let mut buf = buf.borrow_mut();
             buf.clear();
             buf.extend(base.chars().map(|c| c.to_ascii_lowercase()));
-            self.builtin_variable_bases.contains(buf.as_str())
+            known(&buf)
         })
     }
 
@@ -1332,6 +1341,40 @@ mod tests {
         assert!(ruleset.is_builtin_variable_base("FACTION_LEADER"));
         assert!(!ruleset.is_builtin_variable_base("party_popularity@social_democrat"));
         assert!(!ruleset.is_builtin_variable_base("unrelated_var"));
+    }
+
+    #[test]
+    fn builtin_variable_families_match_by_their_fixed_start() {
+        let mut ruleset = RuleSet::new();
+        ruleset.values.insert(
+            "variable".to_string(),
+            [
+                "sabotaged_<resource>",
+                "ambition_area_enum[country_tags]",
+                "preparing_for_war_with_scope[country]",
+                "province_controllers^enum[provinces]",
+            ]
+            .map(String::from)
+            .to_vec(),
+        );
+
+        for reindexed in [false, true] {
+            if reindexed {
+                ruleset.reindex();
+            }
+            for name in [
+                "sabotaged_oil",
+                "SABOTAGED_OIL",
+                "ambition_area_GER",
+                "preparing_for_war_with_ROOT",
+                "province_controllers",
+            ] {
+                assert!(ruleset.is_builtin_variable_base(name), "{name}");
+            }
+            for name in ["sabotage_oil", "ambition_are", "province_controllers_x"] {
+                assert!(!ruleset.is_builtin_variable_base(name), "{name}");
+            }
+        }
     }
 
     #[test]
@@ -1934,6 +1977,17 @@ fn collect_required_instances(
             }
         }
     }
+}
+
+/// The fixed start of a built-in variable, and whether the game adds more to it: `opinion` for
+/// `opinion@enum[country_tags]`, but `sabotaged_` for `sabotaged_<resource>`.
+fn builtin_variable_start(member: &str) -> (&str, bool) {
+    let name = member.split(['@', '^']).next().unwrap_or(member);
+    let pattern = ["<", "enum[", "scope["]
+        .into_iter()
+        .filter_map(|open| name.find(open))
+        .min();
+    (&name[..pattern.unwrap_or(name.len())], pattern.is_some())
 }
 
 fn rule_uses_enum(rule_type: &RuleType, name: &str) -> bool {

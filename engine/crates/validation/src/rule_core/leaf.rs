@@ -22,8 +22,10 @@ use super::suggest::best_suggestion;
 pub(super) const COUNTRY_TAGS: &str = "country_tags";
 
 pub(crate) fn is_builtin_variable(ruleset: &RuleSet, token: &str) -> bool {
-    let token_base = token.split('@').next().unwrap_or(token);
-    ruleset.is_builtin_variable_base(token_base)
+    let base = token.split('@').next().unwrap_or(token);
+    // `GER.num_days` reads the built-in `num_days` in another scope.
+    let name = base.rsplit('.').next().unwrap_or(base);
+    ruleset.is_builtin_variable_base(name)
 }
 
 pub(super) fn check_variable_get(
@@ -39,23 +41,22 @@ pub(super) fn check_variable_get(
         return;
     }
     let v = raw.trim_matches('"').trim();
-    if v.is_empty()
-        || v.starts_with('@')
-        || v.starts_with('[')
-        || v.contains('$')
-        || v.contains(':')
-    {
-        return;
-    }
     let core = v.split(['?', '^']).next().unwrap_or(v).trim();
-    if core.is_empty() {
+    let base = core.split('@').next().unwrap_or(core);
+    let base = if starts_with_ci(base, "var:") {
+        &base["var:".len()..]
+    } else {
+        base
+    };
+    // Only the game can resolve `[...]`, `$PARAM$` and prefixes such as `event_target:`.
+    if base.is_empty() || base.contains(['[', ':']) || v.contains('$') {
         return;
     }
-    if !is_builtin_variable(ctx.ruleset, core)
-        && !ctx.is_loop_var(core)
+    if !is_builtin_variable(ctx.ruleset, base)
+        && !ctx.is_loop_var(base)
         && let Some(idx) = ctx.type_index
         && !idx.var_index.is_empty()
-        && !idx.var_index.contains(core)
+        && !idx.var_index.contains(base)
     {
         errors.push(
             ValidationError::from_code(
@@ -111,12 +112,7 @@ pub(super) fn validate_leaf(
     let table = ctx.table;
     let file_path = ctx.file_path;
     let type_index = ctx.type_index;
-    if let RuleType::LeafRule { left, right } = rule_type {
-        if let NewField::VariableGetField(ns) = left {
-            table.with_string(leaf.key.normal, |key| {
-                check_never_set(ctx, ns, key, leaf.pos, errors);
-            });
-        }
+    if let RuleType::LeafRule { right, .. } = rule_type {
         if missing_value_quotes(opts, &leaf.value) {
             errors.push(value_quote_error(ctx, leaf.value_pos));
             return;
@@ -345,6 +341,23 @@ pub(super) fn validate_leaf(
         {
             report_unexpected_value(ctx, leaf, right, opts, errors);
         }
+    }
+}
+
+/// Checks the key of `{ my_variable > 1 }` or `{ my_array = 1 }`, which names what the rule reads.
+pub(super) fn check_key_is_set(
+    ctx: &ValidationCtx,
+    namespace: &str,
+    leaf: &cwtools_parser::ast::Leaf,
+    key: &str,
+    errors: &mut Vec<ValidationError>,
+) {
+    let (start, end) = (leaf.pos.start, key_token_end(leaf, key, ctx.table));
+    check_never_set(ctx, namespace, key, SourceRange { start, end }, errors);
+    // A `random_list` weight may be a number. Without the base game, its variables would all be
+    // reported.
+    if key.parse::<f64>().is_err() && ctx.type_index.is_some_and(|index| index.complete) {
+        check_variable_get(ctx, namespace, key, start.line, start.col, end, errors);
     }
 }
 
