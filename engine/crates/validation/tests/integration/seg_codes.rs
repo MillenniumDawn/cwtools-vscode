@@ -60,6 +60,72 @@ fn country_trigger_in_country_scope_is_clean() {
     assert!(!c.contains(&"CW104".to_string()), "got: {:?}", c);
 }
 
+/// `add_resource` acts on the state in scope, so in a country scope it has to name one.
+#[test]
+fn a_form_for_another_scope_does_not_accept_the_effect() {
+    let rules = r#"
+scopes = {
+    Country = { aliases = { country } }
+    State = { aliases = { state } }
+}
+types = { type[foo] = { path = "game/common/foo" } }
+foo = {
+    alias_name[effect] = alias_match_left[effect]
+}
+alias[effect:scope_field] = {
+    alias_name[effect] = alias_match_left[effect]
+}
+## scope = state
+alias[effect:add_resource] = { amount = int }
+## scope = country
+alias[effect:add_resource] = { amount = int state = int }
+"#;
+    for (script, expected) in [
+        ("add_resource = { amount = 1 }", &["CW242"][..]),
+        ("add_resource = { amount = 1 state = 129 }", &[]),
+        ("129 = { add_resource = { amount = 1 } }", &[]),
+        (
+            "129 = { add_resource = { amount = 1 state = 129 } }",
+            &["CW263"],
+        ),
+    ] {
+        let found = codes(rules, &format!("foo = {{ {script} }}"), &HOI4);
+        assert_eq!(found, expected, "{script}");
+    }
+}
+
+/// `capital_scope` is a link as well, and `scope_field` takes a link in any scope.
+#[test]
+fn a_link_with_a_block_of_its_own_keeps_to_its_scopes() {
+    let rules = r#"
+scopes = {
+    Country = { aliases = { country } }
+    State = { aliases = { state } }
+}
+links = { capital_scope = { output_scope = state input_scopes = country } }
+types = { type[foo] = { path = "game/common/foo" } }
+foo = {
+    alias_name[effect] = alias_match_left[effect]
+}
+alias[effect:scope_field] = {
+    alias_name[effect] = alias_match_left[effect]
+}
+## scope = country
+## push_scope = state
+alias[effect:capital_scope] = {
+    alias_name[effect] = alias_match_left[effect]
+}
+"#;
+    assert_eq!(
+        codes(rules, "foo = { capital_scope = { } }", &HOI4),
+        [""; 0]
+    );
+    assert_eq!(
+        codes(rules, "foo = { 129 = { capital_scope = { } } }", &HOI4),
+        ["CW105"]
+    );
+}
+
 const MIXED_CASE_BLOCK_RULES: &str = r#"
 scopes = {
     Country = { aliases = { country } }

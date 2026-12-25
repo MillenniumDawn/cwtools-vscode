@@ -128,7 +128,9 @@ fn collect_overloads<'a>(
                 PatternMatch::No => {}
             }
         }
+        // A block of its own, `capital_scope = { }`, says which scopes may use it.
         if let Some(sf_idx) = cat.scope_field_idx
+            && !overloads.iter().any(|((rule, _), _)| is_block_rule(rule))
             && is_scope_key(key, ruleset, type_index)
         {
             push_overload(
@@ -342,19 +344,15 @@ fn validate_alias_usage_uncached<'a>(
     {
         let reg = sc.registry.as_ref();
         let current = sc.current();
-        let mut any_confident = false;
-        let mut any_ok = false;
-        for &((_, opts), confident) in &overloads_conf {
-            if !confident {
-                continue;
-            }
-            any_confident = true;
-            if scope_matches_required(current, reg, &opts.required_scopes) {
-                any_ok = true;
-                break;
-            }
-        }
-        if any_confident && !any_ok {
+        let wrong_scope = |(rule, confident): &(&(RuleType, Options), bool)| {
+            *confident && !scope_matches_required(current, reg, &rule.1.required_scopes)
+        };
+        let confident = overloads_conf.iter().filter(|(_, c)| *c).count();
+        let wrong = overloads_conf.iter().filter(|o| wrong_scope(o)).count();
+        if 0 < wrong && wrong < confident {
+            // An overload for another scope would accept what the ones for this scope reject.
+            overloads_conf.retain(|o| !wrong_scope(o));
+        } else if 0 < wrong {
             let mut expected: Vec<String> = overloads_conf
                 .iter()
                 .filter(|(_, c)| *c)
