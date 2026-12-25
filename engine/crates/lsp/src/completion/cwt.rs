@@ -467,6 +467,30 @@ mod tests {
     }
 
     #[test]
+    fn every_directive_with_a_value_is_reported_without_its_equals_sign() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("rules.cwt");
+        for (name, _) in DIRECTIVES
+            .iter()
+            .filter(|(_, insert)| insert.contains(" = "))
+        {
+            let rules =
+                ["0..1", "warning", "yes"].map(|value| format!("## {name} {value}\nr = scalar\n"));
+            std::fs::write(&path, rules.concat()).expect("write rules");
+            let (_, errors) = cwtools_rules::ruleset_loader::load_ruleset_from_file(
+                &path,
+                &cwtools_string_table::string_table::StringTable::new(),
+                cwtools_file_manager::file_manager::ScanBudget::default(),
+            )
+            .expect("load rules");
+            assert!(
+                errors.iter().any(|e| e.message.contains("missing `=`")),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn cwt_field_inventory_covers_converter_keywords() {
         let labels: std::collections::HashSet<&str> =
             FIELD_TYPES.iter().map(|(label, _)| *label).collect();

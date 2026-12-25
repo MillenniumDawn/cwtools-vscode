@@ -793,8 +793,9 @@ pub const CW602_RULES_UNEXPANDED_ALIAS: ErrorCode = ErrorCode {
     message_template: "{}",
 };
 
-/// A `##` directive whose value the loader can't parse, so the option silently
-/// falls back to its default. The message is built at the emit site.
+/// A `##` directive whose value the loader can't parse, or that has a value but
+/// no `=`, so the option silently falls back to its default. The message is
+/// built at the emit site.
 pub const CW603_RULES_INVALID_DIRECTIVE: ErrorCode = ErrorCode {
     id: "CW603",
     severity: ErrorSeverity::Warning,
