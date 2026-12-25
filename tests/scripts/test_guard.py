@@ -409,6 +409,7 @@ def test_run_guard_bless_writes_expected_baseline(
         "file,line,severity,code,message,hash\n"
         f"{corpus}/common/z.txt,9,Warning,CW222,last,0123456789abcdef\n"
         f"{corpus}/common/a.txt,2,Information,CW100,first,fedcba9876543210\n"
+        f"{tmp_path}/config/Config/effects.cwt,3,Warning,CW603,rule,0123456789abcdef\n"
     )
     _stub_subprocess(monkeypatch, guard, raw)
     work = tmp_path / "work"
@@ -424,6 +425,7 @@ def test_run_guard_bless_writes_expected_baseline(
         "file,line,severity,code,message\n"
         "common/a.txt,2,Information,CW100,first\n"
         "common/z.txt,9,Warning,CW222,last\n"
+        "effects.cwt,3,Warning,CW603,rule\n"
     )
     assert not work.exists()
 

@@ -1570,6 +1570,9 @@ common/operations/00_operations.txt,9,Warning,CW100,Localisation key operation_r
 common/operations/00_operations.txt,938,Warning,CW100,Localisation key operation_infiltrate_armed_forces_airforce is not defined for any language
 common/operations/00_operations.txt,939,Warning,CW100,Localisation key operation_infiltrate_armed_forces_airforce_desc is not defined for any language
 common/opinion_modifiers/China.txt,319,Warning,CW242,"Field 'value' appears 2 time(s), expected at most 1"
+common/peace_conference.cwt,115,Warning,CW603,"missing `=` after `cardinality`, so the directive is ignored"
+common/peace_conference.cwt,24,Warning,CW603,"missing `=` after `cardinality`, so the directive is ignored"
+common/peace_conference.cwt,64,Warning,CW603,"missing `=` after `cardinality`, so the directive is ignored"
 common/peace_conference/ai_peace/00_misc.txt,192,Warning,CW242,"Field 'peace_action_type' appears 0 time(s), expected at least 1"
 common/raids/carrier_raids.txt,529,Warning,CW242,"Field 'arrow' appears 0 time(s), expected at least 1"
 common/raids/carrier_raids.txt,739,Warning,CW242,"Field 'arrow' appears 0 time(s), expected at least 1"
@@ -5411,6 +5414,8 @@ common/wargoals/00_invasion.txt,110,Warning,CW100,Localisation key WAR_NAME is n
 common/wargoals/00_invasion.txt,137,Warning,CW100,Localisation key CIVIL_WAR_NAME is not defined for any language
 common/wargoals/00_invasion.txt,50,Warning,CW100,Localisation key WAR_TAKE_CLAIM_NAME is not defined for any language
 common/wargoals/00_invasion.txt,66,Warning,CW100,Localisation key WAR_TAKE_CORE_NAME is not defined for any language
+effects_taog.cwt,25,Warning,CW603,"missing `=` after `cardinality`, so the directive is ignored"
+effects_taog.cwt,44,Warning,CW603,"missing `=` after `cardinality`, so the directive is ignored"
 events/05_australia_events.txt,1130,Warning,CW242,"Field 'name' appears 0 time(s), expected at least 1"
 events/05_australia_events.txt,2378,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/05_australia_events.txt,2513,Warning,CW242,"Field 'name' appears 0 time(s), expected at least 1"
@@ -19796,3 +19801,12 @@ music/music.asset,80,Warning,CW100,Localisation key axis_war_1 is not defined fo
 music/music.asset,85,Warning,CW100,Localisation key axis_war_2 is not defined for any language
 music/music.asset,90,Warning,CW100,Localisation key axis_war_3 is not defined for any language
 music/music.asset,95,Warning,CW100,Localisation key axis_war_4 is not defined for any language
+triggers_taog.cwt,238,Warning,CW603,"missing `=` after `cardinality`, so the directive is ignored"
+triggers_taog.cwt,241,Warning,CW603,"missing `=` after `cardinality`, so the directive is ignored"
+triggers_taog.cwt,249,Warning,CW603,"missing `=` after `cardinality`, so the directive is ignored"
+triggers_taog.cwt,252,Warning,CW603,"missing `=` after `cardinality`, so the directive is ignored"
+triggers_taog.cwt,256,Warning,CW603,"missing `=` after `cardinality`, so the directive is ignored"
+triggers_taog.cwt,266,Warning,CW603,"missing `=` after `cardinality`, so the directive is ignored"
+triggers_taog.cwt,273,Warning,CW603,"missing `=` after `cardinality`, so the directive is ignored"
+triggers_taog.cwt,33,Warning,CW603,"missing `=` after `cardinality`, so the directive is ignored"
+triggers_taog.cwt,80,Warning,CW603,"missing `=` after `cardinality`, so the directive is ignored"

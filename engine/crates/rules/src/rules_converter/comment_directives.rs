@@ -310,6 +310,66 @@ fn severity_value_is_unrecognized(value: &str) -> bool {
     !matches!(value, "error" | "warning" | "info" | "information" | "hint")
 }
 
+/// Whether `body` is a directive that was written without its `=`, such as
+/// `cardinality 0..1`. Returns its name. Prose also starts with `##`, so the text after the
+/// name has to look like a value of that directive.
+fn directive_without_equals(body: &str) -> Option<&str> {
+    let (name, rest) = body.split_once(char::is_whitespace)?;
+    let value = directive_value(rest.trim_start());
+    // `<>` is the other operator of `type_key_filter`.
+    if value.is_empty() || value.starts_with('=') || value.starts_with("<>") {
+        return None;
+    }
+    let bare = unquote(value);
+    let one_value =
+        bare.len() < value.len() || bare.starts_with('{') || !bare.contains(char::is_whitespace);
+    let looks_like_value = match name {
+        "cardinality" => one_value && bare.starts_with(|c: char| c == '~' || c.is_ascii_digit()),
+        "severity" => !severity_value_is_unrecognized(bare),
+        "default_bool" | "path_strict" | "should_be_used" | "type_per_file" | "unique" => {
+            matches!(bare, "yes" | "no")
+        }
+        // Their values are free text.
+        "display_name" | "error_if_only_match" => true,
+        "abbreviation"
+        | "graph_related_types"
+        | "incomingReferenceLabel"
+        | "only_if_not"
+        | "outgoingReferenceLabel"
+        | "push_scope"
+        | "replace_scope"
+        | "replace_scopes"
+        | "scope"
+        | "starts_with"
+        | "type_key_filter" => one_value,
+        _ => one_value && REQUIRED_INSTANCE_DIRECTIVES.contains(&name),
+    };
+    looks_like_value.then_some(name)
+}
+
+/// What is wrong with the value of a `key = value` directive, if anything.
+fn malformed_directive(body: &str) -> Option<String> {
+    let (key, rhs) = body.split_once('=')?;
+    let key = key.trim_end();
+    let rhs = unquote(directive_value(rhs.trim()));
+    match key {
+        "cardinality" if cardinality_spec_is_malformed(rhs) => {
+            Some(format!("malformed `cardinality` bound `{rhs}`"))
+        }
+        "severity" if severity_value_is_unrecognized(rhs) => {
+            Some(format!("unrecognized `severity` value `{rhs}`"))
+        }
+        _ if REQUIRED_INSTANCE_DIRECTIVES.contains(&key)
+            && parse_required_instances(key, rhs).is_none() =>
+        {
+            Some(format!(
+                "malformed `{key}` value `{rhs}`, expected `{{ type = prefix$suffix }}`"
+            ))
+        }
+        _ => None,
+    }
+}
+
 pub(crate) fn validate_comment_directives(ast: &ParsedFile, path: &Path) -> Vec<RuleParseError> {
     let mut errors = Vec::new();
     for comment in &ast.arena.comments {
@@ -324,26 +384,11 @@ pub(crate) fn validate_comment_directives(ast: &ParsedFile, path: &Path) -> Vec<
             continue; // ### documentation line
         }
         let rest = rest.trim_start();
-        let Some((key, rhs)) = rest.split_once('=') else {
-            continue;
-        };
-        let key = key.trim_end();
-        let rhs = unquote(directive_value(rhs.trim()));
-        let message = match key {
-            "cardinality" if cardinality_spec_is_malformed(rhs) => {
-                Some(format!("malformed `cardinality` bound `{rhs}`"))
-            }
-            "severity" if severity_value_is_unrecognized(rhs) => {
-                Some(format!("unrecognized `severity` value `{rhs}`"))
-            }
-            _ if REQUIRED_INSTANCE_DIRECTIVES.contains(&key)
-                && parse_required_instances(key, rhs).is_none() =>
-            {
-                Some(format!(
-                    "malformed `{key}` value `{rhs}`, expected `{{ type = prefix$suffix }}`"
-                ))
-            }
-            _ => None,
+        let message = match directive_without_equals(rest) {
+            Some(name) => Some(format!(
+                "missing `=` after `{name}`, so the directive is ignored"
+            )),
+            None => malformed_directive(rest),
         };
         if let Some(message) = message {
             errors.push(RuleParseError::new(
@@ -609,6 +654,53 @@ mod tests {
                 let errors = validate_comment_directives(&ast, Path::new("r.cwt"));
                 assert_eq!(errors.is_empty(), valid, "{directive} {value}");
             }
+        }
+    }
+
+    #[test]
+    fn directives_without_an_equals_sign_are_reported() {
+        let reported = |comment: &str| {
+            let ast = parse(&format!("{comment}\nr = scalar\n"));
+            let errors = validate_comment_directives(&ast, Path::new("r.cwt"));
+            assert!(errors.len() < 2, "{comment}: {errors:?}");
+            errors.iter().any(|e| e.message.contains("missing `=`"))
+        };
+        for comment in [
+            "## cardinality 0..1",
+            "##cardinality\t~0..inf # many",
+            "## cardinality 0..1 # min = 0",
+            "## cardinality \"0..1\"",
+            "## cardinality 3",
+            "## severity warning",
+            "## unique yes",
+            "## scope country",
+            "## scope { country state }",
+            "## replace_scopes { this = country root = country }",
+            "## type_key_filter \"ship\"",
+            "## required_instances { sprite = GFX_$ }",
+            "## required_any_instance { sprite = GFX_$ sprite = GFX_$_small }",
+            "## error_if_only_match Use the other trigger",
+        ] {
+            assert!(reported(comment), "{comment}");
+        }
+        for comment in [
+            "## cardinality = 0..1",
+            "## cardinality= 0..1",
+            "## cardinality",
+            "## cardinality # 0..1",
+            "## cardinality depends on the game version",
+            "## severity matters here",
+            "## unique names only",
+            "## scope of the event",
+            "## Scope country",
+            "## scopes country",
+            "## type_key_filter <> ship",
+            "## required",
+            "## optional value",
+            "### cardinality 0..1",
+            "# cardinality 0..1",
+        ] {
+            assert!(!reported(comment), "{comment}");
         }
     }
 

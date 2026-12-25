@@ -1,5 +1,6 @@
 ### Unreleased
 
+* A rule option written without its `=`, such as `## cardinality 0..1`, gets a warning (CW603). It used to be ignored in silence, and the rule kept its default. (#1885)
 * Rules can ask for one of several names the game may look up, with `## required_any_instance = { spriteType = GFX_EMI_$ spriteType = GFX_SMI_$ }`. The Hearts of Iron IV rules will use it to warn about ship, plane and tank modules with no icon.
 
 ### 4.2.2
