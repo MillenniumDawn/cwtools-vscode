@@ -90,6 +90,7 @@ pub struct RuleSet {
     type_value_set_fields: rustc_hash::FxHashMap<usize, ValueSetBlock>,
     value_set_effect_blocks: rustc_hash::FxHashMap<String, ValueSetBlock>,
     effects_with_effects: rustc_hash::FxHashSet<String>,
+    scope_value_sets: Vec<String>,
     enum_values_lower: Vec<rustc_hash::FxHashSet<String>>,
     enum_has_at: Vec<bool>,
     value_sets: rustc_hash::FxHashMap<String, rustc_hash::FxHashSet<String>>,
@@ -563,6 +564,7 @@ impl RuleSet {
             type_value_set_fields: rustc_hash::FxHashMap::default(),
             value_set_effect_blocks: rustc_hash::FxHashMap::default(),
             effects_with_effects: rustc_hash::FxHashSet::default(),
+            scope_value_sets: Vec::new(),
             enum_values_lower: Vec::new(),
             enum_has_at: Vec::new(),
             value_sets: rustc_hash::FxHashMap::default(),
@@ -707,6 +709,7 @@ impl RuleSet {
         self.type_value_set_fields = self.type_value_set_field_definitions();
         self.value_set_effect_blocks = self.value_set_effect_block_definitions();
         self.effects_with_effects = self.effects_with_effects_definitions();
+        self.scope_value_sets = self.scope_value_set_definitions();
         let reference_roots = self
             .root_rules
             .iter()
@@ -1181,6 +1184,27 @@ impl RuleSet {
     pub fn effect_holds_effects(&self, key: &str) -> bool {
         self.assert_reindexed();
         self.effects_with_effects.contains(key)
+    }
+
+    /// The value sets whose members are scopes themselves, from links like
+    /// `data_source = value[event_target]`. Each is listed once.
+    pub fn scope_value_sets(&self) -> &[String] {
+        self.assert_reindexed();
+        &self.scope_value_sets
+    }
+
+    fn scope_value_set_definitions(&self) -> Vec<String> {
+        let mut sets: Vec<String> = self
+            .link_inputs
+            .iter()
+            .filter(|link| link.from_data)
+            .flat_map(|link| &link.data_source)
+            .filter_map(|source| source.strip_prefix("value[")?.strip_suffix(']'))
+            .map(|set| set.trim().to_string())
+            .collect();
+        sets.sort_unstable();
+        sets.dedup();
+        sets
     }
 
     fn effects_with_effects_definitions(&self) -> rustc_hash::FxHashSet<String> {

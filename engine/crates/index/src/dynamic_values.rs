@@ -406,17 +406,9 @@ pub(crate) fn value_set_leaf(
     table: &StringTable,
     out: &mut HashMap<String, Vec<String>>,
 ) -> Option<String> {
-    thread_local! {
-        static LOWER_BUF: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
-    }
     let ns = table
-        .with_string(leaf.key.normal, |s| {
-            LOWER_BUF.with(|buf| {
-                let mut key = buf.borrow_mut();
-                key.clear();
-                key.extend(s.chars().map(|c| c.to_ascii_lowercase()));
-                ruleset.value_set_effects().get(key.as_str()).cloned()
-            })
+        .with_string(leaf.key.lower, |key| {
+            ruleset.value_set_effects().get(key).cloned()
         })
         .flatten();
     match (&leaf.value, ns.as_deref()) {
@@ -426,10 +418,8 @@ pub(crate) fn value_set_leaf(
         }
         (Value::Clause(sub), Some(n)) => {
             let nested = table
-                .with_string(leaf.key.normal, |s| {
-                    ruleset
-                        .value_set_effect_blocks()
-                        .get(&s.to_ascii_lowercase())
+                .with_string(leaf.key.lower, |key| {
+                    ruleset.value_set_effect_blocks().get(key)
                 })
                 .flatten();
             if let Some(block) = nested {
@@ -441,13 +431,8 @@ pub(crate) fn value_set_leaf(
             // Block form: the member is the value of the child bound to
             // `value_set[ns]` in the rules (e.g. `flag`, `token_base`, `id`).
             let bindings = table
-                .with_string(leaf.key.normal, |s| {
-                    LOWER_BUF.with(|buf| {
-                        let mut key = buf.borrow_mut();
-                        key.clear();
-                        key.extend(s.chars().map(|c| c.to_ascii_lowercase()));
-                        ruleset.value_set_effect_fields().get(key.as_str()).cloned()
-                    })
+                .with_string(leaf.key.lower, |key| {
+                    ruleset.value_set_effect_fields().get(key).cloned()
                 })
                 .flatten();
             if let Some(bindings) = bindings.filter(|b| !b.is_empty()) {
@@ -501,9 +486,7 @@ pub(crate) fn value_set_leaf(
     ns.filter(|n| {
         n != "variable"
             || !table
-                .with_string(leaf.key.normal, |s| {
-                    ruleset.effect_holds_effects(&s.to_ascii_lowercase())
-                })
+                .with_string(leaf.key.lower, |key| ruleset.effect_holds_effects(key))
                 .unwrap_or(false)
     })
 }
