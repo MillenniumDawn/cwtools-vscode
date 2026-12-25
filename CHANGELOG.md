@@ -3,6 +3,7 @@
 * The Problems panel keeps the problems of a `.cwt` rules file when you open or close it. Opening one used to hide problems in `##` comments and alias names, so a mistake in them never showed while you were writing the rule, and closing it hid the rest. (#1907)
 * A warning in the rules no longer raises the "rules-config error(s)" message at startup. It is still listed in the Problems panel and in the log. (#1907)
 * `cwtools rules` and the startup check of the editor respect a `# cwtools-ignore` comment in a `.cwt` file, as `cwtools validate` does. (#1907)
+* A field in a `.cwt` rule that cwtools cannot read is reported (CW606), such as `vale[flag]`, `enum[colors],` with a stray comma or `int[1-100]`, with the field it looks like. It used to load as plain text, so the rule only accepted that exact text and nothing said so. (#1909)
 
 ### 4.2.2
 

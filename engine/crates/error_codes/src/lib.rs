@@ -817,6 +817,15 @@ pub const CW605_RULES_MALFORMED_ALIAS: ErrorCode = ErrorCode {
     message_template: "{}",
 };
 
+/// A field in a rule that the loader can't read, such as `vale[flag]`, `int[1-5]` or `scalr`. It
+/// loads as literal text, or without its range, so the rule accepts something else. The message
+/// is built at the emit site.
+pub const CW606_RULES_UNREADABLE_FIELD: ErrorCode = ErrorCode {
+    id: "CW606",
+    severity: ErrorSeverity::Warning,
+    message_template: "{}",
+};
+
 // ── The catalog as a list ──────────────────────────────
 //
 // The consts above are the definitions; this is the one enumeration of them,
@@ -926,6 +935,7 @@ catalog![
     CW603_RULES_INVALID_DIRECTIVE,
     CW604_RULES_SYNTAX_ERROR,
     CW605_RULES_MALFORMED_ALIAS,
+    CW606_RULES_UNREADABLE_FIELD,
 ];
 
 #[cfg(test)]

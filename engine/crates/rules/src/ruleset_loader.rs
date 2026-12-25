@@ -3,6 +3,7 @@ use crate::post_process::post_process;
 use crate::rules_converter::ast_to_ruleset;
 use crate::rules_converter::{
     ast_to_ruleset_raw, validate_comment_directives, validate_root_alias_directives,
+    validate_rule_fields,
 };
 use crate::rules_types::{CwtDefKind, CwtDefPosition, RuleSet};
 use cwtools_error_codes::{
@@ -309,7 +310,7 @@ fn load_cwt_file(
 }
 
 /// What a rules file gets wrong on its own, whatever the other files define: syntax, `##`
-/// directives and alias keys. The names it refers to need the merged ruleset, see
+/// directives, alias keys and fields it cannot read. The names it refers to need the merged ruleset, see
 /// [`validate_ruleset_references`](crate::config_validation::validate_ruleset_references).
 pub fn validate_rules_file(
     path: &Path,
@@ -323,6 +324,7 @@ pub fn validate_rules_file(
         .collect();
     errors.extend(validate_comment_directives(parsed, path));
     errors.extend(validate_root_alias_directives(parsed, table, path));
+    errors.extend(validate_rule_fields(parsed, table, path));
     errors
 }
 
