@@ -241,14 +241,14 @@ pub(crate) fn value_key_in_line(
 }
 
 /// Where the name at the end of `prefix` starts. A name takes in its scope, as in
-/// `global.EU_member`, and the dashes and slashes of `GER_hans-peter` or a file path. Only a
-/// quoted one has spaces.
+/// `global.EU_member`, its target, as in `opinion@GER`, and the dashes and slashes of
+/// `GER_hans-peter` or a file path. Only a quoted one has spaces.
 fn name_start(prefix: &str) -> usize {
     let quoted = prefix.matches('"').count() % 2 == 1;
     let in_name = |c: char| match c {
         ' ' => quoted,
         _ if quoted => !matches!(c, '"' | '[' | ']' | '$'),
-        _ => c.is_alphanumeric() || matches!(c, '_' | '.' | ':' | '-' | '/'),
+        _ => c.is_alphanumeric() || matches!(c, '_' | '.' | ':' | '@' | '-' | '/'),
     };
     let name = &prefix[prefix.trim_end_matches(in_name).len()..];
     prefix.len() - name.trim_start_matches([' ', '-']).len()
@@ -774,7 +774,7 @@ mod tests {
     }
 
     #[test]
-    fn a_name_takes_in_its_scope_dashes_and_slashes() {
+    fn a_name_takes_in_its_scope_target_dashes_and_slashes() {
         for (prefix, name) in [
             ("set_variable = { gdpc_conv", "gdpc_conv"),
             ("country_event = { id = belarus_LTB.", "belarus_LTB."),
@@ -782,7 +782,8 @@ mod tests {
             ("recruit_character = GER_hans-pet", "GER_hans-pet"),
             ("texturefile = gfx/flags/a", "gfx/flags/a"),
             ("value = -my_va", "my_va"),
-            ("value = opinion@GE", "GE"),
+            ("value = opinion@GE", "opinion@GE"),
+            ("value = @my_const", "@my_const"),
             ("check_variable = { x > ", ""),
         ] {
             assert_eq!(&prefix[name_start(prefix)..], name, "{prefix}");

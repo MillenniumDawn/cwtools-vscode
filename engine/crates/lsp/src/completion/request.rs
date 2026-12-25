@@ -961,7 +961,8 @@ mod tests {
             );
             let pictures = names(["gfx/flags/big one.dds", "gfx/flags/bigger.dds", "gfx/x.dds"]);
             index.file_index.add_paths(pictures);
-            let variables = names(["ROOT.treasury", "global.treasury", "GER_two-plus-four"]);
+            let mut variables = names(["ROOT.treasury", "global.treasury", "GER_two-plus-four"]);
+            variables.push("@cap".to_string());
             info.variable_counts = variables.into_iter().map(|name| (name, 1)).collect();
         }
         let texts = ["armenia.1.t", "belarus.1.d", "belarus.1.t"];
@@ -984,6 +985,7 @@ mod tests {
                 "picture = \"gfx/flags/big o|\"",
                 &["picture = \"gfx/flags/big one.dds\""],
             ),
+            ("amount = @c|", &["amount = @cap"]),
             ("amount = 0.|", &[]),
         ] {
             assert_eq!(completed_lines(&backend, tmp.path(), line), want, "{line}");

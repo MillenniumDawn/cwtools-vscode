@@ -276,6 +276,7 @@ mod tests {
             ("root.var:my", "var:my_name", "var:my"),
             ("event_target:ho", "event_target:home", "event_target:ho"),
             ("event_target:home.", "capital", ""),
+            ("opinion@var:tar", "target", "tar"),
             ("global.trea", "treasury", "global.trea"),
             ("var:global.trea", "treasury", "var:global.trea"),
         ] {
@@ -300,6 +301,13 @@ mod tests {
         let variables = ["global.treasury", "treasury"];
         assert_eq!(matches("ROOT.trea", &variables), ["treasury"]);
         assert_eq!(matches("global.trea", &variables), ["global.treasury"]);
+    }
+
+    #[test]
+    fn a_typed_at_sign_needs_a_name_that_has_it() {
+        let names = ["GER", "my_count", "@my_const", "opinion@GER"];
+        assert_eq!(matches("@my_c", &names), ["@my_const"]);
+        assert_eq!(matches("opinion@GE", &names), ["opinion@GER"]);
     }
 
     #[test]
