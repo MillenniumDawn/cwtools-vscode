@@ -593,6 +593,19 @@ impl Backend {
         let pos = params.text_document_position.position;
         let uri = params.text_document_position.text_document.uri.to_string();
 
+        if let Some(name) = tokio::task::block_in_place(|| self.meta_name_at(&uri, pos)) {
+            let url = &params.text_document_position.text_document.uri;
+            let places: Vec<Range> = if params.context.include_declaration {
+                name.places().collect()
+            } else {
+                name.uses
+            };
+            let locations = places
+                .into_iter()
+                .map(|range| Location::new(url.clone(), range));
+            return Ok(Some(locations.collect()));
+        }
+
         let ws_prefix = self.state.config.read().workspace_prefix.clone();
         let logical_path = logical_path_from_uri(&uri, &ws_prefix);
 

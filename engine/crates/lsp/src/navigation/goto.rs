@@ -127,6 +127,11 @@ impl Backend {
             return Ok(goto_response(named));
         }
 
+        if let Some(name) = tokio::task::block_in_place(|| self.meta_name_at(&uri, pos)) {
+            let location = |(range, _): &_| Location::new(fallback.clone(), *range);
+            return Ok(goto_response(name.fields.iter().map(location).collect()));
+        }
+
         if crate::paths::is_cwt_file(&uri) {
             return Ok(self.cwt_goto(&uri, pos, fallback).await);
         }

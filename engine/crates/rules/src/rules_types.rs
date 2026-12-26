@@ -2398,6 +2398,8 @@ pub struct Options {
     pub error_if_only_match: Option<String>,
     pub default_bool: Option<bool>,
     pub required_instances: Vec<RequiredInstance>,
+    /// The game fills in the `[NAME]`s in this block before it runs it.
+    pub meta_text: bool,
 }
 
 impl Default for Options {
@@ -2418,6 +2420,7 @@ impl Default for Options {
             error_if_only_match: None,
             default_bool: None,
             required_instances: Vec::new(),
+            meta_text: false,
         }
     }
 }

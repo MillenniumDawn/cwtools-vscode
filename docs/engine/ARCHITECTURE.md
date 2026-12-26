@@ -318,6 +318,8 @@ The largest areas are directory modules, each a thin `mod`/`lib` over focused fi
   range/symbol utilities), over a thin `mod`.
 - `lsp/src/state.rs`: `Backend`, `DocumentState` and the document store — the
   server-wide state `main` used to carry inline.
+- `lsp/src/meta_names.rs`: the `[NAME]`s in the text of a `meta_effect` or
+  `meta_trigger` (shared by hover, completion and navigation).
 - `lsp/src/cursor.rs`: cursor resolution types and rule→hint mapping (shared by
   hover, goto, rename).
 - `info/src/`: `position` (element-at-cursor), `references` (reverse type-ref

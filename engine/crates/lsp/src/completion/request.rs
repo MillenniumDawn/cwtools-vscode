@@ -9,6 +9,7 @@ use cwtools_parser::ast::ParsedFile;
 use cwtools_rules::rules_types::{RootRule, RuleSet, RuleType};
 use cwtools_validation::position::{rules_at_pos, value_rules_for_key};
 
+use crate::meta_names::{MetaBlocks, is_name_char};
 use crate::paths::{
     current_token_range_in_line, current_token_text_in_line, current_token_text_with_encoding,
     line_at, logical_path_from_uri, lsp_pos_to_source_in_line, suffix_in_line, value_key_in_line,
@@ -381,12 +382,26 @@ impl Backend {
         let constants = |ast: &_, info: &_| {
             super::constant_items(ast, &self.state.string_table, info, &language)
         };
+        let before_token = cursor_line.len() - after_cursor.len() - token.len();
+        let in_brackets =
+            cursor_line[..before_token].ends_with('[') && token.chars().all(is_name_char);
+        let meta_blocks = |ast: &ParsedFile| {
+            MetaBlocks::around(
+                (lsp_line, lsp_col),
+                ast,
+                &self.state.string_table,
+                &doc_text,
+            )
+        };
         let context_items: Option<(Vec<CompletionItem>, usize, bool)> =
             match (effective_ast, ruleset_arc.as_ref()) {
                 // Only a constant starts with `@`.
                 (Some(ast), _) if token.starts_with('@') => {
                     let info = self.state.info_service.read();
                     Some((constants(&ast, &info), 0, true))
+                }
+                (Some(ast), _) if in_brackets && meta_blocks(&ast).in_text() => {
+                    Some((meta_blocks(&ast).name_items(after_cursor), 0, true))
                 }
                 (Some(ast), Some(rs)) => {
                     if is_stale() {
@@ -534,6 +549,12 @@ impl Backend {
                             Some((items, built_dropped, resolved_value_pos))
                         }
                     };
+                    let items = items.map(|(mut items, dropped, resolved_value_pos)| {
+                        if !resolved_value_pos {
+                            items.extend(meta_blocks(&ast).field_items());
+                        }
+                        (items, dropped, resolved_value_pos)
+                    });
                     timings.build = t_build.elapsed();
                     items
                 }
