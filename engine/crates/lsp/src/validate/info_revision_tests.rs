@@ -1759,3 +1759,12 @@ fn a_scripted_gui_stores_the_elements_its_events_belong_to() {
         assert!(tokens.contains(&name_token_hash(element)), "{element}");
     }
 }
+
+/// A new division template has to reach the open files that name it in the text of `create_unit`.
+#[test]
+fn the_text_of_a_division_stores_the_names_in_it() {
+    let table = cwtools_string_table::string_table::StringTable::new();
+    let script = r#"division = "name = \"1st\" division_template = \"St. Cyr Brigade\"""#;
+    let tokens = collect_doc_tokens(&parse_string(script, &table), &table, &[]);
+    assert!(tokens.contains(&name_token_hash("St. Cyr Brigade")));
+}
