@@ -71,7 +71,8 @@ fn index() -> TypeIndex {
     idx
 }
 
-/// `line code message` of every finding for a dynamic modifier with `body`.
+/// `line code message` of every finding for a dynamic modifier with `body`, without what the
+/// message expects instead.
 fn findings(body: &str, game: Game) -> Vec<String> {
     let (table, ruleset) = ruleset(RULES);
     let idx = index();
@@ -85,7 +86,10 @@ fn findings(body: &str, game: Game) -> Vec<String> {
     };
     validate_with(&table, &ruleset, &format!("m = {{\n{body}\n}}\n"), &opts)
         .iter()
-        .map(|e| format!("{} {} {}", e.line - 1, e.code.unwrap_or("-"), e.message))
+        .map(|e| {
+            let message = e.message.split(", expected").next().unwrap_or_default();
+            format!("{} {} {message}", e.line - 1, e.code.unwrap_or("-"))
+        })
         .collect()
 }
 
