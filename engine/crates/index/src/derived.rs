@@ -3,7 +3,9 @@
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
 
-use crate::{SourceLocation, TypeInstance, base_type_name, strip_prefix_ignore_case};
+use crate::{
+    SourceLocation, TypeInstance, base_type_name, is_subtype_key, strip_prefix_ignore_case,
+};
 
 /// `name` is a member of `subtype` (`type.subtype`) when `via_name` is an
 /// instance of `via_type`. HOI4 equipment is `naval_equip` through
@@ -157,15 +159,17 @@ impl DerivedIndex {
     }
 
     /// Each duplicate that lowercased `name` could come from, with the name it was renamed
-    /// from.
+    /// from. For a subtype that includes the duplicate itself: it takes whatever it leaves
+    /// out, such as `is_archetype`, from its source.
     fn duplicate_sources(
         &self,
         type_name: &str,
         name: &str,
     ) -> impl Iterator<Item = (&Duplicate, String)> {
+        let of_subtype = is_subtype_key(type_name);
         self.duplicates_of(type_name).filter_map(move |d| {
             let rest = strip_prefix_ignore_case(name, &d.name)?;
-            (!rest.is_empty()).then(|| (d, format!("{}{rest}", d.source_lower)))
+            (of_subtype || !rest.is_empty()).then(|| (d, format!("{}{rest}", d.source_lower)))
         })
     }
 
@@ -177,6 +181,7 @@ impl DerivedIndex {
         name: &str,
     ) -> impl Iterator<Item = (NameOrigin, String)> {
         self.duplicate_sources(type_name, name)
+            .filter(|(d, _)| !d.name.eq_ignore_ascii_case(name))
             .map(|(d, source)| (d.origin(d.name.clone()), source))
     }
 
@@ -194,10 +199,11 @@ impl DerivedIndex {
     ) -> impl Iterator<Item = NameOrigin> {
         let inherited = self.inherited.get(type_name).into_iter();
         let inherited = inherited.flat_map(FxHashMap::values).flatten();
+        let of_subtype = is_subtype_key(type_name);
         let renamed = self.duplicates_of(type_name).flat_map(move |d| {
             declared.iter().filter_map(move |(_, source)| {
                 let rest = strip_prefix_ignore_case(&source.name, &d.source_lower)?;
-                (!rest.is_empty()).then(|| d.origin(format!("{}{rest}", d.name)))
+                (of_subtype || !rest.is_empty()).then(|| d.origin(format!("{}{rest}", d.name)))
             })
         });
         inherited

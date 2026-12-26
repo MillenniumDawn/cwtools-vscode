@@ -789,6 +789,14 @@ pub const CW500_TYPE_NOT_FOUND: ErrorCode = ErrorCode {
 // CW502 (unused type) retired: converged onto F#'s CW239 (`UnusedType`) below.
 // See the reconciliation note on CW239.
 
+/// A HOI4 `<type.subtype>` reference to an instance of the type that lacks the subtype.
+/// Rust-only.
+pub const CW503_WRONG_SUBTYPE: ErrorCode = ErrorCode {
+    id: "CW503",
+    severity: ErrorSeverity::Warning,
+    message_template: "{} references '{}', which is a known '{}' but not a '{}'",
+};
+
 /// A `should_be_referenced` type instance that is never referenced anywhere.
 /// F# `UnusedType`. Reconciliation: cwtools-rs reserved the Rust-invented CW502
 /// for this; F#'s ID is CW239. Converging on CW239. Args are `(referenceName, typeName)`.
@@ -968,6 +976,7 @@ catalog![
     CW298_ARRAY_NEVER_FILLED,
     CW299_EVENT_TARGET_NEVER_SAVED,
     CW500_TYPE_NOT_FOUND,
+    CW503_WRONG_SUBTYPE,
     CW600_RULES_FILE_UNREADABLE,
     CW601_RULES_UNDEFINED_REFERENCE,
     CW602_RULES_UNEXPANDED_ALIAS,

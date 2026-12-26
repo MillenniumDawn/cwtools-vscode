@@ -20,7 +20,7 @@ Each diagnostic the validator emits carries a `CWxxx` code. The codes mirror the
 - **Defined, emission pending (subsystem)** -- the const exists but the check is not wired in; see [Pending subsystems](#currently-not-emitted-pending-subsystems).
 - **Defined, not wired** -- the const exists but nothing emits it yet. Either it's superseded by a more specific code, or a generic check would need a complete registry to stay false-positive-safe (the project never trades correctness for coverage).
 - **Emitted (escape hatch `CWTOOLS_...`)** -- runs by default; the env var disables it.
-- **Emitted (needs a base-game index)** -- runs only when `--vanilla` or `--vanilla-cache` gave the run one. Every check with this status answers against the union of the mod's definitions and the base game's; with only the mod indexed it cannot tell a genuinely missing definition from one the base game supplies, so it reports nothing rather than flagging every vanilla reference. `cwtools validate` says so on stderr when it happens ("no base-game data loaded, so CW113, CW222, CW500 report nothing"), and carries the same line as a `::notice::` in the `github` report and a `toolConfigurationNotifications` entry in the `sarif` one. The codes are CW113, CW222, CW292, CW296, CW297, CW298, CW299, CW500 and, for Stellaris, CW227, CW229 and CW250.
+- **Emitted (needs a base-game index)** -- runs only when `--vanilla` or `--vanilla-cache` gave the run one. Every check with this status answers against the union of the mod's definitions and the base game's; with only the mod indexed it cannot tell a genuinely missing definition from one the base game supplies, so it reports nothing rather than flagging every vanilla reference. `cwtools validate` says so on stderr when it happens ("no base-game data loaded, so CW113, CW222, CW500 report nothing"), and carries the same line as a `::notice::` in the `github` report and a `toolConfigurationNotifications` entry in the `sarif` one. The codes are CW113, CW222, CW292, CW296, CW297, CW298, CW299, CW500, CW503 and, for Stellaris, CW227, CW229 and CW250.
 
 Every row carries an anchor of its lowercased code, so `#cw113` lands on CW113
 and keeps working when the headings around it change. The editor's "open
@@ -161,7 +161,7 @@ sits on.
 
 ### CW240-CW248 -- Rules-engine dynamic codes
 
-These are the core rules-engine codes. A `## severity` option on the rule overrides the default for CW240 and CW242, and for CW222 and CW500 on a `<type>` field. When the rule also has `## error_if_only_match`, the option sets the severity of that message (CW272) instead of CW240, CW222 and CW500. The other codes keep the severity listed here.
+These are the core rules-engine codes. A `## severity` option on the rule overrides the default for CW240 and CW242, and for CW222, CW500 and CW503 on a `<type>` field. When the rule also has `## error_if_only_match`, the option sets the severity of that message (CW272) instead of CW240, CW222, CW500 and CW503. The other codes keep the severity listed here.
 
 | ID | Severity | Message | Meaning | Status |
 |---|---|---|---|---|
@@ -271,6 +271,7 @@ updates at once when that file is open, and at the next workspace scan otherwise
 | ID | Severity | Message | Meaning | Status |
 |---|---|---|---|---|
 | <a id="cw500"></a>CW500 | Error | Type '{}' not found | A type name referenced in rules or script has no definition. Names in a plain list, such as `add_ideas = { a b }`, are checked for HOI4 only. So is a name after `sp:`, `mio:`, `collection:` or `constant:`, wherever it is written. Also a name the game builds from a value: a rule with `## required_instances = { spriteType = GFX_unit_$_icon_medium_black }` needs that sprite for the value in place of `$`. On a `subtype[...]`, `$` is the definition's own key and `## severity` sets the severity. The option takes several `type = name` pairs, and `## required_any_instance` asks for only one of its pairs. It still applies when another rule for the same key accepts the value. No F# equivalent. | Emitted (needs a base-game index: the check only runs once the type index is complete) |
+| <a id="cw503"></a>CW503 | Warning | {} references '{}', which is a known '{}' but not a '{}' | A HOI4 name of another kind than its field takes: `activate_mission = <decision.mission>` with a decision that has no `days_mission_timeout`, or `has_design_based_on = <equipment.archetype_equip>` with a variant. The conditions of the `subtype[...]` decide the kind, `## only_if_not` included. A copy in `duplicate_archetypes` also has the kinds of its source. Not checked for events, since `country_event` and `news_event` both fire either kind, nor for a subtype without a single instance. No F# equivalent. | Emitted (needs a base-game index) |
 
 CW501 (duplicate type) and CW502 (unused type) were Rust-invented IDs that have been retired in favour of their F# equivalents CW261 and CW239 respectively.
 
@@ -387,7 +388,8 @@ hits and Kaiserreich 1, all genuine unset variables.
 ### Rust-only extensions (no F# equivalent)
 
 - **CW283** — a `[!name]` localisation call whose scripted-GUI callback does not exist.
-- **CW500** — an `<type>` reference that resolves to no known instance (the event-specific case is F#'s CW222). A `<type.subtype>` reference is checked against every instance of the type. For HOI4, a name that only fits because the rules also allow a variable, a scope or another set there is reported too, unless something sets that name.
+- **CW500** — an `<type>` reference that resolves to no known instance (the event-specific case is F#'s CW222). A name of another subtype than a `<type.subtype>` reference wants passes, except in HOI4 (CW503). For HOI4, a name that only fits because the rules also allow a variable, a scope or another set there is reported too, unless something sets that name.
+- **CW503** — a HOI4 `<type.subtype>` reference to a known instance of another subtype.
 - **CW600-CW605** — problems in the `.cwt` ruleset itself, which F# only ever printed as text.
 
 CW301 (pre-trigger at event root) was a Rust-invented ID that duplicated F#'s

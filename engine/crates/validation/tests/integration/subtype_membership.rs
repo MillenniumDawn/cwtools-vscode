@@ -175,3 +175,33 @@ fn naval_variant_with_archetype_ref_activates_naval_equip() {
         msgs
     );
 }
+
+#[test]
+fn a_subtype_that_another_one_excludes_has_no_members_with_both() {
+    const RULES: &str = r#"
+types = {
+    type[decision] = {
+        path = "game/common/decisions"
+        skip_root_key = any
+        subtype[state_mission] = { state_target = yes days_mission_timeout = scalar }
+        ## only_if_not = { state_mission }
+        subtype[mission] = { days_mission_timeout = scalar }
+        ## only_if_not = { state_mission mission }
+        subtype[plain] = { }
+    }
+}
+"#;
+    let (table, ruleset) = ruleset(RULES);
+    let script = "category = {
+    plain = { }
+    mission = { days_mission_timeout = 30 }
+    state_mission = { state_target = yes days_mission_timeout = 30 }
+}";
+    let parsed = parse_string(script, &table);
+    let found = collect_subtype_instances(&ruleset, &parsed, "common/decisions/a.txt", &table);
+    for subtype in ["plain", "mission", "state_mission"] {
+        let members = &found[&format!("decision.{subtype}")];
+        let names: Vec<&str> = members.iter().map(|member| &*member.name).collect();
+        assert_eq!(names, [subtype]);
+    }
+}

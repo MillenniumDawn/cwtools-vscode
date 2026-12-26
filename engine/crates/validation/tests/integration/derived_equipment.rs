@@ -5,11 +5,10 @@
 //! these must resolve or every OOB that uses them reports CW262.
 
 use cwtools_index::{NameOrigin, TypeIndex};
-use cwtools_parser::parser::parse_string;
 use cwtools_string_table::string_table::StringTable;
-use cwtools_validation::{Game, subtype_membership_for_instance};
+use cwtools_validation::Game;
 
-use super::common::{Opts, error_codes, ruleset, validate_with};
+use super::common::{Opts, error_codes, indexed, ruleset, validate_with};
 
 const CWT: &str = r#"
 types = {
@@ -100,8 +99,7 @@ const EQUIPMENT_URI: &str = "file://equipment.txt";
 const DUPLICATES_URI: &str = "file://x_chassis.txt";
 
 fn build_index(ruleset: &cwtools_rules::rules_types::RuleSet, table: &StringTable) -> TypeIndex {
-    let mut idx = TypeIndex::new();
-    for (uri, logical, script) in [
+    let files = [
         (
             EQUIPMENT_URI,
             "common/units/equipment/equipment.txt",
@@ -112,21 +110,8 @@ fn build_index(ruleset: &cwtools_rules::rules_types::RuleSet, table: &StringTabl
             "common/units/equipment/x_chassis.txt",
             DUPLICATES,
         ),
-    ] {
-        let parsed = parse_string(script, table);
-        let collected = cwtools_index::collect_type_instances_with_subtypes(
-            ruleset,
-            &parsed,
-            logical,
-            table,
-            subtype_membership_for_instance,
-        );
-        idx.merge(uri, collected.instances);
-        idx.merge(uri, collected.subtype_instances);
-        idx.merge_derived(uri, collected.derived);
-    }
-    idx.complete = true;
-    idx
+    ];
+    indexed(ruleset, table, &files)
 }
 
 fn oob_codes(oob: &str, idx: &TypeIndex, table: &StringTable) -> Vec<String> {
@@ -160,6 +145,28 @@ fn duplicate_archetype_derives_renamed_variants() {
     assert!(idx.contains("equipment", "medium_tank_artillery_chassis_1"));
     assert!(idx.contains("equipment.regular_equip", "medium_tank_artillery_chassis_1"));
     assert!(!idx.contains("equipment", "medium_tank_artillery_chassis_2"));
+}
+
+/// The copy itself says nothing about `is_archetype`.
+#[test]
+fn a_copied_archetype_has_the_subtypes_of_its_source() {
+    let (table, ruleset) = ruleset(CWT);
+    let mut idx = build_index(&ruleset, &table);
+    let archetypes = "equipment.archetype_equip";
+    let copies = ["medium_tank_artillery_chassis", "Medium_Tank_AA_Chassis"];
+    for copy in copies {
+        assert!(idx.contains(archetypes, copy), "{copy}");
+        assert!(!idx.contains("equipment.naval_equip", copy), "{copy}");
+        assert!(idx.copied_from(archetypes, copy).is_empty(), "{copy}");
+    }
+    assert!(!idx.contains(archetypes, "medium_tank_artillery_chassis_1"));
+    let listed = idx.derived_members(archetypes);
+    let entries = copies.map(|copy| (copy, DUPLICATES_URI));
+    assert_eq!(names_and_files(&listed), entries);
+    idx.materialize_derived();
+    let map = idx.into_map();
+    let stored = |name: &&str| map[archetypes].iter().any(|(_, i)| i.name == **name);
+    assert!(copies.iter().all(stored), "{:?}", map[archetypes]);
 }
 
 #[test]

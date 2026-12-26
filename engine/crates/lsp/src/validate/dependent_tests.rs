@@ -275,6 +275,42 @@ async fn pending_export_sweep_publishes_dependent_diagnostics() {
     assert!(!backend.state.pending_export_sweep.lock().pending);
 }
 
+/// `<thing.big>` in another file depends on more than the name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_definition_that_changes_its_subtype_queues_the_files_that_name_it() {
+    let workspace = tempfile::tempdir().unwrap();
+    let workspace_uri = crate::paths::path_to_uri(workspace.path());
+    let uri = crate::paths::path_to_uri(&workspace.path().join("common/things/t.txt"));
+    let (backend, _) = handshaken_backend_with_workspace(&workspace_uri).await;
+    let table = cwtools_string_table::string_table::StringTable::new();
+    let rules = TRACKING_RULES.replace(
+        "should_be_used = yes",
+        "subtype[big] = {
+            ## cardinality = 0..1
+            x = big
+            ## cardinality = 0..1
+            like = <thing.big>
+        }",
+    );
+    backend.state.rules.write().ruleset = Some(Arc::new(
+        cwtools_rules::rules_converter::ast_to_ruleset(&parse_string(&rules, &table), &table),
+    ));
+    open_stale_publication_doc(&backend, &uri, "t1 = {}");
+    let queued_by = |text: &str| {
+        let ast = parse_string(text, &backend.state.string_table);
+        backend.index_parsed_file(&uri, &ast, Some(1));
+        std::mem::take(&mut *backend.state.pending_export_sweep.lock()).names
+    };
+    queued_by("t1 = { x = small }");
+    assert!(queued_by("t1 = { x = tiny }").is_empty());
+    let named: NameTokens = name_tokens(["t1"]).collect();
+    assert_eq!(queued_by("t1 = { x = big }"), named);
+    assert_eq!(queued_by("t1 = { x = small }"), named);
+    assert_eq!(queued_by("t1 = { like = t2 }"), named);
+    assert!(queued_by("t1 = { like = t2 y = 1 }").is_empty());
+    assert_eq!(queued_by("t1 = { like = t3 }"), named);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn pending_export_sweep_preserves_inline_suppression() {
     let workspace = tempfile::tempdir().unwrap();

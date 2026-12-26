@@ -778,7 +778,7 @@ mod tests {
     fn vanilla_notice_names_the_disabled_checks_and_the_flags() {
         let msg = vanilla_notice(Game::Hoi4, false).expect("notice without vanilla data");
         assert!(
-            msg.contains("CW113, CW222, CW292, CW296, CW297, CW298, CW299, CW500"),
+            msg.contains("CW113, CW222, CW292, CW296, CW297, CW298, CW299, CW500, CW503"),
             "got: {msg}"
         );
         assert!(msg.contains("--vanilla-cache"), "got: {msg}");
