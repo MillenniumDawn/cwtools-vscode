@@ -290,7 +290,10 @@ impl Backend {
                     continue;
                 }
                 if self.state.documents.lock().contains_key(&uri) {
-                    self.validate_saved(uri);
+                    // The editor has the text of an open file, but not its encoding (CW254).
+                    if crate::paths::is_loc_file(&uri) {
+                        self.validate_saved(uri);
+                    }
                     continue;
                 }
                 let path = uri_to_path_str(&uri);
