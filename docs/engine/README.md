@@ -178,11 +178,12 @@ the sprite `GFX_idea_egy_corrupt_army_idea`, and a rename keeps the prefix. An
 older engine ignores the option and then finds no instance under the short
 name, so rules that use it report every value as unknown there.
 
-A field inside a `subtype[...]` block at the top level of a rule is required only
-when it has its own `## cardinality`, such as `1..1`. Without one it is optional
-there, although the same field outside the block would be required. It also stays
-optional when the type defines that subtype more than once, because one of the
-definitions may do without the field. 4.2.2 and older never require such a field.
+A field inside a `subtype[...]` block is required only when it has its own
+`## cardinality`, such as `1..1`. Without one it is optional there, although the
+same field outside the block would be required. It also stays optional when the
+type defines that subtype more than once, because one of the definitions may do
+without the field. 4.2.2 and older never require such a field at the top level of
+a rule, and apply the `subtype[...]` blocks inside of its blocks all at once.
 
 ```
 subtype[!has_include] = {

@@ -47,8 +47,14 @@ thing = {
         list = {
             ## cardinality = 0..inf
             {
-                subtype[visible] = { shown = int }
-                subtype[hidden] = { ignored = int }
+                subtype[visible] = {
+                    ## cardinality = 1..1
+                    shown = int
+                }
+                subtype[hidden] = {
+                    ## cardinality = 1..1
+                    ignored = int
+                }
             }
         }
     }
@@ -75,9 +81,12 @@ fn findings(cwt: &str, body: &str, game: Game) -> Vec<String> {
         .collect()
 }
 
+/// The rules do not say that an option needs a name. Some do without, such as the options that only
+/// the AI of Europa Universalis IV takes.
 const THINGS: &str = "shown = {
 option = { name = known }
 option = { name = missing }
+option = { }
 }
 not_shown = {
 hidden = yes
