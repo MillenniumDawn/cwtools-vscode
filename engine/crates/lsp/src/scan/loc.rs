@@ -10,7 +10,7 @@ use cwtools_game::constants::Game;
 use cwtools_localization::Lang;
 
 use crate::lines::DocLines;
-use crate::paths::{loc_entry_display, path_to_uri};
+use crate::paths::{base_game_uri, loc_entry_display, path_to_uri};
 use crate::validate::{loc_diag_to_validation_error, validation_error_to_diagnostic};
 use crate::{Backend, LocLocations, LocText};
 
@@ -151,6 +151,8 @@ pub(crate) fn collect_loc_display(
     text: &mut LocText,
     locations: &mut LocLocations,
 ) {
+    text.reserve(index.union().len());
+    locations.reserve(index.union().len());
     let mut lower = String::new();
     collect_loc_display_with(
         service,
@@ -175,10 +177,10 @@ pub(crate) fn collect_loc_display_with(
     for file in service.files() {
         let lang = file.lang.unwrap_or(Lang::English);
         let lang_included = hover_all || lang == primary_lang;
-        let file_uri: Arc<str> = path_to_uri(std::path::Path::new(&file.path)).into();
+        let file_uri: Arc<str> = base_game_uri(std::path::Path::new(&file.path)).into();
         for entry in &file.entries {
             let key = lookup(&entry.key).unwrap_or_else(|| Arc::from(entry.key.to_lowercase()));
-            let line0 = (entry.position.line.saturating_sub(1)) as u32;
+            let line0 = entry.line.saturating_sub(1);
             if all_sites {
                 locations.insert(Arc::clone(&key), &file_uri, line0, lang == primary_lang);
             } else {
@@ -189,7 +191,7 @@ pub(crate) fn collect_loc_display_with(
             }
             let display = loc_entry_display(file, entry);
             if !display.is_empty() {
-                text.insert(key, &file_uri, lang, display.into_owned());
+                text.insert(key, &file_uri, lang, display);
             }
         }
     }
@@ -278,7 +280,8 @@ impl Backend {
             loc_languages,
             game,
         );
-        let built = Arc::new(VanillaLoc::build(&service, primary_lang, hover_all));
+        let index = cwtools_localization::LocIndex::build(&service);
+        let built = Arc::new(VanillaLoc::build(&service, index, primary_lang, hover_all));
         tracing::info!(
             "[loc] indexed parent-mod loc: {} files, {} keys",
             service.files().len(),
@@ -352,7 +355,8 @@ impl Backend {
             *cached = None;
             return Ok(None);
         }
-        let built = Arc::new(VanillaLoc::build(&service, primary_lang, hover_all));
+        let index = cwtools_localization::LocIndex::build_keys(&service);
+        let built = Arc::new(VanillaLoc::build(&service, index, primary_lang, hover_all));
         tracing::info!(
             "[loc] indexed base-game loc: {} files, {} keys, {} hover entries (kept for the session)",
             service.files().len(),
@@ -524,7 +528,7 @@ impl Backend {
             cwtools_profiling::log_rss("loc_display_done");
             for layer in parent.iter().chain(&vanilla) {
                 for (key, lang, text) in layer.text.entries() {
-                    lt.insert_fallback(key, lang, text);
+                    lt.insert_fallback(key, lang, text.clone());
                 }
                 for (key, (uri, line0)) in layer.locations.iter() {
                     ll.insert_fallback(key, uri, line0);

@@ -3,6 +3,7 @@
 //! Parent-layer discovery lives in `parent_discovery`, reexported below so both
 //! front ends keep naming one path.
 
+mod base_game;
 mod parent_discovery;
 pub mod parent_mods;
 mod province_map;
@@ -28,19 +29,21 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub mod diagnostic_hash;
 
+use base_game::BaseGameLoader;
 use cwtools_cache::workspace::{self as workspace_cache, SourceCacheKey};
 use cwtools_file_manager::file_manager::{
-    DirectoryType, DiscoveredFile, DiscoveredPath, DiscoveryReport, FileError, FileKind,
-    FileManager, FileManagerConfig, LayerShadow, ScanBudget, ScanBytes, classify_directory,
-    discover_paths, discover_paths_multi_mod, read_text_reserved,
+    DirectoryType, DiscoveredFile, DiscoveredPath, DiscoveryFailure, DiscoveryReport, FileError,
+    FileKind, FileManager, FileManagerConfig, LayerShadow, ScanBudget, ScanBytes,
+    classify_directory, discover_packed_paths, discover_paths, discover_paths_multi_mod,
+    read_text_reserved,
 };
 use cwtools_file_manager::read_text;
 use cwtools_game::constants::Game;
 use cwtools_game::scope_registry::ScopeRegistry;
 use cwtools_index::vanilla_cache::{self, VanillaCacheData};
 use cwtools_index::{
-    CollectedVariablesAndValueSets, FileIndex, TypeIndex, collect_type_instances_with_subtypes,
-    collect_variables_and_value_sets, index_discovered_files, variable_defining_effects,
+    FileIndex, FileSymbols, TypeIndex, collect_type_instances_with_subtypes,
+    index_discovered_files, variable_defining_effects,
 };
 use cwtools_localization::{Lang, LocDiagnostic, LocIndex, LocService};
 use cwtools_parser::ast::{ParseError, ParsedFile};
@@ -382,7 +385,10 @@ pub fn vanilla_gated_checks(game: Game, has_vanilla: bool) -> &'static [&'static
     }
     match game {
         Game::Stellaris => &["CW113", "CW222", "CW227", "CW229", "CW250", "CW500"],
-        Game::Hoi4 => &["CW113", "CW222", "CW292", "CW296", "CW500"],
+        Game::Hoi4 => &[
+            "CW113", "CW222", "CW292", "CW296", "CW297", "CW298", "CW299", "CW500", "CW503",
+            "CW504",
+        ],
         _ => &["CW113", "CW222", "CW500"],
     }
 }
@@ -452,7 +458,7 @@ impl Session {
             directory,
             parent_roots,
             vanilla,
-            mut vanilla_cache,
+            vanilla_cache,
             vanilla_cache_auto,
             ignore_files,
             ignore_dirs,
@@ -484,9 +490,6 @@ impl Session {
         let parse_cache = parse_cache_dir
             .as_deref()
             .and_then(|dir| open_parse_cache(dir, &game_id, &directory));
-        let vanilla_parse_cache_dir = vanilla_cache_auto
-            .as_ref()
-            .and_then(|_| parse_cache.as_ref().map(|cache| cache.dir.clone()));
 
         let mut fm_config = workspace_discovery_config(&directory, Some(&ruleset));
         if !ignore_files.is_empty() {
@@ -599,129 +602,39 @@ impl Session {
         parsed.extend(parsed_parents);
 
         use rayon::prelude::*;
-        type PerFileResult = (
-            HashMap<String, Vec<cwtools_index::TypeInstance>>,
-            HashMap<String, Vec<cwtools_index::TypeInstance>>,
-            cwtools_index::DerivedNames,
-            Vec<String>,
-            HashMap<String, Vec<String>>,
-            HashMap<String, Vec<String>>,
-            Vec<String>,
-            Vec<String>,
-            Option<cwtools_index::ProvinceList>,
-        );
         let var_effects = variable_defining_effects(&ruleset);
-        let per_file: Vec<PerFileResult> = parsed
+        let per_file: Vec<FileSymbols> = parsed
             .par_iter()
             .map(|src| {
-                let collected = collect_type_instances_with_subtypes(
+                let types = collect_type_instances_with_subtypes(
                     &ruleset,
                     &src.parsed,
                     &src.logical_path,
                     &rules_table,
                     cwtools_validation::subtype_membership_for_instance,
                 );
-                let CollectedVariablesAndValueSets {
-                    variables,
-                    mut value_sets,
-                } = collect_variables_and_value_sets(
-                    &src.parsed,
+                let mut symbols = FileSymbols::collect(
                     &ruleset,
+                    &src.parsed,
+                    &src.logical_path,
                     &rules_table,
                     Some(&var_effects),
+                    types,
                 );
-                cwtools_index::collect_type_value_sets(
-                    &ruleset,
-                    &src.parsed,
-                    &src.logical_path,
-                    &rules_table,
-                    &mut value_sets,
-                );
-                let var_names = variables.into_iter().map(|d| d.name).collect();
-                let complex = cwtools_index::dynamic_values::collect_complex_enum_values(
-                    &ruleset,
-                    &src.parsed,
-                    &src.logical_path,
-                    &rules_table,
-                );
-                let scripted_locs = cwtools_index::collect_scripted_loc_names(
-                    &src.parsed,
-                    &src.logical_path,
-                    &rules_table,
-                );
-                let scripted_guis = cwtools_index::collect_scripted_gui_callback_names(
-                    &src.parsed,
-                    &src.logical_path,
-                    &rules_table,
-                );
-                let provinces = cwtools_validation::per_game::hoi4::collect_province_list(
+                symbols.provinces = cwtools_validation::per_game::hoi4::collect_province_list(
                     &src.parsed,
                     &rules_table,
                     &src.logical_path,
                 );
-                (
-                    collected.instances,
-                    collected.subtype_instances,
-                    collected.derived,
-                    var_names,
-                    value_sets,
-                    complex,
-                    scripted_locs,
-                    scripted_guis,
-                    provinces,
-                )
+                symbols
             })
             .collect();
 
         let mut type_index = TypeIndex::new();
-        for (
-            (file_index, src),
-            (
-                instances,
-                subtype_instances,
-                derived,
-                var_names,
-                value_sets,
-                complex,
-                scripted_locs,
-                scripted_guis,
-                provinces,
-            ),
-        ) in parsed.iter().enumerate().zip(per_file)
-        {
+        for (file_index, (src, symbols)) in parsed.iter().zip(per_file).enumerate() {
             let file_uri = cwtools_file_manager::path_identity(&src.path);
             let is_parent = file_index >= primary_file_count;
-            if is_parent {
-                type_index.merge_base_game(&file_uri, instances);
-            } else {
-                type_index.merge(&file_uri, instances);
-                if let Some(provinces) = provinces {
-                    type_index.province_lists.merge_file(&file_uri, provinces);
-                }
-            }
-            if !subtype_instances.is_empty() {
-                if is_parent {
-                    type_index.merge_base_game(&file_uri, subtype_instances);
-                } else {
-                    type_index.merge(&file_uri, subtype_instances);
-                }
-            }
-            type_index.merge_derived(&file_uri, derived);
-            for n in &var_names {
-                type_index.var_index.add_name(n);
-            }
-            type_index
-                .value_set_values
-                .merge_file(&file_uri, value_sets);
-            type_index
-                .complex_enum_values
-                .merge_file(&file_uri, complex);
-            type_index
-                .scripted_loc_index
-                .merge_file(&file_uri, scripted_locs);
-            type_index
-                .scripted_gui_index
-                .merge_file(&file_uri, scripted_guis);
+            type_index.merge_file_symbols(&file_uri, symbols, is_parent);
         }
         // The indexing parse is already the correct tree for closed inline
         // scripts. Move only those trees into the registry; other ASTs are
@@ -735,237 +648,28 @@ impl Session {
             .map(|file| (file.path, file.logical_path))
             .collect();
 
-        let mut cache_write_target: Option<(PathBuf, String)> = None;
-        let mut force_vanilla_rebuild = false;
-        if let (None, Some(auto), Some(vanilla_dir)) =
-            (&vanilla_cache, &vanilla_cache_auto, &vanilla)
-        {
-            let fingerprint =
-                replacement_aware_vanilla_fingerprint(vanilla_dir, &ruleset, &vanilla_shadow);
-            let path = vanilla_cache_path(&auto.dir, &game_id, &fingerprint);
-            if !auto.refresh {
-                vanilla_cache = load_fresh_vanilla_cache(&path, &game_id, &fingerprint);
-            }
-            if vanilla_cache.is_none() {
-                cache_write_target = Some((path, fingerprint));
-                force_vanilla_rebuild = auto.refresh;
-            }
-        }
-
-        let missing_vanilla = vanilla.as_ref().filter(|dir| !dir.is_dir()).cloned();
-        let mut vanilla_discovery_failed = false;
-        let mut has_vanilla_data = vanilla_cache.is_some();
-        let mut cached_loc_keys: Option<Vec<(String, Vec<String>)>> = None;
-        let mut base_game_loc: Option<LocService> = None;
-        if let Some(cache) = vanilla_cache {
-            if let Some(vanilla_dir) = &missing_vanilla {
-                vanilla_discovery_failed = true;
-                eprintln!(
-                    "error: discovery failed for vanilla {}: {}",
-                    vanilla_dir.display(),
-                    FileError::MissingRoot(vanilla_dir.clone())
-                );
-            }
-            let vanilla_per_type = if let Some(vanilla_root) = vanilla.as_deref() {
-                filter_vanilla_index(cache.per_type, vanilla_root, &vanilla_shadow)
-            } else {
-                cache.per_type
-            };
-            type_index.merge_base_game_with_uris(vanilla_per_type);
-            let aux = cache.aux;
-            for n in &aux.var_names {
-                type_index.var_index.add_name(n);
-            }
-            match build_file_index_with_vanilla_shadow(
-                &directory,
-                &parent_roots,
-                ignore_files,
-                ignore_dirs,
-                VanillaFiles::Cached(game, Cow::Owned(aux.file_paths)),
-                case_sensitive_files,
-                Some(&vanilla_shadow),
-            ) {
-                Ok(index) => type_index.file_index = index,
-                Err(error) => {
-                    eprintln!("error: file index discovery incomplete: {error}");
-                    discovery_incomplete = true;
-                    vanilla_discovery_failed = true;
-                }
-            }
-            type_index.complex_enum_values.merge_file(
-                "<vanilla-cache>",
-                aux.complex_enum_values.into_iter().collect(),
-            );
-            type_index.value_set_values.merge_file(
-                "<vanilla-cache>",
-                aux.value_set_values.into_iter().collect(),
-            );
-            type_index
-                .scripted_loc_index
-                .set_vanilla_names(&aux.scripted_loc_names);
-            type_index
-                .scripted_gui_index
-                .set_vanilla_names(&aux.scripted_gui_names);
-            cached_loc_keys = Some(aux.loc_keys);
-        } else if let Some(vanilla_dir) = &vanilla {
-            let vanilla_index = if let Some(missing_vanilla) = &missing_vanilla {
-                Err(FileError::MissingRoot(missing_vanilla.clone()))
-            } else if let Some(parse_cache_dir) = &vanilla_parse_cache_dir
-                && !force_vanilla_rebuild
-            {
-                index_game_dir_with_parse_cache_and_shadow(
-                    vanilla_dir,
-                    &ruleset,
-                    &rules_table,
-                    &var_effects,
-                    parse_cache_dir,
-                    &game_id,
-                    &vanilla_shadow,
-                )
-            } else {
-                index_game_dir_with_shadow(
-                    vanilla_dir,
-                    &ruleset,
-                    &rules_table,
-                    &var_effects,
-                    &vanilla_shadow,
-                )
-            };
-            match vanilla_index {
-                Ok(vanilla_index) => {
-                    let write_cache = |aux| {
-                        let Some((path, fingerprint)) = &cache_write_target else {
-                            return;
-                        };
-                        match write_vanilla_cache_checked(
-                            &vanilla_index,
-                            &game_id,
-                            fingerprint,
-                            path,
-                            aux,
-                        ) {
-                            Ok(n) => eprintln!(
-                                "  Cached {} base-game instances to {} ({})",
-                                n,
-                                path.display(),
-                                fingerprint
-                            ),
-                            Err(e) => eprintln!(
-                                "  warn: could not write base-game cache {}: {}",
-                                path.display(),
-                                e
-                            ),
-                        }
-                    };
-                    // One walk and one localisation read feed the cache, the file index and
-                    // the session (#1369).
-                    let mut walked_paths = None;
-                    match vanilla_walk(vanilla_dir, ScanBudget::default()) {
-                        Ok(report) => {
-                            has_vanilla_data = true;
-                            let loc_paths =
-                                vanilla_loc_paths(&report, vanilla_dir, Some(&vanilla_shadow));
-                            base_game_loc = Some(if cache_write_target.is_some() {
-                                // The cache keeps every language; the session narrows its copy.
-                                let mut loc = read_vanilla_loc(loc_paths, None, Some(game));
-                                write_cache(Ok(vanilla_cache_aux(
-                                    &report,
-                                    &loc,
-                                    &vanilla_index,
-                                    Some(&vanilla_shadow),
-                                )));
-                                if let Some(langs) = &loc_languages {
-                                    loc.retain_languages(langs);
-                                }
-                                loc
-                            } else {
-                                read_vanilla_loc(loc_paths, loc_languages.as_deref(), Some(game))
-                            });
-                            walked_paths = Some(
-                                report
-                                    .files
-                                    .into_iter()
-                                    .map(|file| file.root_relative_path)
-                                    .collect(),
-                            );
-                        }
-                        Err(error) => {
-                            vanilla_discovery_failed = true;
-                            eprintln!("error: base-game auxiliary discovery incomplete: {error}");
-                            write_cache(Err(error));
-                        }
-                    }
-                    type_index.var_index.merge(&vanilla_index.var_index);
-                    type_index.complex_enum_values.merge_file(
-                        "<vanilla-dynamic>",
-                        vanilla_index
-                            .complex_enum_values
-                            .export()
-                            .into_iter()
-                            .collect(),
-                    );
-                    type_index.value_set_values.merge_file(
-                        "<vanilla-dynamic>",
-                        vanilla_index
-                            .value_set_values
-                            .export()
-                            .into_iter()
-                            .collect(),
-                    );
-                    let scripted_loc_names: Vec<String> = vanilla_index
-                        .scripted_loc_index
-                        .names()
-                        .map(str::to_string)
-                        .collect();
-                    type_index
-                        .scripted_loc_index
-                        .set_vanilla_names(&scripted_loc_names);
-                    let scripted_gui_names: Vec<String> = vanilla_index
-                        .scripted_gui_index
-                        .names()
-                        .map(str::to_string)
-                        .collect();
-                    type_index
-                        .scripted_gui_index
-                        .set_vanilla_names(&scripted_gui_names);
-                    let vanilla_per_type = filter_vanilla_index(
-                        vanilla_index.into_map(),
-                        vanilla_dir,
-                        &vanilla_shadow,
-                    );
-                    type_index.merge_base_game_with_uris(vanilla_per_type);
-                    // A failed walk goes back to the install, which reports its own failure.
-                    let vanilla_files = match walked_paths {
-                        Some(paths) => VanillaFiles::Cached(game, Cow::Owned(paths)),
-                        None => VanillaFiles::Install(game, vanilla_dir),
-                    };
-                    match build_file_index_with_vanilla_shadow(
-                        &directory,
-                        &parent_roots,
-                        ignore_files,
-                        ignore_dirs,
-                        vanilla_files,
-                        case_sensitive_files,
-                        Some(&vanilla_shadow),
-                    ) {
-                        Ok(index) => type_index.file_index = index,
-                        Err(error) => {
-                            eprintln!("error: file index discovery incomplete: {error}");
-                            discovery_incomplete = true;
-                            vanilla_discovery_failed = true;
-                        }
-                    }
-                }
-                Err(error) => {
-                    vanilla_discovery_failed = true;
-                    eprintln!(
-                        "error: discovery failed for vanilla {}: {}",
-                        vanilla_dir.display(),
-                        error
-                    );
-                }
-            }
-        }
+        let base_game_loader = BaseGameLoader {
+            game,
+            game_id: &game_id,
+            directory: &directory,
+            parent_roots: &parent_roots,
+            install: vanilla.as_deref(),
+            shadow: &vanilla_shadow,
+            ignore_files,
+            ignore_dirs,
+            case_sensitive_files,
+            loc_languages: loc_languages.as_deref(),
+            cache_auto: vanilla_cache_auto.as_ref(),
+            parse_cache_dir: vanilla_cache_auto
+                .as_ref()
+                .and(parse_cache.as_ref())
+                .map(|cache| cache.dir.as_path()),
+            ruleset: &ruleset,
+            table: &rules_table,
+            var_effects: &var_effects,
+        };
+        let mut base_game = base_game_loader.load(vanilla_cache, &mut type_index);
+        discovery_incomplete |= base_game.files_incomplete;
 
         if uses_province_map(game, &ruleset)
             && let Some(map_file) = province_map_file(
@@ -1009,46 +713,9 @@ impl Session {
                 LocIndex::build_scoped(&parent_loc_service, loc_languages.as_deref());
             loc_index.merge_from(&parent_loc_index, loc_languages.as_deref());
         }
-        if cached_loc_keys.is_none()
-            && let Some(v) = &vanilla
-        {
-            let vanilla_loc = match base_game_loc {
-                Some(loc) => loc,
-                None => {
-                    let vanilla_paths: Vec<_> = match localisation_paths(
-                        std::slice::from_ref(v),
-                        &[],
-                        &[],
-                        DiscoveryPolicy::Vanilla,
-                    ) {
-                        Ok(paths) => paths
-                            .into_iter()
-                            .filter(|path| !vanilla_shadow.hides_file_under(v, path))
-                            .collect(),
-                        Err(error) => {
-                            eprintln!(
-                                "error: base-game localisation discovery incomplete: {error}"
-                            );
-                            vanilla_discovery_failed = true;
-                            Vec::new()
-                        }
-                    };
-                    read_vanilla_loc(vanilla_paths, loc_languages.as_deref(), Some(game))
-                }
-            };
-            let vanilla_index = LocIndex::build_scoped(&vanilla_loc, None);
-            loc_index.merge_from(&vanilla_index, loc_languages.as_deref());
-        }
-        if let Some(keys) = cached_loc_keys {
-            let typed: Vec<(Lang, Vec<String>)> = keys
-                .into_iter()
-                .filter_map(|(name, ks)| Lang::from_name(&name).map(|l| (l, ks)))
-                .filter(|(lang, _)| loc_languages.as_ref().is_none_or(|ls| ls.contains(lang)))
-                .collect();
-            loc_index.merge_cached_keys(typed, loc_languages.as_deref());
-        }
+        base_game_loader.merge_loc(&mut base_game, &mut loc_index);
 
-        if has_vanilla_data && !vanilla_discovery_failed {
+        if base_game.loaded && !base_game.failed {
             type_index.complete = true;
         }
 
@@ -1072,7 +739,7 @@ impl Session {
         }
         .with_source_files(
             source_files,
-            discovery_failed || vanilla_discovery_failed,
+            discovery_failed || base_game.failed,
             discovery_incomplete || rules_acquisition_failed,
         )
     }
@@ -1640,17 +1307,7 @@ fn parse_errors_to_validation(
 ) -> Vec<ValidationError> {
     errors
         .iter()
-        .map(|ParseError::Pos(line, col, msg)| ValidationError {
-            message: msg.clone(),
-            severity: ErrorSeverity::Error,
-            line: *line,
-            col: *col,
-            file: std::sync::Arc::clone(file_path),
-            code: None,
-            fix: None,
-            end: None,
-            related: Vec::new(),
-        })
+        .map(|error| ValidationError::from_parse_error(error, file_path))
         .collect()
 }
 
@@ -1846,6 +1503,8 @@ pub enum VanillaFiles<'a> {
     /// Owned moves into the index; borrowed spares a retaining caller a copy (#1154).
     Cached(Game, Cow<'a, [String]>),
     Install(Game, &'a Path),
+    /// No base game is loaded: the index completes paths but cannot tell that one is missing.
+    Missing,
 }
 
 /// Build the index a `filepath` reference (CW113) resolves against. Both front ends build it
@@ -1907,6 +1566,10 @@ fn add_vanilla_file_paths(
     shadow: Option<&LayerShadow>,
 ) -> Result<(), FileError> {
     let (game, paths) = match vanilla {
+        VanillaFiles::Missing => {
+            index.set_lacks_base_game();
+            return Ok(());
+        }
         VanillaFiles::Cached(game, paths) => (game, paths),
         VanillaFiles::Install(game, dir) => (
             game,
@@ -2083,8 +1746,6 @@ fn vanilla_cache_aux(
 ) -> cwtools_index::vanilla_cache::VanillaCacheAux {
     let loc_keys = cwtools_localization::loc_index::per_language_keys(loc);
     let mut file_index = cwtools_index::FileIndex::new();
-    // Preserve disk spelling so a case-sensitive run can check vanilla references.
-    file_index.set_case_sensitive(true);
     let file_paths = report
         .files
         .iter()
@@ -2093,7 +1754,7 @@ fn vanilla_cache_aux(
     file_index.add_paths(file_paths);
     cwtools_index::vanilla_cache::VanillaCacheAux {
         loc_keys,
-        file_paths: file_index.paths_exact().cloned().collect(),
+        file_paths: file_index.spellings().map(str::to_string).collect(),
         var_names: index.var_index.names().cloned().collect(),
         complex_enum_values: index.complex_enum_values.export(),
         value_set_values: index.value_set_values.export(),
@@ -2172,11 +1833,29 @@ fn index_game_dir_with_cache_and_shadow(
     let mut config = search_config_for(dir);
     apply_config_folders(&mut config, &ruleset.folders);
     let mgr = FileManager::with_string_table(config, table.clone());
-    let discovered = mgr.discover_files()?;
-    let discovered: Vec<_> = discovered
+    let mut discovered = mgr.discover_files()?;
+    let packed = discover_packed_paths(&mgr.config, &[FileKind::Script]);
+    for failure in &packed.failures {
+        if failure.is_file_count_budget() {
+            return Err(FileError::FileCountBudget(dir.to_path_buf()));
+        }
+        eprintln!(
+            "warn: skipping DLC file {}: {}",
+            failure.path.display(),
+            failure.error
+        );
+    }
+    let mut packed: Vec<_> = packed
+        .files
         .into_iter()
-        .filter(|file| !shadow.is_some_and(|shadow| shadow.hides(&file.logical_path)))
+        .map(|file| DiscoveredFile {
+            path: file.path,
+            logical_path: file.root_relative_path,
+        })
         .collect();
+    for files in [&mut discovered, &mut packed] {
+        files.retain(|file| !shadow.is_some_and(|shadow| shadow.hides(&file.logical_path)));
+    }
     let files = parse_discovered_files_for_index(discovered, table, cache, &mgr.config);
     // Before `?`, so a scan that fails on one file still prunes what it wrote.
     if let Some(cache) = cache
@@ -2184,8 +1863,10 @@ fn index_game_dir_with_cache_and_shadow(
     {
         workspace_cache::prune(&cache.dir, cache.fingerprint);
     }
+    let mut files = files?;
+    files.extend(mgr.parse_files(packed));
     Ok(index_discovered_files(
-        files?,
+        files,
         ruleset,
         table,
         Some(var_effects),
@@ -2370,63 +2051,21 @@ pub fn discover_workspace(
     let mut report = DiscoveryReport::default();
     let unlimited = config.scan_budget.max_files == 0;
     let mut remaining = config.scan_budget.files_remaining();
-    if kinds.contains(&FileKind::Script) {
+    let (script, other): (Vec<FileKind>, Vec<FileKind>) = kinds
+        .into_iter()
+        .partition(|kind| *kind == FileKind::Script);
+    for kinds in [script, other].iter().filter(|kinds| !kinds.is_empty()) {
         for root in &roots {
-            let mut script_config = config.clone();
-            script_config.root = root.clone();
+            let mut root_config = config.clone();
+            root_config.root = root.clone();
             // A one-file probe detects an omitted eligible file when the shared
             // countdown is already zero; zero in ScanBudget means unlimited.
-            script_config.scan_budget.max_files = if unlimited { 0 } else { remaining.max(1) };
-            let (files, failures, examined) =
-                discover_workspace_files_with_failures(script_config)?;
-            if !unlimited && remaining == 0 && examined > 0 {
-                report.failures.push(
-                    cwtools_file_manager::file_manager::DiscoveryFailure::file_count_budget(
-                        root.clone(),
-                    ),
-                );
-                return Ok(report);
-            }
-            remaining = remaining.saturating_sub(examined);
-            report.examined = report.examined.saturating_add(examined);
-            report.failures.extend(failures);
-            report
-                .files
-                .extend(files.into_iter().map(|file| DiscoveredPath {
-                    path: file.path,
-                    root_relative_path: file.logical_path,
-                    kind: FileKind::Script,
-                }));
-            if report
-                .failures
-                .iter()
-                .any(|failure| failure.is_file_count_budget())
-            {
-                return Ok(report);
-            }
-        }
-    }
-
-    let other_kinds: Vec<FileKind> = kinds
-        .into_iter()
-        .filter(|kind| *kind != FileKind::Script)
-        .collect();
-    if !other_kinds.is_empty() {
-        for root in &roots {
-            let mut other_config = config.clone();
-            other_config.root = root.clone();
-            other_config.scan_budget.max_files = if unlimited { 0 } else { remaining.max(1) };
-            let discovered = if classify_directory(root) == DirectoryType::MultipleMod {
-                discover_paths_multi_mod(&other_config, &other_kinds)
-            } else {
-                discover_paths(&[root], &other_config, &other_kinds)?
-            };
-            if !unlimited && remaining == 0 && discovered.examined > 0 {
-                report.failures.push(
-                    cwtools_file_manager::file_manager::DiscoveryFailure::file_count_budget(
-                        root.clone(),
-                    ),
-                );
+            root_config.scan_budget.max_files = if unlimited { 0 } else { remaining.max(1) };
+            let discovered = discover_root(root_config, kinds, policy)?;
+            if !unlimited && discovered.examined > remaining {
+                report
+                    .failures
+                    .push(DiscoveryFailure::file_count_budget(root.clone()));
                 return Ok(report);
             }
             remaining = remaining.saturating_sub(discovered.examined);
@@ -2441,6 +2080,47 @@ pub fn discover_workspace(
                 return Ok(report);
             }
         }
+    }
+    Ok(report)
+}
+
+/// The files of `kinds` under `config.root`: scripts alone, or any of the others. A base game's
+/// also come from its DLC packs.
+fn discover_root(
+    config: FileManagerConfig,
+    kinds: &[FileKind],
+    policy: DiscoveryPolicy,
+) -> Result<DiscoveryReport, FileError> {
+    let packed =
+        (policy == DiscoveryPolicy::Vanilla).then(|| discover_packed_paths(&config, kinds));
+    let mut report = if kinds == [FileKind::Script] {
+        let (files, failures, examined) = discover_workspace_files_with_failures(config)?;
+        DiscoveryReport {
+            files: files
+                .into_iter()
+                .map(|file| DiscoveredPath {
+                    path: file.path,
+                    root_relative_path: file.logical_path,
+                    kind: FileKind::Script,
+                })
+                .collect(),
+            failures,
+            examined,
+        }
+    } else if classify_directory(&config.root) == DirectoryType::MultipleMod {
+        discover_paths_multi_mod(&config, kinds)
+    } else {
+        discover_paths(&[&config.root], &config, kinds)?
+    };
+    if let Some(packed) = packed {
+        report.files.extend(packed.files);
+        // `index_game_dir` reports an archive that cannot be read.
+        report.failures.extend(
+            packed
+                .failures
+                .into_iter()
+                .filter(DiscoveryFailure::is_file_count_budget),
+        );
     }
     Ok(report)
 }
@@ -3103,7 +2783,10 @@ mod tests {
     fn vanilla_gated_checks_name_the_families_that_go_quiet() {
         assert_eq!(
             vanilla_gated_checks(Game::Hoi4, false),
-            ["CW113", "CW222", "CW292", "CW296", "CW500"]
+            [
+                "CW113", "CW222", "CW292", "CW296", "CW297", "CW298", "CW299", "CW500", "CW503",
+                "CW504"
+            ]
         );
         assert_eq!(
             vanilla_gated_checks(Game::Stellaris, false),

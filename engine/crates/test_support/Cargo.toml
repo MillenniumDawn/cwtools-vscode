@@ -13,6 +13,8 @@ workspace = true
 doctest = false
 
 [dependencies]
+flate2 = { workspace = true }
+rawzip = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
 

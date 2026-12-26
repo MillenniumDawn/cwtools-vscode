@@ -1,3 +1,4 @@
+use cwtools_game::constants::Game;
 use cwtools_game::scope_engine::ScopeContext;
 use cwtools_parser::{
     ast::{Child, SourcePos, SourceRange, Value},
@@ -9,16 +10,18 @@ use smallvec::SmallVec;
 
 use crate::common::*;
 use crate::ctx::ValidationCtx;
-use crate::scope::{enter_block_scope, scope_matches_required};
+use crate::scope::{BlockKey, enter_block_scope, scope_matches_required};
 use cwtools_error_codes as error_codes;
 
 use super::children::{rule_right_is_math_expr, validate_children};
 use super::leaf::{
-    accepts_unknown_name, check_required_instances, is_modifier_switch_or_variable,
-    only_unknown_names, unknown_country_tag, unknown_country_tag_error, validate_leaf,
+    accepts_unknown_name, check_required_instances, is_modifier_switch_or_variable, is_wrong_scope,
+    only_unknown_names, unknown_country_tag, unknown_country_tag_error, unknown_state_error,
+    validate_leaf,
 };
 use super::matching::{
-    AliasMatch, KeptMatch, PatternMatch, classify_pattern_match, is_scope_key, match_alias,
+    AliasMatch, KeptMatch, PatternMatch, classify_pattern_match, get_rule_key, is_scope_key,
+    match_alias, takes_any_name,
 };
 
 type Overloads<'a> = SmallVec<[(&'a (RuleType, Options), bool); 4]>;
@@ -128,7 +131,10 @@ fn collect_overloads<'a>(
                 PatternMatch::No => {}
             }
         }
+        // A block of its own, `capital_scope = { }`, says which scopes may use it. For a chain,
+        // `ROOT.capital_scope = { }`, that is the scope it starts from, not the current one.
         if let Some(sf_idx) = cat.scope_field_idx
+            && (key.contains('.') || !overloads.iter().any(|((rule, _), _)| is_block_rule(rule)))
             && is_scope_key(key, ruleset, type_index)
         {
             push_overload(
@@ -272,19 +278,18 @@ fn validate_alias_usage_uncached<'a>(
     };
     let mut overloads_conf =
         collect_overloads(ruleset, ctx.type_index, category, key, true, matched);
-    // A `= yes`, `= <type>` or `= value[...]` leaf is not a candidate for a block when a block
-    // overload exists: it would accept the block, or report `{...}` as a name.
-    // Likewise a block overload has nothing to say about a type reference.
+    // A leaf such as `= yes`, `= <type>` or `= value_set[...]` is not a candidate for a block when
+    // a block overload exists: it would accept the block, or report `{...}` as a name.
+    // Likewise a block overload has nothing to say about a word or a number.
     // Exclude them from the budget and scope checks as well as validation.
     if let Some(leaf) = leaf {
         let clause = matches!(&leaf.value, Value::Clause(_));
         if clause && overloads_conf.iter().any(|((rt, _), _)| is_block_rule(rt)) {
-            overloads_conf.retain(|((rt, _), _)| {
-                !is_specific_leaf(rt) && !is_type_leaf(rt) && !is_value_get_leaf(rt)
-            });
-        } else if !clause && overloads_conf.iter().any(|((rt, _), _)| is_type_leaf(rt)) {
+            overloads_conf.retain(|((rt, _), _)| !is_word_leaf(rt, ctx.game));
+        } else if !clause && overloads_conf.iter().any(|((rt, _), _)| !is_block_rule(rt)) {
             overloads_conf.retain(|((rt, _), _)| !is_block_rule(rt));
         }
+        retain_written_form(ctx, &mut overloads_conf, &leaf.value);
     }
     if overloads_conf.is_empty() {
         return;
@@ -324,16 +329,15 @@ fn validate_alias_usage_uncached<'a>(
 
     if let Some(leaf) = leaf
         && matches!(matched, Some(AliasMatch::Scope(_)))
-        && let Some(tag) = unknown_country_tag(ctx, key)
     {
-        errors.push(unknown_country_tag_error(
-            ctx,
-            &tag,
-            SourceRange {
-                start: leaf.pos.start,
-                end: key_token_end(leaf, key, table),
-            },
-        ));
+        let range = SourceRange {
+            start: leaf.pos.start,
+            end: key_token_end(leaf, key, table),
+        };
+        errors.extend(match unknown_country_tag(ctx, key) {
+            Some(tag) => Some(unknown_country_tag_error(ctx, &tag, range)),
+            None => unknown_state_error(ctx, "Block", key, range),
+        });
     }
 
     if ctx.scope_checks
@@ -342,19 +346,15 @@ fn validate_alias_usage_uncached<'a>(
     {
         let reg = sc.registry.as_ref();
         let current = sc.current();
-        let mut any_confident = false;
-        let mut any_ok = false;
-        for &((_, opts), confident) in &overloads_conf {
-            if !confident {
-                continue;
-            }
-            any_confident = true;
-            if scope_matches_required(current, reg, &opts.required_scopes) {
-                any_ok = true;
-                break;
-            }
-        }
-        if any_confident && !any_ok {
+        let wrong_scope = |(rule, confident): &(&(RuleType, Options), bool)| {
+            *confident && !scope_matches_required(current, reg, &rule.1.required_scopes)
+        };
+        let confident = overloads_conf.iter().filter(|(_, c)| *c).count();
+        let wrong = overloads_conf.iter().filter(|o| wrong_scope(o)).count();
+        if 0 < wrong && wrong < confident {
+            // An overload for another scope would accept what the ones for this scope reject.
+            overloads_conf.retain(|o| !wrong_scope(o));
+        } else if 0 < wrong {
             let mut expected: Vec<String> = overloads_conf
                 .iter()
                 .filter(|(_, c)| *c)
@@ -396,7 +396,8 @@ fn validate_alias_usage_uncached<'a>(
 
     if let Some(leaf) = leaf {
         for ((rule_type, opts), _) in &overloads_conf {
-            check_required_instances(ctx, leaf, rule_type, opts, errors);
+            let key = Some(leaf.key.normal);
+            check_required_instances(ctx, key, &leaf.value, leaf.pos, rule_type, opts, errors);
         }
     }
 
@@ -426,7 +427,12 @@ fn validate_alias_usage_uncached<'a>(
                 } else {
                     let (line, col) = fallback_pos;
                     temp.push(alias_mismatch_error(
-                        file_path, category, "{...}", line, col, None,
+                        file_path,
+                        "single value",
+                        "{...}",
+                        line,
+                        col,
+                        None,
                     ));
                 }
             }
@@ -440,7 +446,7 @@ fn validate_alias_usage_uncached<'a>(
                 if let Some(children) = children {
                     let saved = scope_context.as_ref().map(|sc| sc.save());
                     if let Some(sc) = scope_context.as_mut() {
-                        enter_block_scope(sc, key, opts, ctx.game, true, ctx.type_index);
+                        enter_block_scope(sc, key, BlockKey::Scope, opts, ctx.game, ctx.type_index);
                     }
                     let loop_var_base = ctx.loop_vars.borrow().len();
                     let seeded = collect_loop_vars(alias_inner, children, ctx.ast, table);
@@ -471,7 +477,7 @@ fn validate_alias_usage_uncached<'a>(
                         })
                         .unwrap_or_else(|| (String::new(), fallback_pos.0, fallback_pos.1));
                     temp.push(alias_mismatch_error(
-                        file_path, category, &value, line, col, key_end,
+                        file_path, "block", &value, line, col, key_end,
                     ));
                 }
             }
@@ -524,7 +530,9 @@ fn validate_alias_usage_uncached<'a>(
             }
             Some(b)
                 if b.len() < temp.len()
-                    || (b.len() == temp.len() && first_failure(b) >= first_failure(&temp)) => {}
+                    || (b.len() == temp.len()
+                        && (first_failure(b), is_wrong_scope(b))
+                            >= (first_failure(&temp), is_wrong_scope(&temp))) => {}
             _ => {
                 best = Some(std::mem::take(&mut temp));
                 best_is_block = is_block;
@@ -545,34 +553,69 @@ fn is_block_rule(rule: &RuleType) -> bool {
     matches!(rule, RuleType::NodeRule { .. })
 }
 
-fn is_specific_leaf(rule: &RuleType) -> bool {
-    matches!(
-        rule,
-        RuleType::LeafRule {
-            right: NewField::SpecificField(_),
-            ..
-        }
-    )
+/// The rules inside the block that `rule` takes.
+fn block_rules(rule: &RuleType) -> &[(RuleType, Options)] {
+    match rule {
+        RuleType::NodeRule { rules, .. } => rules,
+        _ => &[],
+    }
 }
 
-fn is_type_leaf(rule: &RuleType) -> bool {
-    matches!(
-        rule,
-        RuleType::LeafRule {
-            right: NewField::TypeField(_),
-            ..
-        }
-    )
+/// Whether `rule` takes a block such as `{ x = 5 }`, with any name for the `x`.
+fn is_short_form(rule: &RuleType) -> bool {
+    block_rules(rule)
+        .iter()
+        .any(|(rule, _)| takes_any_name(rule))
 }
 
-fn is_value_get_leaf(rule: &RuleType) -> bool {
-    matches!(
-        rule,
-        RuleType::LeafRule {
-            right: NewField::VariableGetField(_),
-            ..
-        }
-    )
+/// Whether `rule` takes a block such as `{ var = x value = 5 }`, with fixed names only.
+fn is_long_form(rule: &RuleType) -> bool {
+    is_block_rule(rule)
+        && block_rules(rule)
+            .iter()
+            .all(|(rule, _)| get_rule_key(rule).is_some())
+}
+
+/// Drops the overloads for the form that `block` is not written in. The short form would read
+/// `{ var = x valu = 5 }` as two names, and all the long form knows about a mistake inside
+/// `{ x = { ... } }` is that it has no field `x`.
+fn retain_written_form(ctx: &ValidationCtx, overloads: &mut Overloads, block: &Value) {
+    let Value::Clause(children) = block else {
+        return;
+    };
+    if ctx.game != Some(Game::Hoi4) || !overloads.iter().any(|((rt, _), _)| is_short_form(rt)) {
+        return;
+    }
+    let fields_of = |form: fn(&RuleType) -> bool| {
+        let rules = overloads.iter().map(|((rule, _), _)| rule);
+        rules
+            .filter(move |rule| form(rule))
+            .flat_map(block_rules)
+            .filter_map(|(rule, _)| get_rule_key(rule))
+    };
+    let is_long = fields_of(is_long_form).any(|field| {
+        children
+            .iter()
+            .any(|child| child_key_matches(child, ctx.ast, ctx.table, field))
+            && !fields_of(is_short_form).any(|shared| shared.eq_ignore_ascii_case(field))
+    });
+    let other_form = if is_long { is_short_form } else { is_long_form };
+    overloads.retain(|((rule, _), _)| !other_form(rule));
+}
+
+/// Whether `rule` takes a single word, which says nothing about a block.
+fn is_word_leaf(rule: &RuleType, game: Option<Game>) -> bool {
+    let RuleType::LeafRule { right, .. } = rule else {
+        return false;
+    };
+    match right {
+        NewField::SpecificField(_)
+        | NewField::TypeField(_)
+        | NewField::VariableGetField(_)
+        | NewField::VariableSetField(_) => true,
+        NewField::LocalisationField { .. } | NewField::ScalarField => game == Some(Game::Hoi4),
+        _ => false,
+    }
 }
 
 /// Where an overload first fails. Cardinality errors are end-of-block checks,
@@ -592,14 +635,14 @@ fn first_failure(errors: &[ValidationError]) -> (u32, u16) {
 
 fn alias_mismatch_error(
     file_path: &crate::FilePath,
-    category: &str,
+    expected: &str,
     value: &str,
     line: u32,
     col: u16,
     end: Option<SourcePos>,
 ) -> ValidationError {
     let code = &error_codes::CW267_UNEXPECTED_ALIAS_KEY_VALUE;
-    let err = ValidationError::from_code(code, file_path, line, col, &[category, value]);
+    let err = ValidationError::from_code(code, file_path, line, col, &[expected, value]);
     match end {
         Some(end) => err.with_end(end),
         None => err,
@@ -891,7 +934,7 @@ alias[effect:pick] = { known = scalar }
 
         let (errors, scalar_branches) = validate("foo = { pick = yes }");
         assert!(errors.is_empty(), "{errors:?}");
-        assert!(scalar_branches > block_branches);
+        assert_eq!(scalar_branches, 0, "only the plain overload is eligible");
     }
 
     #[test]

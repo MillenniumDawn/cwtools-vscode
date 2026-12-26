@@ -23,8 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      # v7.0.1
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-rust
@@ -48,8 +47,7 @@ jobs:
             rules-pins-v2.json)
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - name: Check out pinned rules
-        # v7.0.1
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           repository: MillenniumDawn/cwtools-hoi4-config
           ref: ${{ steps.pin.outputs.sha }}
@@ -57,8 +55,7 @@ jobs:
           persist-credentials: false
       - name: Check out Millennium Dawn
         id: mod
-        # v7.0.1
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           repository: MillenniumDawn/Millennium-Dawn
           ref: ${{ inputs.mod_ref }}
@@ -104,8 +101,7 @@ jobs:
           exit "$status"
       - name: Upload diagnostics even when the severity gate fails
         if: ${{ !cancelled() && steps.validate.outputs.report == 'true' }}
-        # v7.0.2
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: cwtools-md-report
           path: artifacts/report.json

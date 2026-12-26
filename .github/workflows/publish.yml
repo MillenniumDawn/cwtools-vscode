@@ -356,8 +356,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$CWTOOLS_BUILD_COMMIT"
           cargo build --locked --release -p cwtools_lsp -p cwtools_cli \
             --target ${{ matrix.target }}
-      # v7.1.0
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
       - name: Smoke test and package the CLI
@@ -376,8 +375,7 @@ jobs:
           fi
           python scripts/build/cli_release.py "$PLATFORM" "$BINARY"
       - name: Upload CLI archive and checksum
-        # v7.0.2
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: cli-${{ matrix.platform }}
           path: artifacts/cli/*
@@ -402,8 +400,7 @@ jobs:
           fi
       - name: Upload tested hash
         if: matrix.execute
-        # v7.0.2
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: tested-${{ matrix.platform }}
           path: tested/sha256
@@ -411,8 +408,7 @@ jobs:
           retention-days: 1
           overwrite: true
       - name: Upload binary
-        # v7.0.2
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: server-${{ matrix.platform }}
           path: >-
@@ -436,14 +432,12 @@ jobs:
       - *checkout-main
       - *checkout-source
       - name: Download server binaries
-        # v8.0.2
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           pattern: server-*
           path: artifacts/server
       - name: Download tested hashes
-        # v8.0.2
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           pattern: tested-*
           path: artifacts/tested
@@ -480,8 +474,7 @@ jobs:
       # bytes, so a failed target can be re-run from the artifact rather than
       # rebuilt -- and every target ships identical files.
       - name: Upload the packaged VSIX files
-        # v7.0.2
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           # A rerun of the package job can retain the same version and tag.
           overwrite: true
@@ -502,15 +495,13 @@ jobs:
       id-token: write
     steps:
       - name: Download the packaged VSIX files and CLI archives
-        # v8.0.2
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           pattern: "{vsix,cli}-*"
           merge-multiple: true
           path: release
       - name: Attest build provenance
-        # v4.2.2
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2
         with:
           subject-path: |
             release/*.vsix
@@ -550,8 +541,7 @@ jobs:
           npx --no-install vsce --version
           npx --no-install ovsx --version
       - name: Download the packaged VSIX files
-        # v8.0.2
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           name: vsix-${{ needs.check.outputs.tag }}
           path: artifacts/vsix
@@ -605,8 +595,7 @@ jobs:
           npx --no-install vsce --version
           npx --no-install ovsx --version
       - name: Download the packaged VSIX files
-        # v8.0.2
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           name: vsix-${{ needs.check.outputs.tag }}
           path: artifacts/vsix
@@ -640,15 +629,13 @@ jobs:
       - *checkout-main
       - *checkout-source
       - name: Download the packaged VSIX files
-        # v8.0.2
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           name: vsix-${{ needs.check.outputs.tag }}
           path: artifacts/vsix
       - *verify-downloaded-vsix
       - name: Download standalone CLI archives and checksums
-        # v8.0.2
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           pattern: cli-*
           merge-multiple: true
@@ -707,9 +694,7 @@ jobs:
       # where GITHUB_TOKEN does not, so the fix PR gets real checks.
       - name: Mint a GitHub App token
         id: app-token
-        # v3.4.0
-        uses: >-
-          actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
         with:
           # `app-id` is deprecated; GitHub accepts the App ID as a client id
           # too, so the old secret stays as the fallback.

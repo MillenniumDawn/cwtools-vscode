@@ -15,24 +15,20 @@ pub fn path_contains_segment(haystack: &str, needle: &str) -> bool {
     if needle.is_empty() {
         return true;
     }
-    let mut start = 0;
-    while let Some(pos) = haystack[start..].find(needle) {
-        let abs = start + pos;
-        let left_ok = abs == 0 || haystack.as_bytes().get(abs - 1) == Some(&b'/');
-        let right = abs + needle.len();
-        let right_ok = right == haystack.len() || haystack.as_bytes().get(right) == Some(&b'/');
-        if left_ok && right_ok {
+    // Most calls are misses, so test each segment start instead of building a
+    // substring searcher per call.
+    let mut rest = haystack;
+    loop {
+        if let Some(after) = rest.strip_prefix(needle)
+            && (after.is_empty() || after.starts_with('/'))
+        {
             return true;
         }
-        // Advance by the char width at `abs` to avoid splitting a multi-byte
-        // UTF-8 sequence (paths are ASCII-dominated but latent on non-Latin dirs).
-        let char_width = haystack[abs..].chars().next().map_or(1, char::len_utf8);
-        start = abs + char_width;
-        if start >= haystack.len() {
-            break;
+        match rest.split_once('/') {
+            Some((_, next)) if next.len() >= needle.len() => rest = next,
+            _ => return false,
         }
     }
-    false
 }
 
 /// The one per-pattern directory test shared by the indexer (`check_path_dir`)
@@ -199,6 +195,27 @@ pub fn check_path_dir_norm(opts: &PathOptions, np: &NormalizedPath) -> bool {
 mod tests {
     use super::*;
     use cwtools_rules::rules_types::{RuleSet, TypeDefinition};
+
+    #[test]
+    fn a_segment_run_matches_only_at_segment_boundaries() {
+        for (path, segments, expected) in [
+            ("gfx/models", "gfx/models", true),
+            ("dlc/dlc022/gfx/models/units", "gfx/models", true),
+            ("gfx/gfx/models", "gfx/models", true),
+            ("gfx/models2/gfx", "gfx/models", false),
+            ("my_gfx/models", "gfx/models", false),
+            ("gfx", "gfx/models", false),
+            ("моды/gfx/модели", "gfx/модели", true),
+            ("", "gfx", false),
+            ("gfx", "", true),
+        ] {
+            assert_eq!(
+                path_contains_segment(path, segments),
+                expected,
+                "{segments:?} in {path:?}"
+            );
+        }
+    }
 
     /// A strict `common/foo` PathOptions, either raw (paths only, no reindex)
     /// or reindexed (paths_lower populated via `RuleSet::reindex`).

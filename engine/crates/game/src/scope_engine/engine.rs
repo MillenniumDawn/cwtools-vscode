@@ -193,19 +193,46 @@ impl ScopeContext {
         }
 
         if key.contains('.') {
-            return self.change_scope_dotted(key);
+            let depth = self.scopes.len();
+            let result = self.change_scope_dotted(key);
+            // The whole chain opens one block, so `PREV` in it is the scope around it.
+            if self.scopes.len() > depth {
+                self.scopes.drain(depth..self.scopes.len() - 1);
+            }
+            return result;
         }
 
         self.resolve_single_with_lower(key, lower)
     }
 
     fn change_scope_dotted(&mut self, key: &str) -> ScopeResult {
+        // `PREV.PREV` goes two levels up, not up and back again.
+        let (hops, rest) = leading_prevs(key);
+        if hops > 1 {
+            let result = self.apply_prev(hops);
+            return if rest.is_empty() {
+                result
+            } else {
+                self.change_scope(rest)
+            };
+        }
+
         let mut segments = key.split('.').peekable();
         let mut last_result = ScopeResult::NotFound;
+        let mut from_steps = 0;
 
         while let Some(seg) = segments.next() {
             let is_last = segments.peek().is_none();
-            let result = self.resolve_single(seg);
+            // `FROM.FROM` is the FROM behind the first one, not that one again.
+            from_steps = match steps_up_from_chain(seg) {
+                0 => 0,
+                steps => from_steps + steps,
+            };
+            let result = if from_steps > 0 {
+                self.apply_from(from_steps)
+            } else {
+                self.resolve_single(seg)
+            };
             match &result {
                 ScopeResult::NewScope { .. } | ScopeResult::AnyScope => {
                     last_result = result;
@@ -300,10 +327,9 @@ impl ScopeContext {
             "prevprev" | "prev_prev" => self.apply_prev(2),
             "prevprevprev" | "prev_prev_prev" => self.apply_prev(3),
             "prevprevprevprev" | "prev_prev_prev_prev" => self.apply_prev(4),
-            "from" => self.apply_from(1),
-            "fromfrom" => self.apply_from(2),
-            "fromfromfrom" => self.apply_from(3),
-            "fromfromfromfrom" => self.apply_from(4),
+            "from" | "fromfrom" | "fromfromfrom" | "fromfromfromfrom" => {
+                self.apply_from(steps_up_from_chain(lower))
+            }
             "root_from" => {
                 let r = self.root;
                 self.scopes.push(r);
@@ -337,13 +363,12 @@ impl ScopeContext {
         Some(result)
     }
 
+    /// The scope `hops` levels up. It opens a level of its own, as every scope does: `PREV` in
+    /// `PREV = { ... }` is the scope that the block stands in.
     fn apply_prev(&mut self, hops: usize) -> ScopeResult {
-        for _ in 0..hops {
-            if self.scopes.len() > 1 {
-                self.scopes.pop();
-            }
-        }
-        let scope = self.scopes.last().copied().unwrap_or(self.root);
+        let level = self.scopes.len().saturating_sub(hops + 1);
+        let scope = self.scopes.get(level).copied().unwrap_or(self.root);
+        self.scopes.push(scope);
         ScopeResult::NewScope {
             scope,
             ignore_keys: vec![],
@@ -358,4 +383,40 @@ impl ScopeContext {
             ignore_keys: vec![],
         }
     }
+}
+
+/// The number of `PREV` that a chain such as `PREV.PREV.owner` starts with, and what follows.
+fn leading_prevs(chain: &str) -> (usize, &str) {
+    let mut hops = 0;
+    let mut rest = chain;
+    while !rest.is_empty() {
+        let (first, after) = rest.split_once('.').unwrap_or((rest, ""));
+        let steps = prev_steps(first);
+        if steps == 0 {
+            break;
+        }
+        hops += steps;
+        rest = after;
+    }
+    (hops, rest)
+}
+
+/// 2 for `FROMFROM` and so on, 0 for a name that is no FROM.
+fn steps_up_from_chain(name: &str) -> usize {
+    let is_from = |part: &[u8]| part.eq_ignore_ascii_case(b"from");
+    if name.as_bytes().chunks(4).all(is_from) {
+        name.len() / 4
+    } else {
+        0
+    }
+}
+
+/// 2 for `PREVPREV` and `PREV_PREV` and so on, 0 for a name that is no `PREV`.
+fn prev_steps(name: &str) -> usize {
+    name.split('_')
+        .flat_map(|part| part.as_bytes().chunks(4))
+        .try_fold(0, |steps, part| {
+            part.eq_ignore_ascii_case(b"prev").then_some(steps + 1)
+        })
+        .unwrap_or(0)
 }

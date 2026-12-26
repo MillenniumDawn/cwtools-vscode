@@ -10,7 +10,7 @@ use cwtools_error_codes::{
     ErrorSeverity,
 };
 use cwtools_file_manager::file_manager::{ScanBudget, ScanBytes, read_text_capped};
-use cwtools_parser::ast::ParseError;
+use cwtools_parser::ast::{ParseError, ParsedFile};
 use cwtools_parser::parser::parse_string;
 use cwtools_string_table::string_table::StringTable;
 use std::collections::HashSet;
@@ -282,16 +282,7 @@ fn load_cwt_file(
                 out.log_modifiers = parse_modifiers_log(&content);
             } else {
                 let parsed = parse_string(&content, table);
-                out.errors.extend(
-                    parsed
-                        .errors
-                        .iter()
-                        .map(|error| RuleParseError::syntax(path, error)),
-                );
-                out.errors
-                    .extend(validate_comment_directives(&parsed, path));
-                out.errors
-                    .extend(validate_root_alias_directives(&parsed, table, path));
+                out.errors.extend(validate_rules_file(path, &parsed, table));
                 out.ruleset = ast_to_ruleset_raw(&parsed, table);
                 crate::config_validation::collect_reference_candidates(
                     path,
@@ -315,6 +306,24 @@ fn load_cwt_file(
         }
     }
     out
+}
+
+/// What a rules file gets wrong on its own, whatever the other files define: syntax, `##`
+/// directives and alias keys. The names it refers to need the merged ruleset, see
+/// [`validate_ruleset_references`](crate::config_validation::validate_ruleset_references).
+pub fn validate_rules_file(
+    path: &Path,
+    parsed: &ParsedFile,
+    table: &StringTable,
+) -> Vec<RuleParseError> {
+    let mut errors: Vec<_> = parsed
+        .errors
+        .iter()
+        .map(|error| RuleParseError::syntax(path, error))
+        .collect();
+    errors.extend(validate_comment_directives(parsed, path));
+    errors.extend(validate_root_alias_directives(parsed, table, path));
+    errors
 }
 
 /// Load a single rules file through the same parser and checks as a directory.

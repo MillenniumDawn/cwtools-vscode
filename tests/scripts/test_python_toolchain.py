@@ -64,8 +64,9 @@ def test_ci_installs_from_the_lock_and_gates_python_coverage() -> None:
     assert "uv run --locked pytest" in workflow_step(
         job_scope(workflow, "non-ui-native"), "Python helper tests"
     )
-    collector = job_scope(workflow, "coverage-report")
-    assert "needs: [build, coverage-rs, python]" in collector
+    collector = job_scope(workflow, "pr-gate")
+    for producer in ("build", "rust-tests", "python"):
+        assert f"      - {producer}\n" in collector
     assert "name: coverage-python" in workflow_step(
         collector, "Download Python coverage"
     )

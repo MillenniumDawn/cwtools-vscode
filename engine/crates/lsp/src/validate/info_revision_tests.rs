@@ -167,8 +167,7 @@ async fn closing_a_document_releases_its_overlay_region() {
 
 /// Between an edit and its debounced validation the stored AST belongs to the
 /// previous text. Handlers map positions with the new text, so they must get
-/// the new tree. Completion gets it too while it parses cleanly (#1794), and the
-/// stored one, tagged stale, once it does not.
+/// the new tree (#1794), also when the text is half typed and does not parse.
 #[tokio::test(flavor = "multi_thread")]
 async fn ast_for_matches_the_current_text_before_validation_catches_up() {
     let backend = idea_backend();
@@ -189,13 +188,6 @@ async fn ast_for_matches_the_current_text_before_validation_catches_up() {
         &backend.ast_for(&uri).expect("memoized ast")
     ));
 
-    let for_completion = backend.ast_snapshot_for(&uri).expect("current ast");
-    assert!(matches!(
-        for_completion.source,
-        crate::state::AstSource::FreshParse
-    ));
-    assert!(Arc::ptr_eq(&for_completion.ast, &current));
-
     // The validation of that version takes the same parse instead of making
     // a second one.
     let (_, validated) = backend
@@ -208,16 +200,15 @@ async fn ast_for_matches_the_current_text_before_validation_catches_up() {
         .await;
     assert!(Arc::ptr_eq(&validated.expect("script").ast, &current));
 
-    // Half-typed text that does not parse falls back to the last validated tree.
     backend
         .state
         .documents
         .lock()
         .change(&uri, 4, Arc::from("inserted = { }\nidea_a = {\nhalf = {"))
         .unwrap();
-    let stale = backend.ast_snapshot_for(&uri).expect("stored ast");
-    assert!(matches!(stale.source, crate::state::AstSource::StoredStale));
-    assert_eq!(stale.ast.root_children.len(), 1);
+    let half_typed = backend.ast_for(&uri).expect("current ast");
+    assert!(!half_typed.errors.is_empty());
+    assert_eq!(half_typed.root_children.len(), 2);
 }
 
 /// A request snapshots a document, the document closes, and the request's
@@ -946,7 +937,7 @@ async fn a_loc_key_edited_away_drops_its_text_without_a_rescan() {
         Arc::from("shared_key"),
         &other,
         cwtools_localization::Lang::English,
-        "Elsewhere".to_string(),
+        "Elsewhere".into(),
     );
     let open = |text: &str| {
         let text: Arc<str> = Arc::from(text);
@@ -1141,12 +1132,12 @@ async fn defined_variables_and_event_targets_bump_the_revision() {
     assert_ne!(revision(&backend), settled, "an @-var is an export");
     assert!(!fallback_cache_hits(&backend));
     assert!(
-        backend
+        !backend
             .state
             .info_service
             .read()
-            .variable_counts
-            .contains_key("@my_var")
+            .variable_definitions("@my_var")
+            .is_empty()
     );
 
     let settled = revision(&backend);
@@ -1203,9 +1194,9 @@ fn exports(
             .or_default()
             .push(cwtools_info::DefinedVariable {
                 name: name.to_string(),
-                namespace: None,
                 location,
                 value: None,
+                write: Default::default(),
             });
     }
     file
@@ -1469,6 +1460,12 @@ fn export_tokens_equal_the_tokens_a_document_stores_for_the_name() {
             "\u{422}\u{415}\u{421}\u{422}_\u{418}\u{43c}\u{44f}",
             "\u{442}\u{435}\u{441}\u{442}_\u{438}\u{43c}\u{44f}",
         ),
+        ("\"quoted_name\"", "quoted_name"),
+        ("event_target:My_Target.owner", "my_target"),
+        ("my_flag@ROOT", "my_flag"),
+        ("ROOT.my_array^0", "GER.my_array"),
+        ("area_GER", "area_@ROOT"),
+        ("7", "7"),
     ] {
         let parsed = parse_string(
             &format!("key = {{ ref = {in_document} }}"),
@@ -1485,6 +1482,34 @@ fn export_tokens_equal_the_tokens_a_document_stores_for_the_name() {
         assert!(
             exported.iter().all(|token| document.contains(token)),
             "{exported_as} must be found in a document that spells it {in_document}"
+        );
+    }
+}
+
+/// `my_flag@ROOT` sets what other scripts read as `my_flag@FROM` or `my_flagGER`.
+#[test]
+fn a_document_stores_the_token_of_each_scoped_flag_it_reads() {
+    let table = cwtools_string_table::string_table::StringTable::new();
+    for (in_document, flag) in [
+        ("my_flag@FROM", "my_flag@"),
+        ("my_event.1_seen@FROM", "my_event.1_seen@"),
+        ("My_FlagGER", "my_flag@"),
+        ("my_flag_GER", "my_flag_@"),
+        ("my_flag_12", "my_flag_@"),
+        ("my_flag1234", "my_flag@"),
+    ] {
+        let mut info = cwtools_info::InfoService::new();
+        let flags = [("country_flag".to_string(), vec![flag.to_string()])];
+        std::sync::Arc::make_mut(&mut info.type_index)
+            .value_set_values
+            .merge_file("f.txt", flags.into());
+        let parsed = parse_string(&format!("key = {{ ref = {in_document} }}"), &table);
+        let document = collect_doc_tokens(&parsed, &table, &[]);
+        let exported = export_name_tokens(&info, "f.txt");
+        assert_eq!(exported.len(), 1);
+        assert!(
+            exported.iter().all(|token| document.contains(token)),
+            "{flag} must be found in a document that spells it {in_document}"
         );
     }
 }
@@ -1574,18 +1599,21 @@ fn a_required_instance_makes_its_file_a_dependent() {
     let table = cwtools_string_table::string_table::StringTable::new();
     let rules = "types = { type[unit] = {\npath = \"game/common/units\"\n\
         ## required_instances = { sprite = GFX_$_key }\nsubtype[any] = { }\n} }\n\
-        unit = {\n## required_instances = { sprite = GFX_$_black }\nsprite = scalar\n}\n";
+        unit = {\n## required_instances = { sprite = GFX_$_black }\nsprite = scalar\n\
+        filters = {\n## required_any_instance = { sprite = GFX_$ }\nscalar\n}\n}\n";
     backend.state.rules.write().ruleset = Some(Arc::new(
         cwtools_rules::rules_converter::ast_to_ruleset(&parse_string(rules, &table), &table),
     ));
     let parsed = parse_string(
-        "a = { sprite = \"Stealth\" other = ship }",
+        "a = { sprite = \"Stealth\" other = ship filters = { Army x = y } }",
         &backend.state.string_table,
     );
     let tokens = backend.doc_tokens_of(&parsed);
     assert!(tokens.contains(&name_token_hash("GFX_stealth_black")));
     assert!(tokens.contains(&name_token_hash("GFX_a_key")));
     assert!(!tokens.contains(&name_token_hash("GFX_ship_black")));
+    assert!(tokens.contains(&name_token_hash("GFX_army")));
+    assert!(!tokens.contains(&name_token_hash("GFX_y")));
 }
 
 /// `idea_backend` with a `should_be_used` type, so validation tracks `<thing>` uses.
@@ -1750,4 +1778,24 @@ async fn watched_loc_validation_is_profiled_once_and_only_as_a_loc_stage() {
     // A localisation file is neither indexed as script nor run through the rule engine.
     assert!(log.named("index_parsed_file").is_empty());
     assert!(log.named("validate_prepared").is_empty());
+}
+
+/// A button added to a `.gui` file has to reach the open scripted GUI that handles its click.
+#[test]
+fn a_scripted_gui_stores_the_elements_its_events_belong_to() {
+    let table = cwtools_string_table::string_table::StringTable::new();
+    let script = "scripted_gui = { my_gui = { effects = { My_Button_right_click = { } } } }";
+    let tokens = collect_doc_tokens(&parse_string(script, &table), &table, &[]);
+    for element in ["My_Button_right", "my_button"] {
+        assert!(tokens.contains(&name_token_hash(element)), "{element}");
+    }
+}
+
+/// A new division template has to reach the open files that name it in the text of `create_unit`.
+#[test]
+fn the_text_of_a_division_stores_the_names_in_it() {
+    let table = cwtools_string_table::string_table::StringTable::new();
+    let script = r#"division = "name = \"1st\" division_template = \"St. Cyr Brigade\"""#;
+    let tokens = collect_doc_tokens(&parse_string(script, &table), &table, &[]);
+    assert!(tokens.contains(&name_token_hash("St. Cyr Brigade")));
 }

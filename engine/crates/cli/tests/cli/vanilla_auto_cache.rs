@@ -55,6 +55,52 @@ fn test_validate_vanilla_writes_and_reuses_the_cache() {
     );
 }
 
+/// The cache keeps the base game's localisation keys, not its texts, so the run that writes
+/// it must leave those texts alone too. The mod's own text is checked every time.
+#[test]
+fn test_validate_reports_the_same_with_and_without_the_cache() {
+    let tmp = write_tree(&[
+        (
+            "rules/things.cwt",
+            r#"
+types = { type[thing] = { path = "game/common/things" } }
+thing = {
+    ## cardinality = 0..inf
+    title = localisation
+    alias_name[effect] = alias_match_left[effect]
+}
+alias[effect:set_variable] = { value_set[variable] = int }
+scopes = { Country = { aliases = { country } } }
+"#,
+        ),
+        (
+            "mod/common/things/mod.txt",
+            "mod_thing = {\n\tset_variable = { known = 1 }\n\ttitle = mod_title\n\ttitle = base_title\n}\n",
+        ),
+        (
+            "mod/localisation/mod_l_english.yml",
+            "l_english:\n mod_title: \"[?THIS.unknown_to_mod]\"\n",
+        ),
+        (
+            "vanilla/localisation/base_l_english.yml",
+            "l_english:\n base_title: \"[?THIS.unknown_to_base]\"\n",
+        ),
+        ("vanilla/common/things/base.txt", "base_thing = { }\n"),
+    ]);
+    for cache in ["Cached 1 base-game", "base-game instances from cache"] {
+        cwtools()
+            .current_dir(tmp.path())
+            .env("XDG_CACHE_HOME", tmp.path().join("cache"))
+            .args(["validate", "--game", "hoi4", "--directory", "mod"])
+            .args(["--rules", "rules", "--vanilla", "vanilla"])
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains(cache))
+            .stdout(predicate::str::contains("unknown_to_mod"))
+            .stdout(predicate::str::contains("base_title").not());
+    }
+}
+
 // ── Vanilla-gated check families ─────────────────────────────────────────────
 //
 // Without a base-game index CW113/CW222/CW500 (and, on Stellaris, CW227/CW229/

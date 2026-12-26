@@ -62,8 +62,8 @@ const POSITIONS: [(&str, u32, u32, &str, &str); 4] = [
         "state-ref (value)",
         "owns_state = 669",
     ),
-    // The root key of a file under a path no type covers, so `root_type_snippets` is
-    // empty and it falls through to the flat variable/event-target fallback.
+    // The root key of a file under a path no type covers, so `root_type_snippets` knows
+    // nothing and it falls through to the flat variable/event-target fallback.
     (
         "common/technology_tags/00_technology.txt",
         3,

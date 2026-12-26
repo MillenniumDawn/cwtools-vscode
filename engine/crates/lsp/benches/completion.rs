@@ -17,10 +17,10 @@
 //! and filtering only; it is not representative of any one game's full corpus.
 //!
 //! `loc_completion_keys` times picking the top localisation keys for a token
-//! out of ~400k keys. `before` is the original ordered-set scan, `linear` is
-//! `select_loc_keys`, and `indexed` is `LocKeyIndex::select`. The bench asserts
-//! all three return the same set before timing them. `index_build` is the
-//! once-per-workspace-scan cost of building the index.
+//! out of ~400k keys. `linear` is `select_loc_keys` and `indexed` is
+//! `LocKeyIndex::select`. The bench asserts that both return the same set before
+//! timing them. `index_build` is the once-per-workspace-scan cost of building the
+//! index.
 //!
 //! `completion_cursor_context` times what a request works out about the cursor
 //! before it reads any rules (source position, replace range, token, value key)
@@ -251,7 +251,6 @@ fn bench_completion_synthetic(c: &mut Criterion) {
             dropped,
             token,
             true,
-            true,
             CONTEXT_COMPLETE_THRESHOLD,
             CONTEXT_CAP,
         )
@@ -296,6 +295,7 @@ fn bench_completion_synthetic(c: &mut Criterion) {
                     modifier_keys: &modifier_keys,
                     modifier_scopes: &modifier_scopes,
                     loc_keys: &HashSet::new(),
+                    constants: &[],
                 },
                 Some(country),
                 "28",
@@ -304,7 +304,6 @@ fn bench_completion_synthetic(c: &mut Criterion) {
                 items,
                 dropped,
                 "28",
-                true,
                 true,
                 CONTEXT_COMPLETE_THRESHOLD,
                 CONTEXT_CAP,
@@ -333,6 +332,7 @@ fn bench_completion_value_set(c: &mut Criterion) {
         modifier_keys: &modifier_keys,
         modifier_scopes: &modifier_scopes,
         loc_keys: &loc_keys,
+        constants: &[],
     };
 
     let mut group = c.benchmark_group("completion_value_set");
@@ -340,6 +340,7 @@ fn bench_completion_value_set(c: &mut Criterion) {
     for (name, count, token) in [
         ("13k/prefix", 13_000, "CR"),
         ("13k/no_token", 13_000, ""),
+        ("13k/scope_prefix", 13_000, "ROOT.CR"),
         ("just_past_cap", 1_050, ""),
         ("small", 100, ""),
     ] {
@@ -360,7 +361,6 @@ fn bench_completion_value_set(c: &mut Criterion) {
                 items,
                 dropped,
                 token,
-                true,
                 true,
                 CONTEXT_COMPLETE_THRESHOLD,
                 CONTEXT_CAP,
@@ -402,6 +402,7 @@ fn bench_completion_alias_keys(c: &mut Criterion) {
         prefix: Some("token:".to_string()),
         from_data: true,
         data_source: vec!["<state>".to_string()],
+        is_value: false,
     });
     rs.reindex();
 
@@ -436,7 +437,6 @@ fn bench_completion_alias_keys(c: &mut Criterion) {
             items,
             dropped,
             "",
-            true,
             true,
             CONTEXT_COMPLETE_THRESHOLD,
             CONTEXT_CAP,
@@ -478,7 +478,7 @@ fn bench_completion_candidate_filtering(c: &mut Criterion) {
     let rule = |right| vec![(RuleType::LeafValueRule { right }, Options::default())];
     let file_rules = rule(NewField::FilepathField {
         prefix: Some("common/ships/".to_string()),
-        extension: Some("txt".to_string()),
+        extension: Some(".txt".to_string()),
     });
     let icon_rules = rule(NewField::IconField("gfx/interface/icons".to_string()));
     let enum_rules = rule(NewField::ValueField(ValueType::Enum(
@@ -491,6 +491,7 @@ fn bench_completion_candidate_filtering(c: &mut Criterion) {
         modifier_keys: &modifier_keys,
         modifier_scopes: &modifier_scopes,
         loc_keys: &loc_keys,
+        constants: &[],
     };
     let mut group = c.benchmark_group("completion_candidate_filtering");
     group.sample_size(30);
@@ -553,17 +554,12 @@ fn bench_loc_completion_keys(c: &mut Criterion) {
     });
     let index = LocKeyIndex::build(keys.iter().map(String::as_str));
 
-    for token in ["", "f", "mds_f", "mdsfoc", "zqxv", "lltt"] {
+    for token in ["", "f", "mds_f", "mdsfoc", "zqxv", "lltt", "title", "itl"] {
         let linear = select_loc_keys(candidates(), token, CONTEXT_CAP);
         let indexed = index.select(token, overlay.iter().map(String::as_str), CONTEXT_CAP);
-        let baseline = reference::select(candidates(), token, CONTEXT_CAP);
-        assert_eq!(baseline, linear, "token {token:?} diverged (linear)");
-        assert_eq!(baseline, indexed, "token {token:?} diverged (indexed)");
+        assert_eq!(linear, indexed, "token {token:?} diverged");
 
         let label = if token.is_empty() { "empty" } else { token };
-        group.bench_function(format!("before/{label}"), |b| {
-            b.iter(|| reference::select(candidates(), token, CONTEXT_CAP).len())
-        });
         group.bench_function(format!("linear/{label}"), |b| {
             b.iter(|| select_loc_keys(candidates(), token, CONTEXT_CAP).len())
         });
@@ -757,50 +753,6 @@ mod text_walk {
             token,
             value_key,
         }
-    }
-}
-
-/// The selection as it was before `select_loc_keys`, kept as the baseline.
-mod reference {
-    use std::collections::{BTreeSet, HashSet};
-
-    fn subsequence_match(haystack: &str, needle: &str) -> bool {
-        if needle.is_empty() {
-            return true;
-        }
-        let mut needle_it = needle.chars().flat_map(char::to_lowercase).peekable();
-        for c in haystack.chars().flat_map(char::to_lowercase) {
-            if needle_it.peek() == Some(&c) {
-                needle_it.next();
-            }
-        }
-        needle_it.peek().is_none()
-    }
-
-    pub fn select<'a>(
-        keys: impl Iterator<Item = &'a str>,
-        token: &str,
-        cap: usize,
-    ) -> HashSet<String> {
-        let mut selected = BTreeSet::new();
-        for key in keys.filter(|key| subsequence_match(key, token)) {
-            let ranked = (
-                !key.get(..token.len())
-                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case(token)),
-                key,
-            );
-            if selected.len() < cap {
-                selected.insert(ranked);
-            } else if selected.last().is_some_and(|largest| ranked < *largest)
-                && selected.insert(ranked)
-            {
-                selected.pop_last();
-            }
-        }
-        selected
-            .into_iter()
-            .map(|(_, key)| key.to_owned())
-            .collect()
     }
 }
 

@@ -12,6 +12,7 @@ code.
 - [Graph hover wiring and retained state](extension/GRAPH_HOVER_SCALING.md)
 - [Graph webview regression tests](extension/GRAPH_TESTING.md)
 - [Graph layout partition performance](extension/GRAPH_LAYOUT_PERFORMANCE.md)
+- [Workspace diagnostics baseline](DIAGNOSTICS_BASELINE.md)
 - [Imported graph metadata](extension/GRAPH_IMPORTS.md)
 
 ## Engine
@@ -24,10 +25,13 @@ code.
 - [Diagnostic code reference](engine/ERROR_CODES.md)
 - [Math expressions](engine/MATH_EXPRESSIONS.md)
 - [Profiling](engine/PROFILING.md)
+- [What was measured and decided](engine/DECISIONS.md)
 
 ## Repository
 
 - [Contributor guide](CONTRIBUTING.md)
 - [Working with game profiles, UI locales, and game localisation](LANGUAGE_LAYERS.md)
+- [Workflow validation](ACTIONLINT.md)
+- [Fuzz discovery campaigns](FUZZ_DISCOVERY.md)
 - [Changelog](../CHANGELOG.md)
 - [Security policy](../SECURITY.md)

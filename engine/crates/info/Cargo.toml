@@ -24,7 +24,7 @@ rustc-hash = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "reference_index"
+name = "use_index"
 harness = false
 
 [[bench]]

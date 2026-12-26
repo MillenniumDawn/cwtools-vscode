@@ -1,4 +1,5 @@
-//! HOI4 provinces left out of, or listed twice by, strategic regions and states.
+//! HOI4 provinces left out of, or listed twice by, strategic regions and states, and those a
+//! script names in the block of another state.
 
 use std::path::Path;
 
@@ -107,7 +108,12 @@ fn found(root: &Path, session: &SessionWithFiles) -> Vec<String> {
                 .replace('\\', "/");
             errors
                 .into_iter()
-                .filter(|error| matches!(error.code, Some("CW288" | "CW289" | "CW290" | "CW291")))
+                .filter(|error| {
+                    matches!(
+                        error.code,
+                        Some("CW288" | "CW289" | "CW290" | "CW291" | "CW305")
+                    )
+                })
                 .map(move |error| {
                     format!(
                         "{file}:{} {} {}",
@@ -445,4 +451,272 @@ fn a_multi_mod_workspace_is_not_judged() {
     ]);
 
     assert_eq!(found_in(&tmp), [""; 0]);
+}
+
+/// A mod in which state 1 has provinces 1 and 2, and state 2 has province 5.
+fn two_states(extra: &[(&str, &str)]) -> TempDir {
+    let region = region("1 2 3 4 5");
+    let mut files = vec![
+        (MAP, DEFINITION),
+        ("mod/descriptor.mod", REPLACES),
+        (REGION, region.as_str()),
+        (
+            STATE,
+            "state = {\n    manpower = 2\n    id = 1\n    provinces = { 1 2 }\n}\n",
+        ),
+        (
+            "mod/history/states/b.txt",
+            "state = {\n    id = 2\n    provinces = { 5 }\n}\n",
+        ),
+    ];
+    files.retain(|(path, _)| !extra.iter().any(|(other, _)| other == path));
+    files.extend_from_slice(extra);
+    tree(&files)
+}
+
+/// What is reported when `common/x.txt` of [`two_states`] holds `script`, without the file name.
+fn found_in_script(script: &str) -> Vec<String> {
+    let mut found = found_in(&two_states(&[("mod/common/x.txt", script)]));
+    for report in &mut found {
+        *report = report.replace("mod/common/x.txt:", "");
+    }
+    found
+}
+
+#[test]
+fn a_province_in_the_block_of_another_state_is_reported() {
+    let tmp = two_states(&[(
+        "mod/common/x.txt",
+        "a = {
+    1 = {
+        add_building_construction = { type = bunker level = 1 province = 5 }
+        set_building_level = {
+            type = bunker
+            level = 1
+            province = {
+                id = 1
+                id = 5
+            }
+        }
+        add_province_modifier = { static_modifiers = { m } province = { id = 5 } }
+        remove_province_modifier = { static_modifiers = { m } province = { id = 5 } }
+        create_unit = { division = \"x\" prioritize_location = 5 owner = GER }
+        any_province_building_level = { province = { id = 5 } building = bunker level > 0 }
+        free_building_slots = { building = bunker size > 0 province = 5 }
+    }
+    2 = {
+        add_building_construction = { type = bunker level = 1 province = 5 }
+        add_building_construction = { type = bunker level = 1 province = 2 }
+    }
+}
+",
+    )]);
+
+    assert_eq!(
+        found_in(&tmp),
+        [
+            "mod/common/x.txt:12 CW305 Province 5 is in state 2, not in state 1",
+            "mod/common/x.txt:13 CW305 Province 5 is in state 2, not in state 1",
+            "mod/common/x.txt:14 CW305 Province 5 is in state 2, not in state 1",
+            "mod/common/x.txt:15 CW305 Province 5 is in state 2, not in state 1",
+            "mod/common/x.txt:16 CW305 Province 5 is in state 2, not in state 1",
+            "mod/common/x.txt:20 CW305 Province 2 is in state 1, not in state 2",
+            "mod/common/x.txt:3 CW305 Province 5 is in state 2, not in state 1",
+            "mod/common/x.txt:9 CW305 Province 5 is in state 2, not in state 1",
+        ]
+    );
+}
+
+#[test]
+fn the_state_stays_in_scope_through_conditions_and_random_effects() {
+    let build = "add_building_construction = { type = bunker level = 1 province = 5 }";
+    for around in [
+        "if = { limit = { always = yes } @ }",
+        "if = { limit = { OR = { NOT = { AND = { @ } } } } }",
+        "else_if = { @ }",
+        "else = { @ }",
+        "random = { chance = 5 @ }",
+        // The weight 2 is no state, and neither is one that is a variable or a fraction.
+        "random_list = { 2 = { @ } }",
+        "random_list = { 0.5 = { @ } }",
+        "random_list = { var:chance = { @ } }",
+        "hidden_effect = { effect_tooltip = { @ } }",
+        "hidden_trigger = { custom_trigger_tooltip = { tooltip = x @ } }",
+        "while_loop_effect = { for_loop_effect = { @ } }",
+    ] {
+        let script = format!("a = {{ 1 = {{ {} }} }}\n", around.replace('@', build));
+        assert_eq!(
+            found_in_script(&script),
+            ["1 CW305 Province 5 is in state 2, not in state 1"],
+            "{around}"
+        );
+    }
+}
+
+#[test]
+fn an_unknown_state_or_province_is_not_judged() {
+    let build = "add_building_construction = { type = bunker level = 1 province = 5 }";
+    for script in [
+        // Not in the block of a state, or behind another scope.
+        "a = { @ }",
+        "a = { 1 = { OWNER = { @ } } }",
+        "a = { 1 = { PREV = { @ } } }",
+        "a = { 1 = { every_neighbor_state = { @ } } }",
+        "a = { 1 = { capital_scope = { if = { limit = { always = yes } @ } } } }",
+        // No such state.
+        "a = { 9 = { @ } }",
+        "a = { 1 = { 9 = { @ } } }",
+        // These take a province in place of the state.
+        "a = { 1 = { damage_building = { type = bunker damage = 1 province = 5 } } }",
+        "a = { 1 = { remove_building = { type = bunker level = 1 province = 5 } } }",
+        // Other fields, and provinces that are not a number, not on the map or number 0.
+        "a = { 1 = { add_building_construction = { type = bunker level = 5 } } }",
+        "a = { 1 = { add_building_construction = { type = bunker province = var:x } } }",
+        "a = { 1 = { add_building_construction = { type = bunker province > 5 } } }",
+        "a = { 1 = { add_building_construction = { type = bunker province = 99 } } }",
+        "a = { 1 = { add_building_construction = { type = bunker province = -5 } } }",
+        "a = { 1 = { add_building_construction = { type = bunker province = 0 } } }",
+        "a = { 1 = { set_building_level = { type = bunker province = { level = 5 } } } }",
+    ] {
+        let script = script.replace('@', build);
+        assert_eq!(found_in_script(&script), [""; 0], "{script}");
+    }
+}
+
+#[test]
+fn a_province_that_two_states_list_is_only_reported_there() {
+    // Province 4 is a lake, which may be in a state.
+    let tmp = two_states(&[
+        (STATE, "state = { id = 1 provinces = { 1 2 4 } }\n"),
+        (
+            "mod/history/states/b.txt",
+            "state = { id = 2 provinces = { 5 4 } }\n",
+        ),
+        (
+            "mod/common/x.txt",
+            "a = { 1 = { create_unit = { prioritize_location = 4 } } }\n",
+        ),
+    ]);
+
+    assert_eq!(codes(&found_in(&tmp)), ["CW290", "CW290"]);
+}
+
+#[test]
+fn a_sea_province_or_lake_in_the_block_of_a_state_is_reported() {
+    assert_eq!(
+        found_in_script(
+            "a = {
+    1 = { create_unit = { division = \"x\" prioritize_location = 3 } }
+    1 = { create_unit = { division = \"x\" prioritize_location = 4 } }
+}
+"
+        ),
+        [
+            "2 CW305 Province 3 is a sea province, not in state 1",
+            "3 CW305 Province 4 is a lake, not in state 1",
+        ]
+    );
+}
+
+#[test]
+fn the_history_of_a_state_names_only_its_own_provinces() {
+    let tmp = two_states(&[(
+        STATE,
+        "state = {
+    id = 1
+    history = {
+        owner = GER
+        victory_points = { 1 5 }
+        victory_points = { 5 1 }
+        buildings = {
+            bunker = 5
+            1 = { bunker = 5 }
+            5 = { bunker = 1 }
+            2 = {
+                bunker = {
+                    level = 1
+                    allowed = { free_building_slots = { building = bunker size > 0 province = 5 } }
+                }
+            }
+        }
+        2003.3.20 = {
+            add_building_construction = { type = bunker level = 1 province = 5 }
+        }
+    }
+    provinces = { 1 2 }
+}
+",
+    )]);
+
+    assert_eq!(
+        found_in(&tmp),
+        [
+            "mod/history/states/a.txt:10 CW305 Province 5 is in state 2, not in state 1",
+            "mod/history/states/a.txt:19 CW305 Province 5 is in state 2, not in state 1",
+            "mod/history/states/a.txt:6 CW305 Province 5 is in state 2, not in state 1",
+        ]
+    );
+}
+
+#[test]
+fn the_number_of_the_province_is_underlined() {
+    let script = "a = {
+    1 = { create_unit = { prioritize_location = 12 } }
+}
+";
+    let state = "state = {
+    id = 1
+    history = {
+        victory_points = { 12 1 }
+        buildings = { 12 = { bunker = 1 } }
+    }
+    provinces = { 1 }
+}
+";
+    let tmp = two_states(&[
+        ("mod/common/x.txt", script),
+        (STATE, state),
+        (
+            "mod/history/states/b.txt",
+            "state = { id = 2 provinces = { 12 } }\n",
+        ),
+        (MAP, "0;0;0;0;sea\n1;0;0;0;land\n12;0;0;0;land\n"),
+        (REGION, &region("1 12")),
+    ]);
+
+    let mut underlined = Vec::new();
+    for (path, errors) in load(tmp.path(), false, &[]).validate_all() {
+        let text = std::fs::read_to_string(&path).unwrap();
+        for error in errors.iter().filter(|error| error.code == Some("CW305")) {
+            let line = text.lines().nth(error.line as usize - 1).unwrap();
+            let (end_line, end) = error.end.unwrap();
+            assert_eq!(end_line, error.line);
+            underlined.push(line.split_at(usize::from(error.col)).1.to_string());
+            assert_eq!(end - error.col, 2, "{line}");
+        }
+    }
+    underlined.sort();
+    assert_eq!(underlined, ["12 1 }", "12 = { bunker = 1 } }", "12 } }"]);
+}
+
+#[test]
+fn a_script_is_not_judged_until_every_state_is_known() {
+    let script = "a = { 1 = { create_unit = { prioritize_location = 5 } } }\n";
+    let with = |extra: &[(&str, &str)]| {
+        let mut files = vec![("mod/common/x.txt", script)];
+        files.extend_from_slice(extra);
+        codes(&found_in(&two_states(&files)))
+            .into_iter()
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(with(&[]), ["CW305"]);
+    // The base game's states count here too, and it is not loaded.
+    let regions = "replace_path = \"map/strategicregions\"\n";
+    assert_eq!(with(&[("mod/descriptor.mod", regions)]), [""; 0]);
+    let broken = ("mod/history/states/c.txt", "state = { id = 3\n");
+    assert_eq!(with(&[broken]), [""; 0]);
+    let two = "state = { id = 2 provinces = { 5 } }\nstate = { id = 3 provinces = { } }\n";
+    assert_eq!(with(&[("mod/history/states/b.txt", two)]), [""; 0]);
 }

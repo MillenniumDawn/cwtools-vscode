@@ -294,6 +294,24 @@ fn test_single_rules_file_reports_syntax_and_directive_errors() {
     }
 }
 
+/// `cwtools validate` and the editor honor the comment too.
+#[test]
+fn test_rules_honors_an_inline_ignore_comment() {
+    let tmp = write_tree(&[(
+        "ignored.cwt",
+        "r = {\n\t## cardinality = 0..x # cwtools-ignore CW603\n\ta = <missing> # cwtools-ignore CW601\n}\n",
+    )]);
+    cwtools()
+        .arg("rules")
+        .arg(tmp.path().join("ignored.cwt"))
+        .args(["--fail-on", "warning"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "Rules check complete: 0 errors, 0 warnings",
+        ));
+}
+
 /// A machine-readable report owns stdout: the ruleset summary moves to stderr
 /// so `cwtools rules --report-type csv > out.csv` is a usable CSV.
 #[test]

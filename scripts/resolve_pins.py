@@ -3,10 +3,10 @@
 
 `scripts/md-baseline.csv` pins the Millennium Dawn tier's corpus and rules
 checkouts in its `#`-commented header (`# corpus: <name> @ <sha>` / `# rules:
-<name> @ <sha>`). CI's `millennium-dawn` job needs full 40-character SHAs to
+<name> @ <sha>`). CI's `guards` job needs full 40-character SHAs to
 check those revisions out; git cannot fetch an abbreviated one. This script
 reads the pins, resolves each to a full SHA via `gh api`, and writes
-`md_rev`/`rules_rev` to `$GITHUB_OUTPUT` for that job to consume.
+`md_rev`/`rules_rev` to `$GITHUB_OUTPUT` for its checkout steps.
 """
 
 from __future__ import annotations

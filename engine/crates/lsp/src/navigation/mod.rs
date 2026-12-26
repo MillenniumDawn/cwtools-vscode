@@ -3,6 +3,7 @@ mod helpers;
 mod references;
 mod rename;
 mod script_filter;
+mod set_names;
 mod structure;
 mod symbols;
 #[cfg(test)]

@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use crate::common::{
     COMPLETION_RULES, GOTO_RULES, STORM_FILE, ServerBuilder, TestServer, bom, count_validate_log,
-    poll_until, publish_has_code, storm_builder, storm_server, storm_start,
+    diagnostics_of, poll_until, publish_has_code, storm_builder, storm_server, storm_start,
 };
 
 const CFG_REL: &str = "common/decisions/cfg.txt";
@@ -410,16 +410,124 @@ fn test_rules_config_diagnostics_clear_after_a_clean_reload() {
     });
 }
 
-/// Toasts seen until the response to request `id` arrives.
-fn toasts_until_response(server: &mut TestServer, id: i64) -> usize {
-    let mut toasts = 0;
+/// The codes `broken.cwt` is next published with. An open document's publish carries its version,
+/// a closed file's carries none.
+fn broken_cwt_codes(server: &mut TestServer, version: Value) -> Vec<String> {
+    let publish = server.read_until("the next problems of broken.cwt", |v| {
+        is_broken_cwt_publish(v) && v["params"]["version"] == version
+    });
+    let mut codes: Vec<_> = diagnostics_of(&publish)
+        .iter()
+        .map(|d| d["code"].as_str().unwrap_or_default().to_string())
+        .collect();
+    codes.sort_unstable();
+    codes
+}
+
+/// #1907: opening a rules file replaced its problems with a shorter list, and closing it cleared
+/// them until the next reload.
+#[test]
+fn test_rules_file_keeps_its_problems_when_opened_and_closed() {
+    let text = "\
+alias[broken] = { a = bool }
+single_alias[loop] = { a = single_alias_right[loop] }
+foo = {
+    ## cardinality = 0..x
+    a = <undefined_thing>
+    b = bool
+    c = <ignored_thing> # cwtools-ignore CW601
+}
+";
+    let mut server = TestServer::builder()
+        .file("rules/broken.cwt", text)
+        .spawn_uninitialized();
+    let options = json!({ "language": "hoi4", "rulesCache": server.path("rules") });
+    server.initialize_merging(json!({ "initializationOptions": options }));
+    server.initialized();
+
+    let expected = ["CW601", "CW602", "CW603", "CW605"];
+    assert_eq!(broken_cwt_codes(&mut server, Value::Null), expected);
+    server.wait_for_scan_done();
+    server.open("rules/broken.cwt", text);
+    assert_eq!(broken_cwt_codes(&mut server, json!(1)), expected);
+    server.close("rules/broken.cwt");
+    assert_eq!(broken_cwt_codes(&mut server, Value::Null), expected);
+}
+
+/// Most users only load the rules, so a warning in them is no reason for an error message.
+#[test]
+fn test_rules_config_warning_is_logged_without_a_toast() {
+    let mut server = broken_rules_server("## cardinality = 0..x\nfoo = { a = bool }\n");
+    let log = server.read_until("the log line of the warning", |v| {
+        v["method"] == "window/logMessage"
+            && v["params"]["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("CW603"))
+    });
+    assert_eq!(log["params"]["type"], 2, "logged as a warning: {log}");
+    server.send_request(
+        2,
+        "workspace/executeCommand",
+        json!({"command": "reloadrulesconfig", "arguments": []}),
+    );
+    assert_eq!(toasts_until_response(&mut server, 2), 0);
+}
+
+/// Messages that `counts` until the response to request `id` arrives.
+fn seen_until_response(server: &mut TestServer, id: i64, counts: impl Fn(&Value) -> bool) -> usize {
+    let mut seen = 0;
     server.read_until(&format!("the response to request {id}"), |v| {
-        if v["method"] == "window/showMessage" {
-            toasts += 1;
-        }
+        seen += usize::from(counts(v));
         v["id"] == id && v.get("method").is_none()
     });
-    toasts
+    seen
+}
+
+fn is_toast(v: &Value) -> bool {
+    v["method"] == "window/showMessage"
+}
+
+fn toasts_until_response(server: &mut TestServer, id: i64) -> usize {
+    seen_until_response(server, id, is_toast)
+}
+
+/// #1959: nobody but their authors can correct the rules that the client downloads.
+#[test]
+fn test_mistakes_in_downloaded_rules_are_only_logged() {
+    let text = "foo = { a = <undefined_thing> }\n";
+    let mut server = TestServer::builder()
+        .file("downloaded/broken.cwt", text)
+        .file("own/broken.cwt", text)
+        .spawn_uninitialized();
+    let [downloaded, own] = [("downloaded", true), ("own", false)]
+        .map(|(dir, managed)| json!({ "rulesCache": server.path(dir), "rulesManaged": managed }));
+    let is_shown = |v: &Value| is_toast(v) || is_broken_cwt_publish(v);
+    let is_logged = |v: &Value| {
+        v["method"] == "window/logMessage"
+            && v["params"]["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("CW601"))
+    };
+    let reload = json!({ "command": "reloadrulesconfig", "arguments": [] });
+
+    server.initialize_merging(json!({ "initializationOptions": downloaded }));
+    server.initialized();
+    server.send_request(2, "workspace/executeCommand", reload.clone());
+    assert_eq!(seen_until_response(&mut server, 2, is_shown), 0);
+    server.send_request(3, "workspace/executeCommand", reload.clone());
+    assert_eq!(seen_until_response(&mut server, 3, is_logged), 1);
+
+    let settings = |rules: &Value| json!({ "settings": rules });
+    server.notify("workspace/didChangeConfiguration", settings(&own));
+    let publish = server.read_until("the problems of the user's rules", is_broken_cwt_publish);
+    assert_eq!(diagnostics_of(&publish).len(), 1);
+    server.read_until("the message about the user's rules", is_toast);
+
+    server.notify("workspace/didChangeConfiguration", settings(&downloaded));
+    let publish = server.read_until("the problems being cleared", is_broken_cwt_publish);
+    assert_eq!(diagnostics_of(&publish).len(), 0);
+    server.send_request(4, "workspace/executeCommand", reload);
+    assert_eq!(seen_until_response(&mut server, 4, is_shown), 0);
 }
 
 /// #98: the rules-error toast fired inside `initialize`, where tower-lsp drops

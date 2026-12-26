@@ -1,10 +1,11 @@
 use cwtools_game::constants::Game;
 use cwtools_game::scope_engine::ScopeContext;
 use cwtools_parser::{
-    ast::{Child, Value},
+    ast::{Child, Leaf, SourceRange, Value},
     unquote,
 };
 use cwtools_rules::rules_types::*;
+use cwtools_string_table::string_table::StringTokens;
 use smallvec::SmallVec;
 use std::cell::LazyCell;
 use std::sync::{Arc, LazyLock};
@@ -12,24 +13,26 @@ use std::sync::{Arc, LazyLock};
 use crate::common::*;
 use crate::ctx::ValidationCtx;
 use crate::inline_script;
-use crate::scope::{enter_block_scope, scope_matches_required};
+use crate::scope::{BlockKey, enter_block_scope, scope_matches_required};
 use cwtools_error_codes as error_codes;
 
 const INLINE_SCRIPT: &str = "inline_script";
 
 use super::alias::validate_alias_usage;
+use super::definitions::undefined_name_error;
+use super::expected::{enum_names, expected};
 use super::leaf::{
-    accepts_unknown_name, check_modifier_value, check_required_instances, check_variable_get,
-    field_accepts_unknown_name, field_matches_value, field_scope_error, is_off_map,
-    missing_instance, missing_instance_error, missing_value_quotes, only_unknown_names,
-    validate_leaf, value_quote_error,
+    accepts_unknown_name, check_key_is_set, check_modifier_value, check_required_instances,
+    check_variable_get, field_accepts_unknown_name, field_matches_value, field_scope_error,
+    is_formula, is_off_map, is_wrong_scope, missing_instance, missing_instance_error,
+    missing_value_quotes, only_unknown_names, validate_leaf, value_quote_error,
 };
 use super::matching::{
     KeptMatch, MatchingCandidatesIndex, get_rule_key, is_uncollected_enum_name,
-    is_uncollected_enum_value, rule_matches_keeping_alias, scan_candidates,
+    is_uncollected_enum_value, rule_matches_keeping_alias, scan_candidates, takes_any_name,
 };
 use super::subtype_merge::flattened_subtype_rules;
-use super::suggest::best_suggestion;
+use super::suggest::{best_suggestion, did_you_mean};
 
 fn rule_left_is_ignore(rule_type: &RuleType) -> bool {
     matches!(
@@ -44,10 +47,30 @@ fn rule_left_is_ignore(rule_type: &RuleType) -> bool {
     )
 }
 
+/// Whether a `[NAME]` that the game fills in is part of this key or value of a meta text.
+fn is_filled_in(ctx: &ValidationCtx, text: &StringTokens) -> bool {
+    ctx.in_meta_text.get()
+        && ctx
+            .table
+            .with_string(text.normal, |text| text.contains('['))
+            == Some(true)
+}
+
+fn value_is_filled_in(ctx: &ValidationCtx, value: &Value) -> bool {
+    matches!(value, Value::String(text) | Value::QString(text) if is_filled_in(ctx, text))
+}
+
+/// Whether a failed overload knows the name in it, only with another subtype. That says more
+/// than an overload that does not know the name at all.
+fn wrong_subtype(errors: &[ValidationError]) -> bool {
+    let id = error_codes::CW503_WRONG_SUBTYPE.id;
+    !errors.is_empty() && errors.iter().all(|error| error.code == Some(id))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn validate_leaf_against_rule<'a>(
     ctx: &ValidationCtx<'a>,
-    leaf: &cwtools_parser::ast::Leaf,
+    leaf: &Leaf,
     key: &str,
     rule_type: &RuleType,
     opts: &Options,
@@ -61,10 +84,16 @@ fn validate_leaf_against_rule<'a>(
     if rule_left_is_ignore(rule_type) {
         return;
     }
-    if let RuleType::LeafRule { left, .. } | RuleType::NodeRule { left, .. } = rule_type
-        && let NewField::TypeField(type_type) = left
-    {
-        crate::references::mark_type_field_use(ctx, type_type, key);
+    if let RuleType::LeafRule { left, .. } | RuleType::NodeRule { left, .. } = rule_type {
+        match left {
+            NewField::TypeField(type_type) => {
+                crate::references::mark_type_field_use(ctx, type_type, key);
+            }
+            NewField::VariableGetField(namespace) => {
+                check_key_is_set(ctx, namespace, leaf, key, errors);
+            }
+            _ => {}
+        }
     }
     if let Some(sc) = scope_context.as_ref()
         && !opts.required_scopes.is_empty()
@@ -163,12 +192,10 @@ fn validate_leaf_against_rule<'a>(
             } else if let Value::Clause(clause_children) = &leaf.value {
                 let saved = scope_context.as_ref().map(|sc| sc.save());
                 if let Some(sc) = scope_context.as_mut() {
-                    // A free-text key may match an instance's name without naming a scope.
-                    let instances = ctx
-                        .type_index
-                        .filter(|_| !matches!(left, NewField::ScalarField));
-                    enter_block_scope(sc, key, opts, ctx.game, false, instances);
+                    enter_block_scope(sc, key, BlockKey::of(left), opts, ctx.game, ctx.type_index);
                 }
+                let outside = ctx.in_meta_text.get();
+                ctx.in_meta_text.set(outside || opts.meta_text);
                 validate_children(
                     ctx,
                     clause_children,
@@ -177,6 +204,7 @@ fn validate_leaf_against_rule<'a>(
                     (leaf.pos.start.line, leaf.pos.start.col),
                     errors,
                 );
+                ctx.in_meta_text.set(outside);
                 if let (Some(saved), Some(ref mut sc)) = (saved, scope_context.as_mut()) {
                     sc.restore(saved);
                 }
@@ -188,7 +216,7 @@ fn validate_leaf_against_rule<'a>(
                         ctx.file_path,
                         leaf.pos.start.line,
                         leaf.pos.start.col,
-                        &[key, &val_str],
+                        &["block", &val_str],
                     )
                     .with_end(key_token_end(leaf, key, ctx.table)),
                 );
@@ -196,13 +224,6 @@ fn validate_leaf_against_rule<'a>(
         }
         _ => {}
     }
-}
-
-/// Whether `rule` is a block that fills in a text, `{ localization_key = my_text NAME = value }`.
-/// It may name any parameter, which the rules do not say.
-fn has_text_parameters(rule: &RuleType) -> bool {
-    matches!(rule, RuleType::NodeRule { rules, .. }
-        if rules.iter().any(|(field, _)| get_rule_key(field) == Some("localization_key")))
 }
 
 fn pick_best_candidate<F, G>(
@@ -228,10 +249,28 @@ fn pick_best_candidate<F, G>(
         });
     // A text field takes a block without looking inside. It must not hide the rule for the
     // block, such as an event's `title = { trigger = { ... } text = ... }`.
-    let block_of_text = named_block
-        && ctx.game == Some(Game::Hoi4)
-        && !candidates.iter().any(|(rule, _)| has_text_parameters(rule));
-    let mut best: Option<(bool, Vec<ValidationError>)> = None;
+    let block_of_text = named_block && ctx.game == Some(Game::Hoi4);
+    // HOI4 also takes a formula for a number. Its mistakes come before the mismatches as well.
+    let takes_block = |rule: &RuleType| match rule {
+        RuleType::NodeRule { .. } => true,
+        RuleType::LeafRule {
+            right: NewField::VariableField { .. },
+            ..
+        } => matches!(value, Value::Clause(block) if is_formula(ctx, block)),
+        _ => false,
+    };
+    // A rule that lists the fields of a formula checks it on its own. Both checks together would
+    // double the work with every level of a nested formula.
+    let formula_is_listed = ctx.game == Some(Game::Hoi4)
+        && candidates.iter().any(|(rule, _)| {
+            matches!(rule, RuleType::NodeRule { rules, .. }
+                if rules.iter().any(|(rule, _)| get_rule_key(rule) == Some("value")))
+        });
+    let declared = named_block
+        || candidates
+            .iter()
+            .any(|(rule, _)| matches!(rule, RuleType::LeafRule { .. }) && takes_block(rule));
+    let mut best: Option<((bool, usize, bool), Vec<ValidationError>)> = None;
     let mut unknown_name: Option<Vec<ValidationError>> = None;
     let mut accepted_blindly = false;
     let mut only_match: Option<ValidationError> = None;
@@ -240,15 +279,16 @@ fn pick_best_candidate<F, G>(
         if ctx.stop_traversal() {
             return;
         }
-        let only_a_word = match rule {
+        let is_left_to_block_rule = match rule {
             RuleType::LeafRule { right, .. } => match right {
                 NewField::SpecificField(_) => named_block,
                 NewField::LocalisationField { .. } => block_of_text,
+                NewField::VariableField { .. } => formula_is_listed && takes_block(rule),
                 _ => false,
             },
             _ => false,
         };
-        if only_a_word {
+        if is_left_to_block_rule {
             continue;
         }
         temp.clear();
@@ -272,12 +312,13 @@ fn pick_best_candidate<F, G>(
             if unknown_name.is_none() && only_unknown_names(&temp) {
                 unknown_name = Some(temp.clone());
             }
-            let shape_mismatch = named_block && !matches!(rule, RuleType::NodeRule { .. });
-            if best
-                .as_ref()
-                .is_none_or(|(prev, rows)| (shape_mismatch, temp.len()) < (*prev, rows.len()))
-            {
-                best = Some((shape_mismatch, std::mem::take(&mut temp)));
+            let shape_mismatch = declared && !takes_block(rule);
+            let says_more = is_wrong_scope(&temp)
+                || wrong_subtype(&temp)
+                || temp.iter().any(|error| error.fix.is_some());
+            let rank = (shape_mismatch, temp.len(), !says_more);
+            if best.as_ref().is_none_or(|(prev, _)| rank < *prev) {
+                best = Some((rank, std::mem::take(&mut temp)));
             }
         }
     }
@@ -304,11 +345,31 @@ pub(crate) fn validate_children(
     let flattened = flattened_subtype_rules(rules, ctx.ruleset);
     let rules: &[(RuleType, Options)] = &flattened;
 
+    let mut unknown_field = false;
+    if ctx.in_meta_text.get() {
+        let arena = &ctx.ast.arena;
+        for child in children {
+            match child {
+                // A lone `[NAME]` can become anything, even the operator between its neighbors.
+                Child::LeafValue(idx)
+                    if value_is_filled_in(ctx, &arena.leaf_values[*idx as usize].value) =>
+                {
+                    return;
+                }
+                Child::Leaf(idx) => {
+                    unknown_field |= is_filled_in(ctx, &arena.leaves[*idx as usize].key);
+                }
+                _ => {}
+            }
+        }
+    }
+
     let mut block = BlockRules::of(rules, ctx.ruleset, ctx.merged_body_index(rules));
 
     let (leafvalue_counts, valueclause_counts) =
         count_and_validate_children(ctx, children, rules, &mut block, scope_context, errors);
-    if ctx.stop_traversal() {
+    // The `[NAME]` in a key can stand for the field that seems to be missing.
+    if ctx.stop_traversal() || unknown_field {
         return;
     }
 
@@ -482,7 +543,7 @@ fn candidates_are_modifier_alias_only(candidates: &[&(RuleType, Options)]) -> bo
 
 fn push_zero_modifier(
     file_path: &FilePath,
-    leaf: &cwtools_parser::ast::Leaf,
+    leaf: &Leaf,
     key: &str,
     errors: &mut Vec<ValidationError>,
 ) {
@@ -520,7 +581,10 @@ static MATH_CLAUSE_RULES: LazyLock<Vec<(RuleType, Options)>> = LazyLock::new(|| 
                 left: NewField::SpecificField("value".to_string()),
                 right: NewField::ValueField(ValueType::MathExpr),
             },
-            many.clone(),
+            Options {
+                max: 1,
+                ..many.clone()
+            },
         ),
         (
             RuleType::LeafRule {
@@ -558,6 +622,85 @@ pub(super) fn validate_math_clause(
         pos,
         errors,
     );
+}
+
+/// An `Unexpected bare value` for one that none of the `rules` takes, with what they do take and
+/// a fix that writes a similar name in its place.
+fn unexpected_bare_value(
+    ctx: &ValidationCtx,
+    rules: &[(RuleType, Options)],
+    text: &str,
+    pos: SourceRange,
+) -> ValidationError {
+    let fields = rules.iter().filter_map(|(rule, _)| match rule {
+        RuleType::LeafValueRule { right } => Some(right),
+        _ => None,
+    });
+    let mut message = format!("Unexpected bare value '{text}'");
+    let mut names = Vec::new();
+    for (nth, field) in fields.enumerate() {
+        message += if nth == 0 { ", expected " } else { " or " };
+        message += &expected(ctx, field, text);
+        if let NewField::ValueField(ValueType::Enum(name)) = field {
+            names.extend(enum_names(ctx, name));
+        }
+    }
+    let error = ValidationError::from_code(
+        &error_codes::CW264_UNEXPECTED_PROPERTY_LEAF_VALUE,
+        ctx.file_path,
+        pos.start.line,
+        pos.start.col,
+        &[&message],
+    )
+    .with_end(pos.end);
+    match best_suggestion(unquote(text), names) {
+        Some(name) => error.with_fix(did_you_mean(text, name, pos)),
+        None => error,
+    }
+}
+
+/// An `Unexpected block` or `Unexpected field` for a key no rule takes, with a fix that
+/// writes `suggestion` in its place.
+pub(crate) fn unexpected_property(
+    ctx: &ValidationCtx,
+    leaf: &Leaf,
+    key: &str,
+    suggestion: Option<&str>,
+) -> ValidationError {
+    let key_end = key_token_end(leaf, key, ctx.table);
+    let (msg, code, end) = if matches!(leaf.value, Value::Clause(_)) {
+        (
+            format!("Unexpected block '{key}'"),
+            &error_codes::CW262_UNEXPECTED_PROPERTY_NODE,
+            key_end,
+        )
+    } else {
+        (
+            format!("Unexpected field '{key}'"),
+            &error_codes::CW263_UNEXPECTED_PROPERTY_LEAF,
+            leaf.pos.end,
+        )
+    };
+    let err = ValidationError::from_code_with(
+        code,
+        ErrorSeverity::Error,
+        ctx.file_path,
+        leaf.pos.start.line,
+        leaf.pos.start.col,
+        msg,
+    )
+    .with_end(end);
+    let Some(name) = suggestion else {
+        return err;
+    };
+    err.with_fix(cwtools_parser::fix::SuggestedFix::replace(
+        cwtools_i18n::format(cwtools_i18n::Key::ActionDidYouMean, &[name]),
+        cwtools_parser::ast::SourceRange {
+            start: leaf.pos.start,
+            end: key_end,
+        },
+        name,
+    ))
 }
 
 #[tracing::instrument(level = "trace", skip_all)]
@@ -612,6 +755,8 @@ fn count_and_validate_children<'r>(
         Vec::new()
     };
 
+    let mut names_taken = 0;
+
     for child in children {
         if ctx.stop_traversal() {
             break;
@@ -638,12 +783,25 @@ fn count_and_validate_children<'r>(
                     );
                     continue;
                 }
+                if is_filled_in(ctx, &leaf.key) {
+                    continue;
+                }
                 if any_keyed && let Some(i) = block.card_index(rules, key) {
                     block.counts[i] += 1;
                 }
                 let mut kept = None;
                 let mut candidates =
                     block.matching_candidates(rules, key, ruleset, type_index, &mut kept);
+                if ctx.game == Some(Game::Hoi4)
+                    && !candidates.is_empty()
+                    && candidates.iter().all(|(rule, _)| takes_any_name(rule))
+                {
+                    // `add_to_variable = { x = 5 toltip = my_text }` has a name too many.
+                    names_taken += 1;
+                    if candidates.iter().all(|(_, opts)| names_taken > opts.max) {
+                        candidates.clear();
+                    }
+                }
                 candidates.retain(|(rule_type, _)| match rule_type {
                     RuleType::LeafRule { left, .. } | RuleType::NodeRule { left, .. } => {
                         !is_uncollected_enum_name(ctx, left, key)
@@ -675,53 +833,18 @@ fn count_and_validate_children<'r>(
                     if value_is_zero(&leaf.value) && *is_modifier {
                         push_zero_modifier(file_path, leaf, key, errors);
                     }
-                    if matches!(leaf.value, Value::String(_) | Value::QString(_)) && *is_modifier {
+                    if *is_modifier {
                         check_modifier_value(ctx, leaf, errors);
                     }
                     let is_placeholder = key.starts_with('@') || key.contains('$');
                     if !is_placeholder && !*is_modifier {
-                        let is_block = matches!(leaf.value, Value::Clause(_));
-                        let (msg, code) = if is_block {
-                            (
-                                format!("Unexpected block '{}'", key),
-                                &error_codes::CW262_UNEXPECTED_PROPERTY_NODE,
-                            )
-                        } else {
-                            (
-                                format!("Unexpected field '{}'", key),
-                                &error_codes::CW263_UNEXPECTED_PROPERTY_LEAF,
-                            )
-                        };
-                        let end = if is_block {
-                            key_token_end(leaf, key, table)
-                        } else {
-                            leaf.pos.end
-                        };
-                        let mut err = ValidationError::from_code_with(
-                            code,
-                            ErrorSeverity::Error,
-                            file_path,
-                            leaf.pos.start.line,
-                            leaf.pos.start.col,
-                            msg,
-                        )
-                        .with_end(end);
-                        if let Some(cand) = best_suggestion(
+                        let suggestion = best_suggestion(
                             key,
                             rules.iter().filter_map(|(rt, _)| get_rule_key(rt)),
-                        ) {
-                            err = err.with_fix(cwtools_parser::fix::SuggestedFix::replace(
-                                cwtools_i18n::format(cwtools_i18n::Key::ActionDidYouMean, &[cand]),
-                                cwtools_parser::ast::SourceRange {
-                                    start: leaf.pos.start,
-                                    end: key_token_end(leaf, key, table),
-                                },
-                                cand,
-                            ));
-                        }
-                        errors.push(err);
+                        );
+                        errors.push(unexpected_property(ctx, leaf, key, suggestion));
                     }
-                } else {
+                } else if !value_is_filled_in(ctx, &leaf.value) {
                     if value_is_zero(&leaf.value)
                         && candidates_are_modifier_alias_only(&candidates)
                         && *is_modifier
@@ -767,7 +890,16 @@ fn count_and_validate_children<'r>(
                         &leaf.value,
                     );
                     for (rule_type, opts) in &candidates {
-                        check_required_instances(ctx, leaf, rule_type, opts, errors);
+                        let key = Some(leaf.key.normal);
+                        check_required_instances(
+                            ctx,
+                            key,
+                            &leaf.value,
+                            leaf.pos,
+                            rule_type,
+                            opts,
+                            errors,
+                        );
                     }
                 }
             }
@@ -803,7 +935,7 @@ fn count_and_validate_children<'r>(
                                 file_path,
                                 lv.pos.start.line,
                                 lv.pos.start.col,
-                                &["Unexpected value clause '{...}'"],
+                                &["Unexpected bare block"],
                             )
                             .with_end(lv.pos.end),
                         );
@@ -846,24 +978,37 @@ fn count_and_validate_children<'r>(
                         if first_match.is_none() {
                             first_match = Some(right);
                         }
+                        check_required_instances(
+                            ctx, None, &lv.value, lv.pos, rule_type, opts, errors,
+                        );
                         if ctx.game != Some(Game::Hoi4) {
                             continue;
                         }
-                        let error = if let NewField::TypeField(type_type) = right {
-                            with_leaf_value_str(&lv.value, table, |raw| {
-                                missing_instance(ctx, type_type, unquote(raw)).map(|name| {
-                                    let subject = "Bare value";
-                                    missing_instance_error(
-                                        ctx, subject, type_type, name, opts, lv.pos,
-                                    )
+                        let error = match (right, &lv.value) {
+                            (NewField::TypeField(type_type), value) => {
+                                with_leaf_value_str(value, table, |raw| {
+                                    missing_instance(ctx, type_type, unquote(raw)).map(|name| {
+                                        let subject = "Bare value";
+                                        missing_instance_error(
+                                            ctx, subject, type_type, name, opts, lv.pos,
+                                        )
+                                    })
                                 })
-                            })
-                        } else {
-                            None
+                            }
+                            (
+                                NewField::VariableGetField(set),
+                                Value::String(name) | Value::QString(name),
+                            ) => undefined_name_error(ctx, set, name.normal, lv.pos, lv.pos),
+                            _ => None,
                         };
                         known |=
                             error.is_none() && !field_accepts_unknown_name(ctx, right, &lv.value);
-                        missing = missing.or(error);
+                        // The set that has the name as another subtype, or a similar name, is the
+                        // one meant.
+                        let found = [missing, error].into_iter().flatten();
+                        missing = found.min_by_key(|error| {
+                            error.fix.is_none() && !wrong_subtype(std::slice::from_ref(error))
+                        });
                     }
                     if !known {
                         errors.extend(missing);
@@ -892,18 +1037,9 @@ fn count_and_validate_children<'r>(
                     } else if let Some(error) = rejected_group {
                         errors.push(error);
                     } else {
-                        let val_str = leaf_value_to_string(&lv.value, table);
-                        if !val_str.contains('$') {
-                            errors.push(
-                                ValidationError::from_code(
-                                    &error_codes::CW264_UNEXPECTED_PROPERTY_LEAF_VALUE,
-                                    file_path,
-                                    lv.pos.start.line,
-                                    lv.pos.start.col,
-                                    &[&format!("Unexpected bare value '{}'", val_str)],
-                                )
-                                .with_end(lv.pos.end),
-                            );
+                        let text = leaf_value_to_string(&lv.value, table);
+                        if !text.contains('$') {
+                            errors.push(unexpected_bare_value(ctx, rules, &text, lv.pos));
                         }
                     }
                 }
@@ -918,7 +1054,7 @@ fn count_and_validate_children<'r>(
 #[allow(clippy::too_many_arguments)]
 fn expand_inline_script_call<'r>(
     ctx: &ValidationCtx,
-    leaf: &cwtools_parser::ast::Leaf,
+    leaf: &Leaf,
     key: &str,
     rules: &'r [(RuleType, Options)],
     block: &mut BlockRules<'r>,
@@ -1067,6 +1203,10 @@ fn enforce_cardinality<'r>(
         match rule_type {
             RuleType::LeafValueRule { right } => {
                 let count = leafvalue_counts[rule_idx] as i32;
+                let subject = || match right {
+                    NewField::ScalarField => "Bare value".to_string(),
+                    _ => format!("Bare value ({})", expected(ctx, right, "")),
+                };
                 if count < opts.min && opts.strict_min {
                     errors.push(ValidationError::from_code_with(
                         &error_codes::CW242_WRONG_NUMBER,
@@ -1075,8 +1215,10 @@ fn enforce_cardinality<'r>(
                         block_line,
                         block_col,
                         format!(
-                            "LeafValue {:?} appears {} time(s), expected at least {}",
-                            right, count, opts.min
+                            "{} appears {} time(s), expected at least {}",
+                            subject(),
+                            count,
+                            opts.min
                         ),
                     ));
                 }
@@ -1088,8 +1230,10 @@ fn enforce_cardinality<'r>(
                         block_line,
                         block_col,
                         format!(
-                            "LeafValue {:?} appears {} time(s), expected at most {}",
-                            right, count, opts.max
+                            "{} appears {} time(s), expected at most {}",
+                            subject(),
+                            count,
+                            opts.max
                         ),
                     ));
                 }
@@ -1104,7 +1248,7 @@ fn enforce_cardinality<'r>(
                         block_line,
                         block_col,
                         format!(
-                            "ValueClause appears {} time(s), expected at least {}",
+                            "Bare block appears {} time(s), expected at least {}",
                             count, opts.min
                         ),
                     ));
@@ -1117,7 +1261,7 @@ fn enforce_cardinality<'r>(
                         block_line,
                         block_col,
                         format!(
-                            "ValueClause appears {} time(s), expected at most {}",
+                            "Bare block appears {} time(s), expected at most {}",
                             count, opts.max
                         ),
                     ));

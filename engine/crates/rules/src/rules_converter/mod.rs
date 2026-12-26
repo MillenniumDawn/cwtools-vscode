@@ -19,8 +19,9 @@ use cwtools_parser::{
 };
 use cwtools_string_table::string_table::StringTable;
 
-const FLOAT_MAX: f64 = 1e12;
-const FLOAT_MIN: f64 = -1e12;
+/// The limits of a `float` whose rule names none.
+pub const FLOAT_MAX: f64 = 1e12;
+pub const FLOAT_MIN: f64 = -1e12;
 const INT_MAX: i32 = 2_147_483_647;
 const INT_MIN: i32 = -2_147_483_648;
 
@@ -525,6 +526,36 @@ mod description_tests {
         assert_eq!(
             extract_description_from_comments(&comments).unwrap(),
             "First line.\nSecond line."
+        );
+    }
+
+    #[test]
+    fn code_blocks_keep_their_indentation() {
+        let comments = [
+            "###   Checks a collection.",
+            "### ```",
+            "### any_collection_element = {",
+            "### \tcollection = {",
+            "###\t\tinput = game:all_countries",
+            "### \t}",
+            "### }",
+            "### ```",
+            "###   ```one = line```",
+            "###   The end.",
+        ]
+        .map(str::to_string);
+        assert_eq!(
+            extract_description_from_comments(&comments).unwrap(),
+            "Checks a collection.\n\
+             ```\n\
+             any_collection_element = {\n\
+             \tcollection = {\n\
+             \t\tinput = game:all_countries\n\
+             \t}\n\
+             }\n\
+             ```\n\
+             ```one = line```\n\
+             The end."
         );
     }
 

@@ -191,7 +191,8 @@ impl Backend {
 
     /// Bring the reports up to date once the region or state lists have changed: the map's
     /// diagnostics, and the other open files that list provinces, which may hold the other
-    /// side of a duplicate. `changed_uri` has just been validated itself.
+    /// side of a duplicate, or name one in the block of a state. `changed_uri` has just been
+    /// validated itself.
     pub(crate) async fn refresh_province_report(&self, changed_uri: &str) {
         // A scan publishes the report itself, and calls this again once it is done.
         if self.state.scan_in_progress.load(Ordering::SeqCst)
@@ -225,9 +226,10 @@ impl Backend {
                 .await;
         }
         let generation = self.state.edit_generation.load(Ordering::Relaxed);
-        let listing_files: NameTokens = name_tokens(["provinces"]).collect();
+        let fields = ["provinces", "province", "prioritize_location"];
+        let using_files: NameTokens = name_tokens(fields).collect();
         if self
-            .revalidate_open_dependents(changed_uri, generation, Some(&listing_files))
+            .revalidate_open_dependents(changed_uri, generation, Some(&using_files))
             .await
         {
             *reported = revision;

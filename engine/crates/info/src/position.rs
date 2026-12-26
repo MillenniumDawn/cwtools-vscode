@@ -1,4 +1,4 @@
-use cwtools_parser::ast::{Arena, Child, ParsedFile, Value};
+use cwtools_parser::ast::{Arena, Child, Leaf, ParsedFile, SourcePos, SourceRange, Value};
 use cwtools_string_table::string_table::StringTable;
 
 use crate::leaf_value_string;
@@ -42,43 +42,46 @@ pub fn element_at_position(
     col: u16,
     table: &StringTable,
 ) -> Option<PositionElement> {
-    let target = cwtools_parser::ast::SourcePos { line, col };
+    let target = SourcePos { line, col };
     find_element_in_children(&file.root_children, &file.arena, &target, table)
 }
 
 /// Whether `(line, col)` falls on the key of the innermost `key = value` leaf
 /// there, rather than on its operator or value. `None` off any leaf.
 pub fn position_is_on_key(file: &ParsedFile, line: u32, col: u16) -> Option<bool> {
-    let target = cwtools_parser::ast::SourcePos { line, col };
+    let (leaf, _) = leaf_at_position(file, line, col)?;
+    let start = &leaf.value_pos.start;
+    Some((line, col) < (start.line, start.col))
+}
+
+/// The innermost `key = value` leaf at `(line, col)`, and the one whose block it is in.
+pub fn leaf_at_position(file: &ParsedFile, line: u32, col: u16) -> Option<(&Leaf, Option<&Leaf>)> {
+    let target = SourcePos { line, col };
+    let mut found: Option<(&Leaf, Option<&Leaf>)> = None;
     let mut children = &file.root_children[..];
-    let mut on_key = None;
-    'descend: loop {
-        for child in children {
-            let Child::Leaf(idx) = child else { continue };
+    while let Some(leaf) = children.iter().rev().find_map(|child| match child {
+        Child::Leaf(idx) => {
             let leaf = &file.arena.leaves[*idx as usize];
-            if !pos_in_range(&target, &leaf.pos) {
-                continue;
-            }
-            let start = &leaf.value_pos.start;
-            on_key = Some((target.line, target.col) < (start.line, start.col));
-            if let Value::Clause(nested) = &leaf.value {
-                children = nested;
-                continue 'descend;
-            }
-            break 'descend;
+            pos_in_range(&target, &leaf.pos).then_some(leaf)
         }
-        break;
+        _ => None,
+    }) {
+        found = Some((leaf, found.map(|(parent, _)| parent)));
+        let Value::Clause(nested) = &leaf.value else {
+            break;
+        };
+        children = nested;
     }
-    on_key
+    found
 }
 
 fn find_element_in_children(
     children: &[Child],
     arena: &Arena,
-    target: &cwtools_parser::ast::SourcePos,
+    target: &SourcePos,
     table: &StringTable,
 ) -> Option<PositionElement> {
-    for child in children {
+    for child in children.iter().rev() {
         match child {
             Child::Leaf(idx) => {
                 let leaf = &arena.leaves[*idx as usize];
@@ -106,10 +109,9 @@ fn find_element_in_children(
     None
 }
 
-fn pos_in_range(
-    pos: &cwtools_parser::ast::SourcePos,
-    range: &cwtools_parser::ast::SourceRange,
-) -> bool {
+/// Whether `range` holds the position, both ends included. A leaf ends where the
+/// next token starts, so where two neighbors both hold it, the later one is meant.
+fn pos_in_range(pos: &SourcePos, range: &SourceRange) -> bool {
     let start = &range.start;
     let end = &range.end;
     if pos.line < start.line || pos.line > end.line {

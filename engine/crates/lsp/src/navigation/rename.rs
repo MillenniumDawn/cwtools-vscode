@@ -1,9 +1,13 @@
+//! Rename for type instances, localisation keys and names that script sets, across open and
+//! closed files.
+
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::*;
 
+use cwtools_info::{SourceLocation, TypePatternAlias};
 use cwtools_parser::ast::{Child, Leaf, ParsedFile, SourceRange, Value};
 use cwtools_rules::rules_types::{NewField, RuleType, TypeDefinition};
 use cwtools_string_table::string_table::StringTable;
@@ -20,7 +24,7 @@ use super::{
 };
 use crate::navigation::helpers::{REQUEST_FAILED, TokenCase, loc_ref_key_cols_in_line, loc_root};
 
-struct RenameRequestSnapshot {
+pub(super) struct RenameRequestSnapshot {
     generation: u64,
     open_documents: HashMap<String, (i32, Option<u64>)>,
 }
@@ -84,7 +88,7 @@ fn probe_hash(token: &str) -> u32 {
     })
 }
 
-fn rename_error(message: impl Into<String>) -> tower_lsp::jsonrpc::Error {
+pub(super) fn rename_error(message: impl Into<String>) -> tower_lsp::jsonrpc::Error {
     tower_lsp::jsonrpc::Error {
         code: tower_lsp::jsonrpc::ErrorCode::ServerError(REQUEST_FAILED),
         message: format!("Rename cancelled: {}", message.into()).into(),
@@ -139,7 +143,7 @@ impl<'a> LeafStarts<'a> {
 
 /// The span of `instance`'s editable identifier inside `node`, the leaf that
 /// defines it (`None` when no leaf starts at the instance).
-fn definition_span(
+pub(super) fn definition_span(
     ast: &ParsedFile,
     node: Option<&Leaf>,
     table: &StringTable,
@@ -269,6 +273,30 @@ fn valid_type_replacement(name: &str) -> bool {
         && usize::from(leaf.value_pos.end.col) == len * 2 + 3
 }
 
+/// Where the key at `(line, col)` has `instance_name`, when an alias such as
+/// `repair_<building>_speed` or a link such as `sp:` puts it there.
+fn name_in_key(
+    ast: &ParsedFile,
+    table: &StringTable,
+    (line, col): (u32, u16),
+    patterns: &[TypePatternAlias],
+    type_name: &str,
+    instance_name: &str,
+) -> Option<SourceLocation> {
+    let (leaf, _) = cwtools_info::leaf_at_position(ast, line, col)?;
+    if (line, col) >= (leaf.value_pos.start.line, leaf.value_pos.start.col) {
+        return None;
+    }
+    let key = table.get_string(leaf.key.normal)?;
+    let SourceRange { start, end } = leaf.pos;
+    let at = SourceLocation {
+        line: start.line,
+        col: start.col,
+        end: (end.line, end.col),
+    };
+    cwtools_info::name_in_type_pattern(patterns, type_name, instance_name, &key, at)
+}
+
 // Definitions point at the opening quote, whereas resolved references point
 // at the name inside it. Replace the entire token in either case.
 fn type_rename_range(lines: &DocLines, line: u32, col: u32, name: &str) -> Range {
@@ -289,6 +317,17 @@ fn type_rename_range(lines: &DocLines, line: u32, col: u32, name: &str) -> Range
         );
     }
     lines.token_range(line, col, name)
+}
+
+/// Whether `name` at `col` is only part of a word, as in `corvette_design_cost_factor` or
+/// `sp:my_project`.
+fn is_part_of_a_word(lines: &DocLines, line: u32, col: u32, name: &str) -> bool {
+    let joins = |c: &char| !c.is_whitespace() && !"\"={}<>#".contains(*c);
+    let chars: Vec<char> = lines.line(line).chars().collect();
+    let start = col as usize + usize::from(chars.get(col as usize) == Some(&'"'));
+    let before = start.checked_sub(1).and_then(|at| chars.get(at));
+    let after = chars.get(start + name.chars().count());
+    before.is_some_and(joins) || after.is_some_and(joins)
 }
 
 /// What a script file must contain to matter to a localisation rename: each
@@ -349,6 +388,9 @@ impl Backend {
     ) -> Result<Option<PrepareRenameResponse>> {
         let uri = params.text_document.uri.to_string();
         let pos = params.position;
+        if let Some(name) = tokio::task::block_in_place(|| self.meta_name_at(&uri, pos)) {
+            return Ok(Some(PrepareRenameResponse::Range(name.here)));
+        }
         let ws_prefix = self.state.config.read().workspace_prefix.clone();
         let logical_path = logical_path_from_uri(&uri, &ws_prefix);
 
@@ -371,6 +413,12 @@ impl Backend {
             return Ok(Some(PrepareRenameResponse::Range(range)));
         }
 
+        if let Some(name) = self.set_name_to_rename(&uri, pos, &logical_path).await?
+            && let Some(lines) = &lines
+        {
+            return Ok(name.range_at(lines, pos).map(PrepareRenameResponse::Range));
+        }
+
         if let Some(key_lower) = self
             .loc_rename_key_at_cursor(&uri, pos, &logical_path)
             .await?
@@ -390,9 +438,27 @@ impl Backend {
 
         tokio::task::block_in_place(|| {
             let type_ref = self.type_ref_at_cursor(&uri, pos, &logical_path);
-            if let Some((_, instance_name)) = type_ref {
-                let range =
-                    prepare_rename_range(text.as_deref(), pos, &instance_name, &position_encoding);
+            if let Some((type_name, instance_name)) = type_ref {
+                self.refuse_copied_name(&type_name, &instance_name)?;
+                let in_key = lines.as_ref().and_then(|lines| {
+                    let (ast, line, col) = self.ast_at_cursor(&uri, pos)?;
+                    let patterns = cwtools_info::build_type_patterns(
+                        self.state.rules.read().ruleset.as_ref()?,
+                    );
+                    let name = name_in_key(
+                        &ast,
+                        &self.state.string_table,
+                        (line, col),
+                        &patterns,
+                        &type_name,
+                        &instance_name,
+                    )?;
+                    let line = name.line.saturating_sub(1);
+                    Some(lines.token_range(line, u32::from(name.col), &instance_name))
+                });
+                let range = in_key.unwrap_or_else(|| {
+                    prepare_rename_range(text.as_deref(), pos, &instance_name, &position_encoding)
+                });
                 return Ok(Some(PrepareRenameResponse::Range(range)));
             }
             Ok(None)
@@ -646,10 +712,10 @@ impl Backend {
                     }
                     continue;
                 };
-                let line0 = (entry.position.line.saturating_sub(1)) as u32;
+                let line0 = entry.line.saturating_sub(1);
                 let line_text = lines.line(line0);
                 let col = line_text
-                    .find(&entry.key)
+                    .find(entry.key.as_str())
                     .map(|b| line_text[..b].chars().count() as u32)
                     .unwrap_or(0);
                 edits.push(TextEdit {
@@ -1059,7 +1125,7 @@ impl Backend {
     /// The refusal for the first URI in `by_uri` a generated edit may not write to, if any. A
     /// rename can reach a base-game definition (#160), so one refused target cancels it all;
     /// an edit touching only the request's own document is exempt (it works in `untitled:`).
-    fn first_refused_edit_target(
+    pub(super) fn first_refused_edit_target(
         &self,
         by_uri: &[(String, Vec<TextEdit>)],
         own_uri: &str,
@@ -1090,7 +1156,7 @@ impl Backend {
         }
     }
 
-    fn build_workspace_edit(
+    pub(super) fn build_workspace_edit(
         &self,
         by_uri: Vec<(String, Vec<TextEdit>)>,
         snapshot: &RenameRequestSnapshot,
@@ -1161,6 +1227,10 @@ impl Backend {
         let uri = params.text_document_position.text_document.uri.to_string();
         let pos = params.text_document_position.position;
         let new_name = params.new_name.clone();
+        if let Some(name) = tokio::task::block_in_place(|| self.meta_name_at(&uri, pos)) {
+            let edits = name.renamed(&new_name).map_err(rename_error)?;
+            return (self.build_workspace_edit(vec![(uri, edits)], &snapshot)).map(Some);
+        }
         let ws_prefix = self.state.config.read().workspace_prefix.clone();
         let logical_path = logical_path_from_uri(&uri, &ws_prefix);
 
@@ -1174,6 +1244,10 @@ impl Backend {
         {
             validate_replacement_name(&new_name, RenameNameKind::Constant)?;
             return self.rename_at_var(&uri, lines, &name, &new_name, &snapshot);
+        }
+
+        if let Some(name) = self.set_name_to_rename(&uri, pos, &logical_path).await? {
+            return self.rename_set_name(&uri, name, &new_name, &snapshot).await;
         }
 
         if let Some(key_lower) = self
@@ -1197,6 +1271,7 @@ impl Backend {
             Some(r) => r,
             None => return Ok(None),
         };
+        self.refuse_copied_name(&type_name, &instance_name)?;
         validate_replacement_name(&new_name, RenameNameKind::Type)?;
         if let Some((key, new_key)) = self.coupled_loc_key(&type_name, &instance_name, &new_name)
             && let Some(edit) = self.rename_loc(&uri, &key, &new_key, &snapshot).await?
@@ -1215,6 +1290,24 @@ impl Backend {
         Ok(Some(self.build_workspace_edit(by_uri, &snapshot)?))
     }
 
+    /// Refuse to rename a name that HOI4's `duplicate_archetypes` makes: only its uses could
+    /// change, and none of them would name anything any more.
+    fn refuse_copied_name(&self, type_name: &str, name: &str) -> Result<()> {
+        let type_name = type_name.split('.').next().unwrap_or(type_name);
+        let info = self.state.info_service.read();
+        let index = &info.type_index;
+        match index.copied_from(type_name, name).last() {
+            Some(entry) if index.instances_named(type_name, name).is_empty() => {
+                Err(rename_error(format!(
+                    "the game makes '{name}' for the duplicate_archetypes entry '{}', so there is \
+                     no definition to rename",
+                    entry.name
+                )))
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// The first existing localisation key the rules derive from the instance
     /// without an explicit field, with the key it becomes. A rename started from a
     /// typed reference then goes through the localisation rename, which renames
@@ -1226,8 +1319,7 @@ impl Backend {
         new_name: &str,
     ) -> Option<(String, String)> {
         let ruleset = self.state.rules.read().ruleset.clone()?;
-        let base = type_name.split('.').next().unwrap_or(type_name);
-        let td = ruleset.types.iter().find(|td| td.name == base)?;
+        let td = ruleset.types.iter().find(|td| td.name == type_name)?;
         td.localisation
             .iter()
             .chain(td.subtypes.iter().flat_map(|subtype| &subtype.localisation))
@@ -1246,7 +1338,6 @@ impl Backend {
         new_name: &str,
     ) -> Result<Vec<(String, Vec<TextEdit>)>> {
         let mut edits: Vec<(String, u32, u32)> = Vec::new();
-        let type_name = type_name.split('.').next().unwrap_or(type_name);
         let (ruleset, modifier_keys, registry) = {
             let rules = self.state.rules.read();
             (
@@ -1255,16 +1346,6 @@ impl Backend {
                 rules.scope_registry.clone(),
             )
         };
-        let reference_types = std::iter::once(type_name.to_string())
-            .chain(
-                ruleset
-                    .iter()
-                    .flat_map(|ruleset| &ruleset.types)
-                    .filter(|td| td.name == type_name)
-                    .flat_map(|td| &td.subtypes)
-                    .map(|subtype| format!("{type_name}.{}", subtype.name)),
-            )
-            .collect::<Vec<_>>();
         let definitions = self
             .state
             .info_service
@@ -1275,8 +1356,7 @@ impl Backend {
             .filter(|(_, instance)| instance.name.eq_ignore_ascii_case(instance_name))
             .map(|(uri, instance)| (uri.to_string(), instance.location))
             .collect::<Vec<_>>();
-        let (open_matches, mut sites) =
-            self.type_rename_candidates(&reference_types, instance_name);
+        let (open_matches, mut sites) = self.type_rename_candidates(type_name, instance_name);
         let mut text_uris: Vec<String> = definitions.iter().map(|(uri, _)| uri.clone()).collect();
         text_uris.extend(sites.iter().map(|site| site.file.to_string()));
         text_uris.extend(open_matches.iter().cloned());
@@ -1290,17 +1370,15 @@ impl Backend {
                 let table = self.state.string_table.with_overlay();
                 let ast = Arc::new(cwtools_parser::parser::parse_string(&text.text, &table));
                 let docs = [(uri, ast)];
-                for reference_type in &reference_types {
-                    sites.extend(super::scan_use_sites(
-                        reference_type,
-                        instance_name,
-                        &docs,
-                        ruleset,
-                        &prefix,
-                        &table,
-                        &definitions,
-                    ));
-                }
+                sites.extend(super::scan_use_sites(
+                    type_name,
+                    instance_name,
+                    &docs,
+                    ruleset,
+                    &prefix,
+                    &table,
+                    &definitions,
+                ));
             }
         }
         let mut definition_files = HashSet::new();
@@ -1372,6 +1450,7 @@ impl Backend {
                 (cfg.workspace_prefix.clone(), cfg.game())
             };
             let type_index = Arc::clone(&self.state.info_service.read().type_index);
+            let patterns = cwtools_info::build_type_patterns(ruleset);
             for (uri, text) in &texts {
                 let file_sites = sites
                     .iter()
@@ -1400,36 +1479,48 @@ impl Backend {
                 for site in file_sites {
                     let line = site.value.line.saturating_sub(1);
                     let col = u32::from(site.value.col);
+                    // `bunker_max_level` names the building `bunker` where a rule says so.
+                    let at = (site.value.line, site.value.col);
+                    let in_longer_key = || {
+                        name_in_key(&ast, &table, at, &patterns, type_name, instance_name)
+                            .is_some_and(|name| (name.line, name.col) == at)
+                    };
                     let matches = indexed.get(uri.as_str()).is_some_and(|lines| {
-                        let token: String = lines
-                            .line(line)
-                            .chars()
-                            .skip(col as usize)
-                            .take(instance_name.chars().count())
-                            .collect();
+                        let mut rest = lines.line(line).chars().skip(col as usize);
+                        let token: String =
+                            rest.by_ref().take(instance_name.chars().count()).collect();
                         token.eq_ignore_ascii_case(instance_name)
-                            && !lines
-                                .line(line)
-                                .chars()
-                                .nth(col as usize + instance_name.chars().count())
-                                .is_some_and(super::helpers::is_ident_char)
+                            && (!rest.next().is_some_and(super::helpers::is_ident_char)
+                                || in_longer_key())
                     });
                     if !matches {
                         resolved.push((uri.clone(), line, col, false));
                         continue;
                     }
-                    let Some(context) = rules_at_pos_with_resolver(
-                        &ast,
-                        &resolver,
-                        &prepared,
-                        site.value.line,
-                        site.value.col,
-                        false,
-                    ) else {
+                    let Some(context) =
+                        rules_at_pos_with_resolver(&ast, &resolver, &prepared, at.0, at.1, false)
+                            .or_else(|| {
+                                crate::cursor::outermost_block_rule(
+                                    &ast,
+                                    &table,
+                                    ruleset,
+                                    &logical_path,
+                                    at,
+                                )
+                            })
+                    else {
                         continue;
                     };
                     let Some(leaf) = &context.leaf else { continue };
-                    let is_reference = context.value_rules.iter().any(|(rule, _)| {
+                    let text = if leaf.in_value {
+                        &leaf.value
+                    } else {
+                        &leaf.key
+                    };
+                    let is_linked = ruleset
+                        .linked_instance(cwtools_parser::unquote(text))
+                        .is_some_and(|(_, types)| types.iter().any(|linked| linked == type_name));
+                    let is_reference = is_linked || context.value_rules.iter().any(|(rule, _)| {
                         let hint = if leaf.in_value {
                             crate::cursor::hint_from_rule_right(rule, &leaf.value, ruleset)
                         } else {
@@ -1470,6 +1561,16 @@ impl Backend {
         for (file_uri, line0, col) in edits {
             if !seen.insert((file_uri.clone(), line0, col)) {
                 continue;
+            }
+            if new_name.starts_with('"')
+                && indexed
+                    .get(file_uri.as_str())
+                    .is_some_and(|lines| is_part_of_a_word(lines, line0, col, instance_name))
+            {
+                return Err(rename_error(format!(
+                    "'{instance_name}' is part of a longer word in places, where a quoted name \
+                     cannot stand"
+                )));
             }
             let edit = TextEdit {
                 range: indexed.get(file_uri.as_str()).map_or_else(

@@ -1,19 +1,30 @@
 mod alias;
 mod children;
+mod definitions;
+mod expected;
 mod leaf;
 mod matching;
+mod scope_variables;
 mod subtype_merge;
 mod suggest;
+pub(crate) mod variable_target;
 
 pub(crate) use alias::{alias_overloads, alias_overloads_with_confidence};
-pub(crate) use children::{math_clause_rules, rule_right_is_math_expr};
-pub(crate) use leaf::{field_matches_value, is_builtin_variable};
+pub(crate) use children::{
+    math_clause_rules, rule_right_is_math_expr, unexpected_property, validate_children,
+};
+pub(crate) use leaf::{
+    field_matches_value, is_builtin_variable, may_be_set, missing_file_error, missing_instance,
+    missing_instance_error, texture_exists, unknown_country_tag, unknown_country_tag_error,
+};
 pub(crate) use matching::{
     MatchingCandidatesIndex, matching_candidates, matching_candidates_from_refs,
 };
+pub(crate) use scope_variables::unset_variables;
 pub(crate) use subtype_merge::{
     flattened_subtype_rules, merged_rules_for_type, validate_with_type,
 };
+pub(crate) use suggest::best_suggestion;
 
 #[cfg(test)]
 mod tests {

@@ -211,7 +211,7 @@ fn test_validate_warns_and_skips_unfilterable_explicit_vanilla_cache_without_van
             "does not carry this mod's replace_path view",
         ))
         .stderr(predicate::str::contains(
-            "no base-game data loaded, so CW113, CW222, CW292, CW296, CW500",
+            "no base-game data loaded, so CW113, CW222, CW292, CW296, CW297, CW298, CW299, CW500, CW503, CW504",
         ));
 }
 

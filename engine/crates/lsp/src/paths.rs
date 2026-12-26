@@ -1,3 +1,6 @@
+//! Conversions between URIs, file paths and mod-relative paths, and between character columns
+//! and the position encoding agreed with the client.
+
 use std::borrow::Cow;
 
 use tower_lsp::lsp_types::Url;
@@ -23,6 +26,27 @@ pub(crate) fn path_to_uri(path: &std::path::Path) -> String {
     Url::from_file_path(path)
         .map(|u| u.to_string())
         .unwrap_or_else(|_| format!("file://{}", path.display()))
+}
+
+/// The scheme of a file in a DLC archive. No editor can open such a path, so the client asks for
+/// the text with `getPackedText`.
+const PACKED_SCHEME: &str = "cwtools-dlc";
+
+/// The URI of a base game file, on disk or in a DLC archive.
+pub(crate) fn base_game_uri(path: &std::path::Path) -> String {
+    let uri = path_to_uri(path);
+    match uri.strip_prefix("file:") {
+        Some(rest) if cwtools_file_manager::split_packed_path(path).is_some() => {
+            format!("{PACKED_SCHEME}:{rest}")
+        }
+        _ => uri,
+    }
+}
+
+/// The path [`base_game_uri`] made `uri` from, for a file in a DLC archive.
+pub(crate) fn packed_uri_to_path(uri: &str) -> Option<std::path::PathBuf> {
+    let rest = uri.strip_prefix(PACKED_SCHEME)?;
+    Url::parse(&format!("file{rest}")).ok()?.to_file_path().ok()
 }
 
 /// Normalize file URI spellings to the path-to-URI form used by index keys; on Windows this
@@ -206,6 +230,15 @@ pub(crate) fn prefix_in_line<'a>(
     &line[..position_byte_index(line, char0, encoding)]
 }
 
+/// The rest of `line` from column `char0` on.
+pub(crate) fn suffix_in_line<'a>(
+    line: &'a str,
+    char0: u32,
+    encoding: &tower_lsp::lsp_types::PositionEncodingKind,
+) -> &'a str {
+    &line[position_byte_index(line, char0, encoding)..]
+}
+
 pub(crate) fn position_byte_index(
     text: &str,
     column: u32,
@@ -240,7 +273,21 @@ pub(crate) fn value_key_in_line(
     Some(key.to_string())
 }
 
-/// The range of the identifier ending at column `char0` of `line`, which is line `line0`.
+/// Where the name at the end of `prefix` starts. A name takes in its scope, as in
+/// `global.EU_member`, its target, as in `opinion@GER`, its index, as in `my_array^i`, and the
+/// dashes and slashes of `GER_hans-peter` or a file path. Only a quoted one has spaces.
+fn name_start(prefix: &str) -> usize {
+    let quoted = prefix.matches('"').count() % 2 == 1;
+    let in_name = |c: char| match c {
+        ' ' => quoted,
+        _ if quoted => !matches!(c, '"' | '[' | ']' | '$'),
+        _ => c.is_alphanumeric() || matches!(c, '_' | '.' | ':' | '@' | '^' | '-' | '/'),
+    };
+    let name = &prefix[prefix.trim_end_matches(in_name).len()..];
+    prefix.len() - name.trim_start_matches([' ', '-']).len()
+}
+
+/// The range of the name ending at column `char0` of `line`, which is line `line0`.
 pub(crate) fn current_token_range_in_line(
     line: &str,
     line0: u32,
@@ -249,15 +296,10 @@ pub(crate) fn current_token_range_in_line(
 ) -> tower_lsp::lsp_types::Range {
     use tower_lsp::lsp_types::{Position, Range};
     let prefix = prefix_in_line(line, char0, encoding);
-    let start_byte = prefix
-        .char_indices()
-        .rev()
-        .find_map(|(byte, c)| (!(c.is_alphanumeric() || c == '_')).then_some(byte + c.len_utf8()))
-        .unwrap_or(0);
     Range {
         start: Position {
             line: line0,
-            character: encoded_position_len(&prefix[..start_byte], encoding),
+            character: encoded_position_len(&prefix[..name_start(prefix)], encoding),
         },
         end: Position {
             line: line0,
@@ -316,15 +358,19 @@ pub(crate) fn is_scripted_loc_file(uri: &str) -> bool {
         .any(|dir| cwtools_info::path_contains_segment(&path, dir))
 }
 
+/// The extension of the file `uri` names, as [`std::path::Path::extension`] gives it, but cheap
+/// enough to ask for every file of the game. Path completion does.
+fn extension(uri: &str) -> Option<&str> {
+    let (stem, extension) = uri.rsplit('/').next()?.rsplit_once('.')?;
+    (!stem.is_empty()).then_some(extension)
+}
+
 pub(crate) fn has_loc_ext(uri: &str) -> bool {
-    std::path::Path::new(uri)
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(cwtools_file_manager::is_loc_ext)
+    extension(uri).is_some_and(cwtools_file_manager::is_loc_ext)
 }
 
 pub(crate) fn is_cwt_file(uri: &str) -> bool {
-    uri.to_ascii_lowercase().ends_with(".cwt")
+    extension(uri).is_some_and(|extension| extension.eq_ignore_ascii_case("cwt"))
 }
 
 /// A file discovery indexes by path only. `.cwt` classifies as a resource too, but the rules lint owns it.
@@ -345,14 +391,11 @@ pub(crate) fn is_stray_loc_file(uri: &str) -> bool {
 }
 
 pub(crate) fn is_script_file(uri: &str) -> bool {
-    std::path::Path::new(uri)
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|ext| {
-            cwtools_file_manager::SCRIPT_EXTENSIONS
-                .iter()
-                .any(|script_ext| ext.eq_ignore_ascii_case(script_ext))
-        })
+    extension(uri).is_some_and(|extension| {
+        cwtools_file_manager::SCRIPT_EXTENSIONS
+            .iter()
+            .any(|script| extension.eq_ignore_ascii_case(script))
+    })
 }
 
 /// Locate the `$KEY$` loc-reference token under the cursor in a loc line, as the key plus its
@@ -507,16 +550,16 @@ pub(crate) fn loc_display_text(desc: &str) -> &str {
     strip_loc_comment(desc).trim_end()
 }
 
-pub(crate) fn loc_entry_display<'a>(
+pub(crate) fn loc_entry_display(
     file: &cwtools_localization::LocFile,
-    entry: &'a cwtools_localization::LocEntry,
-) -> Cow<'a, str> {
-    match file.csv_dialect {
+    entry: &cwtools_localization::LocEntry,
+) -> cwtools_localization::TextSlice {
+    entry.desc.with(match file.csv_dialect {
         Some(dialect) if dialect != cwtools_localization::CsvDialect::Plain => {
             dialect.value(&entry.desc)
         }
         _ => Cow::Borrowed(loc_display_text(&entry.desc)),
-    }
+    })
 }
 
 pub(crate) fn lang_display_name(lang: cwtools_localization::Lang) -> &'static str {
@@ -647,6 +690,8 @@ mod tests {
             "file:///mod/localisation/test.yml",
             "file:///rules/test.cwt",
             "file:///mod/readme.md",
+            "file:///mod/.txt",
+            "file:///mod/notes.txt/LICENSE",
         ] {
             assert!(!is_script_file(uri), "{uri}");
         }
@@ -759,9 +804,40 @@ mod tests {
         let r3 = current_token_range_in_line(line3, 0, cur3, &PositionEncodingKind::UTF16);
         assert_eq!(
             r3.start.character,
-            "value = event_target:".chars().count() as u32,
-            "`:` is a boundary; token is `foo`"
+            "value = ".chars().count() as u32,
+            "the scope is part of the name"
         );
+    }
+
+    #[test]
+    fn a_name_takes_in_its_scope_target_dashes_and_slashes() {
+        for (prefix, name) in [
+            ("set_variable = { gdpc_conv", "gdpc_conv"),
+            ("country_event = { id = belarus_LTB.", "belarus_LTB."),
+            ("x={y=event_target:home.va", "event_target:home.va"),
+            ("recruit_character = GER_hans-pet", "GER_hans-pet"),
+            ("texturefile = gfx/flags/a", "gfx/flags/a"),
+            ("value = -my_va", "my_va"),
+            ("value = opinion@GE", "opinion@GE"),
+            ("value = my_array^ROOT.in", "my_array^ROOT.in"),
+            ("value = @my_const", "@my_const"),
+            ("check_variable = { x > ", ""),
+        ] {
+            assert_eq!(&prefix[name_start(prefix)..], name, "{prefix}");
+        }
+    }
+
+    #[test]
+    fn only_an_open_quote_puts_spaces_in_a_name() {
+        for (prefix, name) in [
+            ("texturefile = \"gfx/pictures/die Li", "gfx/pictures/die Li"),
+            ("division_template = \" Light Inf", "Light Inf"),
+            ("name = \"Light Infantry\" fir", "fir"),
+            ("log = \"[ROOT.GetNa", "ROOT.GetNa"),
+            ("text = \"", ""),
+        ] {
+            assert_eq!(&prefix[name_start(prefix)..], name, "{prefix}");
+        }
     }
 
     #[test]
@@ -1185,6 +1261,7 @@ pub(crate) mod cursor_line_parity {
 
     /// The helpers as they were before the line was resolved once: verbatim bodies, with the
     /// byte-index helpers copied too, so nothing here can be satisfied by the code under test.
+    /// Only where a name starts on that line comes from [`name_start`], which has its own tests.
     /// The completion request tests take their expected values from here.
     pub(crate) mod oracle {
         use tower_lsp::lsp_types::{Position, PositionEncodingKind, Range};
@@ -1275,13 +1352,7 @@ pub(crate) mod cursor_line_parity {
             encoding: &PositionEncodingKind,
         ) -> Range {
             let prefix = line_prefix(text, line0, char0, encoding);
-            let start_byte = prefix
-                .char_indices()
-                .rev()
-                .find_map(|(byte, c)| {
-                    (!(c.is_alphanumeric() || c == '_')).then_some(byte + c.len_utf8())
-                })
-                .unwrap_or(0);
+            let start_byte = super::super::name_start(prefix);
             Range {
                 start: Position {
                     line: line0,

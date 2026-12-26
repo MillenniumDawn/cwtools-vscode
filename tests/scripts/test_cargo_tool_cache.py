@@ -7,7 +7,7 @@ from workflow_helpers import workflow_step
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CI = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 SETUP_RUST = REPO_ROOT / ".github" / "actions" / "setup-rust" / "action.yml"
-CACHE_HIT = "steps.rust-setup.outputs.cargo-tool-cache-hit != 'true'"
+CACHE_MISS = "outputs.cargo-tool-cache-hit != 'true'"
 
 TOOLS = {
     "cargo-machete": "0.9.2",
@@ -48,11 +48,14 @@ def test_ci_cargo_installs_are_pinned_and_skip_on_exact_tool_cache_hit() -> None
         ),
     }
 
-    assert workflow.count("id: rust-setup") == len(TOOLS)
+    # The fuzz replay is a second setup in the same job as coverage.
+    assert workflow.count("id: rust-setup") == len(TOOLS) - 1
+    assert workflow.count("id: fuzz-setup") == 1
     assert "--force" not in workflow
     for name, install in expected_installs.items():
         install_step = workflow_step(workflow, name)
-        assert CACHE_HIT in install_step
+        setup = "fuzz-setup" if name == "Install cargo-fuzz" else "rust-setup"
+        assert f"steps.{setup}.{CACHE_MISS}" in install_step
         assert install in install_step
 
     for tool, version in TOOLS.items():

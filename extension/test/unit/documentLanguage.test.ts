@@ -202,6 +202,24 @@ suite("documentLanguage", () => {
 		assert.strictEqual(vanillaDocument.languageId, "paradox");
 	});
 
+	test("a script in a DLC archive of the base game reads as script", async () => {
+		const vanillaRoot = path.join(process.cwd(), "game-install");
+		const archive = path.join(vanillaRoot, "dlc", "dlc001", "dlc001.zip");
+		const open = (scheme: string) => {
+			const file = path.join(archive, "common", "script.txt");
+			return { languageId: "plaintext", uri: { scheme, fsPath: file, toString: () => `${scheme}:${file}` } };
+		};
+		const packed = open("cwtools-dlc");
+		const revision = open("git");
+		state.documents = [packed, revision];
+		const { tracker } = await startTracker();
+
+		await tracker.updateServerContentRoots([], [vanillaRoot]);
+
+		assert.strictEqual(packed.languageId, "paradox");
+		assert.strictEqual(revision.languageId, "plaintext");
+	});
+
 	test("a reply for the previous editor does not set the graph file context", async () => {
 		const { tracker, requests } = await startTracker();
 		const a = fakeEditor("a");

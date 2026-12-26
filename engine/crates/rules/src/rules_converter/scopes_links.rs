@@ -215,6 +215,8 @@ pub(crate) fn extract_links(
             from_data: child_scalar(body, ast, table, "from_data")
                 .is_some_and(|v| v.eq_ignore_ascii_case("yes")),
             data_source: child_scalars(body, ast, table, "data_source"),
+            is_value: child_scalar(body, ast, table, "type")
+                .is_some_and(|v| v.eq_ignore_ascii_case("value")),
             prefix,
             name,
         });

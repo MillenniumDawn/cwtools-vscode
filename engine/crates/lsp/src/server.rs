@@ -1,3 +1,6 @@
+//! [`Backend`] helpers shared by the request handlers, and the document open, change, save and
+//! close notifications.
+
 // Backend implementations and the `LanguageServer` trait dispatch for the
 // cwtools-server binary. Lives in its own module so the Rust coverage gate
 // can measure it without having to also include the thin `main()` entrypoint
@@ -18,7 +21,8 @@ use cwtools_validation::position::rules_at_pos;
 
 use crate::cursor::{
     CursorResolution, RuleCursorInfo, enum_has_value, hint_from_rule_left, hint_from_rule_right,
-    scope_link_key_hint, scope_value_type_ref,
+    linked_type_ref, outermost_block_rule, scope_link_key_hint, scope_value_type_ref,
+    value_sets_at,
 };
 use crate::paths::{canonicalize_uri_string, canonicalize_url, logical_path_from_uri};
 use crate::state::{
@@ -232,6 +236,7 @@ impl Backend {
             }
         };
 
+        let value_sets = value_sets_at(&rctx.value_rules, leaf.in_value);
         let mut hint = ReferenceHint::Unknown;
         let mut description: Option<String> = None;
         let mut scopes: Vec<String> = Vec::new();
@@ -257,6 +262,11 @@ impl Backend {
         }
         let mut scope_link_key = false;
         let info_guard = self.state.info_service.read();
+        if leaf.in_value
+            && let Some(linked) = linked_type_ref(&leaf.value, rs, &info_guard.type_index)
+        {
+            hint = linked;
+        }
         // `owns_state = 669` matches `scope[state]` before `<state>`, and
         // `state = 698` in a special project has only `scope[state]`. A value that
         // names an existing instance, through another overload or a link such as
@@ -357,6 +367,7 @@ impl Backend {
         Some(RuleCursorInfo {
             element,
             hint,
+            value_sets,
             category,
             description,
             required_scopes: scopes,
@@ -409,17 +420,9 @@ impl Backend {
         });
     }
 
-    pub(crate) fn ast_snapshot_for(&self, uri: &str) -> Option<AstSnapshot> {
-        self.ast_snapshot(uri, true)
-    }
-
-    /// `allow_stale` hands back the AST of the last validated version when the current
-    /// text does not parse cleanly. Completion wants that, since text being typed is
-    /// often malformed. A clean parse still wins, because the older tree lacks any
-    /// block opened since (#1794). Everything else maps positions with the current
-    /// text, so it needs the tree of that same text.
-    fn ast_snapshot(&self, uri: &str, allow_stale: bool) -> Option<AstSnapshot> {
-        let (text, version, stored) = {
+    /// The tree of the document's current text, and where it comes from.
+    pub(crate) fn ast_snapshot(&self, uri: &str) -> Option<AstSnapshot> {
+        let (text, version) = {
             let docs = self.state.documents.lock();
             let doc = docs.get(uri)?;
             if let Some(ast) = &doc.ast
@@ -430,27 +433,17 @@ impl Backend {
                     source: AstSource::StoredCurrent,
                 });
             }
-            (doc.text.clone(), doc.version, doc.ast.clone())
+            (doc.text.clone(), doc.version)
         };
-        let fresh = self.parse_current(uri, version, &text);
-        if allow_stale
-            && !fresh.errors.is_empty()
-            && let Some(ast) = stored
-        {
-            return Some(AstSnapshot {
-                ast,
-                source: AstSource::StoredStale,
-            });
-        }
         Some(AstSnapshot {
-            ast: fresh,
+            ast: self.parse_current(uri, version, &text),
             source: AstSource::FreshParse,
         })
     }
 
     /// The parse of `text` at `version`, memoized per `(uri, version)`, so validation
     /// of the same version reuses it.
-    fn parse_current(&self, uri: &str, version: i32, text: &str) -> Arc<ParsedFile> {
+    pub(crate) fn parse_current(&self, uri: &str, version: i32, text: &str) -> Arc<ParsedFile> {
         if let Some(ast) = self.memoized_parse(uri, version, text) {
             return ast;
         }
@@ -470,7 +463,7 @@ impl Backend {
     /// under new positions resolves the wrong element, and semantic tokens built
     /// from one are cached against the new text until the next edit.
     pub(crate) fn ast_for(&self, uri: &str) -> Option<Arc<ParsedFile>> {
-        self.ast_snapshot(uri, false).map(|snapshot| snapshot.ast)
+        self.ast_snapshot(uri).map(|snapshot| snapshot.ast)
     }
 
     pub(crate) fn element_at_cursor(
@@ -478,13 +471,7 @@ impl Backend {
         uri: &str,
         pos: tower_lsp::lsp_types::Position,
     ) -> Option<PositionElement> {
-        let ast = self.ast_for(uri)?;
-        let text = {
-            let docs = self.state.documents.lock();
-            docs.get(uri).map(|doc| doc.text.clone())
-        }?;
-        let position_encoding = self.state.config.read().position_encoding.clone();
-        let (line, col) = crate::paths::lsp_pos_to_source_in_text(&text, pos, &position_encoding);
+        let (ast, line, col) = self.ast_at_cursor(uri, pos)?;
         cwtools_info::element_at_position(&ast, line, col, &self.state.string_table)
     }
 
@@ -494,6 +481,16 @@ impl Backend {
         uri: &str,
         pos: tower_lsp::lsp_types::Position,
     ) -> Option<bool> {
+        let (ast, line, col) = self.ast_at_cursor(uri, pos)?;
+        cwtools_info::position_is_on_key(&ast, line, col)
+    }
+
+    /// An open document's AST with the cursor's place in it.
+    pub(crate) fn ast_at_cursor(
+        &self,
+        uri: &str,
+        pos: tower_lsp::lsp_types::Position,
+    ) -> Option<(Arc<ParsedFile>, u32, u16)> {
         let ast = self.ast_for(uri)?;
         let text = {
             let docs = self.state.documents.lock();
@@ -501,7 +498,7 @@ impl Backend {
         }?;
         let position_encoding = self.state.config.read().position_encoding.clone();
         let (line, col) = crate::paths::lsp_pos_to_source_in_text(&text, pos, &position_encoding);
-        cwtools_info::position_is_on_key(&ast, line, col)
+        Some((ast, line, col))
     }
 
     pub(crate) fn resolve_at_cursor(
@@ -552,7 +549,8 @@ impl Backend {
             scope_checks,
             var_checks,
         );
-        let rctx = rules_at_pos(&ast, logical_path, &prepared, line, col, false)?;
+        let rctx = rules_at_pos(&ast, logical_path, &prepared, line, col, false)
+            .or_else(|| outermost_block_rule(&ast, &table, &ruleset, logical_path, (line, col)))?;
         drop(inline_guard);
         drop(info_guard);
         Some(CursorResolution { rctx, ruleset })
@@ -1142,7 +1140,14 @@ impl Backend {
 
         cwtools_profiling::log_rss("did_close");
         if !self.state.documents.lock().contains_key(&uri) {
-            self.publish_if_closed(params.text_document.uri, vec![], None)
+            let from_rules_load = self
+                .state
+                .rule_diagnostics
+                .lock()
+                .get(&uri)
+                .cloned()
+                .unwrap_or_default();
+            self.publish_if_closed(params.text_document.uri, from_rules_load, None)
                 .await;
             if let Some(text) = disk_loc_text
                 && !self.state.documents.lock().contains_key(&uri)
@@ -1236,8 +1241,8 @@ impl LanguageServer for Backend {
         let deferred_msgs = std::mem::take(&mut *self.state.deferred_rules_messages.lock());
         for msg in deferred_msgs {
             match msg {
-                DeferredRulesMessage::Log(text) => {
-                    self.client.log_message(MessageType::ERROR, text).await;
+                DeferredRulesMessage::Log(kind, text) => {
+                    self.client.log_message(kind, text).await;
                 }
                 DeferredRulesMessage::Toast(text) => {
                     self.client.show_message(MessageType::ERROR, text).await;

@@ -1,5 +1,5 @@
-//! HOI4 provinces left out of, or listed twice by, strategic regions and states, in the
-//! editor.
+//! HOI4 provinces left out of, or listed twice by, strategic regions and states, and those a
+//! script names in the block of another state, in the editor.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -51,6 +51,8 @@ const MAP: &str = "map/definition.csv";
 const REGION: &str = "map/strategicregions/r.txt";
 const STATE_A: &str = "history/states/a.txt";
 const STATE_B: &str = "history/states/b.txt";
+const SCRIPT: &str = "common/x.txt";
+const UNITS: &str = "common/y.txt";
 
 /// Rows 1 to 6 hold provinces 0 to 5: 3 is sea, 4 a lake, the rest land.
 const DEFINITION: &str = "0;0;0;0;sea\n1;0;0;0;land\n2;0;0;0;land\n\
@@ -64,6 +66,10 @@ fn region(ids: &str) -> String {
 
 fn state(ids: &str) -> String {
     format!("state = {{\n    provinces = {{\n        {ids}\n    }}\n}}\n")
+}
+
+fn state_with_id(id: u32, ids: &str) -> String {
+    format!("state = {{ id = {id} provinces = {{ {ids} }} }}\n")
 }
 
 fn builder() -> ServerBuilder {
@@ -120,7 +126,7 @@ fn scan_reports(server: &mut TestServer) -> Vec<(String, String, u64, String)> {
     for (uri, diagnostics) in published {
         for diagnostic in diagnostics {
             let code = diagnostic["code"].as_str().unwrap_or_default();
-            if matches!(code, "CW288" | "CW289" | "CW290" | "CW291") {
+            if matches!(code, "CW288" | "CW289" | "CW290" | "CW291" | "CW305") {
                 reports.push((
                     uri.clone(),
                     code.to_string(),
@@ -195,6 +201,43 @@ fn test_a_duplicate_shows_and_clears_in_both_open_files() {
     );
     server.change(STATE_B, 3, &state("5"));
     wait_for(&mut server, &[(STATE_A, &[]), (STATE_B, &[])]);
+    server.stop();
+}
+
+#[test]
+fn test_an_open_script_follows_the_provinces_of_the_states() {
+    let mut server = mapped()
+        .file(STATE_A, state_with_id(1, "1 2"))
+        .file(STATE_B, state_with_id(2, "5"))
+        .spawn_scanned();
+
+    server.open(
+        SCRIPT,
+        "a = { 1 = { add_building_construction = { province = 5 } } }\n",
+    );
+    server.open(
+        UNITS,
+        "a = { 1 = { create_unit = { prioritize_location = 5 } } }\n",
+    );
+    let wrong: [(&str, &[&str]); 2] = [(SCRIPT, &["CW305"]), (UNITS, &["CW305"])];
+    let right: [(&str, &[&str]); 2] = [(SCRIPT, &[]), (UNITS, &[])];
+    let found = wait_for(&mut server, &wrong);
+    assert_eq!(
+        found[0][0]["message"],
+        "Province 5 is in state 2, not in state 1"
+    );
+
+    server.open(STATE_B, &state_with_id(2, "5"));
+    server.change(STATE_B, 2, &state_with_id(1, "5"));
+    wait_for(&mut server, &right);
+    server.change(STATE_B, 3, &state_with_id(2, "5"));
+    wait_for(&mut server, &wrong);
+
+    server.close(STATE_B);
+    let uri = server.uri(STATE_B);
+    server.write_file(STATE_B, state_with_id(1, "5"));
+    server.send(&watched_changes(std::slice::from_ref(&uri)));
+    wait_for(&mut server, &right);
     server.stop();
 }
 
@@ -333,8 +376,12 @@ fn test_the_editor_reports_what_a_batch_run_does() {
         .file("descriptor.mod", REPLACES)
         .file(MAP, DEFINITION)
         .file(REGION, region("1 3 4 5"))
-        .file(STATE_A, state("1 3"))
-        .file(STATE_B, state("1"))
+        .file(STATE_A, state_with_id(1, "1 3"))
+        .file(STATE_B, state_with_id(2, "1"))
+        .file(
+            SCRIPT,
+            "a = { 2 = { create_unit = { prioritize_location = 3 } } }\n",
+        )
         .spawn();
     let editor = scan_reports(&mut server);
 
@@ -360,9 +407,9 @@ fn test_the_editor_reports_what_a_batch_run_does() {
         .flat_map(|(path, errors)| {
             let uri = path_uri(path);
             errors.into_iter().filter_map(move |error| {
-                let code = error
-                    .code
-                    .filter(|code| matches!(*code, "CW288" | "CW289" | "CW290" | "CW291"))?;
+                let code = error.code.filter(|code| {
+                    matches!(*code, "CW288" | "CW289" | "CW290" | "CW291" | "CW305")
+                })?;
                 Some((
                     uri.clone(),
                     code.to_string(),
@@ -375,7 +422,10 @@ fn test_the_editor_reports_what_a_batch_run_does() {
     batch.sort();
 
     let codes: Vec<&str> = batch.iter().map(|report| report.1.as_str()).collect();
-    assert_eq!(codes, ["CW290", "CW291", "CW290", "CW288", "CW289"]);
+    assert_eq!(
+        codes,
+        ["CW305", "CW290", "CW291", "CW290", "CW288", "CW289"]
+    );
     assert_eq!(editor, batch);
     server.stop();
 }

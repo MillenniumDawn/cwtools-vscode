@@ -21,7 +21,7 @@ dependency tree wants 1.86 on its own account (criterion, the `icu_*` crates via
 `url`), which is the lower bound you'd get from `cargo` alone.
 
 Develop on stable. The MSRV is a floor for downstream consumers, not the
-version you're expected to use, and the `msrv-rs` CI job builds at exactly it
+version you're expected to use, and the `Rust lint & MSRV` CI job checks at exactly it
 so it can't creep upward unnoticed. To check locally:
 
 ```plaintext

@@ -78,8 +78,7 @@ fn write_workspace(root: &std::path::Path) -> Vec<String> {
             let next = (i + 1) % FILES_PER_KIND;
             format!(
                 "dec_{i:02} = {{\n    requires = se_{next:02}\n    \
-                 complete_effect = {{ se_{next:02} = yes }}\n    \
-                 inline_script = {{ script = shared/block_{i:02} }}\n}}\n"
+                 complete_effect = {{ se_{next:02} = yes }}\n}}\n"
             )
         }),
         ("common/scripted_effects", "se", |i| {
@@ -163,7 +162,6 @@ fn serial_reference(root: &std::path::Path, relative: &[String]) -> InfoService 
         );
         info.finish_file_replacement(&uri);
     }
-    info.rebuild_alias_key_index(&ruleset);
     info
 }
 
@@ -189,13 +187,6 @@ fn snapshot(info: &InfoService) -> Snapshot {
             })
             .collect();
         out.insert(format!("instances:{type_name}"), lines);
-    }
-    for (type_name, defs) in &info.all_type_defs {
-        let lines = defs
-            .iter()
-            .map(|(uri, loc)| format!("{uri} {}:{}", loc.line, loc.col))
-            .collect();
-        out.insert(format!("type_defs:{type_name}"), lines);
     }
     for (uri, file) in &info.files {
         let mut lines = vec![format!(
@@ -223,30 +214,6 @@ fn snapshot(info: &InfoService) -> Snapshot {
             file.saved_event_targets
                 .iter()
                 .map(|t| format!("saved {t}"))
-                .collect(),
-        ));
-        lines.extend(sorted(
-            file.inline_scripts
-                .iter()
-                .map(|(name, loc)| format!("inline {name} {}:{}", loc.line, loc.col))
-                .collect(),
-        ));
-        lines.extend(sorted(
-            file.type_definitions
-                .iter()
-                .flat_map(|(ty, locs)| {
-                    locs.iter()
-                        .map(move |loc| format!("typedef {ty} {}:{}", loc.line, loc.col))
-                })
-                .collect(),
-        ));
-        lines.extend(sorted(
-            file.type_references
-                .iter()
-                .flat_map(|(ty, locs)| {
-                    locs.iter()
-                        .map(move |loc| format!("typeref {ty} {}:{}", loc.line, loc.col))
-                })
                 .collect(),
         ));
         lines.extend(sorted(
@@ -281,7 +248,6 @@ fn snapshot(info: &InfoService) -> Snapshot {
     for (section, counts) in [
         ("variables", &info.variable_counts),
         ("event_targets", &info.event_target_counts),
-        ("inline_scripts", &info.inline_script_counts),
     ] {
         let lines = counts
             .iter()
@@ -373,10 +339,6 @@ fn assert_collectors_ran(snapshot: &Snapshot, root: &std::path::Path) {
         assert!(vars.contains(&format!("v_{i:02}")), "v_{i:02} indexed");
     }
     assert_eq!(
-        section(snapshot, "counts:inline_scripts").len(),
-        FILES_PER_KIND
-    );
-    assert_eq!(
         section(snapshot, "counts:event_targets"),
         numbered(|i| format!("tgt_{i:02}=1")).as_slice()
     );
@@ -393,12 +355,6 @@ fn assert_collectors_ran(snapshot: &Snapshot, root: &std::path::Path) {
             .iter()
             .any(|line| line.starts_with("use effect_def se_01 ") && line.ends_with(" true")),
         "an alias-key reference is classified: {decision_file:?}"
-    );
-    assert!(
-        decision_file
-            .iter()
-            .any(|line| line.starts_with("inline shared/block_00 ")),
-        "an inline script call is indexed: {decision_file:?}"
     );
     let effect = path_to_uri(&root.join("common/scripted_effects/se_00.txt"));
     let effect_file = section(snapshot, &format!("file:{effect}"));

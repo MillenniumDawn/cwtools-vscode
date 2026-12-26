@@ -8,7 +8,7 @@ use cwtools_rules::rules_types::{
 use cwtools_string_table::string_table::StringTable;
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -178,6 +178,8 @@ pub(crate) struct ValidationCtx<'a> {
     pub(crate) scope_checks: bool,
     pub(crate) var_checks: bool,
     pub(crate) loop_vars: RefCell<Vec<String>>,
+    /// Inside a block with [`meta_text`](cwtools_rules::rules_types::Options::meta_text).
+    pub(crate) in_meta_text: Cell<bool>,
     pub(crate) alias_branch_budget: &'a RefCell<AliasBranchBudget>,
     pub(crate) inline_script_expansion_budget: &'a RefCell<InlineScriptExpansionBudget>,
     pub(crate) inline_stack: &'a RefCell<Vec<String>>,
@@ -223,6 +225,7 @@ impl<'a> ValidationCtx<'a> {
             scope_checks: self.scope_checks,
             var_checks: self.var_checks,
             loop_vars: RefCell::new(self.loop_vars.borrow().clone()),
+            in_meta_text: self.in_meta_text.clone(),
             alias_branch_budget: self.alias_branch_budget,
             inline_script_expansion_budget: self.inline_script_expansion_budget,
             inline_stack: self.inline_stack,

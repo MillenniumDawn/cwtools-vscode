@@ -5,6 +5,7 @@ use cwtools_index::{SourceLocation, TypeIndex, TypeInstance};
 use cwtools_validation::{ErrorSeverity, ValidationError};
 
 use super::common::{Opts, validate};
+use super::localisation_field::loc_index;
 
 const RULES: &str = r#"
 types = {
@@ -202,6 +203,77 @@ fn one_of_several_names_is_enough() {
             "Error Field 'icon' with value 'c' needs 'GFX_c', which is not a known instance of type 'sprite'"
         ]
     );
+}
+
+const LIST_RULES: &str = r#"
+types = {
+    type[sprite] = { path = "game/interface" }
+    type[focus] = { path = "game/common/units" }
+}
+focus = {
+    ## cardinality = 0..1
+    icon = scalar
+    ## cardinality = 0..1
+    filters = {
+        ## cardinality = 0..inf
+        ## severity = warning
+        ## required_any_instance = { sprite = GFX_$ localisation = $ }
+        value_set[filter]
+    }
+    ## cardinality = 0..1
+    texts = {
+        ## cardinality = 0..inf
+        ## required_instances = { localisation = $_desc }
+        scalar
+    }
+}
+"#;
+
+/// The errors for `script`, with a sprite `GFX_drawn` and the localisation keys `Named` and
+/// `a_desc`.
+fn run_lists(script: &str, opts: &Opts) -> Vec<String> {
+    let index = index(&["GFX_drawn"]);
+    let opts = Opts {
+        path: "game/common/units/a.txt",
+        type_index: Some(&index),
+        ..*opts
+    };
+    let errors = validate(LIST_RULES, script, &opts).into_iter();
+    errors
+        .map(|e| format!("{}:{} {:?} {}", e.line, e.col, e.severity, e.message))
+        .collect()
+}
+
+#[test]
+fn the_names_in_a_list_can_need_an_instance_or_a_localisation_key() {
+    let loc = loc_index(&[(
+        "a_l_english.yml",
+        "l_english:\n Named: \"Text\"\n a_desc: \"Text\"\n",
+    )]);
+    let opts = Opts {
+        loc_index: Some(&loc),
+        ..Opts::DEFAULT
+    };
+    let script = "a = { icon = lost filters = { drawn NAMED\n lost \"Drawn\" $X$ } }";
+    assert_eq!(
+        run_lists(script, &opts),
+        ["2:1 Warning 'lost' needs sprite 'GFX_lost' or localisation 'lost', and none is defined"]
+    );
+    assert_eq!(
+        run_lists("a = { texts = { a b } }", &opts),
+        ["1:18 Error 'b' needs the localisation key 'b_desc', which no file has"]
+    );
+
+    // A key that an open file has just added counts too.
+    let added = ["lost".to_string(), "b_desc".to_string()].into();
+    let edited = Opts {
+        extra_loc_keys: Some(&added),
+        ..opts
+    };
+    let script = "a = { filters = { lost } texts = { b } }";
+    assert_eq!(run_lists(script, &edited), Vec::<String>::new());
+    // The name may have a text that was not loaded.
+    assert_eq!(run_lists(script, &Opts::DEFAULT), Vec::<String>::new());
 }
 
 #[test]

@@ -184,9 +184,9 @@ fn bench_export_name_snapshot(c: &mut Criterion) {
             .or_default()
             .push(cwtools_info::DefinedVariable {
                 name,
-                namespace: None,
                 location: at,
                 value: None,
+                write: Default::default(),
             });
     }
     let mut info = InfoService::new();
@@ -429,31 +429,6 @@ fn bench_index_parsed_file(c: &mut Criterion) {
             &uri,
             cwtools_info::collect_type_instances(&ruleset, &parsed, logical_path, &table),
         );
-        let mut collectors = cwtools_info::bench_support::FileCollectors::new(&ruleset);
-        let mut reference_check = InfoService::new();
-        cwtools_info::bench_support::merge(
-            &mut reference_check.reference_index,
-            &uri,
-            collectors.type_refs(&parsed, &table, &ruleset, logical_path),
-        );
-        eprintln!(
-            "index_parsed_file/{label}: type-reference fingerprint {:016x}",
-            reference_check.reference_fingerprint(&uri)
-        );
-        group.bench_function("collect_type_refs", |b| {
-            b.iter(|| black_box(collectors.type_refs(&parsed, &table, &ruleset, logical_path)))
-        });
-        group.bench_function("replace_alias_candidates", |b| {
-            b.iter(|| collectors.replace_alias_candidates(&uri, &parsed, &table))
-        });
-        collectors.replace_alias_candidates(&uri, &parsed, &table);
-        eprintln!(
-            "index_parsed_file/{label}: {}",
-            collectors.alias_summary(&uri)
-        );
-        group.bench_function("classify_alias_keys", |b| {
-            b.iter(|| black_box(collectors.alias_refs(&uri, &type_index)))
-        });
         group.bench_function("cw100_recollect_check", |b| {
             b.iter(|| {
                 let per_type =

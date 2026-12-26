@@ -1,13 +1,15 @@
-use cwtools_parser::ast::{Arena, Child, ParsedFile, Value};
+use cwtools_parser::ast::{Arena, Child, ParsedFile, SourceRange, Value};
 use cwtools_parser::unquote;
 use cwtools_rules::rules_types::{RuleSet, SkipRootKey, TypeDefinition};
 use cwtools_string_table::string_table::StringTable;
 use std::collections::{HashMap, HashSet};
 
 use crate::dynamic_values;
+use crate::variables::named_variable;
 use crate::{
-    DefinedVariable, DerivedNames, DuplicateArchetype, NormalizedPath, SourceLocation, TypeIndex,
-    TypeInstance, check_path_dir_norm, get_string_or_empty, leaf_value_string,
+    DefinedVariable, DerivedNames, DuplicateArchetype, FileSymbols, NormalizedPath, SourceLocation,
+    TypeIndex, TypeInstance, VariableWrite, check_path_dir_norm, get_string_or_empty,
+    leaf_value_string,
 };
 
 pub fn skip_root_key_matches(srk: &SkipRootKey, key: &str) -> bool {
@@ -74,7 +76,7 @@ fn required_explicit_loc_fields(td: &TypeDefinition) -> impl Iterator<Item = &st
         .filter_map(|l| l.required_explicit_field())
 }
 
-fn field_value_from_children(
+pub(crate) fn field_value_from_children(
     field_name: &str,
     children: &[Child],
     arena: &Arena,
@@ -220,7 +222,8 @@ pub fn mix_export_symbol(parts: &[&str]) -> u64 {
     h.finish()
 }
 
-/// [`InfoService::export_fingerprint`].
+/// The type-instance half of a file's export fingerprint. The sum does not depend on the
+/// map's order.
 pub fn hash_instance_exports(per_type: &HashMap<String, Vec<TypeInstance>>) -> u64 {
     let mut acc: u64 = 0;
     for (ty, instances) in per_type {
@@ -502,26 +505,33 @@ fn collect_type_instances_inner(
     result
 }
 
-/// Add the members of value sets that a type's own fields declare, such as
-/// `slot = value_set[idea_slot]` in HOI4 idea categories or `idea_token` in the `advisor`
-/// blocks of a character. Only the file's instances of
-/// that type count, so the same key elsewhere adds nothing.
+/// Add the names that a type's own fields give value sets, such as `slot = value_set[idea_slot]`
+/// in HOI4 idea categories, `idea_token` in the `advisor` blocks of a character or the variables
+/// of a scripted GUI's `dynamic_lists`. Only the file's instances of that type count, so the
+/// same key elsewhere adds nothing.
 pub fn collect_type_value_sets(
     ruleset: &RuleSet,
     file: &ParsedFile,
     logical_path: &str,
     table: &StringTable,
-    out: &mut HashMap<String, Vec<String>>,
+    out: &mut CollectedVariablesAndValueSets,
 ) {
     let np = NormalizedPath::new(logical_path);
     let arena = &file.arena;
+    let mut add = |ns: &str, name: &str, pos: SourceRange| {
+        if ns == "variable" {
+            out.variables.extend(named_variable(name.to_string(), pos));
+        } else {
+            dynamic_values::push_member(&mut out.value_sets, ns.to_string(), name);
+        }
+    };
     for (&type_idx, fields) in ruleset.type_value_set_fields() {
         let td = &ruleset.types[type_idx];
         if !check_path_dir_norm(&td.path_options, &np) {
             continue;
         }
         let mut read_body = |children: &[Child]| {
-            dynamic_values::collect_value_set_block(fields, children, arena, table, out);
+            dynamic_values::collect_value_set_block(fields, children, arena, table, &mut add);
         };
         if td.type_per_file {
             read_body(&file.root_children);
@@ -601,24 +611,39 @@ fn walk_variables_and_value_sets(
         if let Some(effects) = var_effects
             && let Value::Clause(ch) = &leaf.value
         {
-            let outputs = table
-                .with_string(leaf.key.normal, |k| {
-                    let key = k.to_ascii_lowercase();
-                    effects.contains(&key).then(|| {
-                        ruleset
+            let effect = table
+                .with_string(leaf.key.lower, |key| {
+                    effects.contains(key).then(|| {
+                        let outputs = ruleset
                             .value_set_effect_fields()
-                            .get(&key)
-                            .map_or(&[][..], Vec::as_slice)
+                            .get(key)
+                            .map_or(&[][..], Vec::as_slice);
+                        let write = VariableWrite::of_effect(key, outputs);
+                        (outputs, write, ruleset.effect_holds_effects(key))
                     })
                 })
                 .flatten();
-            if let Some(outputs) = outputs {
+            if let Some((outputs, write, holds_effects)) = effect {
+                let mut found = Vec::new();
                 crate::variables::extract_set_variable_defs_block(
                     ch,
                     arena,
                     table,
                     outputs,
-                    &mut out.variables,
+                    holds_effects,
+                    &mut found,
+                );
+                // `create_entity = { id = 5 }` names an entity, not a variable.
+                found.retain(|variable| {
+                    !outputs.iter().any(|(field, ns)| {
+                        !matches!(ns.as_str(), "variable" | "array")
+                            && variable.name.eq_ignore_ascii_case(field)
+                    })
+                });
+                out.variables.extend(
+                    found
+                        .into_iter()
+                        .map(|variable| DefinedVariable { write, ..variable }),
                 );
             }
         }
@@ -632,14 +657,38 @@ fn walk_variables_and_value_sets(
             None
         };
 
+        // `set_variable_to_random = my_var`
+        if var_effects.is_some()
+            && ns.as_deref() == Some("variable")
+            && matches!(leaf.value, Value::String(_) | Value::QString(_))
+        {
+            let write = table.with_string(leaf.key.lower, |effect| {
+                let set = ruleset.value_set_effects().get(effect)?.text_set.as_deref();
+                (set == Some("variable")).then(|| VariableWrite::of_effect(effect, &[]))
+            });
+            let variable = named_variable(leaf_value_string(&leaf.value, table), leaf.pos);
+            if let (Some(write), Some(variable)) = (write.flatten(), variable) {
+                out.variables.push(DefinedVariable { write, ..variable });
+            }
+        }
+
         if let Value::Clause(ch) = &leaf.value {
             let is_var_ns = ns.as_deref() == Some("variable");
             // The set-variable walk descends into every clause; the value-set walk
             // descends into every clause but a `variable`-namespace block.
             let descend = var_effects.is_some() || (vs_active && !is_var_ns);
             let vs_child = vs_active && !is_var_ns;
+            let outer = (vs_child && dynamic_values::is_meta_effect(leaf, table))
+                .then(|| std::mem::take(&mut out.value_sets));
             if descend {
                 walk_variables_and_value_sets(ch, file, ruleset, table, var_effects, vs_child, out);
+            }
+            if let Some(outer) = outer {
+                let mut inner = std::mem::replace(&mut out.value_sets, outer);
+                dynamic_values::fill_parameters(ch, arena, table, &mut inner);
+                for (set, names) in inner {
+                    out.value_sets.entry(set).or_default().extend(names);
+                }
             }
         }
     }
@@ -656,24 +705,13 @@ pub fn index_discovered_files(
 
     let files: Vec<cwtools_file_manager::file_manager::ParsedFile> = files.into_iter().collect();
 
-    type PerFileData = (
-        String,                             // path
-        HashMap<String, Vec<TypeInstance>>, // base type instances
-        HashMap<String, Vec<TypeInstance>>, // subtype membership
-        DerivedNames,                       // names derived from other definitions
-        Vec<String>,                        // variable names
-        HashMap<String, Vec<String>>,       // complex enum values
-        HashMap<String, Vec<String>>,       // value set members
-        Vec<String>,                        // scripted-localisation names
-        Vec<String>,                        // scripted-GUI callback names
-    );
-    let per_file: Vec<PerFileData> = files
+    let per_file: Vec<(String, FileSymbols)> = files
         .into_par_iter()
         .map(|file| {
             let path = cwtools_file_manager::path_identity(&file.path).into_owned();
             // Workspace-scan files, always parsed on the base table.
             let pf = ParsedFile::new(file.arena, file.root_children, vec![]);
-            let collected = match subtype_collector {
+            let types = match subtype_collector {
                 Some(hook) => collect_type_instances_with_subtypes(
                     ruleset,
                     &pf,
@@ -686,59 +724,15 @@ pub fn index_discovered_files(
                     ..CollectedTypeInstances::default()
                 },
             };
-            let CollectedVariablesAndValueSets {
-                variables,
-                mut value_sets,
-            } = collect_variables_and_value_sets(&pf, ruleset, table, var_effects);
-            collect_type_value_sets(ruleset, &pf, &file.logical_path, table, &mut value_sets);
-            let var_names = variables.into_iter().map(|d| d.name).collect();
-            let complex = dynamic_values::collect_complex_enum_values(
-                ruleset,
-                &pf,
-                &file.logical_path,
-                table,
-            );
-            let scripted_locs = collect_scripted_loc_names(&pf, &file.logical_path, table);
-            let scripted_guis = collect_scripted_gui_callback_names(&pf, &file.logical_path, table);
-            (
-                path,
-                collected.instances,
-                collected.subtype_instances,
-                collected.derived,
-                var_names,
-                complex,
-                value_sets,
-                scripted_locs,
-                scripted_guis,
-            )
+            let symbols =
+                FileSymbols::collect(ruleset, &pf, &file.logical_path, table, var_effects, types);
+            (path, symbols)
         })
         .collect();
 
     let mut index = TypeIndex::new();
-    for (
-        path,
-        instances,
-        subtype_instances,
-        derived,
-        var_names,
-        complex,
-        value_sets,
-        scripted_locs,
-        scripted_guis,
-    ) in per_file
-    {
-        index.merge(&path, instances);
-        if !subtype_instances.is_empty() {
-            index.merge(&path, subtype_instances);
-        }
-        index.merge_derived(&path, derived);
-        for n in &var_names {
-            index.var_index.add_name(n);
-        }
-        index.complex_enum_values.merge_file(&path, complex);
-        index.value_set_values.merge_file(&path, value_sets);
-        index.scripted_loc_index.merge_file(&path, scripted_locs);
-        index.scripted_gui_index.merge_file(&path, scripted_guis);
+    for (path, symbols) in per_file {
+        index.merge_file_symbols(&path, symbols, false);
     }
     index.materialize_derived();
     index
@@ -1095,7 +1089,15 @@ unrelated_root = {
                 Child::Leaf(li) => {
                     let leaf = &arena.leaves[*li as usize];
                     let key = table.get_string(leaf.key.normal).unwrap_or_default();
-                    (key.to_ascii_lowercase(), &leaf.value)
+                    let key = key.to_ascii_lowercase();
+                    let effect = ruleset.value_set_effects().get(&key);
+                    if !effects.is_empty()
+                        && effect.and_then(|e| e.text_set.as_deref()) == Some("variable")
+                    {
+                        let name = leaf_value_string(&leaf.value, table);
+                        out.extend(named_variable(name, leaf.pos));
+                    }
+                    (key, &leaf.value)
                 }
                 Child::LeafValue(li) => (String::new(), &arena.leaf_values[*li as usize].value),
                 _ => continue,
@@ -1110,6 +1112,7 @@ unrelated_root = {
                     arena,
                     table,
                     outputs.map_or(&[], Vec::as_slice),
+                    ruleset.effect_holds_effects(&key),
                     out,
                 );
             }
@@ -1144,20 +1147,13 @@ unrelated_root = {
         }
     }
 
-    type VariableRow = (String, Option<String>, Option<String>, u32, u16, (u32, u16));
+    type VariableRow = (String, Option<String>, u32, u16, (u32, u16));
 
     fn variable_rows(defs: &[DefinedVariable]) -> Vec<VariableRow> {
         defs.iter()
             .map(|d| {
                 let SourceLocation { line, col, end } = d.location;
-                (
-                    d.name.clone(),
-                    d.namespace.clone(),
-                    d.value.clone(),
-                    line,
-                    col,
-                    end,
-                )
+                (d.name.clone(), d.value.clone(), line, col, end)
             })
             .collect()
     }
@@ -1175,6 +1171,7 @@ alias[effect:set_variable] = {
 alias[effect:set_temp_variable] = {
     value_set[variable] = int_variable_field
 }
+alias[effect:set_variable_to_random] = value_set[variable]
 alias[effect:set_country_flag] = value_set[country_flag]
 alias[effect:set_country_flag] = {
     flag = value_set[country_flag]
@@ -1185,10 +1182,22 @@ alias[effect:for_each_loop] = {
     value = value_set[variable]
     alias_name[effect] = alias_match_left[effect]
 }
+alias[effect:for_loop_effect] = {
+    start = int
+    value = value_set[variable]
+    alias_name[effect] = alias_match_left[effect]
+}
 alias[trigger:find_highest_in_array] = {
     array = scalar
     value = value_set[variable]
     index = value_set[variable]
+}
+alias[effect:add_to_array] = {
+    array = value_set[array]
+    value = scalar
+}
+alias[effect:add_to_array] = {
+    value_set[array] = scalar
 }
 "#;
         const SCRIPT: &str = r#"
@@ -1196,6 +1205,7 @@ first = {
     set_country_flag = plain_flag
     set_variable = { var = outer_var value = 1 }
     set_temp_variable = { shorthand_var = 2 }
+    set_variable_to_random = random_var
     set_country_flag = { flag = block_flag value = 3 }
     nested = {
         set_country_flag = nested_flag
@@ -1212,7 +1222,11 @@ second = {
 }
 third = {
     for_each_loop = { array = members value = member set_country_flag = loop_flag }
+    for_loop_effect = { start = 1 value = counter var:member = { set_country_flag = in_block } }
+    for_loop_effect = { start = 1 set_variable = { var = in_loop } }
     find_highest_in_array = { array = scores value = top_score index = i }
+    add_to_array = { array = ROOT.long_form value = 1 }
+    add_to_array = { global.short_form = 1 }
     milestones = {
         { set_variable = { var = in_unkeyed_block } set_country_flag = unkeyed_flag }
     }
@@ -1268,17 +1282,22 @@ third = {
             [
                 "outer_var",
                 "shorthand_var",
+                "random_var",
                 "nested_var",
                 "holder",
                 "deep_var",
                 "in_flag_block",
-                "members",
                 "member",
-                "scores",
+                "counter",
+                "in_loop",
                 "top_score",
+                "ROOT.long_form",
+                "global.short_form",
                 "in_unkeyed_block"
-            ]
+            ],
+            "the loops and the search only name their outputs"
         );
+        assert_eq!(both.value_sets["array"], ["long_form", "global.short_form"]);
         assert_eq!(
             both.value_sets["country_flag"],
             [
@@ -1287,10 +1306,66 @@ third = {
                 "nested_flag",
                 "flagged",
                 "loop_flag",
+                "in_block",
                 "unkeyed_flag"
             ],
             "hidden_flag sits inside a variable-namespace block"
         );
+    }
+
+    #[test]
+    fn a_definition_records_how_its_effect_writes_the_variable() {
+        const RULES: &str = r#"
+alias[effect:set_variable] = { value_set[variable] = scalar }
+alias[effect:add_to_variable] = { value_set[variable] = scalar }
+alias[effect:set_temp_variable] = { value_set[variable] = scalar }
+alias[effect:add_to_temp_variable] = { value_set[variable] = scalar }
+alias[effect:add_to_array] = { value_set[variable] = scalar }
+alias[effect:remove_from_array] = { value_set[variable] = scalar }
+alias[effect:for_each_loop] = {
+    array = scalar
+    value = value_set[variable]
+    index = value_set[variable]
+    alias_name[effect] = alias_match_left[effect]
+}
+alias[effect:create_entity] = {
+    id = value_set[entity_id]
+    var = value_set[variable]
+}
+"#;
+        const SCRIPT: &str = r#"
+my_effect = {
+    create_entity = { id = 1 }
+    set_variable = { kept = 1 }
+    ADD_TO_VARIABLE = { grown = 1 }
+    set_temp_variable = { passing = 1 }
+    add_to_temp_variable = { passing_grown = 1 }
+    add_to_array = { filled = 1 }
+    remove_from_array = { emptied = 1 }
+    for_each_loop = { array = xs value = in_loop set_variable = { kept_in_loop = 1 } }
+}
+"#;
+        let table = StringTable::new();
+        let ruleset =
+            cwtools_rules::rules_converter::ast_to_ruleset(&parse_string(RULES, &table), &table);
+        let effects = crate::variable_defining_effects(&ruleset);
+        let file = parse_string(SCRIPT, &table);
+        let found =
+            collect_variables_and_value_sets(&file, &ruleset, &table, Some(&effects)).variables;
+        for (name, changes, local) in [
+            ("kept", false, false),
+            ("grown", true, false),
+            ("passing", false, true),
+            ("passing_grown", true, true),
+            ("filled", false, false),
+            ("emptied", true, false),
+            ("in_loop", false, true),
+            ("kept_in_loop", false, false),
+        ] {
+            let definition = found.iter().find(|d| d.name == name).expect(name);
+            assert_eq!(definition.write, VariableWrite { changes, local }, "{name}");
+        }
+        assert!(found.iter().all(|d| d.name != "id"), "an entity's id");
     }
 
     #[test]
@@ -1326,13 +1401,44 @@ character = {
             "characters = {\n\tTAG_x = {\n\t\tidea_token = outside\n\t\tadvisor = { idea_token = one }\n\t\tadvisor = { idea_token = two }\n\t\tinstance = { advisor = { idea_token = three } }\n\t}\n}\n",
             &table,
         );
-        let mut got = HashMap::new();
+        let mut got = CollectedVariablesAndValueSets::default();
         collect_type_value_sets(&rs, &file, "common/characters/TAG.txt", &table, &mut got);
         assert_eq!(
-            got,
+            got.value_sets,
             HashMap::from([(
                 "advisor_token".to_string(),
                 ["one", "two", "three"].map(String::from).to_vec()
+            )])
+        );
+    }
+
+    #[test]
+    fn type_value_sets_are_read_from_lists() {
+        let table = StringTable::new();
+        let rs = cwtools_rules::rules_converter::ast_to_ruleset(
+            &parse_string(
+                r#"
+types = { type[ai_equipment] = { path = "game/common/ai_equipment" } }
+ai_equipment = {
+	roles = { value_set[ai_equipment_roles] }
+	blocked_for = { scalar }
+}
+"#,
+                &table,
+            ),
+            &table,
+        );
+        let file = parse_string(
+            "GER_tanks = {\n\troles = { medium_armor \"heavy_armor\" }\n\tblocked_for = { ITA }\n}\n",
+            &table,
+        );
+        let mut got = CollectedVariablesAndValueSets::default();
+        collect_type_value_sets(&rs, &file, "common/ai_equipment/a.txt", &table, &mut got);
+        assert_eq!(
+            got.value_sets,
+            HashMap::from([(
+                "ai_equipment_roles".to_string(),
+                ["medium_armor", "heavy_armor"].map(String::from).to_vec()
             )])
         );
     }
@@ -1370,18 +1476,20 @@ idea_category = {
             "idea_categories = {\n\tpolitical = {\n\t\tslot = corruption\n\t\tslot = \"education_budget\"\n\t\tcost = 150\n\t\ttracker = x\n\t}\n}\n",
             &table,
         );
-        let mut got = HashMap::new();
+        let mut got = CollectedVariablesAndValueSets::default();
         collect_type_value_sets(&rs, &tags, "common/idea_tags/00_idea.txt", &table, &mut got);
         assert_eq!(
-            got,
+            got.value_sets,
             HashMap::from([(
                 "idea_slot".to_string(),
                 vec!["corruption".to_string(), "education_budget".to_string()]
             )])
         );
+        let variables: Vec<_> = got.variables.iter().map(|v| v.name.as_str()).collect();
+        assert_eq!(variables, ["x"]);
 
         // The same text outside the type's folder adds nothing.
-        let mut elsewhere = HashMap::new();
+        let mut elsewhere = CollectedVariablesAndValueSets::default();
         collect_type_value_sets(
             &rs,
             &tags,
@@ -1389,6 +1497,55 @@ idea_category = {
             &table,
             &mut elsewhere,
         );
-        assert!(elsewhere.is_empty(), "{elsewhere:?}");
+        assert!(elsewhere.value_sets.is_empty() && elsewhere.variables.is_empty());
+    }
+
+    #[test]
+    fn a_type_block_under_a_free_key_names_variables() {
+        let table = StringTable::new();
+        let rs = cwtools_rules::rules_converter::ast_to_ruleset(
+            &parse_string(
+                r#"
+types = {
+	type[scripted_gui] = {
+		path = "game/common/scripted_guis"
+		skip_root_key = scripted_gui
+	}
+}
+scripted_gui = {
+	dynamic_lists = {
+		header = scalar
+		value[grid_box] = {
+			index = value_set[variable]
+			value = value_set[variable]
+		}
+	}
+}
+"#,
+                &table,
+            ),
+            &table,
+        );
+        let file = parse_string(
+            "scripted_gui = {
+	my_gui = {
+		dynamic_lists = {
+			header = { index = outside }
+			my_grid = { index = my_i value = v }
+			other_grid = { value = my_v }
+		}
+	}
+}
+",
+            &table,
+        );
+        let mut got = CollectedVariablesAndValueSets::default();
+        collect_type_value_sets(&rs, &file, "common/scripted_guis/a.txt", &table, &mut got);
+        let named: Vec<_> = got
+            .variables
+            .iter()
+            .map(|v| (v.name.as_str(), v.location.line))
+            .collect();
+        assert_eq!(named, [("my_i", 5), ("my_v", 6)]);
     }
 }

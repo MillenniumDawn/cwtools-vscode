@@ -71,9 +71,11 @@ suite("LSP CodeLens Tests", function () {
 
 	suiteTeardown(() => teardownLSPErrorMonitoring());
 
+	const codeLensFile = path.join(SAMPLE_ROOT, "events", "irm_codelens.txt");
 	const definitions = [
-		[testEventFile, "irm_sector.1051", 0],
-		[path.join(SAMPLE_ROOT, "events", "irm_codelens.txt"), "irm_codelens.target", 2],
+		[testEventFile, "irm_sector.1051", 2],
+		[codeLensFile, "irm_codelens.target", 2],
+		[codeLensFile, "irm_codelens.caller", 0],
 	] as const;
 	for (const [file, instance, count] of definitions) {
 		test(`opens the references from the server's CodeLens for ${instance}`, async function () {

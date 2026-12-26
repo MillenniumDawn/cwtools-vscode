@@ -1,3 +1,5 @@
+//! The base game index on disk (`.cwv`), so the game folder is not read on every start.
+
 // Shares the zstd level, atomic write and bounded read/decode with the `.cwb` parse cache.
 use cwtools_cache::io::{ZSTD_LEVEL, decode_capped, read_capped, write_atomically};
 use std::collections::HashMap;
@@ -16,7 +18,7 @@ const FILE_PREFIX: &str = "vanilla-";
 const FILE_EXT: &str = ".cwv";
 
 // Bump when serialized fields or derived vanilla-index data change; old versions are rejected.
-const CACHE_VERSION: u8 = 23;
+const CACHE_VERSION: u8 = 29;
 
 /// Hard caps on a `.cwv` read and on what its body may decompress to. The path is
 /// client-chosen (#162), so going over reads as a miss and the install is re-indexed.
@@ -73,8 +75,25 @@ pub struct VanillaCacheData {
 
 /// A stable fingerprint of a base-game install, used to invalidate the cache when the
 /// game updates. It combines a hash of the canonicalized install path with the launcher
-/// version, or the directory's mtime when no version file exists.
+/// version, or the directory's mtime when no version file exists, and with the DLC
+/// packs: buying a DLC adds one without a new version.
 pub fn fingerprint(dir: &Path) -> String {
+    let version = version_fingerprint(dir);
+    let mut packs = cwtools_file_manager::dlc_folders(dir);
+    packs.extend(cwtools_file_manager::dlc_archives(dir));
+    if packs.is_empty() {
+        return version;
+    }
+    let hash = packs.iter().fold(FNV_OFFSET, |hash, pack| {
+        let name = pack.strip_prefix(dir).unwrap_or(pack);
+        let archive = std::fs::metadata(pack).ok().filter(|meta| meta.is_file());
+        let size = archive.map_or(0, |meta| meta.len());
+        fnv1a(format!("{}:{size};", name.display()).as_bytes(), hash)
+    });
+    format!("{version}-dlc-{hash:016x}")
+}
+
+fn version_fingerprint(dir: &Path) -> String {
     let root = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
     let root_hash = fnv1a(root.to_string_lossy().as_bytes(), FNV_OFFSET);
     let root_id = format!("root-{root_hash:016x}");
@@ -184,6 +203,12 @@ pub fn ruleset_shape_hash(ruleset: &RuleSet) -> String {
             .map(|(key, fields)| format!("value_set_fields:{key:?}:{fields:?}")),
     );
     parts.extend(
+        ruleset
+            .value_set_block_definitions()
+            .iter()
+            .map(|(name, block)| format!("value_set_block:{name:?}:{block:?}")),
+    );
+    parts.extend(
         crate::variable_defining_effects(ruleset)
             .iter()
             .map(|key| format!("variable_effect:{key:?}")),
@@ -262,7 +287,7 @@ pub fn cache_file_name(game: &str, fingerprint: &str) -> String {
 }
 
 /// Whether `path` is one of the cache files this module writes: the [`cache_file_name`]
-/// shape, a regular file (not a symlink or directory), carrying the [`MAGIC`] header.
+/// shape, a regular file (not a symlink or directory), carrying the magic header.
 /// `clearAllCaches` runs on a client-chosen directory (#159), so it must go by content.
 pub fn is_cache_file(path: &Path) -> bool {
     let named_like_a_cache = path
@@ -669,6 +694,31 @@ mod tests {
             fingerprint(&b),
             "the install root must remain part of the identity when versions match"
         );
+    }
+
+    #[test]
+    fn fingerprint_changes_with_the_dlc_packs() {
+        let install = tempfile::tempdir().expect("tmpdir");
+        std::fs::write(
+            install.path().join("launcher-settings.json"),
+            r#"{"rawVersion":"1.16.4"}"#,
+        )
+        .unwrap();
+        let mut seen = vec![fingerprint(install.path())];
+        for (file, bytes) in [
+            ("dlc/dlc001/dlc001.zip", "one"),
+            ("dlc/dlc001/dlc001.zip", "longer"),
+            ("integrated_dlc/dlc002/dlc002.zip", "two"),
+            ("dlc/dlc036/dlc036.dlc", "path = dlc/dlc036"),
+        ] {
+            let path = install.path().join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+            let after = fingerprint(install.path());
+            assert_eq!(after, fingerprint(install.path()));
+            assert!(!seen.contains(&after), "{file} {bytes}");
+            seen.push(after);
+        }
     }
 
     #[test]
@@ -1455,6 +1505,19 @@ mod tests {
         let fields_a = rules("alias[effect:set_flag] = { flag = value_set[country_flag] }");
         let fields_b = rules("alias[effect:set_flag] = { name = value_set[country_flag] }");
         assert_ne!(ruleset_shape_hash(&fields_a), ruleset_shape_hash(&fields_b));
+
+        let nested = |field: &str| {
+            let block = format!("advisor = {{ {field} = value_set[advisor_token] }}");
+            [
+                format!("alias[effect:add_advisor_role] = {{ {block} }}"),
+                format!(
+                    "types = {{ type[character] = {{ path = \"game/common\" }} }}\ncharacter = {{ {block} }}"
+                ),
+            ]
+        };
+        for (a, b) in nested("idea_token").iter().zip(&nested("token")) {
+            assert_ne!(ruleset_shape_hash(&rules(a)), ruleset_shape_hash(&rules(b)));
+        }
 
         // First value-set and named fields stay the same; only the variable
         // collector's effect-name set changes.

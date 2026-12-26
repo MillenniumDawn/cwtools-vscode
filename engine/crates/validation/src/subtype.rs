@@ -41,10 +41,11 @@ pub fn subtype_membership_for_instance(
     table: &StringTable,
     out: &mut cwtools_index::CollectedTypeInstances,
 ) {
-    let mut key = String::new();
-    let mut unresolved = Vec::new();
+    // Each subtype the body allows, with the references that decide it where the body cannot.
+    let mut found: Vec<(&SubTypeDefinition, Vec<(String, String)>)> = Vec::new();
     for (subtype_index, st) in node.td.subtypes.iter().enumerate() {
         let match_context = SubtypeMatchContext::for_subtype(ruleset, node.td, st, subtype_index);
+        let mut unresolved = Vec::new();
         let matched = subtype_matches(
             st,
             node.children,
@@ -54,17 +55,32 @@ pub fn subtype_membership_for_instance(
             Some(node.node_key),
             &mut TypeRefs::Defer(&mut unresolved),
         );
-        if !matched && unresolved.is_empty() {
+        if matched {
+            unresolved.clear();
+        } else if unresolved.is_empty() {
+            continue;
+        }
+        found.push((st, unresolved));
+    }
+    let matched: Vec<&str> = found
+        .iter()
+        .filter(|(_, unresolved)| unresolved.is_empty())
+        .map(|(st, _)| st.name.as_str())
+        .collect();
+    let mut key = String::new();
+    for (st, unresolved) in found {
+        let excluded = |name: &String| matched.contains(&name.as_str());
+        if st.only_if_not.iter().any(excluded) {
             continue;
         }
         key.clear();
         key.push_str(&node.td.name);
         key.push('.');
         key.push_str(&st.name);
-        if !matched {
+        if !unresolved.is_empty() {
             out.derived
                 .inherited
-                .extend(unresolved.drain(..).map(|(via_type, via_name)| {
+                .extend(unresolved.into_iter().map(|(via_type, via_name)| {
                     cwtools_index::InheritedSubtype {
                         subtype: key.clone(),
                         name: node.name.to_string(),

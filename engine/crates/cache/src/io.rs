@@ -34,7 +34,7 @@ const MAGIC: &[u8; 4] = b"CWB\x00";
 
 /// Bump when the serialized rkyv layout changes so incompatible cache entries miss.
 /// v6: comment texts moved from a per-comment `String` into one pooled buffer
-/// each [`CachedComment`] ranges into (#575).
+/// each `CachedComment` ranges into (#575).
 /// v8: keys and string values moved from inline `String`s into one per-file pool
 /// of distinct strings that sites index (#1601).
 const FORMAT_VERSION: u8 = 8;

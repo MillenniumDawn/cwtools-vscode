@@ -5,7 +5,7 @@
 //! cycle (validation depends on localization).
 //!
 //! Every message here is the English one. The translations live in
-//! [`mod@translations`] beside it, and [`ErrorCode::message`] picks the one for
+//! `translations.rs` beside it, and [`ErrorCode::message`] picks the one for
 //! the locale the LSP was started in; nothing sets a locale in the CLI, so
 //! batch runs and the corpus baselines stay English.
 
@@ -95,6 +95,13 @@ pub const CW100_MISSING_LOCALISATION: ErrorCode = ErrorCode {
     message_template: "Localisation key {} is not defined for {}",
 };
 
+/// A HOI4 `@name` that its file does not define. F# `UndefinedVariable`.
+pub const CW101_UNDEFINED_CONSTANT: ErrorCode = ErrorCode {
+    id: "CW101",
+    severity: ErrorSeverity::Error,
+    message_template: "Constant {} is not defined in this file",
+};
+
 pub const CW104_INCORRECT_TRIGGER_SCOPE: ErrorCode = ErrorCode {
     id: "CW104",
     severity: ErrorSeverity::Error,
@@ -105,6 +112,14 @@ pub const CW122_LOC_KEY_IN_INLINE: ErrorCode = ErrorCode {
     id: "CW122",
     severity: ErrorSeverity::Information,
     message_template: "Localisation key {} should not be quoted when used inline, this can cause unexpected behaviour",
+};
+
+/// A HOI4 event shows another event's text, or one text twice, although it has its own.
+/// Rust-only.
+pub const CW123_WRONG_EVENT_TEXT: ErrorCode = ErrorCode {
+    id: "CW123",
+    severity: ErrorSeverity::Warning,
+    message_template: "{}, and no event in this file uses '{}'",
 };
 
 pub const CW240_UNEXPECTED_VALUE: ErrorCode = ErrorCode {
@@ -194,12 +209,12 @@ pub const CW265_UNEXPECTED_PROPERTY_VALUE_CLAUSE: ErrorCode = ErrorCode {
     message_template: "{}",
 };
 
-/// An alias key/value didn't match the expected alias category.
+/// A plain value where every rule for the field takes a block.
 /// F# `ConfigRulesUnexpectedAliasKeyValue`.
 pub const CW267_UNEXPECTED_ALIAS_KEY_VALUE: ErrorCode = ErrorCode {
     id: "CW267",
     severity: ErrorSeverity::Error,
-    message_template: "Expected a {} value, got {}",
+    message_template: "Expected a {}, got {}",
 };
 
 /// A value has more precision than the engine supports here.
@@ -356,6 +371,20 @@ pub const CW277_ALIAS_BRANCH_LIMIT: ErrorCode = ErrorCode {
     id: "CW277",
     severity: ErrorSeverity::Warning,
     message_template: "Validation stopped after reaching the alias branch limit",
+};
+
+/// An operator HOI4 script does not have, such as `>=`. Rust-only.
+pub const CW278_UNKNOWN_OPERATOR: ErrorCode = ErrorCode {
+    id: "CW278",
+    severity: ErrorSeverity::Error,
+    message_template: "Hearts of Iron IV has no '{}' operator, use {}",
+};
+
+/// A name in a HOI4 scripted GUI that no interface element has. Rust-only.
+pub const CW279_UNKNOWN_GUI_ELEMENT: ErrorCode = ErrorCode {
+    id: "CW279",
+    severity: ErrorSeverity::Warning,
+    message_template: "No interface element is named '{}'",
 };
 
 /// Event may fire every tick (performance hint). F# `EventEveryTick`.
@@ -533,11 +562,61 @@ pub const CW295_UNKNOWN_ROW_PROVINCE: ErrorCode = ErrorCode {
     message_template: "Province {} is not in map/definition.csv",
 };
 
+/// A HOI4 province in the block of a state that it is not in. Rust-only.
+pub const CW305_PROVINCE_OF_ANOTHER_STATE: ErrorCode = ErrorCode {
+    id: "CW305",
+    severity: ErrorSeverity::Warning,
+    message_template: "Province {} is {}, not in state {}",
+};
+
 /// A HOI4 flag that a trigger or effect reads, and that no loaded file sets. Rust-only.
 pub const CW296_FLAG_NEVER_SET: ErrorCode = ErrorCode {
     id: "CW296",
     severity: ErrorSeverity::Warning,
     message_template: "Flag {} is never set",
+};
+
+/// A HOI4 event whose ID uses a namespace that no loaded event file declares. Rust-only.
+pub const CW297_UNDECLARED_NAMESPACE: ErrorCode = ErrorCode {
+    id: "CW297",
+    severity: ErrorSeverity::Error,
+    message_template: "Event namespace {} is not declared with add_namespace",
+};
+
+/// A HOI4 array that a trigger or effect reads, and that no loaded file fills. Rust-only.
+pub const CW298_ARRAY_NEVER_FILLED: ErrorCode = ErrorCode {
+    id: "CW298",
+    severity: ErrorSeverity::Warning,
+    message_template: "Array {} is never filled",
+};
+
+/// A HOI4 event target that a script uses, and that no loaded file saves. Rust-only.
+pub const CW299_EVENT_TARGET_NEVER_SAVED: ErrorCode = ErrorCode {
+    id: "CW299",
+    severity: ErrorSeverity::Warning,
+    message_template: "Event target {} is never saved",
+};
+
+/// A HOI4 `if` or `else_if` whose `limit` can't be true when the game gets there. Rust-only.
+pub const CW302_BRANCH_NEVER_RUNS: ErrorCode = ErrorCode {
+    id: "CW302",
+    severity: ErrorSeverity::Warning,
+    message_template: "This branch never runs, because {}",
+};
+
+/// Two HOI4 conditions that can't both be true, or an `OR` that always is. Rust-only.
+pub const CW303_CONTRADICTION: ErrorCode = ErrorCode {
+    id: "CW303",
+    severity: ErrorSeverity::Warning,
+    message_template: "{}",
+};
+
+/// A HOI4 `swap_ideas` that does nothing, or that removes another idea than its condition asks
+/// for. Rust-only.
+pub const CW304_WRONG_IDEA_SWAP: ErrorCode = ErrorCode {
+    id: "CW304",
+    severity: ErrorSeverity::Warning,
+    message_template: "{}",
 };
 
 // ── Tier B — Stellaris-specific if/else + set_name (per_game::stellaris) ────
@@ -741,11 +820,35 @@ pub const CW500_TYPE_NOT_FOUND: ErrorCode = ErrorCode {
     message_template: "Type '{}' not found",
 };
 
+/// A name that has to be in a set of HOI4 definitions, such as the advisor slots, and is not.
+/// Rust-only.
+pub const CW504_NAME_NOT_DEFINED: ErrorCode = ErrorCode {
+    id: "CW504",
+    severity: ErrorSeverity::Warning,
+    message_template: "Nothing defines the {} '{}'",
+};
+
+/// HOI4 equipment that is asked for as a variant of another type than the one it was created for.
+/// Rust-only.
+pub const CW505_VARIANT_OF_OTHER_TYPE: ErrorCode = ErrorCode {
+    id: "CW505",
+    severity: ErrorSeverity::Warning,
+    message_template: "'{}' is a variant of {}, not of {}",
+};
+
 // CW501 (duplicate type) retired: converged onto F#'s CW261
 // (`CW261_DUPLICATE_TYPE_DEF`). See the reconciliation note there.
 
 // CW502 (unused type) retired: converged onto F#'s CW239 (`UnusedType`) below.
 // See the reconciliation note on CW239.
+
+/// A HOI4 `<type.subtype>` reference to an instance of the type that lacks the subtype.
+/// Rust-only.
+pub const CW503_WRONG_SUBTYPE: ErrorCode = ErrorCode {
+    id: "CW503",
+    severity: ErrorSeverity::Warning,
+    message_template: "{} references '{}', which is a known '{}' but not a '{}'",
+};
 
 /// A `should_be_referenced` type instance that is never referenced anywhere.
 /// F# `UnusedType`. Reconciliation: cwtools-rs reserved the Rust-invented CW502
@@ -840,6 +943,7 @@ macro_rules! catalog {
 catalog![
     CW001_PARSE_ERROR,
     CW100_MISSING_LOCALISATION,
+    CW101_UNDEFINED_CONSTANT,
     CW104_INCORRECT_TRIGGER_SCOPE,
     CW105_INCORRECT_EFFECT_SCOPE,
     CW106_INCORRECT_SCOPE_SCOPE,
@@ -851,6 +955,7 @@ catalog![
     CW120_POSSIBLE_PRETRIGGER,
     CW121_EMPTY_IF,
     CW122_LOC_KEY_IN_INLINE,
+    CW123_WRONG_EVENT_TEXT,
     CW220_UNSAVED_EVENT_TARGET,
     CW221_MAYBE_UNSAVED_EVENT_TARGET,
     CW222_UNDEFINED_EVENT,
@@ -903,6 +1008,8 @@ catalog![
     CW275_LOC_INVALID_CHARS,
     CW276_LOC_KEY_INVALID_CHARS,
     CW277_ALIAS_BRANCH_LIMIT,
+    CW278_UNKNOWN_OPERATOR,
+    CW279_UNKNOWN_GUI_ELEMENT,
     CW280_REDUNDANT_DEFAULT_FIELD,
     CW281_EMPTY_LIMIT,
     CW282_REDUNDANT_DEFAULT_BOOL,
@@ -919,8 +1026,18 @@ catalog![
     CW293_MALFORMED_ROW,
     CW294_SHORT_RAILWAY,
     CW295_UNKNOWN_ROW_PROVINCE,
+    CW305_PROVINCE_OF_ANOTHER_STATE,
     CW296_FLAG_NEVER_SET,
+    CW297_UNDECLARED_NAMESPACE,
+    CW298_ARRAY_NEVER_FILLED,
+    CW299_EVENT_TARGET_NEVER_SAVED,
+    CW302_BRANCH_NEVER_RUNS,
+    CW303_CONTRADICTION,
+    CW304_WRONG_IDEA_SWAP,
     CW500_TYPE_NOT_FOUND,
+    CW503_WRONG_SUBTYPE,
+    CW504_NAME_NOT_DEFINED,
+    CW505_VARIANT_OF_OTHER_TYPE,
     CW600_RULES_FILE_UNREADABLE,
     CW601_RULES_UNDEFINED_REFERENCE,
     CW602_RULES_UNEXPANDED_ALIAS,

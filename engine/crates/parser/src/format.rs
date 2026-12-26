@@ -1,3 +1,5 @@
+//! The script formatter. It refuses a file that does not parse rather than guess.
+
 use std::borrow::Cow;
 
 use crate::ast::{Arena, Child, ColorPrefix, ParsedFile, SourcePos, SourceRange, Value};

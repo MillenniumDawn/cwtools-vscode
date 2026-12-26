@@ -6,9 +6,9 @@
 //!   by the project variable index.
 
 use cwtools_index::TypeIndex;
-use cwtools_validation::Game;
+use cwtools_validation::{Game, ValidationError};
 
-use super::common::{Opts, codes};
+use super::common::{Opts, codes, error_codes, validate};
 
 const FOO_FILE: Opts<'static> = Opts {
     path: "game/common/foo/test.txt",
@@ -191,6 +191,162 @@ fn var_prefixed_reference_is_clean() {
     assert!(!c.contains(&"CW246".to_string()), "got: {:?}", c);
 }
 
+/// Whether `foo = { ref = value }` reads a variable that nothing sets. Only `treasury` is set.
+fn reads_unset(value: &str, game: Game) -> bool {
+    let scopes = r#"
+scopes = { Country = { aliases = { country } } State = { aliases = { state } } }
+links = { controller = { output_scope = country input_scopes = state } }
+"#;
+    let rules = format!("{scopes}{RULES}");
+    let idx = vars(&["treasury"]);
+    let opts = Opts {
+        game: Some(game),
+        ..with_index(&idx)
+    };
+    codes(&rules, &format!("foo = {{ ref = {value} }}"), &opts).contains(&"CW246".to_string())
+}
+
+#[test]
+fn an_unset_variable_in_another_scope_is_cw246() {
+    for value in [
+        "ROOT.tresury",
+        "global.tresury",
+        "GER.tresury",
+        "42.tresury",
+        "FROM.controller.tresury",
+        "event_target:buyer.tresury",
+        "event_target:buyer.controller.tresury",
+        "var:tresury",
+        "var:buyer.tresury",
+        "ROOT.var:tresury",
+        "ROOT.tresury@GER",
+        "tresury@var:buyer",
+        "ROOT.tresury^0",
+        "\"ROOT.tresury\"",
+    ] {
+        assert!(reads_unset(value, Game::Hoi4), "{value}");
+        assert!(!reads_unset(value, Game::Stellaris), "{value}");
+    }
+}
+
+#[test]
+fn a_value_with_a_scope_that_may_be_set_is_clean() {
+    for value in [
+        "ROOT.treasury",
+        "ROOT.Treasury@GER",
+        "var:treasury",
+        "event_target:buyer.treasury",
+        "GER.faction_leader",
+        "GER.party_popularity@democratic",
+        // A scope is a number too: the ID of its country or state.
+        "FROM.FROM",
+        "ROOT.controller",
+        "event_target:buyer",
+        // Only the game can resolve these.
+        "constant:costs.tresury",
+        "token:tresury",
+        "$TAG$.tresury",
+        "[ROOT.GetTag].tresury",
+        "ROOT.tresury_[THIS.GetTag]",
+        "{ value = treasury multiply = 2 }",
+    ] {
+        assert!(!reads_unset(value, Game::Hoi4), "{value}");
+    }
+}
+
+/// What is reported for `foo = { effect }`.
+fn target_errors(effect: &str, opts: &Opts) -> Vec<String> {
+    let rules = r#"
+types = { type[foo] = { path = "game/common/foo" } }
+values = {
+    value[variable] = { faction_leader opinion@enum[country_tags] }
+    value[array] = { players }
+}
+scopes = { Country = { aliases = { country } } State = { aliases = { state } } }
+links = {
+    controller = { output_scope = country input_scopes = state }
+    global = { output_scope = any input_scopes = any }
+}
+foo = { alias_name[effect] = alias_match_left[effect] }
+alias[effect:scope_field] = { alias_name[effect] = alias_match_left[effect] }
+alias[effect:transfer_state] = scope[any]
+alias[effect:add] = variable_field
+alias[effect:targets] = {
+    ## cardinality = 0..inf
+    scope[any]
+}
+"#;
+    let errors = validate(rules, &format!("foo = {{ {effect} }}"), opts).into_iter();
+    errors.map(|error| error.message).collect()
+}
+
+#[test]
+fn an_unset_variable_that_stands_for_a_scope_is_cw246() {
+    let mut idx = vars(&["treasury", "buyer"]);
+    idx.complete = true;
+    for (effect, unset) in [
+        ("var:byuer = { add = 1 }", "var:byuer"),
+        ("var:byuer^0 = { add = 1 }", "var:byuer"),
+        ("var:ROOT.byuer = { add = 1 }", "var:ROOT.byuer"),
+        ("var:byuer.controller = { add = 1 }", "var:byuer"),
+        ("var:buyer.byuer = { add = 1 }", "var:buyer.byuer"),
+        ("ROOT.var:byuer = { add = 1 }", "ROOT.var:byuer"),
+        ("transfer_state = var:byuer", "var:byuer"),
+        ("transfer_state = \"var:byuer\"", "var:byuer"),
+        ("targets = { var:buyer var:byuer }", "var:byuer"),
+        ("transfer_state = var:byuer@GER^0", "var:byuer@GER"),
+        ("transfer_state = var:buyer^0.byuer", "var:buyer^0.byuer"),
+        // A number field reads it too, and reports it once.
+        ("add = var:byuer", "var:byuer"),
+        ("add = var:byuer@GER", "var:byuer@GER"),
+        ("add = var:byuer.treasury", "var:byuer"),
+        ("add = opinion@var:byuer", "var:byuer"),
+    ] {
+        let expected = [format!("The variable {unset} has not been set")];
+        let found = target_errors(effect, &with_index(&idx));
+        assert_eq!(found, expected, "{effect}");
+    }
+}
+
+#[test]
+fn a_variable_that_may_stand_for_a_scope_is_clean() {
+    let mut idx = vars(&["treasury", "buyer"]);
+    idx.complete = true;
+    for effect in [
+        "var:buyer = { add = 1 }",
+        "VAR:Buyer^0 = { add = 1 }",
+        "var:ROOT.buyer.controller = { add = 1 }",
+        "var:GER.buyer = { add = 1 }",
+        "transfer_state = var:faction_leader",
+        "transfer_state = var:buyer@GER",
+        "transfer_state = var:buyer^i",
+        "add = opinion@var:buyer",
+        // The game fills this array itself.
+        "var:global.players^0 = { add = 1 }",
+        "add = global.players^num",
+        // Only the game can resolve these.
+        "transfer_state = var:buyer_[THIS.GetTag]",
+        "transfer_state = var:$TARGET$",
+    ] {
+        let found = target_errors(effect, &with_index(&idx));
+        assert!(found.is_empty(), "{effect}: {found:?}");
+    }
+
+    let unset = "var:byuer = { add = 1 }";
+    let switched_off = Opts {
+        var_checks: false,
+        ..with_index(&idx)
+    };
+    assert!(target_errors(unset, &switched_off).is_empty());
+    let other_game = Opts {
+        game: Some(Game::Stellaris),
+        ..with_index(&idx)
+    };
+    assert!(target_errors(unset, &other_game).is_empty());
+    idx.complete = false;
+    assert!(target_errors(unset, &with_index(&idx)).is_empty());
+}
+
 #[test]
 fn numeric_value_is_never_cw246() {
     let c = codes(
@@ -358,6 +514,11 @@ alias[effect:while_loop] = {
 }
 ## scope = any
 alias[effect:use_var] = variable_field
+## scope = any
+alias[effect:check_variable] = {
+    ## cardinality = 1..inf
+    value[variable] = scalar
+}
 "#;
 
 #[test]
@@ -439,6 +600,107 @@ fn other_loop_variant_seeds_implicit_vars() {
         &with_index(&vars(&["my_existing_var"])),
     );
     assert!(!c.contains(&"CW246".to_string()), "got: {:?}", c);
+}
+
+#[test]
+fn loop_var_as_a_key_is_clean() {
+    let mut idx = vars(&["my_existing_var"]);
+    idx.complete = true;
+    let c = codes(
+        LOOP_RULES,
+        "foo = { for_each_loop = { array = my_arr value = my_elem check_variable = { my_elem > 1 } } }",
+        &with_index(&idx),
+    );
+    assert_eq!(c, Vec::<String>::new());
+}
+
+// ── Variables named by a key: `check_variable = { my_var > 1 }` ─────────────
+
+const KEY_RULES: &str = r#"
+types = { type[foo] = { path = "game/common/foo" } }
+values = { value[variable] = { num_days party_popularity@<ideology> sabotaged_<resource> } }
+foo = {
+    ## cardinality = 0..1
+    check_variable = {
+        ## cardinality = 1..inf
+        value[variable] = scalar
+    }
+    ## cardinality = 0..1
+    random_list = {
+        ## cardinality = 0..inf
+        int = { x = int }
+        ## cardinality = 0..inf
+        value[variable] = { x = int }
+    }
+}
+"#;
+
+/// The findings for `foo = { body }`, where only `my_var` and `area_@FROM` are set.
+fn key_findings(body: &str, base_game: bool) -> Vec<ValidationError> {
+    let mut idx = vars(&["my_var", "area_@FROM"]);
+    idx.complete = base_game;
+    let script = format!("foo = {{ {body} }}");
+    validate(KEY_RULES, &script, &with_index(&idx))
+}
+
+#[test]
+fn a_key_that_names_an_unset_variable_is_cw246() {
+    for body in [
+        "check_variable = { my_vra > 1 }",
+        "check_variable = { my_var > 1 my_vra < 5 }",
+        "check_variable = { \"my_vra\" > 1 }",
+        "check_variable = { ROOT.my_vra > 1 }",
+        "check_variable = { var:my_vra > 1 }",
+        "check_variable = { my_vra@FROM > 1 }",
+        "check_variable = { my_vra^0 > 1 }",
+        "random_list = { 5 = { x = 1 } my_vra = { x = 1 } }",
+    ] {
+        assert_eq!(error_codes(&key_findings(body, true)), ["CW246"], "{body}");
+        assert!(
+            key_findings(body, false).is_empty(),
+            "{body}, base game not loaded"
+        );
+    }
+}
+
+#[test]
+fn a_key_that_may_name_a_variable_is_clean() {
+    for name in [
+        "my_var",
+        "MY_VAR",
+        "\"my_var\"",
+        "ROOT.my_var",
+        "var:my_var",
+        "my_var@FROM",
+        "my_var^ROOT.my_vra",
+        "my_var?0",
+        "area_GER",
+        "num_days",
+        "global.num_days",
+        "GER.party_popularity@democratic",
+        "sabotaged_oil",
+        "0.5",
+        "$VAR$",
+        "my_vra_$TAG$",
+        "[Root.GetTag]_vra",
+        "event_target:my_target.my_vra",
+    ] {
+        for body in [
+            format!("check_variable = {{ {name} > 1 }}"),
+            format!("random_list = {{ {name} = {{ x = 1 }} }}"),
+        ] {
+            let found = key_findings(&body, true);
+            assert!(found.is_empty(), "{body}: {:?}", error_codes(&found));
+        }
+    }
+}
+
+#[test]
+fn an_unset_key_is_underlined_without_its_block() {
+    let found = key_findings("random_list = { my_vra = { x = 1 } }", true);
+    let start = "foo = { random_list = { ".len() as u16;
+    let ranges: Vec<_> = found.iter().map(|e| (e.col, e.end)).collect();
+    assert_eq!(ranges, [(start, Some((1, start + 6)))]);
 }
 
 // ── Issue #306: base-game variables must resolve in the LSP (#306) ───────────
@@ -567,7 +829,7 @@ fn keyed_variable_field_accepts_references_and_dynamic_values() {
     ] {
         let c = codes(
             BOUNDS_RULES,
-            &format!("foo = {{ key = {value} }}"),
+            &format!("@my_const = 1 foo = {{ key = {value} }}"),
             &with_index(&vars(&["my_var"])),
         );
         assert!(c.is_empty(), "dynamic {value}: {c:?}");

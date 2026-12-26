@@ -122,7 +122,9 @@ suite("watchedFiles", () => {
 			path.resolve(__dirname, "../../../engine/crates/lsp/src/paths.rs"),
 			"utf8",
 		);
-		const cwt = /fn is_cwt_file[^}]*ends_with\("\.(\w+)"\)/.exec(lspPaths);
+		const cwt = /fn is_cwt_file[^}]*eq_ignore_ascii_case\("(\w+)"\)/.exec(
+			lspPaths,
+		);
 		assert.ok(cwt, "is_cwt_file moved; update this parser");
 		assert.strictEqual(CWT_WATCH_GLOB, `**/*.${cwt[1]}`);
 	});

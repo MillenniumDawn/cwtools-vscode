@@ -1,3 +1,6 @@
+//! The layer between stdio and the handlers: reads bounded messages, runs requests in parallel
+//! and keeps document notifications in order.
+
 use std::future::Future;
 use std::io;
 use std::pin::Pin;

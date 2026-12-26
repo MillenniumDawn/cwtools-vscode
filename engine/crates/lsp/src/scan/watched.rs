@@ -7,7 +7,7 @@ use tower_lsp::lsp_types::*;
 use crate::Backend;
 use crate::command_progress::ScanOutcome;
 use crate::paths::{is_province_map, is_resource_file, is_stray_loc_file, uri_to_path_str};
-use crate::validate::{NameTokens, name_tokens};
+use crate::validate::{NameTokens, export_name_tokens, name_tokens};
 
 const WATCHED_FOLDER_EXPANSION_MAX_ENTRIES: usize = 10_000;
 
@@ -258,7 +258,6 @@ impl Backend {
             // open-doc edit path's job (#90).
             let mut changed_loc_keys: HashSet<String> = HashSet::new();
             let mut refresh_features = !deletes.is_empty();
-            let mut removed_files = !deletes.is_empty();
             if !deletes.is_empty() {
                 let outcome = self.process_watched_deletes(&deletes).await;
                 changed_loc_keys.extend(outcome.changed_loc_keys);
@@ -288,7 +287,6 @@ impl Backend {
                 self.hold_from_async(crate::state::HoldPoint::WatchedFile);
                 if self.is_ignored_uri(&uri) {
                     refresh_features = true;
-                    removed_files = true;
                     self.clear_ignored_file_state(&uri);
                     if let Ok(uri_obj) = Url::parse(&uri) {
                         self.publish_if_closed(uri_obj, Vec::new(), None).await;
@@ -328,14 +326,26 @@ impl Backend {
                             changed_loc_keys.extend(changed);
                             diagnostics
                         } else {
-                            self.parse_and_validate(
-                                &uri,
-                                &text,
-                                crate::ValidateTrigger::Watched,
-                                None,
-                            )
-                            .await
-                            .0
+                            let exports = || {
+                                let info = self.state.info_service.read();
+                                let names = export_name_tokens(&info, &uri);
+                                (info.export_fingerprint(&uri), names)
+                            };
+                            let (before, mut names) = exports();
+                            let (diagnostics, _) = self
+                                .parse_and_validate(
+                                    &uri,
+                                    &text,
+                                    crate::ValidateTrigger::Watched,
+                                    None,
+                                )
+                                .await;
+                            let (after, names_after) = exports();
+                            if before != after {
+                                names.extend(names_after);
+                                self.state.pending_export_sweep.lock().add(names);
+                            }
+                            diagnostics
                         };
                         refresh_features = true;
                         if let Some(sig) = sig {
@@ -363,13 +373,9 @@ impl Backend {
                     }
                 }
             }
-            if removed_files {
-                // Removed definitions queue name changes the alias-key index still holds; one
-                // refresh per batch drops the references to them (#1651).
-                self.refresh_alias_key_index();
-            }
             let sweep_pending = !changed_loc_keys.is_empty()
                 || !self.state.pending_changed_names.lock().is_empty()
+                || self.state.pending_export_sweep.lock().pending
                 || resources_changed
                 || index_changed;
             if sweep_pending {
@@ -383,14 +389,18 @@ impl Backend {
                 }
                 let queued: NameTokens =
                     { self.state.pending_changed_names.lock().drain().collect() };
-                if resources_changed || index_changed || !queued.is_empty() {
-                    let generation = self.state.edit_generation.load(Ordering::Relaxed);
-                    // Any filepath can resolve differently after a resource change or an added
-                    // or dropped index entry, so those sweeps have no name scope (#1023, #1067).
-                    let scope = (!(resources_changed || index_changed)).then_some(&queued);
-                    self.revalidate_open_dependents("", generation, scope).await;
-                    self.sweep_pending_exports(generation).await;
+                {
+                    let mut pending = self.state.pending_export_sweep.lock();
+                    if resources_changed || index_changed {
+                        // Any filepath can resolve differently after a resource change or an
+                        // added or dropped index entry, so no name limits this (#1023, #1067).
+                        pending.add(NameTokens::default());
+                    } else if !queued.is_empty() {
+                        pending.add(queued);
+                    }
                 }
+                let generation = self.state.edit_generation.load(Ordering::Relaxed);
+                self.sweep_pending_exports(generation).await;
             }
             if province_files_moved {
                 tokio::task::block_in_place(|| self.reload_province_snapshot());
@@ -698,11 +708,16 @@ impl Backend {
             .filter_map(|uri| self.workspace_rel_for_deleted(uri))
             .collect();
         let removed_file_index = self.remove_deleted_rels_from_file_index(rels);
+        let mut removed_names = NameTokens::default();
         {
             let mut info = self.state.info_service.write();
             for uri in deletes {
+                removed_names.extend(export_name_tokens(&info, uri));
                 info.clear_file(uri);
             }
+        }
+        if !removed_names.is_empty() {
+            self.state.pending_export_sweep.lock().add(removed_names);
         }
         let mut removed_loc_keys = HashSet::new();
         {

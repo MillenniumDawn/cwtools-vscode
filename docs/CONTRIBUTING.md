@@ -83,8 +83,9 @@ tracks a branch. A fresh cache is a `git init` plus a shallow fetch of that one
 commit, and a cache already holding the selected pin is left alone.
 
 `rules-pins.json` is the same thing for versions up to 4.2.0. They fetch Stellaris
-and EU4 from the old `cwtools` repos, which do not have our commits, so those two
-pins must not move there. They also reject any other list of games, so keep all nine.
+and EU4 from the old `cwtools` repos, which do not have our commits, and they cannot
+read the HOI4 rules from `5b29d97` on, so those three pins must not move there. They
+also reject any other list of games, so keep all nine.
 
 On activation, the extension checks the reviewed manifest in the background
 and uses the newest valid result. The manifest can change only a known game's
@@ -100,7 +101,7 @@ python3 scripts/build/rules_pins.py
 
 It reads each repo's default branch head, rewrites `games.ts` and
 `rules-pins-v2.json`, and increments the manifest revision. Every move except
-Stellaris and EU4 is copied to `rules-pins.json`, which counts its own revisions.
+Stellaris, EU4 and HOI4 is copied to `rules-pins.json`, which counts its own revisions.
 [`rules-pins.yml`](../.github/workflows/rules-pins.yml) runs the same script weekly
 and opens a PR with a compare link for everything that moved. Read those diffs
 before merging: the commits in both manifests are what installed extensions fetch
@@ -108,6 +109,10 @@ on their next activation. Nothing auto-merges here.
 
 Pass `--game hoi4`, or fill in the workflow's **game** input, to refresh one game. Use
 it to ship a merged `cwtools-hoi4-config` change without waiting for the Monday run.
+
+Before you move the HOI4 pin, validate a mod and the base game's own files with the old
+and the new rules, using the latest released `cwtools` and `--vanilla`. CI has no base
+game, so it cannot notice rules that report script the game itself uses.
 
 The workflow opens no PR when the engine tests reject the new rules, and one game's bad
 commit holds back all of them. Add that commit to `REJECTED_HEADS` in `rules_pins.py`
@@ -162,7 +167,7 @@ python scripts/build/python_coverage.py
 
 The weekly Python tooling dependency audit checks the locked dev group with uv 0.13.9 against OSV for Linux x86-64, Windows x86-64, and macOS ARM64 Python 3.12. It prints the check time and each target. This is contributor/release tooling, not the shipped extension runtime. Advisories and lookup errors both fail the audit; inspect the uv output before deciding what needs an upgrade. Other interpreter and architecture combinations are not covered by that scheduled check.
 
-The `Python lint & tests` CI job runs that list, with pytest under the
+The `Python, workflows & dependencies` CI job runs that list, with pytest under the
 coverage script, and the `Non-UI tests` jobs run pytest on Windows (CI) and macOS
 (the [macOS workflow](../.github/workflows/macos.yml)) from the same lock. mypy is in strict mode and pylint has to stay at 10.00.
 Activation above is only for running the individual tools by hand. Once the
@@ -262,6 +267,7 @@ The Rust side has its own suite and its own gates:
 cd engine
 cargo fmt --all
 cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo doc --workspace --no-deps --document-private-items
 cargo test --workspace
 ```
 
@@ -278,8 +284,21 @@ The Linux client job runs lint, type checks and Node coverage before building th
 server and client. It runs `vscode-floor`, then `rules-sync` against the offline
 fixture, then `watched`, `parent-language`, `gate-descriptor` and `gate-disabled`. The `live` label runs once,
 together with `host`, `restart`, and `multi-root` under coverage; `host` includes the smoke, hover and completion suites against
-the real server. The engine suite, cargo-deny and diagnostics guards run
-alongside these client checks. After the first green run, require the GitHub Actions status check `PR checks` on `main`. This aggregate rejects missing, failed and cancelled PR jobs. Bot PRs must run CI too: approve the check run if prompted, or push an update with a maintainer or App token before merging. See [`.github/workflows/ci.yml`](../.github/workflows/ci.yml).
+the real server. After the first green run, require the GitHub Actions status check `PR checks` on `main`. This aggregate rejects missing, failed and cancelled PR jobs, and a skipped job that the change scope did not rule out. Bot PRs must run CI too: approve the check run if prompted, or push an update with a maintainer or App token before merging. See [`.github/workflows/ci.yml`](../.github/workflows/ci.yml).
+
+A pull request runs only the jobs its files can affect. The `Change scope` job
+decides, and a push to `main` always runs all of them:
+
+| Job | Runs when the pull request changes |
+| --- | --- |
+| Python, workflows & dependencies | anything |
+| build (client, host tests, VSIX) | anything but docs |
+| Non-UI tests (windows-latest) | anything outside `engine/` and docs |
+| Rust lint & MSRV | the engine, the guards or a workflow |
+| Rust tests, coverage & fuzz seeds (Linux) | the engine, the guards or a workflow |
+| Rust tests & vanilla guard (Windows) | the engine, the guards or a workflow |
+| Diagnostics guards (vanilla, Stellaris, Millennium Dawn) | the engine, the guards or a workflow |
+| PR checks | anything; it fails unless every job above passed or the change scope ruled it out |
 
 The structural package gate, `python3 scripts/smoke_test_vsix.py artifacts/vsix`,
 requires the exact nonempty executable the host resolves in each platform
