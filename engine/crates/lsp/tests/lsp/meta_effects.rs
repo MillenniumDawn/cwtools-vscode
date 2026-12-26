@@ -11,9 +11,11 @@ const RULES: &str = r#"
 types = {
     type[scripted_effect] = { path = "game/common/scripted_effects" }
     type[idea] = { path = "game/common/ideas" }
+    type[scripted_loc] = { name_field = "name" path = "game/common/scripted_localisation" }
 }
 ### Gives an idea.
 alias[effect:add_ideas] = <idea>
+alias[effect:log] = scalar
 alias[effect:if] = {
     limit = { alias_name[trigger] = alias_match_left[trigger] }
     alias_name[effect] = alias_match_left[effect]
@@ -29,11 +31,14 @@ alias[trigger:meta_trigger] = {
 }
 scripted_effect = { alias_name[effect] = alias_match_left[effect] }
 idea = { cost = int }
+scripted_loc = { name = scalar }
 "#;
 
 const EFFECTS: &str = "common/scripted_effects/effects.txt";
 const IDEAS: &str = "common/ideas/ideas.txt";
 const IDEAS_TEXT: &str = "some_idea = { cost = 1 }\nother_idea = { cost = 2 }\n";
+const TEXTS: &str = "common/scripted_localisation/texts.txt";
+const TEXTS_TEXT: &str = "defined_text = { name = my_text }\n";
 
 /// Between `«` and `»` stands the field `IDEA` of the first block, and between `‹` and `›` each
 /// place that it fills in. Any other `IDEA` is something else.
@@ -91,7 +96,7 @@ fn plain(marked: &str) -> String {
 }
 
 fn start(text: &str) -> TestServer {
-    let files = [(EFFECTS, text), (IDEAS, IDEAS_TEXT)];
+    let files = [(EFFECTS, text), (IDEAS, IDEAS_TEXT), (TEXTS, TEXTS_TEXT)];
     let builder = feature_builder(RULES, &files, json!({}));
     feature_start(builder, &files, &[EFFECTS])
 }
@@ -265,14 +270,15 @@ fn a_name_means_nothing_outside_of_the_brackets() {
     server.stop();
 }
 
+/// `[my_text]` in a message is a text that script defines. No field fills it in.
 #[test]
-fn a_name_without_a_field_is_only_in_the_text() {
-    let text = plain(TWO_BLOCKS);
-    let mut server = start(&text);
-    let (line, column) = place_of(&text, "LATER");
-    let place = (line, column..column + 5);
-    assert_eq!(definition(&mut server, (line, column)), []);
-    assert_eq!(references(&mut server, (line, column), true), [place]);
+fn a_name_without_a_field_is_a_word_like_any_other() {
+    let text = "effects = {\n\tmeta_effect = {\n\t\ttext = { log = \"[my_text]\" }\n\t}\n}\n";
+    let mut server = start(text);
+    let at = place_of(text, "my_text");
+    let answer = ask(&mut server, "definition", at, json!({}));
+    let uri = json!(server.uri(TEXTS));
+    assert_eq!(answer["result"][0]["uri"], uri, "{answer}");
     server.stop();
 }
 
@@ -352,7 +358,9 @@ fn completion_offers_the_names_in_brackets() {
 
 #[test]
 fn completion_offers_the_fields_that_the_text_needs() {
-    let text = "text = { add_ideas = [IDEA]_[LEVEL] add_ideas = [idea]_[KIND] }";
+    // A name in quotes is mostly a command, as in a text of the localisation.
+    let text =
+        "text = { add_ideas = [IDEA]_[LEVEL] add_ideas = [idea]_[KIND] log = \"[GetYear]\" }";
     for block in [
         format!("{text}\n|\nLEVEL = 2"),
         format!("{text}\nLEVEL = 2\nK|"),

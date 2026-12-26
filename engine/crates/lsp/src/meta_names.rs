@@ -83,6 +83,7 @@ struct Place {
     name: String,
     line0: u32,
     col: u32,
+    in_quotes: bool,
 }
 
 impl Place {
@@ -156,6 +157,7 @@ impl MetaBlocks {
                         name,
                         line0: line.saturating_sub(1),
                         col: col.into(),
+                        in_quotes: false,
                     };
                     block
                         .fields
@@ -167,14 +169,15 @@ impl MetaBlocks {
         Self(blocks)
     }
 
-    /// The name at `at` and the block it belongs to.
+    /// The name at `at` and the block it belongs to. `None` for one that no field fills in, as
+    /// it may name something else, such as the scripted text `[my_text]`.
     fn name_at(&self, at: (u32, u16)) -> Option<(&MetaBlock, &Place)> {
         let mut uses = self.0.iter().flat_map(|block| &block.uses);
         if let Some(here) = uses.find(|place| place.is_at(at, 1)) {
             // An outer block runs before those in its text, so its fields come first.
             let mut blocks = self.0.iter().filter(|block| block.in_text);
-            let owner = blocks.clone().find(|block| block.fills_in(&here.name));
-            return Some((owner.or_else(|| blocks.next())?, here));
+            let owner = blocks.find(|block| block.fills_in(&here.name))?;
+            return Some((owner, here));
         }
         let block = self.0.last()?;
         let (here, _) = block.fields.iter().find(|(place, _)| place.is_at(at, 0))?;
@@ -204,13 +207,14 @@ impl MetaBlocks {
             .collect()
     }
 
-    /// The fields that the block still lacks for the names in its text.
+    /// The fields that the block still lacks for the names in its text. A name in quotes is mostly
+    /// a command, such as `log = "[GetDateText]"`.
     pub(crate) fn field_items(&self) -> Vec<CompletionItem> {
         let Some(block) = self.0.last().filter(|block| !block.in_text) else {
             return Vec::new();
         };
         let mut missing: Vec<&Place> = Vec::new();
-        for place in &block.uses {
+        for place in block.uses.iter().filter(|place| !place.in_quotes) {
             if !block.fills_in(&place.name) && !missing.iter().any(|known| known.is(&place.name)) {
                 missing.push(place);
             }
@@ -246,30 +250,29 @@ fn names_between(text: &str, range: &SourceRange) -> Vec<Place> {
     (0..=end.0)
         .zip(text.lines())
         .skip(start.0 as usize)
-        .flat_map(|(line0, line)| {
-            let place = move |(name, col): (&str, u32)| Place {
-                name: name.to_string(),
-                line0,
-                col,
-            };
-            names_in_line(line).map(place)
-        })
+        .flat_map(|(line0, line)| names_in_line(line0, line))
         .filter(|name| (start..end).contains(&(name.line0, name.col)))
         .collect()
 }
 
-/// Each `[NAME]` in a line of script and the char column of the name.
-fn names_in_line(line: &str) -> impl Iterator<Item = (&str, u32)> {
+/// Each `[NAME]` in a line of script.
+fn names_in_line(line0: u32, line: &str) -> impl Iterator<Item = Place> {
     let mut quoted = false;
     let comment = line.find(|c| {
         quoted ^= c == '"';
         c == '#' && !quoted
     });
     let code = &line[..comment.unwrap_or(line.len())];
-    code.match_indices('[').filter_map(|(open, _)| {
-        let (name, _) = code[open + 1..].split_once(']')?;
-        let col = code[..=open].chars().count() as u32;
-        (!name.is_empty() && name.chars().all(is_name_char)).then_some((name, col))
+    code.match_indices('[').filter_map(move |(open, _)| {
+        let (before, name) = code.split_at(open + 1);
+        let (name, _) = name.split_once(']')?;
+        let place = || Place {
+            name: name.to_string(),
+            line0,
+            col: before.chars().count() as u32,
+            in_quotes: before.matches('"').count() % 2 == 1,
+        };
+        (!name.is_empty() && name.chars().all(is_name_char)).then(place)
     })
 }
 
