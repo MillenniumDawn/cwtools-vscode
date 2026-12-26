@@ -337,7 +337,8 @@ pub(crate) fn is_meta_effect(leaf: &Leaf, table: &StringTable) -> bool {
 }
 
 /// Fills the parameters of a `meta_effect` into the names that its `text` adds to `sets`: with
-/// `TAG = "[ROOT.GetTag]"`, `[TAG]_REB` is `[ROOT.GetTag]_REB`.
+/// `TAG = "[ROOT.GetTag]"`, `[TAG]_REB` is `[ROOT.GetTag]_REB`. The game reads a word without
+/// quotes as a variable, so `[YEAR]` can be anything with `YEAR = my_variable`.
 pub(crate) fn fill_parameters(
     meta_effect: &[Child],
     arena: &Arena,
@@ -347,11 +348,16 @@ pub(crate) fn fill_parameters(
     for child in meta_effect {
         let Child::Leaf(idx) = child else { continue };
         let leaf = &arena.leaves[*idx as usize];
+        if !matches!(leaf.value, Value::QString(_) | Value::Int(_)) {
+            continue;
+        }
         let key = table.get_string(leaf.key.normal).unwrap_or_default();
         let (parameter, value) = (format!("[{key}]"), leaf_value_string(&leaf.value, table));
-        for name in sets.values_mut().flatten() {
-            if name.contains(&parameter) {
-                *name = name.replace(&parameter, unquote(&value));
+        for (set, names) in &mut *sets {
+            for name in names.iter_mut().filter(|name| name.contains(&parameter)) {
+                // The value may have a scope, as in `FLAG = "my_flag@ROOT"`.
+                let filled = name.replace(&parameter, unquote(&value));
+                *name = member_name(set, &filled).to_string();
             }
         }
     }
@@ -885,7 +891,9 @@ alias[effect:set_country_flag] = {
     fn the_parameters_of_a_meta_effect_are_filled_into_its_names() {
         let table = StringTable::new();
         let rs = ruleset_from(
-            "alias[effect:set_cosmetic_tag] = value_set[cosmetic_tag]\n",
+            "alias[effect:set_cosmetic_tag] = value_set[cosmetic_tag]\n\
+             alias[effect:set_country_flag] = value_set[country_flag]\n\
+             alias[effect:add_to_array] = { value_set[array] = scalar }\n",
             &table,
         );
         let file = parse_string(
@@ -897,11 +905,17 @@ alias[effect:set_country_flag] = {
                 set_cosmetic_tag = [TAG]_[KIND]_[LEVEL]
             }
             set_cosmetic_tag = [OTHER]_REB
-            meta_effect = { text = { set_cosmetic_tag = EFS_[TAG] } TAG = GER }
+            set_cosmetic_tag = union_[YEAR]
+            set_country_flag = [FLAG]
+            add_to_array = { [ARRAY] = THIS }
+            meta_effect = { text = { set_cosmetic_tag = EFS_[TAG] } TAG = "GER" }
         }
         TAG = "[ROOT.GetTag]"
-        KIND = AUTH
+        KIND = "AUTH"
         LEVEL = 2
+        YEAR = election_year
+        FLAG = "my_flag@ROOT"
+        ARRAY = "ROOT.my_array"
     }
 }"#,
             &table,
@@ -909,7 +923,17 @@ alias[effect:set_country_flag] = {
         let got = crate::collect_variables_and_value_sets(&file, &rs, &table, None).value_sets;
         let mut names = got["cosmetic_tag"].clone();
         names.sort_unstable();
-        assert_eq!(names, ["EFS_GER", "[OTHER]_REB", "[ROOT.GetTag]_AUTH_2"]);
+        assert_eq!(
+            names,
+            [
+                "EFS_GER",
+                "[OTHER]_REB",
+                "[ROOT.GetTag]_AUTH_2",
+                "union_[YEAR]"
+            ]
+        );
+        assert_eq!(got["country_flag"], ["my_flag"]);
+        assert_eq!(got["array"], ["my_array"]);
     }
 
     #[test]
