@@ -201,6 +201,21 @@ mod tests {
     #[test]
     fn test_lang_display() {
         assert_eq!(format!("{}", Lang::Default), "default");
-        assert_eq!(format!("{}", Lang::BrazPor), "braz_por");
+        for name in [
+            "english",
+            "french",
+            "german",
+            "spanish",
+            "russian",
+            "polish",
+            "braz_por",
+            "simp_chinese",
+            "japanese",
+            "korean",
+            "turkish",
+        ] {
+            let lang = Lang::from_name(name).expect(name);
+            assert_eq!(lang.to_string(), name);
+        }
     }
 }

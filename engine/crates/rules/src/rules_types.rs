@@ -2490,7 +2490,7 @@ pub enum RootRule {
 #[cfg(test)]
 mod alias_pattern_index_tests {
     use super::{
-        AliasPatternBuckets, NewField, Options, ParsedAliasPattern, PatternKind,
+        AliasPatternBuckets, LinkInput, NewField, Options, ParsedAliasPattern, PatternKind,
         RULE_BODY_INDEX_MIN_RULES, RootRule, RuleBody, RuleSet, RuleType,
     };
     use std::sync::Arc;
@@ -2636,6 +2636,33 @@ mod alias_pattern_index_tests {
         assert_eq!(index.cardinality_index(&body, "missing"), None);
         assert!(index.has_leaf_value());
         assert!(!index.has_value_clause());
+    }
+
+    #[test]
+    fn links_with_one_prefix_take_the_types_of_each() {
+        let link = |prefix: Option<&str>, sources: &[&str]| LinkInput {
+            name: "link".to_string(),
+            output_scope: None,
+            input_scopes: Vec::new(),
+            prefix: prefix.map(str::to_string),
+            from_data: true,
+            data_source: sources.iter().map(|source| source.to_string()).collect(),
+        };
+        let mut ruleset = RuleSet::new();
+        ruleset.link_inputs = vec![
+            link(Some("sp:"), &["<special_project>"]),
+            link(Some("var:"), &["value[variable]"]),
+            link(None, &["<state>"]),
+            link(Some("sp:"), &["<raid>", "enum[tags]"]),
+        ];
+        ruleset.reindex();
+        assert_eq!(
+            ruleset.type_links(),
+            [(
+                "sp:".to_string(),
+                vec!["special_project".to_string(), "raid".to_string()]
+            )]
+        );
     }
 
     #[test]
