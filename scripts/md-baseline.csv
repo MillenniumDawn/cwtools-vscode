@@ -28,61 +28,61 @@ common/abilities/generic_leader_abilities.txt,651,Warning,CW100,Localisation key
 common/abilities/generic_leader_abilities.txt,652,Warning,CW100,Localisation key ABILITY_DEEPER_DIG_IN_DESC is not defined for any language
 common/abilities/generic_leader_abilities.txt,694,Warning,CW100,Localisation key ABILITY_ROTATING_RESERVES is not defined for any language
 common/abilities/generic_leader_abilities.txt,695,Warning,CW100,Localisation key ABILITY_ROTATING_RESERVES_DESC is not defined for any language
-common/ai_navy/taskforce/BRA_taskforce_templates.txt,3,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/BRA_taskforce_templates.txt,41,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/BRA_taskforce_templates.txt,67,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/BRA_taskforce_templates.txt,90,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/CHI_taskforce_templates.txt,119,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/CHI_taskforce_templates.txt,26,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/CHI_taskforce_templates.txt,58,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/CHI_taskforce_templates.txt,96,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/ENG_taskforce_templates.txt,128,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/ENG_taskforce_templates.txt,151,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/ENG_taskforce_templates.txt,3,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/FRA_taskforce_templates.txt,102,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/FRA_taskforce_templates.txt,128,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/FRA_taskforce_templates.txt,3,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/GER_taskforce_templates.txt,3,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/GER_taskforce_templates.txt,38,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/GER_taskforce_templates.txt,64,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/GRE_taskforce_templates.txt,3,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/GRE_taskforce_templates.txt,38,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/GRE_taskforce_templates.txt,61,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/ITA_taskforce_templates.txt,102,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/ITA_taskforce_templates.txt,3,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/ITA_taskforce_templates.txt,76,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/JAP_taskforce_templates.txt,3,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/JAP_taskforce_templates.txt,38,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/JAP_taskforce_templates.txt,99,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/MEX_taskforce_templates.txt,3,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/RAJ_taskforce_templates.txt,3,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/RAJ_taskforce_templates.txt,41,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/RAJ_taskforce_templates.txt,67,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/RAJ_taskforce_templates.txt,90,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/SOV_taskforce_templates.txt,122,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/SOV_taskforce_templates.txt,3,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/SOV_taskforce_templates.txt,47,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/SPR_taskforce_templates.txt,3,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/SPR_taskforce_templates.txt,70,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/SPR_taskforce_templates.txt,96,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/TAI_taskforce_templates.txt,29,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/TAI_taskforce_templates.txt,3,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/TAI_taskforce_templates.txt,55,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/TAI_taskforce_templates.txt,78,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/TUR_taskforce_templates.txt,3,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/TUR_taskforce_templates.txt,35,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/TUR_taskforce_templates.txt,58,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/USA_taskforce_templates.txt,143,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/USA_taskforce_templates.txt,166,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/USA_taskforce_templates.txt,192,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/USA_taskforce_templates.txt,3,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/USA_taskforce_templates.txt,44,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/generic_taskforce_templates.txt,101,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/generic_taskforce_templates.txt,176,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/generic_taskforce_templates.txt,196,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/generic_taskforce_templates.txt,2,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/generic_taskforce_templates.txt,291,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
-common/ai_navy/taskforce/generic_taskforce_templates.txt,51,Warning,CW242,"LeafValue ValueField(Enum(""ai_navy_missions"")) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/BRA_taskforce_templates.txt,3,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/BRA_taskforce_templates.txt,41,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/BRA_taskforce_templates.txt,67,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/BRA_taskforce_templates.txt,90,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/CHI_taskforce_templates.txt,119,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/CHI_taskforce_templates.txt,26,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/CHI_taskforce_templates.txt,58,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/CHI_taskforce_templates.txt,96,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/ENG_taskforce_templates.txt,128,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/ENG_taskforce_templates.txt,151,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/ENG_taskforce_templates.txt,3,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/FRA_taskforce_templates.txt,102,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/FRA_taskforce_templates.txt,128,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/FRA_taskforce_templates.txt,3,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/GER_taskforce_templates.txt,3,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/GER_taskforce_templates.txt,38,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/GER_taskforce_templates.txt,64,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/GRE_taskforce_templates.txt,3,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/GRE_taskforce_templates.txt,38,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/GRE_taskforce_templates.txt,61,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/ITA_taskforce_templates.txt,102,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/ITA_taskforce_templates.txt,3,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/ITA_taskforce_templates.txt,76,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/JAP_taskforce_templates.txt,3,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/JAP_taskforce_templates.txt,38,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/JAP_taskforce_templates.txt,99,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/MEX_taskforce_templates.txt,3,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/RAJ_taskforce_templates.txt,3,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/RAJ_taskforce_templates.txt,41,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/RAJ_taskforce_templates.txt,67,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/RAJ_taskforce_templates.txt,90,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/SOV_taskforce_templates.txt,122,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/SOV_taskforce_templates.txt,3,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/SOV_taskforce_templates.txt,47,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/SPR_taskforce_templates.txt,3,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/SPR_taskforce_templates.txt,70,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/SPR_taskforce_templates.txt,96,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/TAI_taskforce_templates.txt,29,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/TAI_taskforce_templates.txt,3,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/TAI_taskforce_templates.txt,55,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/TAI_taskforce_templates.txt,78,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/TUR_taskforce_templates.txt,3,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/TUR_taskforce_templates.txt,35,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/TUR_taskforce_templates.txt,58,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/USA_taskforce_templates.txt,143,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/USA_taskforce_templates.txt,166,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/USA_taskforce_templates.txt,192,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/USA_taskforce_templates.txt,3,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/USA_taskforce_templates.txt,44,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/generic_taskforce_templates.txt,101,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/generic_taskforce_templates.txt,176,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/generic_taskforce_templates.txt,196,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/generic_taskforce_templates.txt,2,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/generic_taskforce_templates.txt,291,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
+common/ai_navy/taskforce/generic_taskforce_templates.txt,51,Warning,CW242,"Bare value (one of naval_patrol, naval_strike, convoy_raiding, convoy_escort, mines_planting, mines_sweeping, training, naval_invasion_support) appears 2 time(s), expected at most 1"
 common/autonomous_states/MD_AFG_autonomies.txt,20,Warning,CW235,Modifier cic_to_overlord_factor has value 0. Modifiers are additive so likely doesn't do anything
 common/autonomous_states/MD_AFG_autonomies.txt,22,Warning,CW235,Modifier can_master_build_for_us has value 0. Modifiers are additive so likely doesn't do anything
 common/autonomous_states/MD_IRQ_autonomies.txt,22,Warning,CW235,Modifier can_master_build_for_us has value 0. Modifiers are additive so likely doesn't do anything
@@ -249,8 +249,8 @@ common/decisions/05_CHI_decisions.txt,7092,Warning,CW100,Localisation key naval_
 common/decisions/05_CHI_decisions.txt,8298,Information,CW272,'is_puppet' is often mixed up with is_subject. Verify that 'is_puppet' is the intended trigger
 common/decisions/05_SWE_decision.txt,991,Warning,CW100,Localisation key decision_cost_CP_25_pp_50 is not defined for any language
 common/decisions/05_afghanistan.txt,110,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
-common/decisions/05_australia.txt,1268,Error,CW240,"Field 'level' has value '6', expected Int { min: 1, max: 5 }"
-common/decisions/05_australia.txt,1274,Error,CW240,"Field 'level' has value '6', expected Int { min: 1, max: 5 }"
+common/decisions/05_australia.txt,1268,Error,CW240,"Field 'level' has value '6', expected a whole number between 1 and 5"
+common/decisions/05_australia.txt,1274,Error,CW240,"Field 'level' has value '6', expected a whole number between 1 and 5"
 common/decisions/05_australia.txt,1302,Warning,CW242,"Field 'name' appears 0 time(s), expected at least 1"
 common/decisions/05_australia.txt,592,Warning,CW242,"Field 'name' appears 0 time(s), expected at least 1"
 common/decisions/05_australia.txt,622,Warning,CW242,"Field 'name' appears 0 time(s), expected at least 1"
@@ -422,10 +422,31 @@ common/dynamic_modifiers/99_SAU_dynamic_modifiers.txt,245,Warning,CW246,The vari
 common/dynamic_modifiers/99_SAU_dynamic_modifiers.txt,258,Warning,CW246,The variable SAU_gip_op_cost has not been set
 common/dynamic_modifiers/99_SAU_dynamic_modifiers.txt,259,Warning,CW246,The variable SAU_gip_op_risk has not been set
 common/factions/goals/faction_goals_generic.txt,332,Warning,CW100,Localisation key resource_security_tech_bonus is not defined for any language
+common/factions/goals/faction_goals_long_term.txt,235,Error,CW104,is_core_of trigger used in incorrect scope. In country but expected state
+common/factions/goals/faction_goals_long_term.txt,236,Error,CW104,days_since_last_strategic_bombing trigger used in incorrect scope. In country but expected state
+common/factions/goals/faction_goals_long_term.txt,270,Error,CW104,is_core_of trigger used in incorrect scope. In country but expected state
+common/factions/goals/faction_goals_long_term.txt,271,Error,CW104,days_since_last_strategic_bombing trigger used in incorrect scope. In country but expected state
+common/factions/goals/faction_goals_long_term.txt,338,Error,CW104,is_fully_controlled_by trigger used in incorrect scope. In country but expected state
+common/factions/goals/faction_goals_long_term.txt,352,Error,CW104,is_fully_controlled_by trigger used in incorrect scope. In country but expected state
+common/factions/goals/faction_goals_long_term.txt,380,Error,CW104,is_fully_controlled_by trigger used in incorrect scope. In country but expected state
+common/factions/goals/faction_goals_long_term.txt,395,Error,CW104,is_fully_controlled_by trigger used in incorrect scope. In country but expected state
+common/factions/goals/faction_goals_long_term.txt,419,Error,CW104,is_core_of trigger used in incorrect scope. In country but expected state
+common/factions/goals/faction_goals_long_term.txt,435,Error,CW104,is_core_of trigger used in incorrect scope. In country but expected state
+common/factions/goals/faction_goals_long_term.txt,486,Error,CW104,is_fully_controlled_by trigger used in incorrect scope. In country but expected state
+common/factions/goals/faction_goals_long_term.txt,549,Warning,CW100,Localisation key FACTION is not defined for any language
+common/factions/goals/faction_goals_long_term.txt,558,Warning,CW100,Localisation key COLLECTION_AMOUNT_OF_COMMUNIST_CONTROLLED_STATES_SAME_CONTINENT is not defined for any language
+common/factions/goals/faction_goals_long_term.txt,567,Warning,CW100,Localisation key COLLECTION_AMOUNT_OF_COMMUNIST_CONTROLLED_STATES_SAME_CONTINENT is not defined for any language
+common/factions/goals/faction_goals_long_term.txt,605,Warning,CW100,Localisation key FACTION is not defined for any language
+common/factions/goals/faction_goals_long_term.txt,614,Warning,CW100,Localisation key COLLECTION_AMOUNT_OF_FASCIST_CONTROLLED_STATES_SAME_CONTINENT is not defined for any language
+common/factions/goals/faction_goals_long_term.txt,623,Warning,CW100,Localisation key COLLECTION_AMOUNT_OF_FASCIST_CONTROLLED_STATES_SAME_CONTINENT is not defined for any language
+common/factions/goals/faction_goals_long_term.txt,664,Warning,CW100,Localisation key FACTION is not defined for any language
+common/factions/goals/faction_goals_medium_term.txt,23,Warning,CW100,Localisation key COLLECTION_CONTINENTAL_EUROPE_DEFEATED_OR_FACTION_MEMBERS is not defined for any language
 common/factions/goals/faction_goals_medium_term.txt,254,Warning,CW100,Localisation key secure_east_asia_continent_goal_name is not defined for any language
 common/factions/goals/faction_goals_medium_term.txt,255,Warning,CW100,Localisation key secure_east_asia_continent_goal_desc is not defined for any language
+common/factions/goals/faction_goals_medium_term.txt,272,Warning,CW100,Localisation key COLLECTION_CONTINENTAL_EAST_ASIA_DEFEATED_OR_FACTION_MEMBERS is not defined for any language
 common/factions/goals/faction_goals_medium_term.txt,429,Warning,CW100,Localisation key airborne_corps_goal_name is not defined for any language
 common/factions/goals/faction_goals_medium_term.txt,430,Warning,CW100,Localisation key airborne_corps_goal_desc is not defined for any language
+common/factions/goals/faction_goals_short_term.txt,301,Error,CW104,is_fully_controlled_by trigger used in incorrect scope. In country but expected state
 common/factions/goals/faction_goals_short_term.txt,530,Warning,CW100,Localisation key GOAL_T_TRIGGER_A is not defined for any language
 common/factions/goals/faction_goals_short_term.txt,538,Warning,CW100,Localisation key GOAL_T_TRIGGER_A is not defined for any language
 common/factions/goals/faction_goals_short_term.txt,596,Warning,CW100,Localisation key GOAL_T_TRIGGER_B is not defined for any language
@@ -1519,8 +1540,14 @@ common/operations/00_operations.txt,126,Warning,CW100,Localisation key operation
 common/operations/00_operations.txt,127,Warning,CW100,Localisation key operation_rescue_general_desc is not defined for any language
 common/operations/00_operations.txt,1329,Warning,CW100,Localisation key operation_boost_resistance is not defined for any language
 common/operations/00_operations.txt,1330,Warning,CW100,Localisation key operation_boost_resistance_desc is not defined for any language
+common/operations/00_operations.txt,1372,Warning,CW100,Localisation key intelligency_agency_resistance_boost_tt is not defined for any language
+common/operations/00_operations.txt,1383,Warning,CW100,Localisation key intelligency_agency_resistance_boost_tt is not defined for any language
+common/operations/00_operations.txt,1395,Warning,CW100,Localisation key intelligency_agency_resistance_boost_tt is not defined for any language
+common/operations/00_operations.txt,1407,Warning,CW100,Localisation key intelligency_agency_resistance_boost_tt is not defined for any language
 common/operations/00_operations.txt,1464,Warning,CW100,Localisation key operation_make_resistance_contacts is not defined for any language
 common/operations/00_operations.txt,1465,Warning,CW100,Localisation key operation_make_resistance_contacts_desc is not defined for any language
+common/operations/00_operations.txt,1551,Warning,CW100,Localisation key intelligency_agency_resistance_boost_tt is not defined for any language
+common/operations/00_operations.txt,1567,Warning,CW100,Localisation key intelligency_agency_resistance_boost_tt is not defined for any language
 common/operations/00_operations.txt,1643,Warning,CW100,Localisation key operation_collaboration_government is not defined for any language
 common/operations/00_operations.txt,1644,Warning,CW100,Localisation key operation_collaboration_government_desc is not defined for any language
 common/operations/00_operations.txt,1758,Warning,CW100,Localisation key operation_coordinated_strike is not defined for any language
@@ -1608,18 +1635,20 @@ common/scripted_effects/00_currency_effects.txt,25,Error,CW261,Key clamp_currenc
 common/scripted_effects/00_currency_effects.txt,480,Error,CW261,Key clamp_currency_strength of type scripted_effect is defined multiple times
 common/scripted_effects/00_lar_effects.txt,1,Error,CW261,Key clear_sabotaged_resources_if_necesary of type scripted_effect is defined multiple times
 common/scripted_effects/00_middle_east_scripted_effects.txt,242,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/scripted_effects/00_money_system.txt,3903,Warning,CW246,The variable gdp_total_display has not been set
+common/scripted_effects/00_money_system.txt,3908,Warning,CW246,The variable gdp_total_display has not been set
 common/scripted_effects/00_scripted_effects.txt,2550,Error,CW261,Key clear_sabotaged_resources_if_necesary of type scripted_effect is defined multiple times
 common/scripted_effects/05_CHI_scripted_effects.txt,1440,Warning,CW100,Localisation key production_speed_facility_factor_tt is not defined for any language
 common/scripted_effects/99_ARM_scripted_effects.txt,1034,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_ARM_scripted_effects.txt,701,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
-common/scripted_effects/99_CZE_scripted_effects.txt,1140,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_effects/99_CZE_scripted_effects.txt,1140,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
 common/scripted_effects/99_CZE_scripted_effects.txt,1350,Warning,CW242,"Field 'name' appears 0 time(s), expected at least 1"
 common/scripted_effects/99_CZE_scripted_effects.txt,1392,Warning,CW100,Localisation key acclimatization_hot_climate_gain_factor_tt is not defined for any language
 common/scripted_effects/99_CZE_scripted_effects.txt,1525,Warning,CW100,Localisation key acclimatization_hot_climate_gain_factor_tt is not defined for any language
 common/scripted_effects/99_CZE_scripted_effects.txt,3121,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_CZE_scripted_effects.txt,3194,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_CZE_scripted_effects.txt,3264,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
-common/scripted_effects/99_CZE_scripted_effects.txt,3605,Error,CW240,"Field 'days' has value 'CZE_skoda_sale_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_effects/99_CZE_scripted_effects.txt,3605,Error,CW240,"Field 'days' has value 'CZE_skoda_sale_duration', expected a whole number"
 common/scripted_effects/99_IRQ_scripted_effects.txt,4458,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_IRQ_scripted_effects.txt,4476,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_IRQ_scripted_effects.txt,4494,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -1641,6 +1670,7 @@ common/scripted_effects/99_IRQ_scripted_effects.txt,4764,Information,CW272,This 
 common/scripted_effects/99_IRQ_scripted_effects.txt,4782,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_IRQ_scripted_effects.txt,4800,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_IRQ_scripted_effects.txt,4818,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/scripted_effects/99_ITA_scripted_effects.txt,1727,Warning,CW246,The variable war_support has not been set
 common/scripted_effects/99_LBA_scripted_effects.txt,1501,Warning,CW100,Localisation key fascism_drift_tt is not defined for any language
 common/scripted_effects/99_LBA_scripted_effects.txt,1510,Warning,CW100,Localisation key fascism_drift_tt is not defined for any language
 common/scripted_effects/99_LBA_scripted_effects.txt,1525,Warning,CW100,Localisation key fascism_drift_tt is not defined for any language
@@ -5294,37 +5324,37 @@ common/scripted_effects/ZAM_political_leaders.txt,96,Information,CW272,This is a
 common/scripted_guis/00_MD_politicsview_scripted_guis.txt,1430,Warning,CW279,No interface element is named 'revolt_button'
 common/scripted_guis/00_MD_politicsview_scripted_guis.txt,825,Warning,CW279,No interface element is named 'revolt_button'
 common/scripted_guis/00_MD_politicsview_scripted_guis.txt,859,Warning,CW279,No interface element is named 'revolt_button'
-common/scripted_guis/00_missiles_scripted_guis.txt,1144,Error,CW240,"Field 'parent_window_token' has value 'MD_countrymissilesview_production', expected Enum(""parent_window_token"")"
-common/scripted_guis/00_missiles_scripted_guis.txt,1829,Error,CW240,"Field 'parent_window_token' has value 'MD_countrymissilesview_space', expected Enum(""parent_window_token"")"
-common/scripted_guis/00_missiles_scripted_guis.txt,2290,Error,CW240,"Field 'parent_window_token' has value 'MD_countrymissilesview_satellites', expected Enum(""parent_window_token"")"
-common/scripted_guis/00_missiles_scripted_guis.txt,2447,Error,CW240,"Field 'parent_window_token' has value 'MD_countrymissilesview_space', expected Enum(""parent_window_token"")"
-common/scripted_guis/00_missiles_scripted_guis.txt,2960,Error,CW240,"Field 'parent_window_token' has value 'MD_satellite_orbit_view', expected Enum(""parent_window_token"")"
-common/scripted_guis/00_missiles_scripted_guis.txt,30,Error,CW240,"Field 'parent_window_token' has value 'topbar', expected Enum(""parent_window_token"")"
+common/scripted_guis/00_missiles_scripted_guis.txt,1144,Error,CW240,"Field 'parent_window_token' has value 'MD_countrymissilesview_production', expected one of the 30 names in 'parent_window_token', such as top_bar, decision_tab, technology_tab"
+common/scripted_guis/00_missiles_scripted_guis.txt,1829,Error,CW240,"Field 'parent_window_token' has value 'MD_countrymissilesview_space', expected one of the 30 names in 'parent_window_token', such as top_bar, decision_tab, technology_tab"
+common/scripted_guis/00_missiles_scripted_guis.txt,2290,Error,CW240,"Field 'parent_window_token' has value 'MD_countrymissilesview_satellites', expected one of the 30 names in 'parent_window_token', such as top_bar, decision_tab, technology_tab"
+common/scripted_guis/00_missiles_scripted_guis.txt,2447,Error,CW240,"Field 'parent_window_token' has value 'MD_countrymissilesview_space', expected one of the 30 names in 'parent_window_token', such as top_bar, decision_tab, technology_tab"
+common/scripted_guis/00_missiles_scripted_guis.txt,2960,Error,CW240,"Field 'parent_window_token' has value 'MD_satellite_orbit_view', expected one of the 30 names in 'parent_window_token', such as top_bar, decision_tab, technology_tab"
+common/scripted_guis/00_missiles_scripted_guis.txt,30,Error,CW240,"Field 'parent_window_token' has value 'topbar', expected one of the 30 names in 'parent_window_token', such as top_bar, decision_tab, technology_tab"
 common/scripted_guis/01_european_union_guis.txt,1657,Warning,CW279,No interface element is named 'epp-ed'
-common/scripted_guis/99_CZE_scripted_gui.txt,2451,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
-common/scripted_guis/99_CZE_scripted_gui.txt,2501,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
-common/scripted_guis/99_CZE_scripted_gui.txt,2518,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
-common/scripted_guis/99_CZE_scripted_gui.txt,2536,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
-common/scripted_guis/99_CZE_scripted_gui.txt,2649,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
-common/scripted_guis/99_CZE_scripted_gui.txt,2666,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
-common/scripted_guis/99_CZE_scripted_gui.txt,2689,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
-common/scripted_guis/99_CZE_scripted_gui.txt,2706,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
-common/scripted_guis/99_CZE_scripted_gui.txt,2814,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
-common/scripted_guis/99_CZE_scripted_gui.txt,2875,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
-common/scripted_guis/99_CZE_scripted_gui.txt,2892,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
-common/scripted_guis/99_CZE_scripted_gui.txt,3020,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
-common/scripted_guis/99_CZE_scripted_gui.txt,3038,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
-common/scripted_guis/99_CZE_scripted_gui.txt,3056,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
-common/scripted_guis/99_CZE_scripted_gui.txt,3143,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
-common/scripted_guis/99_CZE_scripted_gui.txt,3160,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
-common/scripted_guis/99_CZE_scripted_gui.txt,3238,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
-common/scripted_guis/99_CZE_scripted_gui.txt,3257,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
-common/scripted_guis/99_CZE_scripted_gui.txt,3334,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
-common/scripted_guis/99_CZE_scripted_gui.txt,3353,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
-common/scripted_guis/99_CZE_scripted_gui.txt,3448,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
-common/scripted_guis/99_CZE_scripted_gui.txt,3466,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
-common/scripted_guis/99_CZE_scripted_gui.txt,3484,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
-common/scripted_guis/99_CZE_scripted_gui.txt,3503,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,2451,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
+common/scripted_guis/99_CZE_scripted_gui.txt,2501,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
+common/scripted_guis/99_CZE_scripted_gui.txt,2518,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
+common/scripted_guis/99_CZE_scripted_gui.txt,2536,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
+common/scripted_guis/99_CZE_scripted_gui.txt,2649,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
+common/scripted_guis/99_CZE_scripted_gui.txt,2666,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
+common/scripted_guis/99_CZE_scripted_gui.txt,2689,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
+common/scripted_guis/99_CZE_scripted_gui.txt,2706,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
+common/scripted_guis/99_CZE_scripted_gui.txt,2814,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
+common/scripted_guis/99_CZE_scripted_gui.txt,2875,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
+common/scripted_guis/99_CZE_scripted_gui.txt,2892,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
+common/scripted_guis/99_CZE_scripted_gui.txt,3020,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
+common/scripted_guis/99_CZE_scripted_gui.txt,3038,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
+common/scripted_guis/99_CZE_scripted_gui.txt,3056,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
+common/scripted_guis/99_CZE_scripted_gui.txt,3143,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
+common/scripted_guis/99_CZE_scripted_gui.txt,3160,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
+common/scripted_guis/99_CZE_scripted_gui.txt,3238,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
+common/scripted_guis/99_CZE_scripted_gui.txt,3257,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
+common/scripted_guis/99_CZE_scripted_gui.txt,3334,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
+common/scripted_guis/99_CZE_scripted_gui.txt,3353,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
+common/scripted_guis/99_CZE_scripted_gui.txt,3448,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
+common/scripted_guis/99_CZE_scripted_gui.txt,3466,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
+common/scripted_guis/99_CZE_scripted_gui.txt,3484,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
+common/scripted_guis/99_CZE_scripted_gui.txt,3503,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
 common/scripted_guis/99_HEZ_scripted_guis.txt,12,Warning,CW246,The variable hez_days_remaining_loc has not been set
 common/scripted_guis/99_HEZ_scripted_guis.txt,12,Warning,CW279,No interface element is named 'mission_progressbar_container'
 common/scripted_guis/99_HEZ_scripted_guis.txt,55,Warning,CW279,No interface element is named 'hezbollah_first_special_mission_icon'
@@ -5529,29 +5559,29 @@ common/units/critical_parts/00_critical_parts.txt,157,Error,CW263,Unexpected fie
 common/units/critical_parts/00_critical_parts.txt,170,Error,CW263,Unexpected field 'fuel_consumption'
 common/units/critical_parts/00_critical_parts.txt,183,Error,CW263,Unexpected field 'fuel_consumption'
 common/units/critical_parts/00_critical_parts.txt,63,Error,CW263,Unexpected field 'armor_value'
-common/units/equipment/MD_missiles.txt,13,Error,CW240,"Field 'interface_category' has value 'support', expected Enum(""interface_category"")"
+common/units/equipment/MD_missiles.txt,13,Error,CW240,"Field 'interface_category' has value 'support', expected one of interface_category_land, interface_category_armor, interface_category_capital_ships, interface_category_screen_ships, interface_category_other_ships, interface_category_air, missile"
 common/units/equipment/MD_tank_chassis.txt,1403,Warning,CW100,Localisation key x is not defined for any language
 common/units/equipment/MD_tank_chassis.txt,1419,Warning,CW100,Localisation key x is not defined for any language
 common/units/equipment/MD_tank_chassis.txt,1444,Warning,CW100,Localisation key x is not defined for any language
 common/units/equipment/MD_tank_chassis.txt,807,Warning,CW100,Localisation key heavy_tank_chassis_7 is not defined for any language
-common/units/equipment/modules/MD_ship_modules.txt,6071,Error,CW240,"Field 'microchips' has value '4.4', expected Int { min: -2147483648, max: 2147483647 }"
-common/units/equipment/modules/MD_ship_modules.txt,6097,Error,CW240,"Field 'microchips' has value '4.8', expected Int { min: -2147483648, max: 2147483647 }"
-common/units/equipment/modules/MD_ship_modules.txt,6123,Error,CW240,"Field 'microchips' has value '5.2', expected Int { min: -2147483648, max: 2147483647 }"
-common/units/equipment/modules/MD_ship_modules.txt,6149,Error,CW240,"Field 'microchips' has value '5.6', expected Int { min: -2147483648, max: 2147483647 }"
-common/units/names_divisions/SPR_names_divisions.txt,100,Warning,CW242,"LeafValue ScalarField appears 3 time(s), expected at most 2"
-common/units/names_divisions/SPR_names_divisions.txt,101,Warning,CW242,"LeafValue ScalarField appears 5 time(s), expected at most 2"
-common/units/names_divisions/SPR_names_divisions.txt,102,Warning,CW242,"LeafValue ScalarField appears 4 time(s), expected at most 2"
-common/units/names_divisions/SPR_names_divisions.txt,11,Warning,CW242,"LeafValue ScalarField appears 3 time(s), expected at most 2"
-common/units/names_divisions/SPR_names_divisions.txt,12,Warning,CW242,"LeafValue ScalarField appears 4 time(s), expected at most 2"
-common/units/names_divisions/SPR_names_divisions.txt,25,Warning,CW242,"LeafValue ScalarField appears 3 time(s), expected at most 2"
-common/units/names_divisions/SPR_names_divisions.txt,26,Warning,CW242,"LeafValue ScalarField appears 5 time(s), expected at most 2"
-common/units/names_divisions/SPR_names_divisions.txt,27,Warning,CW242,"LeafValue ScalarField appears 3 time(s), expected at most 2"
-common/units/names_divisions/SPR_names_divisions.txt,28,Warning,CW242,"LeafValue ScalarField appears 5 time(s), expected at most 2"
-common/units/names_divisions/SPR_names_divisions.txt,29,Warning,CW242,"LeafValue ScalarField appears 3 time(s), expected at most 2"
-common/units/names_divisions/SPR_names_divisions.txt,30,Warning,CW242,"LeafValue ScalarField appears 3 time(s), expected at most 2"
-common/units/names_divisions/SPR_names_divisions.txt,99,Warning,CW242,"LeafValue ScalarField appears 3 time(s), expected at most 2"
-common/units/names_divisions/UKR_names_divisions.txt,162,Warning,CW242,"LeafValue ScalarField appears 3 time(s), expected at most 2"
-common/units/names_divisions/UKR_names_divisions.txt,163,Warning,CW242,"LeafValue ScalarField appears 4 time(s), expected at most 2"
+common/units/equipment/modules/MD_ship_modules.txt,6071,Error,CW240,"Field 'microchips' has value '4.4', expected a whole number"
+common/units/equipment/modules/MD_ship_modules.txt,6097,Error,CW240,"Field 'microchips' has value '4.8', expected a whole number"
+common/units/equipment/modules/MD_ship_modules.txt,6123,Error,CW240,"Field 'microchips' has value '5.2', expected a whole number"
+common/units/equipment/modules/MD_ship_modules.txt,6149,Error,CW240,"Field 'microchips' has value '5.6', expected a whole number"
+common/units/names_divisions/SPR_names_divisions.txt,100,Warning,CW242,"Bare value appears 3 time(s), expected at most 2"
+common/units/names_divisions/SPR_names_divisions.txt,101,Warning,CW242,"Bare value appears 5 time(s), expected at most 2"
+common/units/names_divisions/SPR_names_divisions.txt,102,Warning,CW242,"Bare value appears 4 time(s), expected at most 2"
+common/units/names_divisions/SPR_names_divisions.txt,11,Warning,CW242,"Bare value appears 3 time(s), expected at most 2"
+common/units/names_divisions/SPR_names_divisions.txt,12,Warning,CW242,"Bare value appears 4 time(s), expected at most 2"
+common/units/names_divisions/SPR_names_divisions.txt,25,Warning,CW242,"Bare value appears 3 time(s), expected at most 2"
+common/units/names_divisions/SPR_names_divisions.txt,26,Warning,CW242,"Bare value appears 5 time(s), expected at most 2"
+common/units/names_divisions/SPR_names_divisions.txt,27,Warning,CW242,"Bare value appears 3 time(s), expected at most 2"
+common/units/names_divisions/SPR_names_divisions.txt,28,Warning,CW242,"Bare value appears 5 time(s), expected at most 2"
+common/units/names_divisions/SPR_names_divisions.txt,29,Warning,CW242,"Bare value appears 3 time(s), expected at most 2"
+common/units/names_divisions/SPR_names_divisions.txt,30,Warning,CW242,"Bare value appears 3 time(s), expected at most 2"
+common/units/names_divisions/SPR_names_divisions.txt,99,Warning,CW242,"Bare value appears 3 time(s), expected at most 2"
+common/units/names_divisions/UKR_names_divisions.txt,162,Warning,CW242,"Bare value appears 3 time(s), expected at most 2"
+common/units/names_divisions/UKR_names_divisions.txt,163,Warning,CW242,"Bare value appears 4 time(s), expected at most 2"
 common/units/names_ships/EGY_ship_names.txt,118,Warning,CW100,Localisation key NAME_THEME_REGIONS is not defined for any language
 common/units/names_ships/ENG_Republic_ship_names.txt,184,Warning,CW100,Localisation key NAME_THEME_COUNTIES is not defined for any language
 common/units/names_ships/ENG_ship_names.txt,216,Warning,CW100,Localisation key NAME_THEME_COUNTIES is not defined for any language
@@ -6456,8 +6486,8 @@ events/Turkey.txt,2076,Information,CW272,This is a deprecated command. Use add_c
 events/Turkey.txt,4860,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Turkey.txt,4887,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Turkey.txt,6757,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
-events/UN_Voting_Events.txt,1921,Error,CW240,"Field 'relation' has value 'offer_air_base_access', expected Enum(""diplomatic_relations"")"
-events/UN_Voting_Events.txt,2487,Error,CW240,"Field 'relation' has value 'OFFER_AIR_BASE_ACCESS', expected Enum(""diplomatic_relations"")"
+events/UN_Voting_Events.txt,1921,Error,CW240,"Field 'relation' has value 'offer_air_base_access', expected one of the 28 names in 'diplomatic_relations', such as non_aggression_pact, guarantee, puppet"
+events/UN_Voting_Events.txt,2487,Error,CW240,"Field 'relation' has value 'OFFER_AIR_BASE_ACCESS', expected one of the 28 names in 'diplomatic_relations', such as non_aggression_pact, guarantee, puppet"
 events/UN_Voting_Events.txt,336,Information,CW272,'is_puppet' is often mixed up with is_subject. Verify that 'is_puppet' is the intended trigger
 events/UN_Voting_Events.txt,717,Information,CW272,'is_puppet' is often mixed up with is_subject. Verify that 'is_puppet' is the intended trigger
 events/UN_Voting_Events.txt,792,Information,CW272,'is_puppet' is often mixed up with is_subject. Verify that 'is_puppet' is the intended trigger
@@ -15089,7 +15119,8 @@ gfx/interface/equipmentdesigner/graphic_db/MD_ship_icons.txt,982,Warning,CW284,"
 gfx/interface/equipmentdesigner/graphic_db/MD_ship_icons.txt,983,Warning,CW284,"Icon ""gfx/interface/technologies/SPR/NAV/CRV3.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 gfx/interface/equipmentdesigner/graphic_db/MD_ship_icons.txt,99,Warning,CW284,"Icon ""gfx/interface/technologies/USA/NAV/McCain.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 gfx/interface/equipmentdesigner/graphic_db/MD_ship_icons.txt,993,Warning,CW284,"Icon ""gfx/interface/technologies/FRA/NAV/SS1.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
-gfx/particles/MD_air_trail.asset,32,Error,CW240,"Field 'emission_pulse_silence' has value '{...}', expected Float { min: -1000000000000.0, max: 1000000000000.0 }"
+gfx/particles/MD_air_trail.asset,23,Warning,CW242,"Bare value (a number between 0 and 255) appears 2 time(s), expected at most 1"
+gfx/particles/MD_air_trail.asset,32,Error,CW240,"Field 'emission_pulse_silence' has value '{...}', expected a number"
 history/countries/ABK - Abkhazia.txt,163,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 history/countries/ACE - Aceh.txt,107,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 history/countries/ADJ - Adjara.txt,92,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.

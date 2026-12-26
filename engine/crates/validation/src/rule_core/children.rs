@@ -1,7 +1,7 @@
 use cwtools_game::constants::Game;
 use cwtools_game::scope_engine::ScopeContext;
 use cwtools_parser::{
-    ast::{Child, Leaf, Value},
+    ast::{Child, Leaf, SourceRange, Value},
     unquote,
 };
 use cwtools_rules::rules_types::*;
@@ -19,18 +19,19 @@ const INLINE_SCRIPT: &str = "inline_script";
 
 use super::alias::validate_alias_usage;
 use super::definitions::undefined_name_error;
+use super::expected::{enum_names, expected};
 use super::leaf::{
     accepts_unknown_name, check_key_is_set, check_modifier_value, check_required_instances,
     check_variable_get, field_accepts_unknown_name, field_matches_value, field_scope_error,
-    is_off_map, is_wrong_scope, missing_instance, missing_instance_error, missing_value_quotes,
-    only_unknown_names, validate_leaf, value_quote_error,
+    is_formula, is_off_map, is_wrong_scope, missing_instance, missing_instance_error,
+    missing_value_quotes, only_unknown_names, validate_leaf, value_quote_error,
 };
 use super::matching::{
     KeptMatch, MatchingCandidatesIndex, get_rule_key, is_uncollected_enum_name,
     is_uncollected_enum_value, rule_matches_keeping_alias, scan_candidates,
 };
 use super::subtype_merge::flattened_subtype_rules;
-use super::suggest::best_suggestion;
+use super::suggest::{best_suggestion, did_you_mean};
 
 fn rule_left_is_ignore(rule_type: &RuleType) -> bool {
     matches!(
@@ -198,7 +199,7 @@ fn validate_leaf_against_rule<'a>(
                         ctx.file_path,
                         leaf.pos.start.line,
                         leaf.pos.start.col,
-                        &[key, &val_str],
+                        &["block", &val_str],
                     )
                     .with_end(key_token_end(leaf, key, ctx.table)),
                 );
@@ -232,6 +233,19 @@ fn pick_best_candidate<F, G>(
     // A text field takes a block without looking inside. It must not hide the rule for the
     // block, such as an event's `title = { trigger = { ... } text = ... }`.
     let block_of_text = named_block && ctx.game == Some(Game::Hoi4);
+    // HOI4 also takes a formula for a number. Its mistakes come before the mismatches as well.
+    let takes_block = |rule: &RuleType| match rule {
+        RuleType::NodeRule { .. } => true,
+        RuleType::LeafRule {
+            right: NewField::VariableField { .. },
+            ..
+        } => matches!(value, Value::Clause(block) if is_formula(ctx, block)),
+        _ => false,
+    };
+    let declared = named_block
+        || candidates
+            .iter()
+            .any(|(rule, _)| matches!(rule, RuleType::LeafRule { .. }) && takes_block(rule));
     let mut best: Option<((bool, usize, bool), Vec<ValidationError>)> = None;
     let mut unknown_name: Option<Vec<ValidationError>> = None;
     let mut accepted_blindly = false;
@@ -273,7 +287,7 @@ fn pick_best_candidate<F, G>(
             if unknown_name.is_none() && only_unknown_names(&temp) {
                 unknown_name = Some(temp.clone());
             }
-            let shape_mismatch = named_block && !matches!(rule, RuleType::NodeRule { .. });
+            let shape_mismatch = declared && !takes_block(rule);
             let says_more = is_wrong_scope(&temp)
                 || wrong_subtype(&temp)
                 || temp.iter().any(|error| error.fix.is_some());
@@ -522,7 +536,10 @@ static MATH_CLAUSE_RULES: LazyLock<Vec<(RuleType, Options)>> = LazyLock::new(|| 
                 left: NewField::SpecificField("value".to_string()),
                 right: NewField::ValueField(ValueType::MathExpr),
             },
-            many.clone(),
+            Options {
+                max: 1,
+                ..many.clone()
+            },
         ),
         (
             RuleType::LeafRule {
@@ -560,6 +577,41 @@ pub(super) fn validate_math_clause(
         pos,
         errors,
     );
+}
+
+/// An `Unexpected bare value` for one that none of the `rules` takes, with what they do take and
+/// a fix that writes a similar name in its place.
+fn unexpected_bare_value(
+    ctx: &ValidationCtx,
+    rules: &[(RuleType, Options)],
+    text: &str,
+    pos: SourceRange,
+) -> ValidationError {
+    let fields = rules.iter().filter_map(|(rule, _)| match rule {
+        RuleType::LeafValueRule { right } => Some(right),
+        _ => None,
+    });
+    let mut message = format!("Unexpected bare value '{text}'");
+    let mut names = Vec::new();
+    for (nth, field) in fields.enumerate() {
+        message += if nth == 0 { ", expected " } else { " or " };
+        message += &expected(ctx, field, text);
+        if let NewField::ValueField(ValueType::Enum(name)) = field {
+            names.extend(enum_names(ctx, name));
+        }
+    }
+    let error = ValidationError::from_code(
+        &error_codes::CW264_UNEXPECTED_PROPERTY_LEAF_VALUE,
+        ctx.file_path,
+        pos.start.line,
+        pos.start.col,
+        &[&message],
+    )
+    .with_end(pos.end);
+    match best_suggestion(unquote(text), names) {
+        Some(name) => error.with_fix(did_you_mean(text, name, pos)),
+        None => error,
+    }
 }
 
 /// An `Unexpected block` or `Unexpected field` for a key no rule takes, with a fix that
@@ -721,7 +773,7 @@ fn count_and_validate_children<'r>(
                     if value_is_zero(&leaf.value) && *is_modifier {
                         push_zero_modifier(file_path, leaf, key, errors);
                     }
-                    if matches!(leaf.value, Value::String(_) | Value::QString(_)) && *is_modifier {
+                    if *is_modifier {
                         check_modifier_value(ctx, leaf, errors);
                     }
                     let is_placeholder = key.starts_with('@') || key.contains('$');
@@ -814,7 +866,7 @@ fn count_and_validate_children<'r>(
                                 file_path,
                                 lv.pos.start.line,
                                 lv.pos.start.col,
-                                &["Unexpected value clause '{...}'"],
+                                &["Unexpected bare block"],
                             )
                             .with_end(lv.pos.end),
                         );
@@ -913,18 +965,9 @@ fn count_and_validate_children<'r>(
                     } else if let Some(error) = rejected_group {
                         errors.push(error);
                     } else {
-                        let val_str = leaf_value_to_string(&lv.value, table);
-                        if !val_str.contains('$') {
-                            errors.push(
-                                ValidationError::from_code(
-                                    &error_codes::CW264_UNEXPECTED_PROPERTY_LEAF_VALUE,
-                                    file_path,
-                                    lv.pos.start.line,
-                                    lv.pos.start.col,
-                                    &[&format!("Unexpected bare value '{}'", val_str)],
-                                )
-                                .with_end(lv.pos.end),
-                            );
+                        let text = leaf_value_to_string(&lv.value, table);
+                        if !text.contains('$') {
+                            errors.push(unexpected_bare_value(ctx, rules, &text, lv.pos));
                         }
                     }
                 }
@@ -1088,6 +1131,10 @@ fn enforce_cardinality<'r>(
         match rule_type {
             RuleType::LeafValueRule { right } => {
                 let count = leafvalue_counts[rule_idx] as i32;
+                let subject = || match right {
+                    NewField::ScalarField => "Bare value".to_string(),
+                    _ => format!("Bare value ({})", expected(ctx, right, "")),
+                };
                 if count < opts.min && opts.strict_min {
                     errors.push(ValidationError::from_code_with(
                         &error_codes::CW242_WRONG_NUMBER,
@@ -1096,8 +1143,10 @@ fn enforce_cardinality<'r>(
                         block_line,
                         block_col,
                         format!(
-                            "LeafValue {:?} appears {} time(s), expected at least {}",
-                            right, count, opts.min
+                            "{} appears {} time(s), expected at least {}",
+                            subject(),
+                            count,
+                            opts.min
                         ),
                     ));
                 }
@@ -1109,8 +1158,10 @@ fn enforce_cardinality<'r>(
                         block_line,
                         block_col,
                         format!(
-                            "LeafValue {:?} appears {} time(s), expected at most {}",
-                            right, count, opts.max
+                            "{} appears {} time(s), expected at most {}",
+                            subject(),
+                            count,
+                            opts.max
                         ),
                     ));
                 }
@@ -1125,7 +1176,7 @@ fn enforce_cardinality<'r>(
                         block_line,
                         block_col,
                         format!(
-                            "ValueClause appears {} time(s), expected at least {}",
+                            "Bare block appears {} time(s), expected at least {}",
                             count, opts.min
                         ),
                     ));
@@ -1138,7 +1189,7 @@ fn enforce_cardinality<'r>(
                         block_line,
                         block_col,
                         format!(
-                            "ValueClause appears {} time(s), expected at most {}",
+                            "Bare block appears {} time(s), expected at most {}",
                             count, opts.max
                         ),
                     ));

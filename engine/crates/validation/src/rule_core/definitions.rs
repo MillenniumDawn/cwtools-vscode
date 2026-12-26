@@ -3,11 +3,10 @@
 use cwtools_game::constants::Game;
 use cwtools_index::TypeIndex;
 use cwtools_parser::ast::SourceRange;
-use cwtools_parser::fix::SuggestedFix;
 use cwtools_parser::unquote;
 use cwtools_string_table::string_table::StringId;
 
-use super::suggest::best_suggestion;
+use super::suggest::{best_suggestion, did_you_mean};
 use crate::common::starts_with_ci;
 use crate::ctx::ValidationCtx;
 use crate::{ValidationError, error_codes};
@@ -69,13 +68,7 @@ pub(super) fn undefined_name_error(
     let Some(candidate) = best_suggestion(name, known.filter(|known| !known.contains('['))) else {
         return Some(error);
     };
-    let replacement = if text.starts_with('"') || candidate.contains(' ') {
-        format!("\"{candidate}\"")
-    } else {
-        candidate.to_string()
-    };
-    let title = cwtools_i18n::format(cwtools_i18n::Key::ActionDidYouMean, &[candidate]);
-    Some(error.with_fix(SuggestedFix::replace(title, text_pos, replacement)))
+    Some(error.with_fix(did_you_mean(&text, candidate, text_pos)))
 }
 
 /// Whether a definition or the rules put `name` in `set`.
