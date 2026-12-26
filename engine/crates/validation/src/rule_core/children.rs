@@ -27,7 +27,7 @@ use super::leaf::{
 };
 use super::matching::{
     KeptMatch, MatchingCandidatesIndex, get_rule_key, is_uncollected_enum_name,
-    is_uncollected_enum_value, rule_matches_keeping_alias, scan_candidates,
+    is_uncollected_enum_value, rule_matches_keeping_alias, scan_candidates, takes_any_name,
 };
 use super::subtype_merge::flattened_subtype_rules;
 use super::suggest::best_suggestion;
@@ -658,6 +658,8 @@ fn count_and_validate_children<'r>(
         Vec::new()
     };
 
+    let mut names_taken = 0;
+
     for child in children {
         if ctx.stop_traversal() {
             break;
@@ -690,6 +692,16 @@ fn count_and_validate_children<'r>(
                 let mut kept = None;
                 let mut candidates =
                     block.matching_candidates(rules, key, ruleset, type_index, &mut kept);
+                if ctx.game == Some(Game::Hoi4)
+                    && !candidates.is_empty()
+                    && candidates.iter().all(|(rule, _)| takes_any_name(rule))
+                {
+                    // `add_to_variable = { x = 5 toltip = my_text }` has a name too many.
+                    names_taken += 1;
+                    if candidates.iter().all(|(_, opts)| names_taken > opts.max) {
+                        candidates.clear();
+                    }
+                }
                 candidates.retain(|(rule_type, _)| match rule_type {
                     RuleType::LeafRule { left, .. } | RuleType::NodeRule { left, .. } => {
                         !is_uncollected_enum_name(ctx, left, key)
