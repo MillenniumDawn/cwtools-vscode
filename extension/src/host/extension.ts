@@ -9,7 +9,7 @@ import type { ExtensionContext, WorkspaceFolder } from "vscode";
 import { workspace, window, commands, l10n } from "vscode";
 import type { LanguageClient } from "vscode-languageclient/node";
 
-import { serverExe as resolveServerExe } from "./engine";
+import { isOtherGamesMod, serverExe as resolveServerExe } from "./engine";
 import { detectGameAndVanilla } from "./detectGame";
 import type { GameDetection } from "./detectGame";
 import { resolveRulesCache } from "./rulesSetup";
@@ -90,16 +90,20 @@ export async function activate(context: ExtensionContext): Promise<CwtoolsApi> {
 		return api;
 	}
 	// The first workspace folder containing a root descriptor is the one CWTools
-	// serves. Keep this selection together with the gate: otherwise a descriptor
-	// in a later folder could authorize the unrelated first folder, which the
-	// language client and game detection would then select independently.
+	// serves, unless the launcher keeps it with another game's mods. Keep this
+	// selection together with the gate: otherwise a descriptor in a later folder
+	// could authorize the unrelated first folder, which the language client and
+	// game detection would then select independently.
 	let selectedRoot: WorkspaceFolder | undefined;
 	for (const folder of workspace.workspaceFolders ?? []) {
 		try {
 			const stat = await workspace.fs.stat(
 				vscode.Uri.joinPath(folder.uri, "descriptor.mod"),
 			);
-			if ((stat.type & vscode.FileType.File) !== 0) {
+			if (
+				(stat.type & vscode.FileType.File) !== 0 &&
+				!isOtherGamesMod(folder.uri.fsPath)
+			) {
 				selectedRoot = folder;
 				break;
 			}
@@ -115,7 +119,7 @@ export async function activate(context: ExtensionContext): Promise<CwtoolsApi> {
 	if (!selectedRoot) {
 		registerNotStartedReport(
 			context,
-			"no workspace folder has a descriptor.mod file at its root",
+			"no workspace folder has a descriptor.mod file of a supported game at its root",
 		);
 		return api;
 	}

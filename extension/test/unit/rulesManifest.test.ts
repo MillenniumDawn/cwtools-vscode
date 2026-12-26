@@ -43,6 +43,13 @@ suite("rules manifest", () => {
 		assert.deepStrictEqual(parsed.pins, pins);
 	});
 
+	test("leaves out the games this version does not know", () => {
+		const parsed = parseRulesManifest(
+			manifest({ pins: { ...pins, newgame: "f".repeat(40), oldgame: null } }),
+		);
+		assert.deepStrictEqual(parsed.pins, pins);
+	});
+
 	test("rejects malformed, stale, or repo-changing manifests", () => {
 		const cases: Array<[string, Record<string, unknown>]> = [
 			["stale revision", manifest({ revision: RULES_MANIFEST_REVISION - 1 })],
@@ -53,10 +60,6 @@ suite("rules manifest", () => {
 					delete nextPins.hoi4;
 					return manifest({ pins: nextPins });
 				})(),
-			],
-			[
-				"unknown game",
-				manifest({ pins: { ...pins, newgame: "f".repeat(40) } }),
 			],
 			["invalid ref", manifest({ pins: { ...pins, hoi4: "F".repeat(40) } })],
 			["repo field", manifest({ repo: "https://example.invalid/rules" })],

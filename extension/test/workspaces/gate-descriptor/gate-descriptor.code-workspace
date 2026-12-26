@@ -5,6 +5,9 @@
     },
     {
       "path": "directory-descriptor"
+    },
+    {
+      "path": "Paradox Interactive/Crusader Kings III/mod/other-game"
     }
   ],
   "settings": {}

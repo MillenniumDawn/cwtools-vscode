@@ -25,7 +25,7 @@ import {
 } from "./commandProgress";
 import { showServerBlockedDialog } from "./serverBlockedDialog";
 import { GAMES } from "./games";
-import { findVanillaInstallations, vanillaContentRoot } from "./baseGame";
+import { findVanillaInstallations } from "./baseGame";
 import { ignoreDiagnosticCode } from "./ignoreDiagnostic";
 import { applyCodeAction } from "./codeActionEdit";
 // Type-only: the commands reach the graph panel through `import()`, never a
@@ -328,11 +328,7 @@ export function registerCommands(
 			// The reload prompt for cwtools.cache.* settings is the existing one.
 			await workspace
 				.getConfiguration("cwtools")
-				.update(
-					`cache.${game.id}`,
-					vanillaContentRoot(game, folder),
-					vscode.ConfigurationTarget.Global,
-				);
+				.update(`cache.${game.id}`, folder, vscode.ConfigurationTarget.Global);
 		}),
 	);
 	let restartInFlight = false;

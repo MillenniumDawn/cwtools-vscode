@@ -61,7 +61,7 @@ export async function registerDocumentLanguage(
 	// Test directory hints relative to those roots, so an ancestor named common
 	// cannot turn ordinary notes into script.
 	const gameScriptDirs =
-		/(?:^|[\\/])(events|common|map|map_data|gfx|interface|history|localisation|localisation_synced|localization|music|sound|portraits|prescripted_countries|tutorial|decisions|missions)[\\/]/i;
+		/(?:^|[\\/])(events|common|map|gfx|interface|history|localisation|localisation_synced|localization|music|sound|portraits|prescripted_countries|tutorial|decisions|missions)[\\/]/i;
 	function looksLikeGameScript(doc: vscode.TextDocument): boolean {
 		if (doc.uri.scheme !== "file") return false;
 		const roots = [...contentRoots, ...serverParentRoots, ...serverVanillaRoots];

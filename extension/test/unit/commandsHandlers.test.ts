@@ -265,18 +265,19 @@ suite("registered workspace commands", () => {
 			assert.equal(state.showOpenDialog.mock.calls.length, 0);
 		});
 
-		test("browsing for a game that nests its data stores the game subfolder", async () => {
+		test("browsing stores the chosen folder", async () => {
 			state.findVanillaInstallations.mockResolvedValue([]);
 			state.showQuickPick.mockImplementation(
 				(items: Array<{ folder?: string }>) => Promise.resolve(items[0]),
 			);
-			state.showOpenDialog.mockResolvedValue([{ fsPath: path.join("games", "ck3") }]);
-			register(fakeClient([]), "", "ck3");
+			const folder = path.join("games", "Europa Universalis IV");
+			state.showOpenDialog.mockResolvedValue([{ fsPath: folder }]);
+			register(fakeClient([]), "", "eu4");
 
 			await handler("cwtools.selectBaseGame")();
 
 			assert.deepStrictEqual(state.updateConfiguration.mock.calls, [
-				["cache.ck3", path.join("games", "ck3", "game"), ConfigurationTarget.Global],
+				["cache.eu4", folder, ConfigurationTarget.Global],
 			]);
 		});
 	});

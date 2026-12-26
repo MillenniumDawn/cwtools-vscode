@@ -558,7 +558,7 @@ export function createLanguageClient(
 				scheme: "file",
 				language: "yaml",
 				pattern:
-					"**/{localisation,localisation_synced,localization}/**/*.{yml,yaml,csv}",
+					"**/{localisation,localisation_synced,localization}/**/*.{yml,yaml}",
 			},
 		],
 		initializationOptions: () => {

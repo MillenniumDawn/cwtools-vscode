@@ -363,6 +363,30 @@ suite("rulesSetup", () => {
 		}
 	});
 
+	test("an unrecognized game warns unless rules_folder names other rules", async () => {
+		const root = await fsPromises.mkdtemp(path.join(os.tmpdir(), "cwtools-no-game-"));
+		const cacheDir = path.join(root, "cache");
+		const rulesDirectory = path.join(root, "rules");
+		await fsPromises.mkdir(rulesDirectory);
+		await fsPromises.writeFile(path.join(rulesDirectory, "a.cwt"), "");
+		try {
+			const setup = await resolveRulesCache("paradox", cacheDir, root);
+			assert.strictEqual(setup.fetchUpstream, false);
+			assert.strictEqual(setup.deferInitialScan, false);
+			assert.deepStrictEqual(warnings(), [
+				"CWTools: this mod was not recognized as one for a supported game (Stellaris, Hearts of Iron IV, Europa Universalis IV), so only syntax errors are reported. If it is for one of them, add the game to the folder's name, such as my_mod_hoi4, and reload the window.",
+			]);
+
+			vscode.showWarningMessage.mockClear();
+			vi.stubEnv("CWTOOLS_TEST_RULES_FOLDER", rulesDirectory);
+			await resolveRulesCache("paradox", cacheDir, root);
+			assert.deepStrictEqual(warnings(), []);
+		} finally {
+			vi.unstubAllEnvs();
+			await fsPromises.rm(root, { recursive: true, force: true });
+		}
+	});
+
 	test("a rules_folder without .cwt files warns, and one with nested rules does not", async () => {
 		const root = await fsPromises.mkdtemp(path.join(os.tmpdir(), "cwtools-no-rules-"));
 		const nested = path.join(root, "Config", "common");
