@@ -54,6 +54,45 @@ fn an_explicit_cardinality_makes_a_field_of_the_subtype_required() {
     assert!(missing_fields("machine = { name = a }").is_empty());
 }
 
+/// A Hearts of Iron IV character is a country leader with a `country_leader` of its own, or with
+/// one in an `instance`.
+#[test]
+fn a_subtype_with_two_forms_requires_nothing() {
+    let cwt = r#"
+types = {
+    type[character] = {
+        path = "game/common/characters"
+        subtype[leader] = {
+            ## cardinality = 1..inf
+            country_leader = { }
+        }
+        subtype[leader] = {
+            ## cardinality = 1..inf
+            instance = {
+                ## cardinality = 1..inf
+                country_leader = { }
+            }
+        }
+    }
+}
+character = {
+    ## cardinality = 0..inf
+    instance = { country_leader = { } }
+    subtype[leader] = {
+        ## cardinality = 1..inf
+        country_leader = { }
+    }
+}
+"#;
+    for script in [
+        "character = { country_leader = { } }",
+        "character = { instance = { country_leader = { } } }",
+    ] {
+        let found = validate(cwt, script, &Opts::DEFAULT);
+        assert!(found.is_empty(), "{script}: {found:?}");
+    }
+}
+
 #[test]
 fn a_negated_subtype_can_require_a_field() {
     assert_eq!(

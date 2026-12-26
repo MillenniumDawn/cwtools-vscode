@@ -244,7 +244,15 @@ pub(crate) fn merged_rules_for_type<'a>(
                             let is_active = active_subtype_names.contains(name.as_str());
                             let should_include = if *positive { is_active } else { !is_active };
                             if should_include {
-                                merged.extend(subtype_rules.iter().map(matched_subtype_rule));
+                                // One form of a subtype may do without the field, as a character
+                                // with its `country_leader` in an `instance` does.
+                                let forms = type_def.subtypes.iter().filter(|s| s.name == *name);
+                                let rule = if *positive && forms.count() > 1 {
+                                    zero_min
+                                } else {
+                                    matched_subtype_rule
+                                };
+                                merged.extend(subtype_rules.iter().map(rule));
                             }
                         }
                         _ => merged.push(rule.clone()),
