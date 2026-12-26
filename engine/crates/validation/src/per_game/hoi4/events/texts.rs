@@ -130,9 +130,13 @@ fn mistake<'a>(
     let is_unused = |name: &String| is_unused_text(ctx, name);
     let name = text.name();
     if !is_of(name, id) {
+        let other = event_of(name, id)?;
+        // A mod that overrides `germany.1` may call its text `my_germany.1.t`.
+        let is_event = ctx.type_index?.contains("event", other);
+        let meant = is_event.then(|| name_for(name, other, id));
         return Some(Mistake {
             problem: "This is a text of another event",
-            meant: name_for(name, id).filter(is_unused)?,
+            meant: meant.filter(is_unused)?,
             same: None,
         });
     }
@@ -170,12 +174,18 @@ fn is_of(text: &str, id: &str) -> bool {
         && text[id.len()..].starts_with('.')
 }
 
-/// `text` renamed after the event `id`: `my_event.13.a` for `my_event.12.a`. `None` when it is
-/// too short for the text of an event.
-fn name_for(text: &str, id: &str) -> Option<String> {
+/// The ID that `text` starts with when it has as many dots as `id`: `my_event.12` for
+/// `my_event.12.a`. `None` when it is too short for the text of an event.
+fn event_of<'t>(text: &'t str, id: &str) -> Option<&'t str> {
     let dots = id.matches('.').count();
     let (end, _) = text.match_indices('.').nth(dots)?;
-    let (other, rest) = text.split_at(end);
+    Some(&text[..end])
+}
+
+/// `text` of the event `other`, renamed after the event `id`: `my_event.13.a` for
+/// `my_event.12.a`.
+fn name_for(text: &str, other: &str, id: &str) -> String {
+    let rest = &text[other.len()..];
     let namespace = id.rfind('.').unwrap_or(0);
     // The namespace of the texts may be written in another case than in the ID.
     let id = match other.rfind('.') {
@@ -184,7 +194,7 @@ fn name_for(text: &str, id: &str) -> Option<String> {
         }
         _ => id.to_string(),
     };
-    Some(id + rest)
+    id + rest
 }
 
 /// `my_event.12.c` for the option text `my_event.12.a` and two steps. The texts of several

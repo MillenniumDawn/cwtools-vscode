@@ -3,12 +3,21 @@
 use cwtools_localization::{LocIndex, LocService};
 use cwtools_validation::{Game, ValidationError};
 
-use super::common::{Opts, pos_of, validate};
+use super::common::{Opts, indexed, pos_of, ruleset, validate_with};
 
 const RULES: &str = r#"
 types = { type[event] = { path = "game/events" name_field = "id" } }
 event = { id = scalar }
 "#;
+
+/// Other events of the mod, whose texts an event may show by mistake.
+const EVENTS: (&str, &str, &str) = (
+    "file://events.txt",
+    "events/events.txt",
+    "country_event = { id = my_event.1 } country_event = { id = my_event.21 }
+    country_event = { id = older_event.12 } country_event = { id = other.7 }
+    news_event = { id = my.news.storm } news_event = { id = news.1.my }",
+);
 
 /// The CW123 of a file at `path`, when the texts `names` exist.
 fn errors(script: &str, names: &[&str], path: &str, game: Game) -> Vec<ValidationError> {
@@ -18,13 +27,16 @@ fn errors(script: &str, names: &[&str], path: &str, game: Game) -> Vec<Validatio
     }
     let service = LocService::from_files(vec![("a_l_english.yml".to_string(), yml)]);
     let texts = LocIndex::build(&service);
+    let (table, ruleset) = ruleset(RULES);
+    let index = indexed(&ruleset, &table, &[EVENTS]);
     let opts = Opts {
         path,
         game: Some(game),
+        type_index: Some(&index),
         loc_index: Some(&texts),
         ..Opts::DEFAULT
     };
-    let mut errors = validate(RULES, script, &opts);
+    let mut errors = validate_with(&table, &ruleset, script, &opts);
     errors.retain(|e| e.code == Some("CW123"));
     errors
 }
@@ -94,7 +106,15 @@ fn a_text_without_a_better_one_passes() {
         )
     };
     let names = ["my_event.2.t", "my_event.2.a"];
-    for text in ["my_event.1.b", "my_event.2.a", "fine", "generic.ok", "a.1"] {
+    // No event is called `my_mod_event.2`: a mod may name the texts of its own copy like this.
+    for text in [
+        "my_event.1.b",
+        "my_event.2.a",
+        "my_mod_event.2.a",
+        "fine",
+        "generic.ok",
+        "a.1",
+    ] {
         assert_eq!(meant(&event(text), &names), NONE, "{text}");
     }
     let used = "\ncountry_event = { id = my_event.3 immediate = { custom_effect_tooltip = \"My_event.2.a\" } }";
