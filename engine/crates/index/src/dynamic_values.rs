@@ -11,7 +11,7 @@ use cwtools_rules::rules_types::{
 };
 use cwtools_string_table::string_table::{StringId, StringTable};
 
-use crate::{path_contains_segment, path_matcher};
+use crate::{leaf_value_string, path_contains_segment, path_matcher};
 
 type NameValuePair = (Arc<str>, Arc<str>);
 
@@ -81,14 +81,14 @@ impl NamedValueIndex {
             .is_some_and(|m| m.contains_key(value))
     }
 
-    /// The files whose content gave `name` the value `value`, sorted.
+    /// The files whose content gave `name` the value `value`, in any case, sorted.
     pub fn files_with(&self, name: &str, value: &str) -> Vec<&str> {
         let mut files: Vec<&str> = self
             .per_file
             .iter()
             .filter(|(_, flat)| {
                 flat.iter()
-                    .any(|(n, v)| n.as_ref() == name && v.as_ref() == value)
+                    .any(|(n, v)| n.as_ref() == name && v.eq_ignore_ascii_case(value))
             })
             .map(|(file, _)| file.as_str())
             .collect();
@@ -120,6 +120,51 @@ impl NamedValueIndex {
             })
             .collect()
     }
+}
+
+/// The leaves of `file` that add `name` to the value set `set`, in file order: each
+/// `set_country_flag = my_flag`, or `name = my_option` where a type's `name` fills the set.
+pub fn value_set_sites(
+    file: &ParsedFile,
+    ruleset: &RuleSet,
+    table: &StringTable,
+    set: &str,
+    name: &str,
+) -> Vec<SourceRange> {
+    fn fields_for<'a>(block: &'a ValueSetBlock, set: &str, out: &mut Vec<&'a str>) {
+        let fields = block.fields.iter().filter(|(_, ns)| ns == set);
+        out.extend(fields.map(|(field, _)| field.as_str()));
+        for (_, nested) in &block.blocks {
+            fields_for(nested, set, out);
+        }
+    }
+    let mut type_fields = Vec::new();
+    for block in ruleset.type_value_set_fields().values() {
+        fields_for(block, set, &mut type_fields);
+    }
+    let mut added = HashMap::new();
+    let mut sites: Vec<SourceRange> = file
+        .arena
+        .leaves
+        .iter()
+        .filter(|leaf| {
+            added.clear();
+            value_set_leaf(leaf, file, ruleset, table, &mut added);
+            if type_fields
+                .iter()
+                .any(|field| key_matches(table, leaf.key.normal, field))
+            {
+                let value = leaf_value_string(&leaf.value, table);
+                push_member(&mut added, set.to_string(), &value);
+            }
+            added
+                .get(set)
+                .is_some_and(|names| names.iter().any(|n: &String| n.eq_ignore_ascii_case(name)))
+        })
+        .map(|leaf| leaf.pos)
+        .collect();
+    sites.sort_unstable_by_key(|site| (site.start.line, site.start.col));
+    sites
 }
 
 pub fn collect_complex_enum_values(

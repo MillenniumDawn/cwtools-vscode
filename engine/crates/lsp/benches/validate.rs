@@ -184,9 +184,9 @@ fn bench_export_name_snapshot(c: &mut Criterion) {
             .or_default()
             .push(cwtools_info::DefinedVariable {
                 name,
-                namespace: None,
                 location: at,
                 value: None,
+                write: Default::default(),
             });
     }
     let mut info = InfoService::new();

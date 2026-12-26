@@ -35,7 +35,7 @@ pub use province_lists::{
 pub use provinces::{PROVINCES_ENUM, ProvinceKind, ProvinceTable};
 pub use type_index::{FileIndex, ScriptedNameIndex, TypeIndex, TypeInstance, VarIndex};
 pub use variables::{
-    DefinedVariable, collect_defined_variables_from_rules, variable_defining_effects,
+    DefinedVariable, VariableWrite, collect_defined_variables_from_rules, variable_defining_effects,
 };
 
 /// Decrement a refcount entry in `map`, removing it when the count reaches 0.

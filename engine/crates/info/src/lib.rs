@@ -181,14 +181,38 @@ pub struct FileInfo {
     pub export_instance_names: HashSet<String>,
 }
 
-/// One definition of a variable, as `find_variable_definitions` answers it:
-/// the file and where in it. The value stays in that file's
-/// `defined_variables_ns`, so it is stored once; `variable_values` reads it
-/// back through the file record.
+/// One definition of a variable: the file, where in it and how. The value stays
+/// in that file's `defined_variables_ns`, so it is stored once;
+/// `variable_values` reads it back through the file record.
 #[derive(Debug, Clone)]
-struct VariableDef {
-    uri: Arc<str>,
-    location: SourceLocation,
+pub struct VariableDef {
+    pub uri: Arc<str>,
+    pub location: SourceLocation,
+    pub write: VariableWrite,
+    /// The array entry it writes: see [`array_entry`].
+    entry: Option<u16>,
+}
+
+/// Write to `key` what `variable_defs` files a variable under. `ROOT.x`,
+/// `global.x`, `x^0` and `x@GER` are all `x`; a constant keeps its `@`.
+fn variable_key_into(name: &str, key: &mut String) {
+    if name.starts_with('@') {
+        key.clear();
+        key.extend(name.chars().map(|c| c.to_ascii_lowercase()));
+    } else {
+        VarIndex::normalize_into(name, key);
+    }
+}
+
+fn variable_key(name: &str) -> String {
+    let mut key = String::new();
+    variable_key_into(name, &mut key);
+    key
+}
+
+/// The entry of an array that `name` spells out: 2 in `ROOT.x^2`, none in `x^i`.
+fn array_entry(name: &str) -> Option<u16> {
+    name.split_once('^')?.1.parse().ok()
 }
 
 pub struct InfoService {
@@ -196,11 +220,10 @@ pub struct InfoService {
     pub type_index: Arc<TypeIndex>,
     pub event_target_counts: HashMap<String, usize>,
     pub variable_counts: HashMap<String, usize>,
-    /// Lower-cased variable name → every definition in the workspace, so a
-    /// hover or goto on a variable is one lookup rather than a scan of every
-    /// file's `defined_variables_ns` (#872). Maintained next to
-    /// `variable_counts` in `index_file_with_precomputed_instances` and
-    /// `clear_file`.
+    /// [`variable_key`] → every definition in the workspace, so a hover or goto
+    /// on a variable is one lookup rather than a scan of every file's
+    /// `defined_variables_ns` (#872). Maintained next to `variable_counts` in
+    /// `index_file_with_precomputed_instances` and `clear_file`.
     variable_defs: HashMap<String, Vec<VariableDef>>,
     var_effects: Arc<HashSet<String>>,
     pub reference_index: ReferenceIndex,
@@ -300,9 +323,9 @@ impl FileCollector {
             .iter()
             .map(|(name, loc)| DefinedVariable {
                 name: name.clone(),
-                namespace: None,
                 location: *loc,
                 value: None,
+                write: VariableWrite::CONSTANT,
             })
             .collect();
         info.defined_variables_ns =
@@ -516,11 +539,13 @@ impl InfoService {
         for (ns, vars) in &info.defined_variables_ns {
             for v in vars {
                 self.variable_defs
-                    .entry(v.name.to_ascii_lowercase())
+                    .entry(variable_key(&v.name))
                     .or_default()
                     .push(VariableDef {
                         uri: Arc::clone(&uri_arc),
                         location: v.location,
+                        write: v.write,
+                        entry: array_entry(&v.name),
                     });
                 if ns == "variable" {
                     *self.variable_counts.entry(v.name.clone()).or_insert(0) += 1;
@@ -773,13 +798,13 @@ impl InfoService {
             let mut cleared_defs: HashSet<String> = HashSet::new();
             for (ns, vars) in &info.defined_variables_ns {
                 for v in vars {
-                    let lower = v.name.to_ascii_lowercase();
-                    if cleared_defs.insert(lower.clone())
-                        && let Some(defs) = self.variable_defs.get_mut(&lower)
+                    let key = variable_key(&v.name);
+                    if cleared_defs.insert(key.clone())
+                        && let Some(defs) = self.variable_defs.get_mut(&key)
                     {
                         defs.retain(|d| &*d.uri != uri);
                         if defs.is_empty() {
-                            self.variable_defs.remove(&lower);
+                            self.variable_defs.remove(&key);
                         }
                     }
                     if ns == "variable" {
@@ -798,27 +823,34 @@ impl InfoService {
         }
     }
 
-    fn variable_defs_for(&self, name: &str) -> &[VariableDef] {
-        self.variable_defs
-            .get(&name.to_ascii_lowercase())
-            .map_or(&[], Vec::as_slice)
-    }
-
-    pub fn find_variable_definitions(&self, name: &str) -> Vec<(String, SourceLocation)> {
-        self.variable_defs_for(name)
-            .iter()
-            .map(|d| (d.uri.to_string(), d.location))
-            .collect()
+    /// Every definition of the variable that `name` reads, in whatever scope.
+    /// For an array entry such as `x^2` that is what writes this entry, else
+    /// what writes the array.
+    pub fn variable_definitions(&self, name: &str) -> Vec<&VariableDef> {
+        let Some(definitions) = self.variable_defs.get(&variable_key(name)) else {
+            return Vec::new();
+        };
+        if let Some(entry) = array_entry(name) {
+            let found: Vec<_> = definitions
+                .iter()
+                .filter(|d| d.entry == Some(entry))
+                .collect();
+            if !found.is_empty() {
+                return found;
+            }
+        }
+        definitions.iter().collect()
     }
 
     pub fn variable_values(&self, name: &str, limit: usize) -> (Vec<String>, bool) {
         let mut values: Vec<String> = Vec::new();
         let mut seen: HashSet<&str> = HashSet::new();
-        let mut truncated = false;
         // The index names the files that define `name`; each file's own
         // variable list is short, so the value lookup stays local to them.
         let mut files_seen: HashSet<&str> = HashSet::new();
-        for d in self.variable_defs_for(name) {
+        let (wanted, entry) = (variable_key(name), array_entry(name));
+        let mut key = String::new();
+        for d in self.variable_definitions(name) {
             if !files_seen.insert(&d.uri) {
                 continue;
             }
@@ -826,21 +858,20 @@ impl InfoService {
                 continue;
             };
             for v in fi.defined_variables_ns.values().flatten() {
-                if !v.name.eq_ignore_ascii_case(name) {
+                let Some(value) = &v.value else { continue };
+                if entry.is_some() && array_entry(&v.name) != entry {
                     continue;
                 }
-                if let Some(val) = &v.value
-                    && seen.insert(val.as_str())
-                {
+                variable_key_into(&v.name, &mut key);
+                if key == wanted && seen.insert(value.as_str()) {
                     if values.len() >= limit {
-                        truncated = true;
-                    } else {
-                        values.push(val.clone());
+                        return (values, true);
                     }
+                    values.push(value.clone());
                 }
             }
         }
-        (values, truncated)
+        (values, false)
     }
 
     /// Record the `@` variables and event targets in `child`.
@@ -1761,9 +1792,9 @@ second = {
         for (namespace, name) in [("variable", "my_var"), ("@", "unrelated")] {
             let defined = cwtools_index::DefinedVariable {
                 name: name.to_string(),
-                namespace: None,
                 location,
                 value: None,
+                write: VariableWrite::default(),
             };
             file_info
                 .defined_variables_ns
@@ -1873,9 +1904,9 @@ alias[effect:set_variable] = {
         };
         let var = |name: &str| cwtools_index::DefinedVariable {
             name: name.to_string(),
-            namespace: None,
             location: at,
             value: None,
+            write: VariableWrite::default(),
         };
         let mut file_info = FileInfo::default();
         file_info.export_instance_names.insert("idea_a".to_string());
@@ -1900,48 +1931,65 @@ alias[effect:set_variable] = {
         assert!(export_names_sorted(&svc, "other.txt").is_empty());
     }
 
+    fn files_that_define(svc: &InfoService, name: &str) -> Vec<String> {
+        svc.variable_definitions(name)
+            .iter()
+            .map(|d| d.uri.to_string())
+            .collect()
+    }
+
     #[test]
-    fn variable_definitions_are_keyed_case_insensitively_and_cleared_per_file() {
+    fn variable_definitions_are_keyed_by_plain_name_and_cleared_per_file() {
         let table = StringTable::new();
         let ruleset = set_variable_ruleset(&table);
         let mut svc = InfoService::new();
         svc.update_ruleset_data(variable_defining_effects(&ruleset));
         index_set_variable(&mut svc, "a.txt", "My_Var", &table, &ruleset);
-        index_set_variable(&mut svc, "b.txt", "my_var", &table, &ruleset);
+        index_set_variable(&mut svc, "b.txt", "ROOT.my_var", &table, &ruleset);
         index_set_variable(&mut svc, "c.txt", "other", &table, &ruleset);
 
-        let mut defs = svc.find_variable_definitions("MY_VAR");
-        defs.sort_by(|a, b| a.0.cmp(&b.0));
         assert_eq!(
-            defs.iter().map(|(uri, _)| uri.as_str()).collect::<Vec<_>>(),
+            files_that_define(&svc, "GER.MY_VAR@FROM"),
             ["a.txt", "b.txt"]
         );
         let (values, truncated) = svc.variable_values("my_var", 8);
         assert_eq!(values, ["3"]);
         assert!(!truncated);
-        assert!(svc.find_variable_definitions("missing").is_empty());
+        assert!(files_that_define(&svc, "missing").is_empty());
 
         // A re-index goes through clear_file first, like the LSP does, and
         // leaves one entry per definition rather than stacking them.
         svc.clear_file("a.txt");
         index_set_variable(&mut svc, "a.txt", "My_Var", &table, &ruleset);
-        assert_eq!(svc.find_variable_definitions("my_var").len(), 2);
+        assert_eq!(files_that_define(&svc, "my_var"), ["b.txt", "a.txt"]);
 
         svc.clear_file("a.txt");
-        assert_eq!(
-            svc.find_variable_definitions("my_var")
-                .iter()
-                .map(|(uri, _)| uri.as_str())
-                .collect::<Vec<_>>(),
-            ["b.txt"]
-        );
+        assert_eq!(files_that_define(&svc, "my_var"), ["b.txt"]);
         svc.clear_file("b.txt");
-        assert!(svc.find_variable_definitions("my_var").is_empty());
+        assert!(files_that_define(&svc, "my_var").is_empty());
         assert!(
             !svc.variable_defs.contains_key("my_var"),
             "an emptied bucket is dropped"
         );
-        assert_eq!(svc.find_variable_definitions("other").len(), 1);
+        assert_eq!(files_that_define(&svc, "other"), ["c.txt"]);
+    }
+
+    #[test]
+    fn an_array_entry_has_the_definitions_that_write_it() {
+        let table = StringTable::new();
+        let ruleset = set_variable_ruleset(&table);
+        let mut svc = InfoService::new();
+        svc.update_ruleset_data(variable_defining_effects(&ruleset));
+        index_set_variable(&mut svc, "first.txt", "list^0", &table, &ruleset);
+        index_set_variable(&mut svc, "second.txt", "ROOT.list^1", &table, &ruleset);
+        index_set_variable(&mut svc, "any.txt", "list^i", &table, &ruleset);
+
+        assert_eq!(files_that_define(&svc, "FROM.list^1"), ["second.txt"]);
+        assert_eq!(svc.variable_values("list^1", 8).0, ["3"]);
+        for name in ["list", "list^i", "list^2"] {
+            assert_eq!(files_that_define(&svc, name).len(), 3, "{name}");
+        }
+        assert!(svc.variable_values("list^2", 8).0.is_empty());
     }
 
     #[test]
@@ -1997,7 +2045,7 @@ alias[effect:set_variable] = {
         assert_eq!(names, ["a_size"]);
         assert!(svc.type_index.var_index.contains("a_size"));
         assert!(!svc.type_index.var_index.contains("a_trait"));
-        assert_eq!(svc.find_variable_definitions("a_trait").len(), 1);
+        assert_eq!(svc.variable_definitions("a_trait").len(), 1);
 
         svc.clear_file("f.txt");
         assert!(svc.variable_counts.is_empty());

@@ -310,7 +310,8 @@ The largest areas are directory modules, each a thin `mod`/`lib` over focused fi
   pass), `loc` (loc rebuild + display collection), `vanilla` (base-game indexing
   and its loc memo), `watched` (`didChangeWatchedFiles` coalescing), over a `mod`
   that keeps the shared guards, constants and stat-signature helpers.
-- `lsp/src/navigation/`: `goto`, `references`, `rename`, `symbols`, `structure`
+- `lsp/src/navigation/`: `goto`, `set_names` (goto for variables, flags and other
+  names that script sets), `references`, `rename`, `symbols`, `structure`
   (folding/selection), `use_sites` (the use-site scan) and `helpers` (the shared
   range/symbol utilities), over a thin `mod`.
 - `lsp/src/state.rs`: `Backend`, `DocumentState` and the document store — the

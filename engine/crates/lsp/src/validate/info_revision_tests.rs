@@ -1136,7 +1136,7 @@ async fn defined_variables_and_event_targets_bump_the_revision() {
             .state
             .info_service
             .read()
-            .find_variable_definitions("@my_var")
+            .variable_definitions("@my_var")
             .is_empty()
     );
 
@@ -1194,9 +1194,9 @@ fn exports(
             .or_default()
             .push(cwtools_info::DefinedVariable {
                 name: name.to_string(),
-                namespace: None,
                 location,
                 value: None,
+                write: Default::default(),
             });
     }
     file

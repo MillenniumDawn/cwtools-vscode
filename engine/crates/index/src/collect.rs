@@ -8,7 +8,8 @@ use crate::dynamic_values;
 use crate::variables::named_variable;
 use crate::{
     DefinedVariable, DerivedNames, DuplicateArchetype, FileSymbols, NormalizedPath, SourceLocation,
-    TypeIndex, TypeInstance, check_path_dir_norm, get_string_or_empty, leaf_value_string,
+    TypeIndex, TypeInstance, VariableWrite, check_path_dir_norm, get_string_or_empty,
+    leaf_value_string,
 };
 
 pub fn skip_root_key_matches(srk: &SkipRootKey, key: &str) -> bool {
@@ -610,23 +611,33 @@ fn walk_variables_and_value_sets(
         if let Some(effects) = var_effects
             && let Value::Clause(ch) = &leaf.value
         {
-            let outputs = table
+            let effect = table
                 .with_string(leaf.key.lower, |key| {
                     effects.contains(key).then(|| {
-                        ruleset
+                        let outputs = ruleset
                             .value_set_effect_fields()
                             .get(key)
-                            .map_or(&[][..], Vec::as_slice)
+                            .map_or(&[][..], Vec::as_slice);
+                        (outputs, VariableWrite::of_effect(key, outputs))
                     })
                 })
                 .flatten();
-            if let Some(outputs) = outputs {
+            if let Some((outputs, write)) = effect {
+                let mut found = Vec::new();
                 crate::variables::extract_set_variable_defs_block(
-                    ch,
-                    arena,
-                    table,
-                    outputs,
-                    &mut out.variables,
+                    ch, arena, table, outputs, &mut found,
+                );
+                // `create_entity = { id = 5 }` names an entity, not a variable.
+                found.retain(|variable| {
+                    !outputs.iter().any(|(field, ns)| {
+                        !matches!(ns.as_str(), "variable" | "array")
+                            && variable.name.eq_ignore_ascii_case(field)
+                    })
+                });
+                out.variables.extend(
+                    found
+                        .into_iter()
+                        .map(|variable| DefinedVariable { write, ..variable }),
                 );
             }
         }
@@ -1097,20 +1108,13 @@ unrelated_root = {
         }
     }
 
-    type VariableRow = (String, Option<String>, Option<String>, u32, u16, (u32, u16));
+    type VariableRow = (String, Option<String>, u32, u16, (u32, u16));
 
     fn variable_rows(defs: &[DefinedVariable]) -> Vec<VariableRow> {
         defs.iter()
             .map(|d| {
                 let SourceLocation { line, col, end } = d.location;
-                (
-                    d.name.clone(),
-                    d.namespace.clone(),
-                    d.value.clone(),
-                    line,
-                    col,
-                    end,
-                )
+                (d.name.clone(), d.value.clone(), line, col, end)
             })
             .collect()
     }
@@ -1255,6 +1259,61 @@ third = {
             ],
             "hidden_flag sits inside a variable-namespace block"
         );
+    }
+
+    #[test]
+    fn a_definition_records_how_its_effect_writes_the_variable() {
+        const RULES: &str = r#"
+alias[effect:set_variable] = { value_set[variable] = scalar }
+alias[effect:add_to_variable] = { value_set[variable] = scalar }
+alias[effect:set_temp_variable] = { value_set[variable] = scalar }
+alias[effect:add_to_temp_variable] = { value_set[variable] = scalar }
+alias[effect:add_to_array] = { value_set[variable] = scalar }
+alias[effect:remove_from_array] = { value_set[variable] = scalar }
+alias[effect:for_each_loop] = {
+    array = scalar
+    value = value_set[variable]
+    index = value_set[variable]
+    alias_name[effect] = alias_match_left[effect]
+}
+alias[effect:create_entity] = {
+    id = value_set[entity_id]
+    var = value_set[variable]
+}
+"#;
+        const SCRIPT: &str = r#"
+my_effect = {
+    create_entity = { id = 1 }
+    set_variable = { kept = 1 }
+    ADD_TO_VARIABLE = { grown = 1 }
+    set_temp_variable = { passing = 1 }
+    add_to_temp_variable = { passing_grown = 1 }
+    add_to_array = { filled = 1 }
+    remove_from_array = { emptied = 1 }
+    for_each_loop = { array = xs value = in_loop set_variable = { kept_in_loop = 1 } }
+}
+"#;
+        let table = StringTable::new();
+        let ruleset =
+            cwtools_rules::rules_converter::ast_to_ruleset(&parse_string(RULES, &table), &table);
+        let effects = crate::variable_defining_effects(&ruleset);
+        let file = parse_string(SCRIPT, &table);
+        let found =
+            collect_variables_and_value_sets(&file, &ruleset, &table, Some(&effects)).variables;
+        for (name, changes, local) in [
+            ("kept", false, false),
+            ("grown", true, false),
+            ("passing", false, true),
+            ("passing_grown", true, true),
+            ("filled", false, false),
+            ("emptied", true, false),
+            ("in_loop", false, true),
+            ("kept_in_loop", false, false),
+        ] {
+            let definition = found.iter().find(|d| d.name == name).expect(name);
+            assert_eq!(definition.write, VariableWrite { changes, local }, "{name}");
+        }
+        assert!(found.iter().all(|d| d.name != "id"), "an entity's id");
     }
 
     #[test]
