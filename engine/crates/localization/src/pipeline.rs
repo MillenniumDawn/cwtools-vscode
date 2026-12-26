@@ -5,8 +5,11 @@ use crate::service::LocService;
 use crate::validation::{LocErrorKind, hardcoded_loc_set, validate_loc_file_with_hardcoded};
 use crate::yaml_parser::{LangHeaderDiagnostic, check_loc_file_lang, parse_loc_text};
 use cwtools_error_codes::{ErrorCode, ErrorSeverity};
+use cwtools_file_manager::FileEncoding;
 use cwtools_game::scope_engine::{SCOPE_ANY, ScopeId};
 use cwtools_game::scope_registry::ScopeRegistry;
+use cwtools_parser::ast::{SourcePos, SourceRange};
+use cwtools_parser::fix::SuggestedFix;
 use std::collections::HashSet;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -17,7 +20,7 @@ pub struct LocDiagnostic {
     pub code: &'static str,
     pub severity: ErrorSeverity,
     pub message: String,
-    pub fix: Option<cwtools_parser::fix::SuggestedFix>,
+    pub fix: Option<SuggestedFix>,
 }
 
 fn loc_error_code_severity(kind: &LocErrorKind) -> (&'static str, ErrorSeverity) {
@@ -158,7 +161,7 @@ fn build_diagnostics(
     }
 
     // CW254: loc files must be UTF-8 with BOM. Only enforced when the on-disk
-    // encoding is known (the directory-loading path); the caller resolves that into `emit_cw254`.
+    // encoding is known; the caller resolves that into `emit_cw254`.
     if emit_cw254 {
         out.push(LocDiagnostic {
             file: file_path.to_string(),
@@ -167,7 +170,7 @@ fn build_diagnostics(
             code: cwtools_error_codes::CW254_WRONG_ENCODING.id,
             severity: ErrorSeverity::Error,
             message: "Localisation files must be UTF-8 BOM, this file is not".to_string(),
-            fix: None,
+            fix: add_bom_fix(file),
         });
     }
 
@@ -205,11 +208,23 @@ fn build_diagnostics(
     out
 }
 
+/// Puts the BOM in front of a YAML file that lacks nothing else. A file in another encoding
+/// has to be converted.
+fn add_bom_fix(file: &LocFile) -> Option<SuggestedFix> {
+    let start = SourcePos { line: 1, col: 0 };
+    (file.csv_dialect.is_none() && file.encoding == Some(FileEncoding::Utf8NoBom)).then(|| {
+        SuggestedFix::replace(
+            "Add the UTF-8 BOM",
+            SourceRange { start, end: start },
+            "\u{feff}",
+        )
+    })
+}
+
 fn should_emit_cw254(file: &LocFile) -> bool {
     matches!(
         file.encoding,
-        Some(cwtools_file_manager::FileEncoding::Utf8NoBom)
-            | Some(cwtools_file_manager::FileEncoding::NonUtf8)
+        Some(FileEncoding::Utf8NoBom | FileEncoding::NonUtf8)
     )
 }
 
@@ -428,7 +443,7 @@ pub fn validate_parsed_loc_files_with_additional_keys<'a>(
                 additional_loc_keys,
                 extra_valid_refs,
                 hardcoded_loc_set(),
-                false,
+                should_emit_cw254(file),
             )
         })
         .collect()
@@ -437,7 +452,6 @@ pub fn validate_parsed_loc_files_with_additional_keys<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cwtools_file_manager::FileEncoding;
 
     fn service_from(files: &[(&str, &str)]) -> LocService {
         LocService::from_files(
@@ -665,17 +679,42 @@ mod tests {
 
     #[test]
     fn no_bom_maps_to_cw254_error() {
-        let svc = service_with_encoding(&[(
-            "a_l_english.yml",
-            "l_english:\n key1: \"hi\"\n",
-            Some(FileEncoding::Utf8NoBom),
-        )]);
+        let text = "l_english:\n key1: \"hi\"\n";
+        let svc =
+            service_with_encoding(&[("a_l_english.yml", text, Some(FileEncoding::Utf8NoBom))]);
         let cw254: Vec<_> = validate_loc_project(&svc)
             .into_iter()
             .filter(|d| d.code == "CW254")
             .collect();
         assert_eq!(cw254.len(), 1, "missing-BOM file should warn CW254");
         assert_eq!(cw254[0].severity, ErrorSeverity::Error);
+        let fix = cw254[0].fix.as_ref().expect("only the BOM is missing");
+        assert_eq!(
+            cwtools_parser::fix::apply_edits(text, &fix.edits),
+            format!("\u{feff}{text}")
+        );
+    }
+
+    /// A file parsed on its own reports its encoding like the whole project does (#2004).
+    #[test]
+    fn a_parsed_file_reports_cw254_when_its_encoding_is_known() {
+        let mut file = parse_loc_text("l_english:\n key1: \"hi\"\n", "a_l_english.yml").unwrap();
+        for (encoding, expected) in [
+            (None, 0),
+            (Some(FileEncoding::Utf8Bom), 0),
+            (Some(FileEncoding::Utf8NoBom), 1),
+            (Some(FileEncoding::NonUtf8), 1),
+        ] {
+            file.encoding = encoding;
+            let reported = validate_parsed_loc_files(
+                std::slice::from_ref(&file),
+                &file.path,
+                &LocKeySet::default(),
+                &HashSet::new(),
+            );
+            let cw254 = reported.iter().filter(|d| d.code == "CW254").count();
+            assert_eq!(cw254, expected, "{encoding:?}");
+        }
     }
 
     #[test]
@@ -696,6 +735,7 @@ mod tests {
             .collect();
         assert_eq!(cw254.len(), 1, "one CW254 per physical file: {cw254:?}");
         assert_eq!(cw254[0].file, "mod/localisation/localisation.csv");
+        assert!(cw254[0].fix.is_none(), "a CSV file never starts with a BOM");
     }
 
     #[test]
@@ -753,13 +793,12 @@ mod tests {
             "l_english:\n key1: \"hi\"\n",
             Some(FileEncoding::NonUtf8),
         )]);
-        assert_eq!(
-            validate_loc_project(&svc)
-                .iter()
-                .filter(|d| d.code == "CW254")
-                .count(),
-            1
-        );
+        let cw254: Vec<_> = validate_loc_project(&svc)
+            .into_iter()
+            .filter(|d| d.code == "CW254")
+            .collect();
+        assert_eq!(cw254.len(), 1);
+        assert!(cw254[0].fix.is_none(), "a BOM alone makes no UTF-8 of it");
     }
 
     #[test]

@@ -5,6 +5,7 @@ use cwtools_game::Game;
 use cwtools_info::vanilla_cache;
 use cwtools_parser::fix::{PlannedEdit, line_start_bytes};
 use cwtools_rules::ruleset_loader::RuleParseError;
+use cwtools_validation::inline_ignore::{extract_inline_ignored_codes, inline_suppressed};
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write as _;
 
@@ -196,8 +197,8 @@ pub(super) fn run(args: FixArgs) {
         &directory,
     );
 
-    // Gather fixable diagnostics, grouped per file in deterministic order.
-    let mut by_file: BTreeMap<std::path::PathBuf, Vec<PlannedFix>> = BTreeMap::new();
+    // Gather fixable diagnostics with their lines, grouped per file in deterministic order.
+    let mut by_file: BTreeMap<std::path::PathBuf, Vec<(u32, PlannedFix)>> = BTreeMap::new();
     for (path, errors) in session.validate_all() {
         for err in errors {
             let code = err.code.unwrap_or_default();
@@ -209,7 +210,7 @@ pub(super) fn run(args: FixArgs) {
                     by_file
                         .entry(path.clone())
                         .or_default()
-                        .push((code.to_string(), edit));
+                        .push((err.line, (code.to_string(), edit)));
                 }
             }
         }
@@ -237,7 +238,7 @@ pub(super) fn run(args: FixArgs) {
                 by_file
                     .entry(std::path::PathBuf::from(d.file.as_str()))
                     .or_default()
-                    .push((d.code.to_string(), edit));
+                    .push((d.line as u32, (d.code.to_string(), edit)));
             }
         }
     }
@@ -270,6 +271,12 @@ pub(super) fn run(args: FixArgs) {
                 continue;
             }
         };
+        let ignored = extract_inline_ignored_codes(&text);
+        let planned = planned
+            .into_iter()
+            .filter(|(line, (code, _))| !inline_suppressed(&ignored, *line, code))
+            .map(|(_, fix)| fix)
+            .collect();
         let (kept, skipped) = cwtools_parser::fix::plan_resolved_edits(&text, planned);
         for code in &skipped {
             eprintln!("warn: {file_display}: skipped a {code} fix (overlaps another edit)");
@@ -322,6 +329,11 @@ fn fix_preview(path: &str, old: &str, edits: &[PlannedEdit]) -> String {
         Ok(i) => i,
         Err(i) => i.saturating_sub(1),
     };
+    // A BOM has no width, so a fix that adds one would look like no change.
+    let shown = |line: &str| {
+        let line = line.strip_suffix('\n').unwrap_or(line);
+        line.replace('\u{feff}', "<U+FEFF>")
+    };
     let mut out = format!("--- {path}\n+++ {path}\n");
     for PlannedEdit {
         start: s,
@@ -338,10 +350,10 @@ fn fix_preview(path: &str, old: &str, edits: &[PlannedEdit]) -> String {
         let new_seg = format!("{}{}{}", &old[hunk_start..s], repl, &old[e..hunk_end]);
         out.push_str(&format!("@@ -{} +{} @@\n", start_line + 1, start_line + 1));
         for l in old_seg.split_inclusive('\n') {
-            out.push_str(&format!("-{}\n", l.strip_suffix('\n').unwrap_or(l)));
+            out.push_str(&format!("-{}\n", shown(l)));
         }
         for l in new_seg.split_inclusive('\n') {
-            out.push_str(&format!("+{}\n", l.strip_suffix('\n').unwrap_or(l)));
+            out.push_str(&format!("+{}\n", shown(l)));
         }
     }
     out

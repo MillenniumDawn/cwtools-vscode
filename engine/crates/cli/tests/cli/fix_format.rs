@@ -183,6 +183,90 @@ fn test_fix_code_filter_excludes_unmatched() {
         .stdout(predicate::str::contains("0 fix(es)"));
 }
 
+/// `fix` changes what `validate` reports, so not what an ignore comment suppresses (#2005).
+#[test]
+fn test_fix_leaves_ignored_reports_alone() {
+    let ignored = [
+        (
+            "common/hint.txt",
+            "# cwtools-ignore CW121\nx = { if = { } }\n",
+        ),
+        (
+            "localisation/quote_l_english.yml",
+            "\u{feff}l_english:\n # cwtools-ignore CW268\n key: \"unclosed\n",
+        ),
+        (
+            "localisation/bom_l_english.yml",
+            "l_english: # cwtools-ignore CW254\n other: \"text\"\n",
+        ),
+    ];
+    let reported = ignored.map(|(path, text)| (path, text.replace("cwtools-ignore", "ignored")));
+    let reported = reported
+        .each_ref()
+        .map(|(path, text)| (*path, text.as_str()));
+    let rules_dir = fixtures_dir().join("rules");
+    for (files, planned) in [(reported, "3 fix(es) across 3"), (ignored, "0 fix(es)")] {
+        let tmp = write_tree(&files);
+        cwtools()
+            .args([
+                "fix",
+                "--game",
+                "stellaris",
+                "--directory",
+                tmp.path().to_str().unwrap(),
+                "--rules",
+                rules_dir.to_str().unwrap(),
+            ])
+            .assert()
+            .success()
+            .stdout(predicate::str::contains(planned));
+    }
+}
+
+/// CW254: a file that only lacks the BOM gets one, a Windows-1252 file has to be converted
+/// (#2004).
+#[test]
+fn test_fix_adds_a_missing_bom() {
+    let text = "l_english:\n key: \"text\"\n";
+    let tmp = write_tree(&[
+        ("common/x.txt", "x = { }\n"),
+        ("localisation/utf8_l_english.yml", text),
+    ]);
+    let utf8 = tmp.path().join("localisation/utf8_l_english.yml");
+    let windows = tmp.path().join("localisation/windows_l_english.yml");
+    let windows_text = b"l_english:\n other: \"caf\xe9\"\n";
+    std::fs::write(&windows, windows_text).unwrap();
+    let rules_dir = fixtures_dir().join("rules");
+    let fix = |extra: &[&str]| {
+        cwtools()
+            .args([
+                "fix",
+                "--game",
+                "stellaris",
+                "--directory",
+                tmp.path().to_str().unwrap(),
+                "--rules",
+                rules_dir.to_str().unwrap(),
+            ])
+            .args(extra)
+            .assert()
+            .success()
+    };
+
+    fix(&[])
+        .stdout(predicate::str::contains(
+            "-l_english:\n+<U+FEFF>l_english:\n",
+        ))
+        .stdout(predicate::str::contains("1 fix(es) across 1 file(s)"));
+    fix(&["--apply"]).stdout(predicate::str::contains("Applied 1 fix(es)"));
+    assert_eq!(
+        std::fs::read_to_string(&utf8).unwrap(),
+        format!("\u{feff}{text}")
+    );
+    assert_eq!(std::fs::read(&windows).unwrap(), windows_text);
+    fix(&[]).stdout(predicate::str::contains("0 fix(es)"));
+}
+
 #[test]
 fn test_fix_empty_rules_dir_fails() {
     let empty_rules = tempfile::tempdir().unwrap();

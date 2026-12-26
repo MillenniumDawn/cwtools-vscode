@@ -54,8 +54,8 @@ Three ways, all case-insensitive about the code:
   unescaped quote. A quoted note after a localization directive is ambiguous:
   `KEY:0 "value" # cwtools-ignore CW100 # "note"` stays literal and suppresses
   nothing. Put the directive after the final quote or on a separate line. A
-  whole-file diagnostic (one with no line, like CW254) cannot be suppressed
-  this way.
+  diagnostic with no line cannot be suppressed this way; CW254 counts as on
+  line 1. `cwtools fix` leaves a suppressed diagnostic alone.
 - Per run: `--ignore-code CWxxx` on the CLI (repeatable), or `ignore-codes` in
   `cwtools.toml`. `--only-code` is the inverse.
 - Per workspace: the editor's `cwtools.errors.ignore` setting, which the "Ignore
@@ -232,7 +232,7 @@ updates at once when that file is open, and at the next workspace scan otherwise
 
 | ID | Severity | Message | Meaning | Status |
 |---|---|---|---|---|
-| <a id="cw254"></a>CW254 | Error | Localisation files must be UTF-8 BOM, this file is not | A `.yml` loc file is not encoded as UTF-8 with BOM. | Emitted |
+| <a id="cw254"></a>CW254 | Error | Localisation files must be UTF-8 BOM, this file is not | A `.yml` loc file is not encoded as UTF-8 with BOM. The file on disk counts, also while it is open: an editor sends its text without the BOM. The fix adds the BOM to a file that only lacks that. A file in another encoding has to be converted. | Emitted |
 | <a id="cw255"></a>CW255 | Error | Localisation file name should contain (and ideally end with) "l_language.yml" | A loc file name contains no recognisable `l_xxx` language tag. | Emitted |
 | <a id="cw256"></a>CW256 | Error | Localisation file should start with "l_language:" on the first line (or a comment) | A loc file's first content line is not a language header. | Emitted |
 | <a id="cw257"></a>CW257 | Error | Localisation file's name has language {} doesn't match the header language {} | The language in the file name and the `l_xxx:` header disagree. | Emitted |

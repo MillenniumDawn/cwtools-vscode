@@ -8,6 +8,7 @@ use tower_lsp::lsp_types::*;
 use tracing::Instrument;
 
 use cwtools_error_codes::CW602_RULES_UNEXPANDED_ALIAS;
+use cwtools_file_manager::FileEncoding;
 use cwtools_game::constants::Game;
 use cwtools_localization::CsvDialect;
 use cwtools_parser::ast::{ParseError, ParsedFile};
@@ -2127,6 +2128,46 @@ impl Backend {
         .collect()
     }
 
+    /// Parses a localisation document and notes how its file is encoded.
+    fn parse_loc_document(
+        &self,
+        uri: &str,
+        text: &str,
+        path: &str,
+        game: Option<Game>,
+    ) -> Result<Vec<cwtools_localization::LocFile>, cwtools_localization::LocFileParseError> {
+        let mut files = try_parse_loc_buffer(text, path, game)?;
+        for file in files.iter_mut().filter(|file| file.csv_dialect.is_none()) {
+            file.encoding = self.loc_encoding(uri, text);
+        }
+        Ok(files)
+    }
+
+    /// How the file of a localisation document is encoded (CW254), or `None` when it is not on
+    /// disk. An editor leaves the BOM out of the text it sends, so only the file can tell that
+    /// there is none.
+    fn loc_encoding(&self, uri: &str, text: &str) -> Option<FileEncoding> {
+        if text.starts_with('\u{feff}') {
+            return Some(FileEncoding::Utf8Bom);
+        }
+        let path = self.authorized_path(uri)?;
+        crate::access::read_encoding(&path, crate::access::MAX_URI_READ_BYTES)
+    }
+
+    /// Whether the file of an open localisation document is encoded in another way than when
+    /// the document was validated. The editor sends no edit for that.
+    pub(crate) fn loc_encoding_changed(&self, uri: &str) -> bool {
+        let Some((text, known)) = self.state.documents.lock().get(uri).and_then(|document| {
+            let file = document.loc_cache.as_ref()?.files.first()?;
+            file.csv_dialect
+                .is_none()
+                .then(|| (Arc::clone(&document.text), file.encoding))
+        }) else {
+            return false;
+        };
+        tokio::task::block_in_place(|| self.loc_encoding(uri, &text)) != known
+    }
+
     async fn revalidate_other_open_loc_files(
         &self,
         except_uri: &str,
@@ -2166,7 +2207,8 @@ impl Backend {
             let cache = match target.cache {
                 Some(cache) => cache,
                 None => {
-                    let (cache, cacheable) = match try_parse_loc_buffer(&target.text, &path, game) {
+                    let parsed = self.parse_loc_document(&target.uri, &target.text, &path, game);
+                    let (cache, cacheable) = match parsed {
                         Ok(files) => (loc_cache(target.version, target.text.len(), files), true),
                         Err(_) => (
                             loc_cache(target.version, target.text.len(), Vec::new()),
@@ -2410,7 +2452,7 @@ impl Backend {
                     let source_hash = text_hash();
                     // One parse of the edited buffer, shared by the key set, the diagnostics and
                     // the hover text below (#87).
-                    let parsed_loc = try_parse_loc_buffer(text, &path, game);
+                    let parsed_loc = self.parse_loc_document(uri, text, &path, game);
                     let cache_version = parsed_version.filter(|_| parsed_loc.is_ok());
                     let parsed_loc = parsed_loc.unwrap_or_default();
                     // Build every per-entry piece before the document lock, which did_change,
@@ -2766,6 +2808,9 @@ mod ignored_tests;
 
 #[cfg(test)]
 mod loc_rebuild_tests;
+
+#[cfg(test)]
+mod loc_encoding_tests;
 
 #[cfg(test)]
 mod publication_tests;
