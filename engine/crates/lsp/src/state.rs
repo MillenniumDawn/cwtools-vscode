@@ -304,6 +304,16 @@ pub(crate) struct PendingExportSweep {
     pub(crate) names: NameTokens,
 }
 
+impl PendingExportSweep {
+    /// Queue the open files that use one of `names`, or all of them when it is empty.
+    pub(crate) fn add(&mut self, names: NameTokens) {
+        self.revision = self.revision.wrapping_add(1);
+        self.pending = true;
+        self.full |= names.is_empty();
+        self.names.extend(names);
+    }
+}
+
 /// One write to the inline-script registry from an open-buffer refresh or a watched
 /// delete, kept so a full scan can replay it over the registry snapshot it built
 /// earlier (#1239).

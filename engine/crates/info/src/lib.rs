@@ -2,6 +2,7 @@
 use cwtools_parser::ast::{Arena, Child, ParsedFile, Value};
 use cwtools_rules::rules_types::RuleSet;
 use cwtools_string_table::string_table::StringTable;
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
@@ -379,6 +380,15 @@ impl FileCollector {
     }
 }
 
+/// What other files call a variable: `x` for `ROOT.x`, `x@GER` and `x^0`. A constant keeps its `@`.
+fn variable_as_read(name: &str) -> Cow<'_, str> {
+    if name.starts_with('@') || !name.contains(['.', ':', '@', '?', '^']) {
+        Cow::Borrowed(name)
+    } else {
+        Cow::Owned(VarIndex::normalize(name))
+    }
+}
+
 impl Default for InfoService {
     fn default() -> Self {
         Self::new()
@@ -673,6 +683,9 @@ impl InfoService {
         for et in &fi.saved_event_targets {
             acc = acc.wrapping_add(mix_export_symbol(&["e", et]));
         }
+        for (set, name) in self.collected_values(uri) {
+            acc = acc.wrapping_add(mix_export_symbol(&["c", set, name]));
+        }
         acc
     }
 
@@ -770,25 +783,35 @@ impl InfoService {
         sites
     }
 
-    /// Every instance, variable and saved event target name `uri` exports, as stored and with
-    /// repeats. Instance names are already lowercase; the others keep their spelling, so fold
-    /// case before comparing. Borrows the index so a before/after snapshot allocates no names.
+    /// Every name `uri` defines for other files, as stored and with repeats: instances,
+    /// variables, saved event targets, flags, country tags and the like. Instance names are
+    /// already lowercase; the others keep their spelling, so fold case before comparing.
+    /// Borrows the index so a before/after snapshot allocates no names.
     pub fn export_names<'src>(
         &'src self,
         uri: &str,
-    ) -> impl Iterator<Item = &'src str> + use<'src> {
-        self.files.get(uri).into_iter().flat_map(|fi| {
-            let variables = fi
-                .defined_variables_ns
-                .values()
-                .flatten()
-                .map(|v| v.name.as_str());
-            fi.export_instance_names
-                .iter()
-                .map(String::as_str)
-                .chain(variables)
-                .chain(fi.saved_event_targets.iter().map(String::as_str))
-        })
+    ) -> impl Iterator<Item = Cow<'src, str>> + use<'src> {
+        let collected = self.collected_values(uri).map(|(_, name)| name);
+        let file = self.files.get(uri).into_iter().flat_map(|fi| {
+            let variables = fi.defined_variables_ns.values().flatten();
+            let names = fi.export_instance_names.iter();
+            names
+                .chain(&fi.saved_event_targets)
+                .map(|name| Cow::Borrowed(name.as_str()))
+                .chain(variables.map(|variable| variable_as_read(&variable.name)))
+        });
+        file.chain(collected.map(Cow::Borrowed))
+    }
+
+    /// The flags, arrays, country tags and other names that `uri` adds to a value set or a
+    /// complex enum, each after the name of its set.
+    fn collected_values<'src>(
+        &'src self,
+        uri: &str,
+    ) -> impl Iterator<Item = (&'src str, &'src str)> + use<'src> {
+        let index = &*self.type_index;
+        let enums = index.complex_enum_values.values_in_file(uri);
+        index.value_set_values.values_in_file(uri).chain(enums)
     }
 
     pub fn clear_file(&mut self, uri: &str) {
@@ -1789,6 +1812,24 @@ second = {
                 "{name} not in var_index"
             );
         }
+
+        let exported = export_names_sorted(&service, "test.txt");
+        for name in ["outer_var", "plain_flag", "root_scalar"] {
+            assert!(exported.iter().any(|n| n == name), "{name}: {exported:?}");
+        }
+        for name in ["plain_flag", "root_scalar"] {
+            let before = service.export_fingerprint("test.txt");
+            let renamed = parse_string(&SCRIPT.replace(name, "renamed"), &table);
+            service.clear_file("test.txt");
+            service.index_file_with_path(
+                "test.txt",
+                &renamed,
+                &table,
+                &ruleset,
+                "common/foo/test.txt",
+            );
+            assert_ne!(service.export_fingerprint("test.txt"), before, "{name}");
+        }
     }
 
     #[test]
@@ -2006,7 +2047,7 @@ alias[effect:set_variable] = {
     }
 
     fn export_names_sorted(svc: &InfoService, uri: &str) -> Vec<String> {
-        let mut names: Vec<String> = svc.export_names(uri).map(str::to_string).collect();
+        let mut names: Vec<String> = svc.export_names(uri).map(Cow::into_owned).collect();
         names.sort();
         names
     }
@@ -2048,9 +2089,10 @@ alias[effect:set_variable] = {
         };
         let mut file_info = FileInfo::default();
         file_info.export_instance_names.insert("idea_a".to_string());
-        file_info
-            .defined_variables_ns
-            .insert("variable".to_string(), vec![var("Foo_Var")]);
+        file_info.defined_variables_ns.insert(
+            "variable".to_string(),
+            vec![var("Foo_Var"), var("GER.x@ROOT")],
+        );
         file_info
             .defined_variables_ns
             .insert("global".to_string(), vec![var("Foo_Var"), var("@scale")]);
@@ -2062,7 +2104,7 @@ alias[effect:set_variable] = {
 
         assert_eq!(
             export_names_sorted(&svc, "f.txt"),
-            ["@scale", "Foo_Var", "Foo_Var", "My_Target", "idea_a"],
+            ["@scale", "Foo_Var", "Foo_Var", "My_Target", "idea_a", "x"],
             "names keep their spelling, and a name in two namespaces repeats"
         );
         assert!(export_names_sorted(&svc, "other.txt").is_empty());

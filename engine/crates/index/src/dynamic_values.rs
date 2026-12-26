@@ -96,6 +96,15 @@ impl NamedValueIndex {
         files
     }
 
+    /// Each name and value that `file_uri` adds, with repeats.
+    pub fn values_in_file<'a>(
+        &'a self,
+        file_uri: &str,
+    ) -> impl Iterator<Item = (&'a str, &'a str)> + use<'a> {
+        let values = self.per_file.get(file_uri).into_iter().flatten();
+        values.map(|(name, value)| (name.as_ref(), value.as_ref()))
+    }
+
     pub fn is_empty(&self) -> bool {
         self.by_name.is_empty()
     }

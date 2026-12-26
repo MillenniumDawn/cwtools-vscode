@@ -123,6 +123,84 @@ async fn renaming_out_of_a_type_path_publishes_missing_references() {
     drain.abort();
 }
 
+/// Run `step` to its end and return the diagnostics `uri` shows then.
+async fn shown_after(
+    socket: &mut tower_lsp::ClientSocket,
+    uri: &str,
+    step: impl Future<Output = ()>,
+) -> Vec<Diagnostic> {
+    let mut shown = None;
+    let mut keep = |message: tower_lsp::jsonrpc::Request| {
+        if message.method() == "textDocument/publishDiagnostics" {
+            let params: PublishDiagnosticsParams =
+                serde_json::from_value(message.params().cloned().unwrap()).unwrap();
+            if params.uri.as_str() == uri {
+                shown = Some(params.diagnostics);
+            }
+        }
+    };
+    tokio::pin!(step);
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            tokio::select! {
+                () = &mut step => break,
+                message = socket.next() => keep(message.unwrap()),
+            }
+        }
+    })
+    .await
+    .expect("the step must finish");
+    while let Some(Some(message)) = socket.next().now_or_never() {
+        keep(message);
+    }
+    shown.expect("the step must publish diagnostics")
+}
+
+/// As after a `git pull`: a file that is not open starts to define a name that an open file uses.
+/// The open file must then show what an edit of it would show.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_change_on_disk_updates_the_open_files_that_use_its_names() {
+    let workspace = tempfile::tempdir().unwrap();
+    let workspace_uri = crate::paths::path_to_uri(workspace.path());
+    let source_path = workspace.path().join("common/things/t.txt");
+    std::fs::create_dir_all(source_path.parent().unwrap()).unwrap();
+    let source = crate::paths::path_to_uri(&source_path);
+    let dependent = crate::paths::path_to_uri(&workspace.path().join("common/users/u.txt"));
+    let (backend, mut socket) = handshaken_backend_with_workspace(&workspace_uri).await;
+    backend.state.index_ready.store(true, Ordering::Relaxed);
+    backend.state.rules.write().ruleset = Some(Arc::new(tracking_ruleset()));
+    let old = parse_string("t1 = {}", &backend.state.string_table);
+    backend.index_parsed_file(&source, &old, None);
+    Arc::make_mut(&mut backend.state.info_service.write().type_index).complete = true;
+    // More errors than one file may show, so a last line counts the others.
+    let text = format!("u = {{ uses = t2 {} }}", "uses = nothing ".repeat(150));
+    open_stale_publication_doc(&backend, &dependent, &text);
+    let cancel = CancelFlag::default();
+    let edit = || {
+        backend.debounced_validate(
+            dependent.clone(),
+            1,
+            0,
+            crate::ValidateTrigger::DidChange,
+            &cancel,
+        )
+    };
+    let is_missing =
+        |diagnostics: &[Diagnostic]| diagnostics.iter().any(|d| d.message.contains("t2"));
+    assert!(is_missing(
+        &shown_after(&mut socket, &dependent, edit()).await
+    ));
+
+    for (on_disk, missing) in [("t2 = {}", false), ("t1 = {}", true)] {
+        std::fs::write(&source_path, on_disk).unwrap();
+        let batch = backend.process_watched_batch(HashSet::from([source.clone()]), Vec::new());
+        let after_change = shown_after(&mut socket, &dependent, batch).await;
+        assert_eq!(is_missing(&after_change), missing, "{after_change:?}");
+        let after_edit = shown_after(&mut socket, &dependent, edit()).await;
+        assert_eq!(after_change, after_edit);
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn pending_export_sweep_publishes_dependent_diagnostics() {
     let workspace = tempfile::tempdir().unwrap();

@@ -717,6 +717,9 @@ pub fn export_name_tokens(info: &cwtools_info::InfoService, uri: &str) -> NameTo
     name_tokens(info.export_names(uri)).collect()
 }
 
+/// What ends a name inside a token, as in `event_target:my_target.owner` or `my_flag@ROOT`.
+const NAME_ENDS: [char; 5] = ['.', ':', '@', '^', '?'];
+
 pub fn collect_doc_tokens(
     ast: &ParsedFile,
     table: &cwtools_string_table::string_table::StringTable,
@@ -724,25 +727,39 @@ pub fn collect_doc_tokens(
 ) -> HashSet<u64> {
     use cwtools_parser::ast::Value;
     let arena = &ast.arena;
-    let mut ids = HashSet::new();
-    for leaf in &arena.leaves {
-        ids.insert(leaf.key.lower);
-        if let Value::String(t) | Value::QString(t) = &leaf.value {
-            ids.insert(t.lower);
-        }
-    }
-    for lv in &arena.leaf_values {
-        if let Value::String(t) | Value::QString(t) = &lv.value {
-            ids.insert(t.lower);
+    let mut ids: HashSet<StringId> = arena.leaves.iter().map(|leaf| leaf.key.lower).collect();
+    let mut numbers = HashSet::new();
+    let entries = arena.leaf_values.iter().map(|entry| &entry.value);
+    for value in arena.leaves.iter().map(|leaf| &leaf.value).chain(entries) {
+        match value {
+            Value::String(t) | Value::QString(t) => {
+                ids.insert(t.lower);
+            }
+            Value::Int(number) => {
+                numbers.insert(*number);
+            }
+            _ => {}
         }
     }
     ids.remove(&StringId(0));
     // Dedupe as ids first, so this resolves once per distinct token. `with_string`
     // takes a single shard guard, not the 64 that `with_read` would.
-    let mut tokens: HashSet<u64> = ids
-        .iter()
-        .filter_map(|&id| table.with_string(id, doc_token_hash))
-        .collect();
+    let mut tokens = HashSet::with_capacity(ids.len());
+    for &id in &ids {
+        table.with_string(id, |token| {
+            let token = cwtools_parser::unquote(token);
+            tokens.insert(doc_token_hash(token));
+            for name in token.split(NAME_ENDS) {
+                tokens.insert(doc_token_hash(name));
+                // `area_GER` reads what `area_@ROOT` sets, which is exported as `area_`.
+                if let Some(last) = name.rfind('_') {
+                    tokens.insert(doc_token_hash(&name[..=last]));
+                }
+            }
+        });
+    }
+    // `transfer_state = 7` names the state 7.
+    tokens.extend(numbers.iter().map(|n| doc_token_hash(&n.to_string())));
     // A name the game builds from a value or a key is not in the text, but the file depends on it.
     let built = |id, required: &RequiredInstance| {
         table.with_string(id, |value| {
@@ -1061,11 +1078,7 @@ impl Backend {
         let exports_changed = info.export_fingerprint(uri) != exports_before;
         if exports_changed && let Some(mut names) = names_before {
             names.extend(export_name_tokens(&info, uri));
-            let mut pending = self.state.pending_export_sweep.lock();
-            pending.revision = pending.revision.wrapping_add(1);
-            pending.pending = true;
-            pending.full |= names.is_empty();
-            pending.names.extend(names);
+            self.state.pending_export_sweep.lock().add(names);
         }
         drop(info);
         drop(documents);
@@ -1886,17 +1899,14 @@ impl Backend {
                         {
                             let changed = self.refresh_type_uses(&uri, used);
                             if !changed.is_empty() {
-                                let mut pending = self.state.pending_export_sweep.lock();
-                                pending.revision = pending.revision.wrapping_add(1);
-                                pending.pending = true;
-                                pending.names.extend(name_tokens(&changed));
+                                let names = name_tokens(&changed).collect();
+                                self.state.pending_export_sweep.lock().add(names);
                             }
                         }
                     }
                     let inline_ignored =
                         cwtools_validation::inline_ignore::extract_inline_ignored_codes(&text);
                     drop_inline_suppressed(&mut diagnostics, &inline_ignored);
-                    truncate_diagnostics(&mut diagnostics, &lines);
                     out.push((
                         uri,
                         snapshot_version,
@@ -2606,10 +2616,8 @@ impl Backend {
             let inline_change = self.refresh_inline_script_checked(uri, text, source);
             if let Some(name) = inline_change {
                 if cancel.is_some() {
-                    let mut pending = self.state.pending_export_sweep.lock();
-                    pending.revision = pending.revision.wrapping_add(1);
-                    pending.pending = true;
-                    pending.full = true;
+                    let every_file = NameTokens::default();
+                    self.state.pending_export_sweep.lock().add(every_file);
                 } else {
                     self.state
                         .pending_changed_names

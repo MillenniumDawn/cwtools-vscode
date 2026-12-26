@@ -1,5 +1,8 @@
 ### Unreleased
 
+* A warning about a missing name goes away in every open file once you add the name in another one, and comes back when you remove it. For flags, country tags, states, names in quotes and names inside a longer value, such as `mio:my_org` or `my_flag@ROOT`, it used to stay until you edited the file with the warning. (#1916)
+* Open files are checked again when a file they depend on changes on disk, such as after `git pull` or a branch switch. Only edits in the editor did that before. (#1916)
+
 ### 4.2.2
 
 * Versions 4.2.0 and older stay on the Hearts of Iron IV rules from before idea pictures were checked. Those rules need 4.2.1, and on 4.2.0 they reported every idea `picture` as unknown, about 10,000 false errors on Millennium Dawn with a base game. Update to 4.2.1 or later for newer HOI4 rules.
