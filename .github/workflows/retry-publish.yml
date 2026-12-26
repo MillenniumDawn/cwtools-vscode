@@ -1,0 +1,45 @@
+---
+# Publish starts this when a macOS build found no runner. It waits for that run
+# to end, then re-runs the cancelled builds and the jobs that wait for them.
+# Everything that was built before is kept.
+"on":
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Publish run to re-run (set by Publish)
+        type: string
+        required: true
+      attempt:
+        description: Attempt that found no runner (set by Publish)
+        type: string
+        required: true
+
+name: Retry Publish
+
+permissions:
+  contents: read
+
+jobs:
+  retry:
+    name: Re-run the builds that found no runner
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      checks: read
+    steps:
+      - name: Re-run the failed jobs once the run has ended
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ inputs.run_id }}
+          ATTEMPT: ${{ inputs.attempt }}
+        run: |
+          gh run watch "$RUN" --interval 5 > /dev/null
+          state=$(gh api "repos/$GH_REPO/actions/runs/$RUN" \
+            --jq '"\(.status) \(.run_attempt)"')
+          if [ "$state" != "completed $ATTEMPT" ]; then
+            echo "Someone was faster: the run is now \"$state\"."
+            exit 0
+          fi
+          gh run rerun "$RUN" --failed
