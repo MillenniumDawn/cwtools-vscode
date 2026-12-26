@@ -10,6 +10,7 @@ pub(super) mod provinces;
 pub(super) mod scripted_gui;
 pub(super) mod unit_texts;
 mod unknown_operators;
+pub(super) mod variants;
 
 pub use provinces::{check_province_coverage, collect_province_list};
 pub use scripted_gui::{gui_elements, gui_entry_endings};

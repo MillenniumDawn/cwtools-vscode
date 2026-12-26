@@ -7,6 +7,7 @@ pub mod vanilla_cache;
 
 mod collect;
 mod derived;
+mod equipment_variants;
 mod file_symbols;
 mod path_match;
 mod province_lists;

@@ -76,7 +76,7 @@ fn required_explicit_loc_fields(td: &TypeDefinition) -> impl Iterator<Item = &st
         .filter_map(|l| l.required_explicit_field())
 }
 
-fn field_value_from_children(
+pub(crate) fn field_value_from_children(
     field_name: &str,
     children: &[Child],
     arena: &Arena,
