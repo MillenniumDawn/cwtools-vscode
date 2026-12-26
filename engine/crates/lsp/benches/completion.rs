@@ -402,6 +402,7 @@ fn bench_completion_alias_keys(c: &mut Criterion) {
         prefix: Some("token:".to_string()),
         from_data: true,
         data_source: vec!["<state>".to_string()],
+        is_value: false,
     });
     rs.reindex();
 

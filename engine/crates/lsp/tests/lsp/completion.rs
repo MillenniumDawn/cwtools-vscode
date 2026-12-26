@@ -1108,12 +1108,24 @@ fn test_completion_scope_link_keys_in_effect_block() {
         "scope-link key mio:MY_ORG must be offered in an effect block, got: {:?}",
         labels
     );
-    // The prefix-less `<country_tag>` from-data link must NOT be flooded in as a
-    // bare scope-switch key: a raw country tag is high-cardinality and rarely the
-    // way a scope switch is completed (#76 wanted only the prefixed keys).
+    // A mod has hundreds of country tags, so they wait until one is started.
     assert!(
         !labels.iter().any(|l| l == "GER"),
-        "bare country-tag scope-link key must not flood the list, got: {:?}",
+        "a country tag must not be offered before it is started, got: {:?}",
+        labels
+    );
+    let started = "my_dec = {\n    complete_effect = {\n        G\n    }\n}\n";
+    let labels = completion_labels_custom_rules(
+        MIO_SCOPE_RULES,
+        "common/decisions/d.txt",
+        started,
+        &[MIO_INSTANCE, country_tags],
+        2,
+        9,
+    );
+    assert!(
+        labels.iter().any(|l| l == "GER"),
+        "a country tag must open a block, got: {:?}",
         labels
     );
 }

@@ -1,3 +1,5 @@
+use crate::rules_converter::field_from_string;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct TypeReferenceRule {
     pub ref_type: String,
@@ -1026,6 +1028,31 @@ impl RuleSet {
             buf.extend(base.chars().map(|c| c.to_ascii_lowercase()));
             known(&buf)
         })
+    }
+
+    /// What the game takes behind the `@` of its variable `name`, such as `<resource>` for
+    /// `resource_produced`. Empty when the name is not one of the game's.
+    pub fn variable_targets(&self, name: &str) -> Vec<NewField> {
+        let mut targets = Vec::new();
+        for member in self.values.get("variable").into_iter().flatten() {
+            let Some((_, target)) = member
+                .split_once('@')
+                .filter(|(base, _)| base.eq_ignore_ascii_case(name))
+            else {
+                continue;
+            };
+            let target = field_from_string(target);
+            if let NewField::ValueField(ValueType::Enum(name)) = &target
+                && let Some(&idx) = self.enum_by_name.get(name)
+            {
+                // `production_speed_<building>_factor` stands for a name per building.
+                let values = self.enums[idx].values.iter();
+                let patterns = values.filter(|value| value.contains('<'));
+                targets.extend(patterns.map(|pattern| field_from_string(pattern)));
+            }
+            targets.push(target);
+        }
+        targets
     }
 
     fn assert_reindexed(&self) {

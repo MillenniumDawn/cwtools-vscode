@@ -40,6 +40,7 @@ fn stellaris_registry() -> Arc<ScopeRegistry> {
         prefix: None,
         from_data: false,
         data_source: Vec::new(),
+        is_value: false,
     };
     Arc::new(ScopeRegistry::from_config(
         &[
@@ -106,6 +107,7 @@ fn config_registry() -> Arc<ScopeRegistry> {
             prefix: None,
             from_data: false,
             data_source: Vec::new(),
+            is_value: false,
         }],
         Game::Hoi4,
     ))

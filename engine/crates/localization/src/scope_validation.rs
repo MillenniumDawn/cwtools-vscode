@@ -960,6 +960,7 @@ mod tests {
                 prefix: None,
                 from_data: false,
                 data_source: Vec::new(),
+                is_value: false,
             }],
             EngineGame::Ck2,
         )

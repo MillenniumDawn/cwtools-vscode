@@ -5,6 +5,7 @@ mod loc_keys;
 mod request;
 mod resolve;
 mod scope_names;
+mod scopes;
 mod snippets;
 
 pub(crate) use builders::{
