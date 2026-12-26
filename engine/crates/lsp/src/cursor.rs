@@ -1,11 +1,50 @@
 use std::sync::Arc;
 
 use cwtools_info::{PositionElement, ReferenceHint};
-use cwtools_rules::rules_types::{NewField, NewRule, RuleSet, RuleType, TypeType, ValueType};
+use cwtools_parser::ast::{ParsedFile, Value};
+use cwtools_rules::rules_types::{
+    NewField, NewRule, Options, RuleSet, RuleType, TypeType, ValueType,
+};
+use cwtools_string_table::string_table::StringTable;
+use cwtools_validation::position::{LeafAtPos, RuleContext};
 
 pub(crate) struct CursorResolution {
-    pub(crate) rctx: cwtools_validation::position::RuleContext,
+    pub(crate) rctx: RuleContext,
     pub(crate) ruleset: Arc<RuleSet>,
+}
+
+/// The rule for the outermost block whose key is at `(line, col)`, where such blocks are
+/// named after something defined elsewhere. The rule files start inside the block.
+pub(crate) fn outermost_block_rule(
+    ast: &ParsedFile,
+    table: &StringTable,
+    ruleset: &RuleSet,
+    logical_path: &str,
+    (line, col): (u32, u16),
+) -> Option<RuleContext> {
+    let named_after = cwtools_info::outermost_block_type(ruleset, logical_path)?;
+    let (block, None) = cwtools_info::leaf_at_position(ast, line, col)? else {
+        return None;
+    };
+    let on_key = (line, col) < (block.value_pos.start.line, block.value_pos.start.col);
+    if !on_key || !matches!(block.value, Value::Clause(_)) {
+        return None;
+    }
+    let rule = RuleType::NodeRule {
+        left: NewField::TypeField(TypeType::Simple(named_after.to_string())),
+        rules: Arc::default(),
+    };
+    Some(RuleContext {
+        value_rules: vec![(rule, Options::default())],
+        leaf: Some(LeafAtPos {
+            key: table.get_string(block.key.normal)?,
+            value: String::new(),
+            in_value: false,
+            line: block.pos.start.line,
+            col: block.pos.start.col,
+        }),
+        ..RuleContext::default()
+    })
 }
 
 pub(crate) struct RuleCursorInfo {

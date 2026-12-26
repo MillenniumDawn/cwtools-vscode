@@ -178,7 +178,8 @@ impl UseCollector {
             end += group.sites_end;
             group.sites_end = end;
         }
-        self.sites.sort_by_key(|(group, _)| *group);
+        self.sites
+            .sort_by_key(|(group, site)| (*group, site.key_line, site.key_col));
         FileUses {
             file: Arc::from(file),
             types: self.types.into(),

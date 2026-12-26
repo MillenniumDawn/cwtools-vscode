@@ -8,6 +8,7 @@
 * Find All References and Rename work from the `id` of an event.
 * With the cursor before the first letter of a word, hover, Go to Definition and the other cursor commands use that word. They used to take the entry before it when both are on one line.
 * The language server needs half the memory on a large mod, 650 MB instead of 1,300 MB on Millennium Dawn, and loads it about a quarter faster. (#1424)
+* Renaming a decision category also renames it around its decisions in `common/decisions`. They used to keep the old name, which nothing defines any more. Find All References and the reference count now include those blocks, and both commands work from them too.
 
 ### 4.2.2
 
