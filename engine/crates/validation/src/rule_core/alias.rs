@@ -1,3 +1,4 @@
+use cwtools_game::constants::Game;
 use cwtools_game::scope_engine::ScopeContext;
 use cwtools_parser::{
     ast::{Child, SourcePos, SourceRange, Value},
@@ -272,17 +273,14 @@ fn validate_alias_usage_uncached<'a>(
     };
     let mut overloads_conf =
         collect_overloads(ruleset, ctx.type_index, category, key, true, matched);
-    // A `= yes`, `= <type>`, `= value[...]` or `= value_set[...]` leaf is not a candidate
-    // for a block when a block overload exists: it would accept the block, or report `{...}`
-    // as a name.
+    // A leaf such as `= yes`, `= <type>` or `= value_set[...]` is not a candidate for a block when
+    // a block overload exists: it would accept the block, or report `{...}` as a name.
     // Likewise a block overload has nothing to say about a type reference.
     // Exclude them from the budget and scope checks as well as validation.
     if let Some(leaf) = leaf {
         let clause = matches!(&leaf.value, Value::Clause(_));
         if clause && overloads_conf.iter().any(|((rt, _), _)| is_block_rule(rt)) {
-            overloads_conf.retain(|((rt, _), _)| {
-                !is_specific_leaf(rt) && !is_type_leaf(rt) && !is_value_name_leaf(rt)
-            });
+            overloads_conf.retain(|((rt, _), _)| !is_word_leaf(rt, ctx.game));
         } else if !clause && overloads_conf.iter().any(|((rt, _), _)| is_type_leaf(rt)) {
             overloads_conf.retain(|((rt, _), _)| !is_block_rule(rt));
         }
@@ -546,14 +544,19 @@ fn is_block_rule(rule: &RuleType) -> bool {
     matches!(rule, RuleType::NodeRule { .. })
 }
 
-fn is_specific_leaf(rule: &RuleType) -> bool {
-    matches!(
-        rule,
-        RuleType::LeafRule {
-            right: NewField::SpecificField(_),
-            ..
-        }
-    )
+/// Whether `rule` takes a single word, which says nothing about a block.
+fn is_word_leaf(rule: &RuleType, game: Option<Game>) -> bool {
+    let RuleType::LeafRule { right, .. } = rule else {
+        return false;
+    };
+    match right {
+        NewField::SpecificField(_)
+        | NewField::TypeField(_)
+        | NewField::VariableGetField(_)
+        | NewField::VariableSetField(_) => true,
+        NewField::LocalisationField { .. } | NewField::ScalarField => game == Some(Game::Hoi4),
+        _ => false,
+    }
 }
 
 fn is_type_leaf(rule: &RuleType) -> bool {
@@ -561,16 +564,6 @@ fn is_type_leaf(rule: &RuleType) -> bool {
         rule,
         RuleType::LeafRule {
             right: NewField::TypeField(_),
-            ..
-        }
-    )
-}
-
-fn is_value_name_leaf(rule: &RuleType) -> bool {
-    matches!(
-        rule,
-        RuleType::LeafRule {
-            right: NewField::VariableGetField(_) | NewField::VariableSetField(_),
             ..
         }
     )

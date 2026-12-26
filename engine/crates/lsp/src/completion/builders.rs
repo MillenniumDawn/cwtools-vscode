@@ -847,6 +847,7 @@ fn push_alias_keys<'a>(
                         .copied(),
                 ),
                 PatternKind::Value => Box::new(info.type_index.value_set_values.values(name)),
+                PatternKind::Any => continue,
             };
             for v in values {
                 let label: Cow<'a, str> = if affixed {

@@ -401,6 +401,7 @@ pub(super) fn classify_pattern_match(
             }
             None => PatternMatch::PermissiveOnly, // value set not collected
         },
+        PatternKind::Any => PatternMatch::PermissiveOnly,
     }
 }
 
