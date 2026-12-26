@@ -20,7 +20,7 @@ const INLINE_SCRIPT: &str = "inline_script";
 use super::alias::validate_alias_usage;
 use super::leaf::{
     accepts_unknown_name, check_modifier_value, check_required_instances, check_variable_get,
-    field_accepts_unknown_name, field_matches_value, field_scope_error, is_off_map,
+    field_accepts_unknown_name, field_matches_value, field_scope_error, is_off_map, is_wrong_scope,
     missing_instance, missing_instance_error, missing_value_quotes, only_unknown_names,
     validate_leaf, value_quote_error,
 };
@@ -269,9 +269,12 @@ fn pick_best_candidate<F, G>(
                 unknown_name = Some(temp.clone());
             }
             let shape_mismatch = named_block && !matches!(rule, RuleType::NodeRule { .. });
+            let rank = |shape_mismatch, errors: &[ValidationError]| {
+                (shape_mismatch, errors.len(), !is_wrong_scope(errors))
+            };
             if best
                 .as_ref()
-                .is_none_or(|(prev, rows)| (shape_mismatch, temp.len()) < (*prev, rows.len()))
+                .is_none_or(|(prev, rows)| rank(shape_mismatch, &temp) < rank(*prev, rows))
             {
                 best = Some((shape_mismatch, std::mem::take(&mut temp)));
             }

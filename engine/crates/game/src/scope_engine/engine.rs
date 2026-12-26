@@ -193,13 +193,30 @@ impl ScopeContext {
         }
 
         if key.contains('.') {
-            return self.change_scope_dotted(key);
+            let depth = self.scopes.len();
+            let result = self.change_scope_dotted(key);
+            // The whole chain opens one block, so `PREV` in it is the scope around it.
+            if self.scopes.len() > depth {
+                self.scopes.drain(depth..self.scopes.len() - 1);
+            }
+            return result;
         }
 
         self.resolve_single_with_lower(key, lower)
     }
 
     fn change_scope_dotted(&mut self, key: &str) -> ScopeResult {
+        // `PREV.PREV` goes two levels up, not up and back again.
+        let (hops, rest) = leading_prevs(key);
+        if hops > 1 {
+            let result = self.apply_prev(hops);
+            return if rest.is_empty() {
+                result
+            } else {
+                self.change_scope(rest)
+            };
+        }
+
         let mut segments = key.split('.').peekable();
         let mut last_result = ScopeResult::NotFound;
 
@@ -337,13 +354,12 @@ impl ScopeContext {
         Some(result)
     }
 
+    /// The scope `hops` levels up. It opens a level of its own, as every scope does: `PREV` in
+    /// `PREV = { ... }` is the scope that the block stands in.
     fn apply_prev(&mut self, hops: usize) -> ScopeResult {
-        for _ in 0..hops {
-            if self.scopes.len() > 1 {
-                self.scopes.pop();
-            }
-        }
-        let scope = self.scopes.last().copied().unwrap_or(self.root);
+        let level = self.scopes.len().saturating_sub(hops + 1);
+        let scope = self.scopes.get(level).copied().unwrap_or(self.root);
+        self.scopes.push(scope);
         ScopeResult::NewScope {
             scope,
             ignore_keys: vec![],
@@ -358,4 +374,19 @@ impl ScopeContext {
             ignore_keys: vec![],
         }
     }
+}
+
+/// The number of `PREV` that a chain such as `PREV.PREV.owner` starts with, and what follows.
+fn leading_prevs(chain: &str) -> (usize, &str) {
+    let mut hops = 0;
+    let mut rest = chain;
+    while !rest.is_empty() {
+        let (first, after) = rest.split_once('.').unwrap_or((rest, ""));
+        if !first.eq_ignore_ascii_case("prev") {
+            break;
+        }
+        hops += 1;
+        rest = after;
+    }
+    (hops, rest)
 }

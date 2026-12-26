@@ -14,7 +14,7 @@ use cwtools_error_codes as error_codes;
 
 use super::children::{rule_right_is_math_expr, validate_children};
 use super::leaf::{
-    accepts_unknown_name, check_required_instances, is_modifier_switch_or_variable,
+    accepts_unknown_name, check_required_instances, is_modifier_switch_or_variable, is_wrong_scope,
     only_unknown_names, unknown_country_tag, unknown_country_tag_error, validate_leaf,
 };
 use super::matching::{
@@ -522,7 +522,9 @@ fn validate_alias_usage_uncached<'a>(
             }
             Some(b)
                 if b.len() < temp.len()
-                    || (b.len() == temp.len() && first_failure(b) >= first_failure(&temp)) => {}
+                    || (b.len() == temp.len()
+                        && (first_failure(b), is_wrong_scope(b))
+                            >= (first_failure(&temp), is_wrong_scope(&temp))) => {}
             _ => {
                 best = Some(std::mem::take(&mut temp));
                 best_is_block = is_block;

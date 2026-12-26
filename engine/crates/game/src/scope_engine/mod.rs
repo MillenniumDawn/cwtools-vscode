@@ -125,6 +125,42 @@ mod tests {
         );
     }
 
+    #[test]
+    fn prev_in_a_prev_block_is_the_scope_around_it() {
+        let mut ctx = stl_ctx();
+        ctx.push_scope(ScopeId(203));
+        ctx.push_scope(ScopeId(202));
+        for (key, scope) in [
+            ("prev", 203),
+            ("prev", 202),
+            ("prevprev", 202),
+            ("prev", 202),
+        ] {
+            ctx.change_scope(key);
+            assert_eq!(ctx.current(), ScopeId(scope), "{key}: {:?}", ctx.scopes);
+        }
+    }
+
+    #[test]
+    fn each_prev_in_a_chain_goes_one_level_further_up() {
+        for (key, scope) in [
+            ("PREV", 204),
+            ("PREV.PREV", 202),
+            ("prev.prev.prev", 203),
+            ("PREV.PREV.ROOT", 200),
+        ] {
+            let mut ctx = stl_ctx();
+            for id in [203, 202, 204, 205] {
+                ctx.push_scope(ScopeId(id));
+            }
+            ctx.change_scope(key);
+            assert_eq!(ctx.current(), ScopeId(scope), "{key}");
+            // The chain is one block, so one step leads back out of it.
+            ctx.change_scope("prev");
+            assert_eq!(ctx.current(), ScopeId(205), "{key}");
+        }
+    }
+
     // ── replace_scope PREV chain ordering (#1243) ─────────────────────────────
 
     #[test]
