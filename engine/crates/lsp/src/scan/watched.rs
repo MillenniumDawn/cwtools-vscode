@@ -328,14 +328,22 @@ impl Backend {
                             changed_loc_keys.extend(changed);
                             diagnostics
                         } else {
-                            self.parse_and_validate(
-                                &uri,
-                                &text,
-                                crate::ValidateTrigger::Watched,
-                                None,
-                            )
-                            .await
-                            .0
+                            let (exports_before, mut names) = self.exports_of(&uri);
+                            let (diagnostics, _) = self
+                                .parse_and_validate(
+                                    &uri,
+                                    &text,
+                                    crate::ValidateTrigger::Watched,
+                                    None,
+                                )
+                                .await;
+                            let (exports_after, names_after) = self.exports_of(&uri);
+                            if exports_before != exports_after {
+                                names.extend(names_after);
+                                index_changed |= names.is_empty();
+                                self.state.pending_changed_names.lock().extend(names);
+                            }
+                            diagnostics
                         };
                         refresh_features = true;
                         if let Some(sig) = sig {

@@ -673,7 +673,20 @@ impl InfoService {
         for et in &fi.saved_event_targets {
             acc = acc.wrapping_add(mix_export_symbol(&["e", et]));
         }
+        for (set, name) in self.collected_values(uri) {
+            acc = acc.wrapping_add(mix_export_symbol(&["s", set, name]));
+        }
         acc
+    }
+
+    /// The `(set, name)` pairs that `uri` adds to value sets, such as flags, and to complex enums.
+    fn collected_values<'src>(
+        &'src self,
+        uri: &str,
+    ) -> impl Iterator<Item = (&'src str, &'src str)> + use<'src> {
+        let index = &self.type_index;
+        let sets = index.value_set_values.in_file(uri);
+        sets.chain(index.complex_enum_values.in_file(uri))
     }
 
     /// Fingerprint references, alias-key sites and definition positions for
@@ -770,14 +783,15 @@ impl InfoService {
         sites
     }
 
-    /// Every instance, variable and saved event target name `uri` exports, as stored and with
-    /// repeats. Instance names are already lowercase; the others keep their spelling, so fold
-    /// case before comparing. Borrows the index so a before/after snapshot allocates no names.
+    /// Every instance, variable, saved event target, value set and enum name `uri` exports, as
+    /// stored and with repeats. Instance names are already lowercase; the others keep their
+    /// spelling, so fold case before comparing. Borrows the index so a before/after snapshot
+    /// allocates no names.
     pub fn export_names<'src>(
         &'src self,
         uri: &str,
     ) -> impl Iterator<Item = &'src str> + use<'src> {
-        self.files.get(uri).into_iter().flat_map(|fi| {
+        let recorded = self.files.get(uri).into_iter().flat_map(|fi| {
             let variables = fi
                 .defined_variables_ns
                 .values()
@@ -788,7 +802,8 @@ impl InfoService {
                 .map(String::as_str)
                 .chain(variables)
                 .chain(fi.saved_event_targets.iter().map(String::as_str))
-        })
+        });
+        recorded.chain(self.collected_values(uri).map(|(_, name)| name))
     }
 
     pub fn clear_file(&mut self, uri: &str) {
@@ -1776,6 +1791,10 @@ second = {
             ),
             ["@my_const", "root_scalar"]
         );
+        let exported: Vec<&str> = service.export_names("test.txt").collect();
+        for name in ["nested_flag", "root_scalar"] {
+            assert!(exported.contains(&name), "{name} not in {exported:?}");
+        }
         for name in [
             "outer_var",
             "shorthand_var",

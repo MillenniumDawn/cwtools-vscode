@@ -5,6 +5,7 @@ mod common;
 mod completion;
 mod config;
 mod create_loc_key_and_fix_all;
+mod dependents;
 mod diagnostic_ranges;
 mod document_sync;
 mod goto;

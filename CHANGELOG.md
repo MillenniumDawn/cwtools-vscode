@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Open files no longer keep old warnings. After another file set a flag, or defined a name that you use in quotes such as `window_name = "my_window"`, the warning about it stayed until you edited the file. The same happened when a git pull or another program changed a file on disk.
+
 ### 4.2.2
 
 * Versions 4.2.0 and older stay on the Hearts of Iron IV rules from before idea pictures were checked. Those rules need 4.2.1, and on 4.2.0 they reported every idea `picture` as unknown, about 10,000 false errors on Millennium Dawn with a base game. Update to 4.2.1 or later for newer HOI4 rules.

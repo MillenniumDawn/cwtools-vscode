@@ -8,6 +8,7 @@ use cwtools_game::constants::Game;
 use cwtools_localization::CsvDialect;
 use cwtools_parser::ast::{ParseError, ParsedFile};
 use cwtools_parser::parser::{parse_string, parse_string_without_comments};
+use cwtools_parser::unquote;
 use cwtools_rules::rules_types::{RequiredInstance, RuleSet};
 use cwtools_rules::ruleset_loader::RuleParseError;
 use cwtools_string_table::string_table::StringId;
@@ -676,12 +677,12 @@ pub(crate) fn validation_error_to_diagnostic(
     diag
 }
 
-/// Hash of a case-folded token, the identity `doc_tokens` is keyed by. Equal text
-/// always hashes equal, so the sweep can only ever over-select, never miss.
+/// Hash of a case-folded token without its quotes, the identity `doc_tokens` is keyed by.
+/// Equal text always hashes equal, so the sweep can only ever over-select, never miss.
 pub(crate) fn doc_token_hash(lowered: &str) -> u64 {
     use std::hash::Hasher;
     let mut hasher = rustc_hash::FxHasher::default();
-    hasher.write(lowered.as_bytes());
+    hasher.write(unquote(lowered).as_bytes());
     hasher.write_u8(0xff);
     hasher.finish()
 }
@@ -717,6 +718,10 @@ pub fn export_name_tokens(info: &cwtools_info::InfoService, uri: &str) -> NameTo
     name_tokens(info.export_names(uri)).collect()
 }
 
+/// What can stand next to a name that another file defines: `event_target:home`,
+/// `my_flag@ROOT`, `my_array^0`, `ROOT.my_variable`.
+const NAME_SEPARATORS: [char; 4] = [':', '@', '^', '.'];
+
 pub fn collect_doc_tokens(
     ast: &ParsedFile,
     table: &cwtools_string_table::string_table::StringTable,
@@ -739,10 +744,16 @@ pub fn collect_doc_tokens(
     ids.remove(&StringId(0));
     // Dedupe as ids first, so this resolves once per distinct token. `with_string`
     // takes a single shard guard, not the 64 that `with_read` would.
-    let mut tokens: HashSet<u64> = ids
-        .iter()
-        .filter_map(|&id| table.with_string(id, doc_token_hash))
-        .collect();
+    let mut tokens: HashSet<u64> = HashSet::with_capacity(ids.len());
+    for &id in &ids {
+        table.with_string(id, |text| {
+            tokens.insert(doc_token_hash(text));
+            if text.contains(NAME_SEPARATORS) {
+                let names = unquote(text).split(NAME_SEPARATORS);
+                tokens.extend(names.map(doc_token_hash));
+            }
+        });
+    }
     // A name the game builds from a value or a key is not in the text, but the file depends on it.
     let built = |id, required: &RequiredInstance| {
         table.with_string(id, |value| {
@@ -807,6 +818,12 @@ impl Backend {
                 self.state.doc_tokens.write().remove(uri);
             }
         }
+    }
+
+    /// The export fingerprint of `uri` and the token of every name it exports.
+    pub(crate) fn exports_of(&self, uri: &str) -> (u64, NameTokens) {
+        let info = self.state.info_service.read();
+        (info.export_fingerprint(uri), export_name_tokens(&info, uri))
     }
 
     pub(crate) fn is_ignored_uri(&self, uri: &str) -> bool {
