@@ -114,6 +114,14 @@ pub const CW122_LOC_KEY_IN_INLINE: ErrorCode = ErrorCode {
     message_template: "Localisation key {} should not be quoted when used inline, this can cause unexpected behaviour",
 };
 
+/// A HOI4 event shows another event's text, or one text twice, although it has its own.
+/// Rust-only.
+pub const CW123_WRONG_EVENT_TEXT: ErrorCode = ErrorCode {
+    id: "CW123",
+    severity: ErrorSeverity::Warning,
+    message_template: "{}, and no event in this file uses '{}'",
+};
+
 pub const CW240_UNEXPECTED_VALUE: ErrorCode = ErrorCode {
     id: "CW240",
     severity: ErrorSeverity::Error,
@@ -909,6 +917,7 @@ catalog![
     CW120_POSSIBLE_PRETRIGGER,
     CW121_EMPTY_IF,
     CW122_LOC_KEY_IN_INLINE,
+    CW123_WRONG_EVENT_TEXT,
     CW220_UNSAVED_EVENT_TARGET,
     CW221_MAYBE_UNSAVED_EVENT_TARGET,
     CW222_UNDEFINED_EVENT,

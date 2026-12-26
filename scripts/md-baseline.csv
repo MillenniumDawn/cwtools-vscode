@@ -5580,16 +5580,21 @@ events/05_australia_events.txt,2513,Warning,CW242,"Field 'name' appears 0 time(s
 events/05_australia_events.txt,2518,Warning,CW242,"Field 'name' appears 0 time(s), expected at least 1"
 events/05_australia_events.txt,3987,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/05_australia_events.txt,401,Warning,CW242,"Field 'name' appears 0 time(s), expected at least 1"
+events/05_australia_events.txt,4025,Warning,CW123,"This event has the same text above, and no event in this file uses 'abbott_shirtfronting_china.2.b'"
 events/05_australia_events.txt,4075,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/05_australia_events.txt,4864,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/05_australia_events.txt,4883,Warning,CW123,"This is a text of another event, and no event in this file uses 'dissolution_election_rudd.4.a'"
 events/05_australia_events.txt,4908,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/05_australia_events.txt,4934,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/05_australia_events.txt,5313,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/05_australia_events.txt,5367,Warning,CW123,"This is a text of another event, and no event in this file uses 'election_outcomes_ast.4.a'"
 events/05_australia_events.txt,5433,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/05_australia_events.txt,5471,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/05_australia_events.txt,6456,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/05_australia_events.txt,6504,Warning,CW242,"Field 'name' appears 0 time(s), expected at least 1"
 events/05_australia_events.txt,6548,Warning,CW242,"Field 'name' appears 0 time(s), expected at least 1"
+events/05_australia_events.txt,6733,Warning,CW123,"This is a text of another event, and no event in this file uses 'vietnam_trade_gillard_ast.1.a'"
+events/05_australia_events.txt,6748,Warning,CW123,"This is a text of another event, and no event in this file uses 'vietnam_trade_gillard_ast.1.b'"
 events/05_australia_events.txt,7574,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/05_australia_events.txt,7825,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/05_australia_events.txt,7889,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -5603,6 +5608,7 @@ events/05_japan.txt,1617,Information,CW272,This is a deprecated command. Use add
 events/05_japan.txt,1724,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/05_japan.txt,356,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/05_japan.txt,448,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/05_japan.txt,6827,Warning,CW123,"This is a text of another event, and no event in this file uses 'JAP_diplomacy.117.b'"
 events/05_japan.txt,782,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/05_netherlands.txt,1003,Information,CW272,'is_puppet' is often mixed up with is_subject. Verify that 'is_puppet' is the intended trigger
 events/05_netherlands.txt,1049,Information,CW272,'is_puppet' is often mixed up with is_subject. Verify that 'is_puppet' is the intended trigger
@@ -5649,6 +5655,7 @@ events/05_north_korea_events.txt,220,Information,CW272,This is a deprecated comm
 events/05_switzerland_events.txt,729,Warning,CW284,"Icon ""gfx/interface/technologies/GER/AIR/Typhoon-T1.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 events/05_switzerland_events.txt,873,Warning,CW284,"Icon ""gfx/interface/technologies/USA/AIR/C-130J.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 events/05_united_kingdom.txt,1267,Warning,CW284,"Icon ""gfx/interface/technologies/ENG/NAV/AUKUS.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
+events/05_united_kingdom.txt,4095,Warning,CW123,"This is a text of another event, and no event in this file uses 'ENG_inner_circle_andrew.05.a'"
 events/05_united_kingdom.txt,5853,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/05_united_kingdom.txt,5874,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/05_united_kingdom.txt,5891,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -5662,6 +5669,8 @@ events/Afghanistan.txt,199,Information,CW272,This is a deprecated command. Use a
 events/Afghanistan.txt,4200,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Afghanistan.txt,4211,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Afghanistan.txt,88,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Algeria.txt,1251,Warning,CW123,"This is a text of another event, and no event in this file uses 'algeria_invest.4.a'"
+events/Algeria.txt,1352,Warning,CW123,"This is a text of another event, and no event in this file uses 'algeria_invest.7.a'"
 events/Algeria.txt,1881,Information,CW272,"This is an deprecated command. Uadd_field_marshal_role instead when possible. The created field marshal will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
 events/Algeria.txt,2165,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Algeria.txt,2185,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -5691,6 +5700,8 @@ events/Armenia.txt,14137,Information,CW272,This can fail to carry over the contr
 events/Armenia.txt,14138,Information,CW272,This can fail to carry over the control. Use 'transfer_state' unless transferring ownership w/o control.
 events/Armenia.txt,1782,Information,CW272,This can fail to carry over the control. Use 'transfer_state' unless transferring ownership w/o control.
 events/Armenia.txt,1898,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Armenia.txt,3574,Warning,CW123,"This event has the same text above, and no event in this file uses 'arme.80.b'"
+events/Armenia.txt,3649,Warning,CW123,"This is a text of another event, and no event in this file uses 'arme.82.a'"
 events/Armenia.txt,7272,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
 events/Armenia.txt,8725,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Armenia.txt,8743,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -5713,10 +5724,15 @@ events/Central African Republic.txt,1508,Information,CW272,This is a deprecated 
 events/Central African Republic.txt,294,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Central African Republic.txt,494,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Central African Republic.txt,682,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Chechnya.txt,580,Warning,CW123,"This is a text of another event, and no event in this file uses 'chechnya.21.a'"
+events/Cuba.txt,1072,Warning,CW123,"This event has the same text above, and no event in this file uses 'cuba.66.b'"
 events/Cuba.txt,111,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Cuba.txt,20,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
 events/Cuba.txt,79,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Cuba.txt,879,Warning,CW123,"This event has the same text above, and no event in this file uses 'cuba.54.b'"
 events/Czech Republic.txt,4514,Warning,CW242,"Field 'name' appears 0 time(s), expected at least 1"
+events/Czech Republic.txt,8418,Warning,CW123,"This event has the same text above, and no event in this file uses 'CZE_HUN_monarchy_event.15.b'"
+events/Czech Republic.txt,8448,Warning,CW123,"This event has the same text above, and no event in this file uses 'CZE_HUN_monarchy_event.16.b'"
 events/Czech Republic.txt,9030,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Czech Republic.txt,9141,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Czech Republic.txt,9152,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -5729,6 +5745,10 @@ events/Ecuador.txt,141,Information,CW272,This is a deprecated command. Use add_c
 events/Ecuador.txt,211,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Egypt.txt,2246,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Egypt.txt,3044,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Egypt.txt,3630,Warning,CW123,"This is a text of another event, and no event in this file uses 'egypt_sahar.4.a'"
+events/Egypt.txt,3647,Warning,CW123,"This is a text of another event, and no event in this file uses 'egypt_sahar.5.a'"
+events/Egypt.txt,3667,Warning,CW123,"This is a text of another event, and no event in this file uses 'egypt_sahar.6.a'"
+events/Egypt.txt,3885,Warning,CW123,"This is a text of another event, and no event in this file uses 'egypt.159.a'"
 events/Egypt.txt,4393,Warning,CW100,Localisation key supporting_the_cause is not defined for any language
 events/Egypt.txt,4431,Warning,CW100,Localisation key supporting_the_cause is not defined for any language
 events/Eritrea.txt,16,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -5754,6 +5774,7 @@ events/France.txt,11843,Information,CW272,This is a deprecated command. Use add_
 events/France.txt,11897,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/France.txt,11958,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/France.txt,15768,Warning,CW100,Localisation key fascism_drift_tt is not defined for any language
+events/France.txt,168,Warning,CW123,"This event has the same text above, and no event in this file uses 'france_md.102.d'"
 events/France.txt,1971,Information,CW272,Events - ai_chance - use `base` instead of `factor`
 events/France.txt,1991,Information,CW272,Events - ai_chance - use `base` instead of `factor`
 events/France.txt,2018,Information,CW272,Events - ai_chance - use `base` instead of `factor`
@@ -5766,6 +5787,7 @@ events/France.txt,2520,Information,CW272,Events - ai_chance - use `base` instead
 events/France.txt,2549,Information,CW272,Events - ai_chance - use `base` instead of `factor`
 events/France.txt,2563,Information,CW272,Events - ai_chance - use `base` instead of `factor`
 events/France.txt,2585,Information,CW272,Events - ai_chance - use `base` instead of `factor`
+events/France.txt,259,Warning,CW123,"This event has the same text above, and no event in this file uses 'france_md.103.d'"
 events/France.txt,2604,Information,CW272,Events - ai_chance - use `base` instead of `factor`
 events/France.txt,2631,Information,CW272,Events - ai_chance - use `base` instead of `factor`
 events/France.txt,2655,Information,CW272,Events - ai_chance - use `base` instead of `factor`
@@ -5887,6 +5909,7 @@ events/Germany.txt,8272,Warning,CW284,"Icon ""gfx/interface/technologies/SOV/AIR
 events/Germany.txt,8290,Warning,CW284,"Icon ""gfx/interface/technologies/SOV/AIR/MR2.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 events/Germany.txt,8990,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
 events/Germany.txt,9001,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
+events/Global Reactions.txt,445,Warning,CW123,"This is a text of another event, and no event in this file uses 'SOV_Global.12.a'"
 events/Greece.txt,206,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Gulf.txt,4280,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Gulf.txt,4740,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -5903,6 +5926,8 @@ events/Haiti.txt,981,Information,CW272,This is a deprecated command. Use add_cou
 events/Indian.txt,1674,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Indian.txt,1686,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Indonesia.txt,456,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Iran.txt,1130,Warning,CW123,"This is a text of another event, and no event in this file uses 'PER_election_events.151.t'"
+events/Iran.txt,1131,Warning,CW123,"This is a text of another event, and no event in this file uses 'PER_election_events.151.d'"
 events/Iran.txt,11396,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Iran.txt,12706,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Iran.txt,13197,Warning,CW284,"Icon ""gfx/interface/technologies/PER/AIR/MR2.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
@@ -5963,6 +5988,7 @@ events/Iran.txt,3387,Information,CW272,This is a deprecated command. Use add_cou
 events/Iran.txt,3417,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Iran.txt,3429,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Iran.txt,3527,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Iran.txt,914,Warning,CW123,"This is a text of another event, and no event in this file uses 'PER_election_events.81.a'"
 events/Iraq.txt,1456,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Iraq.txt,1616,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Iraq.txt,2353,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -6029,9 +6055,12 @@ events/Libya.txt,1122,Information,CW272,This is a deprecated command. Use add_co
 events/Libya.txt,14050,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Liechtenstein.txt,14,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Mali.txt,1038,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Mali.txt,1685,Warning,CW123,"This is a text of another event, and no event in this file uses 'mali.1002.a'"
 events/Middle East Peace Plan.txt,603,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Middle East Peace Plan.txt,678,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Middle East Peace Plan.txt,710,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Middle East Peace Plan.txt,825,Warning,CW123,"This event has the same text above, and no event in this file uses 'iraqi_MNF.4.c'"
+events/PMC.txt,189,Warning,CW123,"This event has the same text above, and no event in this file uses 'pmc_events.7.b'"
 events/Palestine.txt,16,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Palestine.txt,37,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Philippines.txt,54,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -6074,6 +6103,7 @@ events/Russia.txt,5749,Information,CW272,This is a deprecated command. Use add_c
 events/Russia.txt,5780,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Russia.txt,5812,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Russia.txt,5846,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Russia.txt,7354,Warning,CW123,"This is a text of another event, and no event in this file uses 'Sov_warsaw_pact.2.a'"
 events/Russia.txt,7962,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Russia.txt,7983,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Russia.txt,8015,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -6082,6 +6112,8 @@ events/Russia.txt,8123,Information,CW272,This is a deprecated command. Use add_c
 events/Russia.txt,8164,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Russia.txt,8182,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Russia.txt,8200,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Russia.txt,9200,Warning,CW123,"This event has the same text above, and no event in this file uses 'sov_economic.10.b'"
+events/Russia.txt,9259,Warning,CW123,"This event has the same text above, and no event in this file uses 'sov_economic.11.b'"
 events/Russia.txt,928,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
 events/Russia.txt,938,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
 events/Russia.txt,948,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
@@ -6360,6 +6392,7 @@ events/Sao_Tome_e_Principe.txt,87,Information,CW272,This is a deprecated command
 events/Senegal.txt,267,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Senegal.txt,37,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Senegal.txt,430,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Serbia.txt,2232,Warning,CW123,"This event has the same text above, and no event in this file uses 'SerbiaFocus.17.b'"
 events/Solomon_Islands.txt,154,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Solomon_Islands.txt,209,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Solomon_Islands.txt,329,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -6376,6 +6409,10 @@ events/Somalia.txt,1998,Information,CW272,This is a deprecated command. Use add_
 events/Somalia.txt,2035,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Somalia.txt,2155,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Somalia.txt,2169,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Somalia.txt,2259,Warning,CW123,"This event has the same text above, and no event in this file uses 'somalia.1004.d2'"
+events/Somalia.txt,2265,Warning,CW123,"This event has the same text above, and no event in this file uses 'somalia.1004.d3'"
+events/Somalia.txt,2297,Warning,CW123,"This event has the same text above, and no event in this file uses 'somalia.1005.d2'"
+events/Somalia.txt,2303,Warning,CW123,"This event has the same text above, and no event in this file uses 'somalia.1005.d3'"
 events/Somalia.txt,240,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Somalia.txt,322,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Somalia.txt,363,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -6390,8 +6427,13 @@ events/Somalia.txt,842,Information,CW272,This is a deprecated command. Use add_c
 events/Somalia.txt,976,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/South Ossetia.txt,224,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/South Ossetia.txt,252,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Spain.txt,2999,Warning,CW123,"This is a text of another event, and no event in this file uses 'spain.27.a'"
+events/Spain.txt,6844,Warning,CW123,"This is a text of another event, and no event in this file uses 'spain.254.a'"
+events/SubjectRussia.txt,2840,Warning,CW123,"This is a text of another event, and no event in this file uses 'subject_rus.118.f'"
 events/SubjectRussia.txt,3031,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/SubjectRussia.txt,3092,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/SubjectRussia.txt,3174,Warning,CW123,"This is a text of another event, and no event in this file uses 'subject_rus.124.f'"
+events/SubjectRussia.txt,3235,Warning,CW123,"This is a text of another event, and no event in this file uses 'subject_rus.125.f'"
 events/SubjectRussia.txt,3582,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/SubjectRussia.txt,3617,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/SubjectRussia.txt,3652,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -6448,11 +6490,15 @@ events/Tajikistan.txt,954,Information,CW272,This is a deprecated command. Use ad
 events/Thailand.txt,740,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Thailand.txt,759,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Thailand.txt,777,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Tibesti.txt,27,Warning,CW123,"This event has the same text above, and no event in this file uses 'TibestiFocusEvents.1.b'"
+events/Tibesti.txt,97,Warning,CW123,"This event has the same text above, and no event in this file uses 'TibestiFocusEvents.4.b'"
 events/Transnistria.txt,424,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
 events/Turkey.txt,1825,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Turkey.txt,1836,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Turkey.txt,2065,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Turkey.txt,2076,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Turkey.txt,3073,Warning,CW123,"This event has the same text above, and no event in this file uses 'TurkeyFocusEvents.4.b'"
+events/Turkey.txt,342,Warning,CW123,"This is a text of another event, and no event in this file uses 'Turkish_Economy.5.desc'"
 events/Turkey.txt,4860,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Turkey.txt,4887,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Turkey.txt,6757,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -6503,6 +6549,7 @@ events/bosnia_events.txt,3099,Information,CW272,This is a deprecated command. Us
 events/bosnia_events.txt,3567,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/bosnia_events.txt,3586,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/centralasia_events.txt,1481,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/centralasia_events.txt,1774,Warning,CW123,"This is a text of another event, and no event in this file uses 'centralkyr.10.a'"
 events/centralasia_events.txt,1858,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/centralasia_events.txt,2105,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/centralasia_events.txt,2137,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.

@@ -75,7 +75,7 @@ and `CWTOOLS_NO_VAR_CHECKS`, are described under
 
 ---
 
-## CW100-CW122 -- Core: loc, variables, triggers/effects, scope, misc
+## CW100-CW123 -- Core: loc, variables, triggers/effects, scope, misc
 
 | ID | Severity | Message | Meaning | Status |
 |---|---|---|---|---|
@@ -92,6 +92,7 @@ and `CWTOOLS_NO_VAR_CHECKS`, are described under
 | <a id="cw120"></a>CW120 | Information | Trigger {} can be made a pretrigger (see code action to fix) | A trigger that could be promoted to a pretrigger for performance. | Emitted (Stellaris only; per-scope set, event `trigger` and pop-job `possible` blocks) |
 | <a id="cw121"></a>CW121 | Warning | This 'if' trigger contains no effects | An `if` block contains only a `limit` or nothing at all. | Emitted |
 | <a id="cw122"></a>CW122 | Information | Localisation key {} should not be quoted when used inline, this can cause unexpected behaviour | A loc key is wrapped in quotes where it is used inline. | Emitted |
+| <a id="cw123"></a>CW123 | Warning | {}, and no event in this file uses '{}' | HOI4: an event shows a text of another event, or the same text twice, although it has a text for that place that nothing in the file uses. Copying an event or an option easily leaves this behind, such as `my_event.12.a` in an option of `my_event.13`, or `my_event.12.a` in two options while `my_event.12.b` is unused. A quick fix puts in the unused text. Covers titles, descriptions and options. | Emitted (HOI4 only) |
 
 ---
 
