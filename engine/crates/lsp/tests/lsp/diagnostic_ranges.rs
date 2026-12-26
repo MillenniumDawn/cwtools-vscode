@@ -12,28 +12,30 @@ fn focus_anchor_cycles_are_scoped_and_located_in_the_editor() {
             include_str!("../../../test_support/fixtures/focus_anchors/rules.cwt"),
         )
         .file(path, text)
+        .file(
+            "common/national_focus/shared.txt",
+            include_str!("../../../test_support/fixtures/focus_anchors/shared.txt"),
+        )
         .spawn();
     server.initialized();
     server.open(path, text);
-    let frame = server.read_until("versioned anchor-cycle diagnostics", |frame| {
-        frame["method"] == "textDocument/publishDiagnostics"
-            && frame["params"]["version"].as_i64().is_some()
-            && frame["params"]["uri"]
-                .as_str()
-                .is_some_and(|u| u.ends_with("/anchors.txt"))
-            && diagnostics_of(frame).iter().any(|d| d["code"] == "CW286")
+    // The first answer may come before the scan has read the other file.
+    server.read_until("the anchor cycles of the open file", |frame| {
+        if frame["params"]["version"].is_null() {
+            return false;
+        }
+        let mut spans: Vec<_> = diagnostics_of(frame)
+            .iter()
+            .filter(|d| d["code"] == "CW286")
+            .map(|d| {
+                let at = &d["range"]["start"];
+                [&at["line"], &at["character"]].map(|at| at.as_u64().unwrap())
+            })
+            .collect();
+        spans.sort();
+        spans == [[3, 50], [4, 48], [24, 52], [29, 48], [32, 52]]
     });
     server.stop();
-    let mut spans: Vec<_> = diagnostics_of(&frame)
-        .iter()
-        .filter(|d| d["code"] == "CW286")
-        .map(|d| {
-            let at = &d["range"]["start"];
-            (at["line"].as_u64(), at["character"].as_u64())
-        })
-        .collect();
-    spans.sort();
-    assert_eq!(spans, [(Some(3), Some(50)), (Some(4), Some(48))]);
 }
 
 const REL: &str = "common/scripted_effects/e.txt";

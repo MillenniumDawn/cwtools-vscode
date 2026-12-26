@@ -1,10 +1,11 @@
-//! Proven relative-position cycles in one self-contained HOI4 focus tree.
-//! Do not merge similarly named focuses across mutually exclusive trees.
+//! Proven relative-position cycles in one HOI4 focus tree, and among the shared
+//! focuses of one file. Do not merge similarly named focuses of different trees.
 use super::common::{as_block, assigned_leaf, child_key_eq, literal_script_id, under_common_txt};
-use crate::{FilePath, ValidationError, error_codes};
+use crate::ctx::ValidationCtx;
+use crate::{ValidationError, error_codes};
 use cwtools_parser::ast::{Child, ParsedFile, SourceRange};
 use cwtools_string_table::string_table::StringTable;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 struct Focus {
     id: String,
@@ -43,10 +44,9 @@ fn read_focus(children: &[Child], ast: &ParsedFile, table: &StringTable) -> Opti
     Some(Focus { id: id?, anchor })
 }
 
-// An imported root can override a local definition. Stay quiet when we cannot
-// prove the whole membership of this tree here. Unknown tree syntax also keeps
-// future import forms from being misclassified as layout-only metadata.
-fn local_tree(children: &[Child], ast: &ParsedFile, table: &StringTable) -> Option<Vec<Focus>> {
+// The focuses that the tree defines itself. Unknown tree syntax keeps future
+// import forms from being misclassified as layout-only metadata.
+fn local_focuses(children: &[Child], ast: &ParsedFile, table: &StringTable) -> Option<Vec<Focus>> {
     let mut focuses = Vec::new();
     for child in children {
         match child {
@@ -58,6 +58,7 @@ fn local_tree(children: &[Child], ast: &ParsedFile, table: &StringTable) -> Opti
                     "id"
                     | "country"
                     | "default"
+                    | "shared_focus"
                     | "reset_on_civilwar"
                     | "continuous_focus_position"
                     | "shortcut"
@@ -117,17 +118,28 @@ fn cycles(edges: &[Option<usize>], mut report: impl FnMut(&[usize])) {
     }
 }
 
-fn report_tree(focuses: &[Focus], path: &FilePath, errors: &mut Vec<ValidationError>) {
-    // A duplicate (including a spelling that differs only by case) makes the
-    // target ambiguous. Resolve remaining references by their exact spelling.
+/// `shared` tells whether `focuses` are shared focuses, not those of one tree.
+fn report_cycles(
+    focuses: &[Focus],
+    shared: bool,
+    ctx: &ValidationCtx,
+    errors: &mut Vec<ValidationError>,
+) {
+    // Resolve references by their exact spelling. A duplicate (including a spelling
+    // that differs only by case) makes the target ambiguous, and so does a shared
+    // focus with the same ID, which the game may use instead.
     let mut ids = HashMap::new();
-    let mut folded = HashSet::new();
+    let mut count = HashMap::<_, usize>::new();
     for (i, focus) in focuses.iter().enumerate() {
-        if !folded.insert(focus.id.to_ascii_lowercase()) {
-            return;
-        }
         ids.insert(focus.id.as_str(), i);
+        *count.entry(focus.id.to_ascii_lowercase()).or_default() += 1;
     }
+    let is_ambiguous = |id: &str| {
+        count[&id.to_ascii_lowercase()] > 1
+            || ctx.type_index.is_some_and(|index| {
+                index.instances_named("shared_focus", id).len() > usize::from(shared)
+            })
+    };
     let edges: Vec<_> = focuses
         .iter()
         .map(|f| {
@@ -138,6 +150,9 @@ fn report_tree(focuses: &[Focus], path: &FilePath, errors: &mut Vec<ValidationEr
         .collect();
     cycles(&edges, |cycle| {
         const DISPLAY_LIMIT: usize = 12;
+        if cycle.iter().any(|&i| is_ambiguous(&focuses[i].id)) {
+            return;
+        }
         let first = &focuses[cycle[0]];
         let span = first.anchor.as_ref().unwrap().1;
         let mut names: Vec<_> = cycle
@@ -151,7 +166,7 @@ fn report_tree(focuses: &[Focus], path: &FilePath, errors: &mut Vec<ValidationEr
         names.push(&first.id);
         let mut row = ValidationError::from_code(
             &error_codes::CW286_FOCUS_ANCHOR_CYCLE,
-            path,
+            ctx.file_path,
             span.start.line,
             span.start.col,
             &[&names.join(" -> ")],
@@ -165,23 +180,25 @@ fn report_tree(focuses: &[Focus], path: &FilePath, errors: &mut Vec<ValidationEr
     });
 }
 
-pub(super) fn check(
-    ast: &ParsedFile,
-    table: &StringTable,
-    path: &FilePath,
-    errors: &mut Vec<ValidationError>,
-) {
-    if !under_common_txt(path, "national_focus") || !ast.errors.is_empty() {
+pub(super) fn check(ctx: &ValidationCtx, errors: &mut Vec<ValidationError>) {
+    let (ast, table) = (ctx.ast, ctx.table);
+    if !under_common_txt(ctx.file_path, "national_focus") || !ast.errors.is_empty() {
         return;
     }
+    let mut shared = Vec::new();
     for child in &ast.root_children {
-        if child_key_eq(child, ast, table, "focus_tree")
-            && assigned_leaf(child, ast).is_some()
-            && let Some(tree) = as_block(child, ast)
-            && let Some(focuses) = local_tree(tree.children, ast, table)
-        {
-            report_tree(&focuses, path, errors);
+        let is_key = |key| child_key_eq(child, ast, table, key);
+        let block = assigned_leaf(child, ast).and(as_block(child, ast));
+        if is_key("focus_tree") {
+            if let Some(focuses) = block.and_then(|tree| local_focuses(tree.children, ast, table)) {
+                report_cycles(&focuses, false, ctx, errors);
+            }
+        } else if is_key("shared_focus") || is_key("joint_focus") {
+            shared.push(block.and_then(|focus| read_focus(focus.children, ast, table)));
         }
+    }
+    if let Some(shared) = shared.into_iter().collect::<Option<Vec<_>>>() {
+        report_cycles(&shared, true, ctx, errors);
     }
 }
 

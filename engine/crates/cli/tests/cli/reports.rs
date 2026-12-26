@@ -14,6 +14,10 @@ fn focus_anchor_cycles_are_scoped_and_located_in_sarif() {
             "mod/common/national_focus/anchors.txt",
             include_str!("../../../test_support/fixtures/focus_anchors/trees.txt"),
         ),
+        (
+            "mod/common/national_focus/shared.txt",
+            include_str!("../../../test_support/fixtures/focus_anchors/shared.txt"),
+        ),
     ]);
     let out = cwtools()
         .args(["validate", "--game", "hoi4", "--directory"])
@@ -30,11 +34,11 @@ fn focus_anchor_cycles_are_scoped_and_located_in_sarif() {
         .filter(|r| r["ruleId"] == "CW286")
         .map(|r| {
             let at = &r["locations"][0]["physicalLocation"]["region"];
-            (at["startLine"].as_u64(), at["startColumn"].as_u64())
+            [&at["startLine"], &at["startColumn"]].map(|at| at.as_u64().unwrap())
         })
         .collect();
     spans.sort();
-    assert_eq!(spans, [(Some(4), Some(51)), (Some(5), Some(49))]);
+    assert_eq!(spans, [[4, 51], [5, 49], [25, 53], [30, 49], [33, 53]]);
 }
 
 // ── Report formats: github / sarif ───────────────────────────────────────────
