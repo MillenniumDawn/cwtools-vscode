@@ -1,3 +1,5 @@
+use std::sync::LazyLock;
+
 use cwtools_game::constants::Game;
 use cwtools_game::scope_engine::ScopeContext;
 use cwtools_index::dynamic_values::member_name;
@@ -336,9 +338,8 @@ pub(super) fn validate_leaf(
             return;
         }
 
-        if let Some(error) = field_scope_error(ctx, right, &leaf.value, leaf.pos, scope_context) {
-            errors.push(error);
-        }
+        let scope_error = field_scope_error(ctx, right, &leaf.value, leaf.pos, scope_context);
+        errors.extend(scope_error.or_else(|| unknown_state_value(ctx, right, leaf)));
 
         if !field_matches_value(right, &leaf.value, table, ctx.ruleset)
             || is_off_map(right, &leaf.value, table, type_index)
@@ -598,6 +599,36 @@ pub(crate) fn missing_instance_error(
     .with_end(pos.end)
 }
 
+/// The error for a number that names a state where the scope `field` takes one, but that no HOI4
+/// state has.
+fn unknown_state_value(
+    ctx: &ValidationCtx,
+    field: &NewField,
+    leaf: &cwtools_parser::ast::Leaf,
+) -> Option<ValidationError> {
+    let (NewField::ScopeField(_), Value::Int(id)) = (field, &leaf.value) else {
+        return None;
+    };
+    let key = ctx.table.get_string(leaf.key.normal).unwrap_or_default();
+    unknown_state_error(ctx, &format!("Field '{key}'"), &id.to_string(), leaf.pos)
+}
+
+/// The error for `text` when it is the number of a HOI4 state that nothing defines. `subject`
+/// says where it is written.
+pub(super) fn unknown_state_error(
+    ctx: &ValidationCtx,
+    subject: &str,
+    text: &str,
+    pos: SourceRange,
+) -> Option<ValidationError> {
+    static STATE: LazyLock<TypeType> = LazyLock::new(|| TypeType::Simple("state".to_string()));
+    if ctx.game != Some(Game::Hoi4) || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let (id, opts) = (missing_instance(ctx, &STATE, text)?, Options::default());
+    Some(missing_instance_error(ctx, subject, &STATE, id, &opts, pos))
+}
+
 /// Whether every error in a failed overload says that a name is not defined, that it has
 /// another subtype or that it is another scope.
 pub(super) fn only_unknown_names(errors: &[ValidationError]) -> bool {
@@ -710,7 +741,7 @@ pub(super) fn field_scope_error(
     ctx: &ValidationCtx,
     field: &NewField,
     value: &Value,
-    pos: cwtools_parser::ast::SourceRange,
+    pos: SourceRange,
     scope_context: &mut Option<ScopeContext>,
 ) -> Option<ValidationError> {
     if !ctx.scope_checks {
@@ -734,7 +765,17 @@ pub(super) fn field_scope_error(
             game: ctx.game,
             type_index: ctx.type_index,
         };
-        scope_target_error(sc, target, expected, data, is_variable, pos, ctx.file_path)
+        scope_target_error(sc, target, expected, data, is_variable, pos, ctx.file_path).or_else(
+            || {
+                // `PERV` looks like a tag, but no country has it.
+                unknown_country_tag(ctx, target)?;
+                let (code, start) = (&error_codes::CW244_INVALID_TARGET, pos.start);
+                let words = [target, &expected.join(" or ")];
+                let error =
+                    ValidationError::from_code(code, ctx.file_path, start.line, start.col, &words);
+                Some(error.with_end(pos.end))
+            },
+        )
     })
 }
 

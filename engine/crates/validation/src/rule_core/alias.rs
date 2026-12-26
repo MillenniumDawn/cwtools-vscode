@@ -16,7 +16,8 @@ use cwtools_error_codes as error_codes;
 use super::children::{rule_right_is_math_expr, validate_children};
 use super::leaf::{
     accepts_unknown_name, check_required_instances, is_modifier_switch_or_variable, is_wrong_scope,
-    only_unknown_names, unknown_country_tag, unknown_country_tag_error, validate_leaf,
+    only_unknown_names, unknown_country_tag, unknown_country_tag_error, unknown_state_error,
+    validate_leaf,
 };
 use super::matching::{
     AliasMatch, KeptMatch, PatternMatch, classify_pattern_match, is_scope_key, match_alias,
@@ -326,16 +327,15 @@ fn validate_alias_usage_uncached<'a>(
 
     if let Some(leaf) = leaf
         && matches!(matched, Some(AliasMatch::Scope(_)))
-        && let Some(tag) = unknown_country_tag(ctx, key)
     {
-        errors.push(unknown_country_tag_error(
-            ctx,
-            &tag,
-            SourceRange {
-                start: leaf.pos.start,
-                end: key_token_end(leaf, key, table),
-            },
-        ));
+        let range = SourceRange {
+            start: leaf.pos.start,
+            end: key_token_end(leaf, key, table),
+        };
+        errors.extend(match unknown_country_tag(ctx, key) {
+            Some(tag) => Some(unknown_country_tag_error(ctx, &tag, range)),
+            None => unknown_state_error(ctx, "Block", key, range),
+        });
     }
 
     if ctx.scope_checks
