@@ -179,6 +179,7 @@ pub(crate) fn options_from_comments(comments: &[String], is_comparison: bool) ->
         min,
         max,
         strict_min,
+        explicit_cardinality: directives.contains_key("cardinality"),
         leafvalue: false,
         value_required_quotes: false,
         description,
