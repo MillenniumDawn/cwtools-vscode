@@ -632,6 +632,7 @@ types = {
 
     for (value, flagged) in [
         ("\"[GetSomeTech]\"", false),
+        ("\"my_[GetBranch]_tech\"", false),
         ("var:my_tech", false),
         ("not_a_tech", true),
     ] {

@@ -280,6 +280,8 @@ fn a_formula_stands_for_a_number_and_its_mistakes_are_reported() {
         "key = { value = 1 add = num_units round = yes }",
         "key = { value = { value = 1 add = 2 } add = { value = 3 } }",
         "key = { value = global.num_units add = THIS.num_units }",
+        // A scope is a number too: the ID of its country or state.
+        "key = { value = GER add = ROOT }",
     ] {
         assert_eq!(formula(script), Vec::<String>::new(), "{script}");
     }

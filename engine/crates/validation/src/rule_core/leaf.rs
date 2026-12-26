@@ -21,7 +21,7 @@ use cwtools_error_codes as error_codes;
 use super::children::validate_math_clause;
 use super::definitions::{is_defined, undefined_name_error};
 use super::expected::{enum_names, expected};
-use super::matching::is_uncollected_enum_value;
+use super::matching::{is_scope_key, is_uncollected_enum_value};
 use super::suggest::best_suggestion;
 
 /// The `complex_enum` holding every HOI4 country tag and tag alias.
@@ -344,10 +344,13 @@ pub(super) fn validate_leaf(
                                 );
                             }
                         } else if ctx.var_checks {
+                            // A scope is a number as well: `GER` is the ID of the country.
                             let is_scopeish = |name: &str| {
-                                scope_context
-                                    .as_ref()
-                                    .is_some_and(|sc| resolves_as_scope_key(sc, name))
+                                (ctx.game == Some(Game::Hoi4)
+                                    && is_scope_key(name, ctx.ruleset, None))
+                                    || scope_context
+                                        .as_ref()
+                                        .is_some_and(|sc| resolves_as_scope_key(sc, name))
                             };
                             if let Some(name) = variable_read(ctx, core)
                                 && !is_scopeish(name)
@@ -596,7 +599,7 @@ fn unknown_country_name(ctx: &ValidationCtx, field: &NewField, text: &str) -> Op
     let known = !is_word
         || tags.values(COUNTRY_TAGS).next().is_none()
         || tags.contains(COUNTRY_TAGS, &text.to_ascii_uppercase())
-        || super::matching::is_scope_key(text, ctx.ruleset, Some(index))
+        || is_scope_key(text, ctx.ruleset, Some(index))
         || is_builtin_variable(ctx.ruleset, text)
         || ctx.is_loop_var(text)
         || index.var_index.contains(text);
@@ -632,12 +635,8 @@ pub(crate) fn missing_instance<'v>(
     type_type: &TypeType,
     value: &'v str,
 ) -> Option<&'v str> {
-    // `var:name` and `$PARAM$` name the instance only at run time.
-    if value.is_empty()
-        || value.starts_with('[')
-        || value.contains('$')
-        || starts_with_ci(value, "var:")
-    {
+    // `var:name`, `GFX_[GetIcon]_big` and `$PARAM$` name the instance only at run time.
+    if value.is_empty() || value.contains(['[', '$']) || starts_with_ci(value, "var:") {
         return None;
     }
     let full_type = type_field_name(type_type);

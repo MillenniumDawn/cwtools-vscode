@@ -657,6 +657,21 @@ fn walk_variables_and_value_sets(
             None
         };
 
+        // `set_variable_to_random = my_var`
+        if var_effects.is_some()
+            && ns.as_deref() == Some("variable")
+            && matches!(leaf.value, Value::String(_) | Value::QString(_))
+        {
+            let write = table.with_string(leaf.key.lower, |effect| {
+                let set = ruleset.value_set_effects().get(effect)?.text_set.as_deref();
+                (set == Some("variable")).then(|| VariableWrite::of_effect(effect, &[]))
+            });
+            let variable = named_variable(leaf_value_string(&leaf.value, table), leaf.pos);
+            if let (Some(write), Some(variable)) = (write.flatten(), variable) {
+                out.variables.push(DefinedVariable { write, ..variable });
+            }
+        }
+
         if let Value::Clause(ch) = &leaf.value {
             let is_var_ns = ns.as_deref() == Some("variable");
             // The set-variable walk descends into every clause; the value-set walk
@@ -1074,7 +1089,15 @@ unrelated_root = {
                 Child::Leaf(li) => {
                     let leaf = &arena.leaves[*li as usize];
                     let key = table.get_string(leaf.key.normal).unwrap_or_default();
-                    (key.to_ascii_lowercase(), &leaf.value)
+                    let key = key.to_ascii_lowercase();
+                    let effect = ruleset.value_set_effects().get(&key);
+                    if !effects.is_empty()
+                        && effect.and_then(|e| e.text_set.as_deref()) == Some("variable")
+                    {
+                        let name = leaf_value_string(&leaf.value, table);
+                        out.extend(named_variable(name, leaf.pos));
+                    }
+                    (key, &leaf.value)
                 }
                 Child::LeafValue(li) => (String::new(), &arena.leaf_values[*li as usize].value),
                 _ => continue,
@@ -1148,6 +1171,7 @@ alias[effect:set_variable] = {
 alias[effect:set_temp_variable] = {
     value_set[variable] = int_variable_field
 }
+alias[effect:set_variable_to_random] = value_set[variable]
 alias[effect:set_country_flag] = value_set[country_flag]
 alias[effect:set_country_flag] = {
     flag = value_set[country_flag]
@@ -1181,6 +1205,7 @@ first = {
     set_country_flag = plain_flag
     set_variable = { var = outer_var value = 1 }
     set_temp_variable = { shorthand_var = 2 }
+    set_variable_to_random = random_var
     set_country_flag = { flag = block_flag value = 3 }
     nested = {
         set_country_flag = nested_flag
@@ -1257,6 +1282,7 @@ third = {
             [
                 "outer_var",
                 "shorthand_var",
+                "random_var",
                 "nested_var",
                 "holder",
                 "deep_var",
