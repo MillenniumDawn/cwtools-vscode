@@ -318,6 +318,17 @@ fn type_rename_range(lines: &DocLines, line: u32, col: u32, name: &str) -> Range
     lines.token_range(line, col, name)
 }
 
+/// Whether `name` at `col` is only part of a word, as in `corvette_design_cost_factor` or
+/// `sp:my_project`.
+fn is_part_of_a_word(lines: &DocLines, line: u32, col: u32, name: &str) -> bool {
+    let joins = |c: &char| !c.is_whitespace() && !"\"={}<>#".contains(*c);
+    let chars: Vec<char> = lines.line(line).chars().collect();
+    let start = col as usize + usize::from(chars.get(col as usize) == Some(&'"'));
+    let before = start.checked_sub(1).and_then(|at| chars.get(at));
+    let after = chars.get(start + name.chars().count());
+    before.is_some_and(joins) || after.is_some_and(joins)
+}
+
 /// What a script file must contain to matter to a localisation rename: each
 /// key, and the entity name inside each key a type's localisation derives from
 /// its name, such as `my_focus` in `my_focus_desc`.
@@ -1532,6 +1543,16 @@ impl Backend {
         for (file_uri, line0, col) in edits {
             if !seen.insert((file_uri.clone(), line0, col)) {
                 continue;
+            }
+            if new_name.starts_with('"')
+                && indexed
+                    .get(file_uri.as_str())
+                    .is_some_and(|lines| is_part_of_a_word(lines, line0, col, instance_name))
+            {
+                return Err(rename_error(format!(
+                    "'{instance_name}' is part of a longer word in places, where a quoted name \
+                     cannot stand"
+                )));
             }
             let edit = TextEdit {
                 range: indexed.get(file_uri.as_str()).map_or_else(
