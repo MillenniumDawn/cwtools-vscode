@@ -5291,13 +5291,29 @@ common/scripted_effects/ZAM_political_leaders.txt,61,Information,CW272,This is a
 common/scripted_effects/ZAM_political_leaders.txt,78,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/ZAM_political_leaders.txt,8,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/ZAM_political_leaders.txt,96,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/scripted_guis/00_MD_politicsview_scripted_guis.txt,1430,Warning,CW279,No interface element is named 'revolt_button'
+common/scripted_guis/00_MD_politicsview_scripted_guis.txt,825,Warning,CW279,No interface element is named 'revolt_button'
+common/scripted_guis/00_MD_politicsview_scripted_guis.txt,859,Warning,CW279,No interface element is named 'revolt_button'
 common/scripted_guis/00_missiles_scripted_guis.txt,1144,Error,CW240,"Field 'parent_window_token' has value 'MD_countrymissilesview_production', expected Enum(""parent_window_token"")"
 common/scripted_guis/00_missiles_scripted_guis.txt,1829,Error,CW240,"Field 'parent_window_token' has value 'MD_countrymissilesview_space', expected Enum(""parent_window_token"")"
 common/scripted_guis/00_missiles_scripted_guis.txt,2290,Error,CW240,"Field 'parent_window_token' has value 'MD_countrymissilesview_satellites', expected Enum(""parent_window_token"")"
 common/scripted_guis/00_missiles_scripted_guis.txt,2447,Error,CW240,"Field 'parent_window_token' has value 'MD_countrymissilesview_space', expected Enum(""parent_window_token"")"
 common/scripted_guis/00_missiles_scripted_guis.txt,2960,Error,CW240,"Field 'parent_window_token' has value 'MD_satellite_orbit_view', expected Enum(""parent_window_token"")"
 common/scripted_guis/00_missiles_scripted_guis.txt,30,Error,CW240,"Field 'parent_window_token' has value 'topbar', expected Enum(""parent_window_token"")"
+common/scripted_guis/01_european_union_guis.txt,1657,Warning,CW279,No interface element is named 'epp-ed'
 common/scripted_guis/99_HEZ_scripted_guis.txt,12,Warning,CW246,The variable hez_days_remaining_loc has not been set
+common/scripted_guis/99_HEZ_scripted_guis.txt,12,Warning,CW279,No interface element is named 'mission_progressbar_container'
+common/scripted_guis/99_HEZ_scripted_guis.txt,55,Warning,CW279,No interface element is named 'hezbollah_first_special_mission_icon'
+common/scripted_guis/99_HEZ_scripted_guis.txt,58,Warning,CW279,No interface element is named 'hezbollah_second_special_mission_icon'
+common/scripted_guis/99_HEZ_scripted_guis.txt,61,Warning,CW279,No interface element is named 'hezbollah_third_special_mission_icon'
+common/scripted_guis/99_HEZ_scripted_guis.txt,64,Warning,CW279,No interface element is named 'hezbollah_fourth_special_mission_icon'
+common/scripted_guis/99_HOL_scripted_guis.txt,12,Warning,CW279,No interface element is named 'flanders_influence_lvl2_icon'
+common/scripted_guis/99_HOL_scripted_guis.txt,16,Warning,CW279,No interface element is named 'flanders_influence_lvl3_icon'
+common/scripted_guis/99_HOL_scripted_guis.txt,20,Warning,CW279,No interface element is named 'flanders_influence_lvl4_icon'
+common/scripted_guis/99_HOL_scripted_guis.txt,24,Warning,CW279,No interface element is named 'flanders_influence_lvl5_icon'
+common/scripted_guis/99_HOL_scripted_guis.txt,28,Warning,CW279,No interface element is named 'flanders_influence_lvl6_icon'
+common/scripted_guis/99_HOL_scripted_guis.txt,8,Warning,CW279,No interface element is named 'flanders_influence_lvl1_icon'
+common/scripted_guis/99_ISR_scripted_guis.txt,130,Warning,CW279,No interface element is named 'knesset_diagr'
 common/scripted_localisation/00_MD_politicsview_scripted_localisation.txt,12002,Error,CW261,Key desc_partypos_1 of type scripted_loc is defined multiple times
 common/scripted_localisation/00_MD_politicsview_scripted_localisation.txt,12079,Error,CW261,Key desc_partypos_2 of type scripted_loc is defined multiple times
 common/scripted_localisation/00_MD_politicsview_scripted_localisation.txt,12156,Error,CW261,Key desc_partypos_3 of type scripted_loc is defined multiple times
