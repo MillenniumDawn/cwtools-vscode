@@ -161,8 +161,8 @@ impl Backend {
             self.hold(crate::state::HoldPoint::LocCursorRuleWalk);
             self.rule_info_at_cursor(uri, pos, logical_path)
         });
-        if let Some(info) = info
-            && let ReferenceHint::LocRef { key } = info.hint
+        if let Some(info) = &info
+            && let ReferenceHint::LocRef { key } = &info.hint
         {
             return Some(key.trim_matches('"').to_lowercase());
         }
@@ -176,12 +176,13 @@ impl Backend {
             let byte = crate::paths::position_byte_index(line, pos.character, &encoding);
             let col = line[..byte].chars().count().min(u16::MAX as usize) as u32;
             let word = word_in_line(line, col)?;
+            // `Division` in `has_template = "1st Division"` is only a part of the name.
+            let in_longer_name = info.is_some_and(|info| {
+                !matches!(info.hint, ReferenceHint::Unknown)
+                    && (info.quoted_value(line, byte)).is_some_and(|name| name.contains(' '))
+            });
             let lower = word.to_lowercase();
-            if self.is_known_loc_key(&lower) {
-                Some(lower)
-            } else {
-                None
-            }
+            (!in_longer_name && self.is_known_loc_key(&lower)).then_some(lower)
         })
     }
 
