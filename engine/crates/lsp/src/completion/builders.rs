@@ -335,7 +335,8 @@ pub(crate) fn apply_label_details(items: &mut [CompletionItem]) {
 /// The names of the variables that the files set. One written as `ROOT.treasury` is `treasury` in
 /// any scope, while `global.treasury` is a variable of its own.
 pub(crate) fn variable_names(info: &InfoService) -> impl Iterator<Item = &str> {
-    info.variable_counts.keys().map(|written| unscoped(written))
+    let names = info.variable_counts.keys().map(|written| unscoped(written));
+    names.filter(|name| !name.is_empty())
 }
 
 /// [`variable_names`], and those the game sets itself. One with a placeholder ends where that
@@ -3042,6 +3043,16 @@ mod resolve_data_tests {
         ] {
             assert_eq!(unscoped(written), offered);
         }
+    }
+
+    /// `var = ROOT.` is indexed while its name is not typed yet.
+    #[test]
+    fn a_scope_without_a_name_is_not_offered() {
+        let mut info = InfoService::new();
+        for written in ["ROOT.", "ROOT.treasury"] {
+            info.variable_counts.insert(written.to_string(), 1);
+        }
+        assert_eq!(variable_names(&info).collect::<Vec<_>>(), ["treasury"]);
     }
 
     fn merge_one_instance(info: &mut InfoService, key: &str, name: &str) {
