@@ -487,6 +487,9 @@ impl Default for RuleSet {
     }
 }
 
+/// The alias categories whose keys fill a value set wherever they stand.
+const VALUE_SET_CATEGORIES: [&str; 3] = ["effect", "trigger", "gui"];
+
 impl RuleSet {
     /// Invalid groups are config errors, not an alternative spelling of `scope[any]`.
     pub fn scope_group_members(&self, name: &str) -> Option<&[String]> {
@@ -1109,7 +1112,9 @@ impl RuleSet {
         let mut fields: rustc_hash::FxHashMap<String, Vec<(String, String)>> =
             rustc_hash::FxHashMap::default();
         for (name, (rule, _)) in &self.aliases {
-            if let Some((_, key)) = name.split_once(':') {
+            if let Some((category, key)) = name.split_once(':')
+                && VALUE_SET_CATEGORIES.contains(&category)
+            {
                 if let Some(ns) = first_value_set_ns(rule) {
                     effects
                         .entry(key.to_ascii_lowercase())
@@ -1161,7 +1166,8 @@ impl RuleSet {
     fn value_set_effect_block_definitions(&self) -> rustc_hash::FxHashMap<String, ValueSetBlock> {
         let mut by_key = rustc_hash::FxHashMap::<String, ValueSetBlock>::default();
         for (name, (rule, _)) in &self.aliases {
-            if let Some((_, key)) = name.split_once(':')
+            if let Some((category, key)) = name.split_once(':')
+                && VALUE_SET_CATEGORIES.contains(&category)
                 && let RuleType::NodeRule { rules, .. } = rule
             {
                 by_key

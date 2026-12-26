@@ -24,9 +24,15 @@ pub(crate) fn check(ctx: &ValidationCtx, errors: &mut Vec<ValidationError>) {
     }
     let arena = &ctx.ast.arena;
     for gui in blocks(&ctx.ast.root_children, arena).flat_map(|root| blocks(root.children, arena)) {
-        // Where the window is not known, as one of the base game without that loaded, its
-        // elements are not known either.
-        if !window_is_known(ctx, index, &gui) {
+        // Where the window or the one a list shows is not known, as one of the base game
+        // without that loaded, its elements are not known either.
+        let mut lists = blocks(gui.children, arena)
+            .filter(|part| ctx.table.get_string(part.key.lower).as_deref() == Some("dynamic_lists"))
+            .flat_map(|part| blocks(part.children, arena));
+        if window_is_known(ctx, index, &gui, "window_name") != Some(true)
+            || lists
+                .any(|list| window_is_known(ctx, index, &list, "entry_container") == Some(false))
+        {
             continue;
         }
         for part in blocks(gui.children, arena) {
@@ -34,10 +40,8 @@ pub(crate) fn check(ctx: &ValidationCtx, errors: &mut Vec<ValidationError>) {
             for entry in blocks(part.children, arena) {
                 let key = ctx.table.get_string(entry.key.normal).unwrap_or_default();
                 let names: Vec<&str> = elements(&kind, unquote(&key)).collect();
-                if let Some(element) = names.last()
-                    && !names.iter().any(|name| is_element(index, name))
-                {
-                    errors.push(unknown_element_error(ctx, index, &entry, &key, element));
+                if !names.is_empty() && !names.iter().any(|name| is_element(index, name)) {
+                    errors.push(unknown_element_error(ctx, index, &entry, &key, &names));
                 }
             }
         }
@@ -75,21 +79,27 @@ fn blocks<'a>(children: &'a [Child], arena: &'a Arena) -> impl Iterator<Item = K
         .filter_map(|child| arena.keyed_clause(child))
 }
 
-fn window_is_known(ctx: &ValidationCtx, index: &TypeIndex, gui: &KeyedClause<'_>) -> bool {
-    gui.children.iter().any(|child| {
+/// Whether the window that `block` names in `field` is loaded. `None` when it names none.
+fn window_is_known(
+    ctx: &ValidationCtx,
+    index: &TypeIndex,
+    block: &KeyedClause<'_>,
+    field: &str,
+) -> Option<bool> {
+    block.children.iter().find_map(|child| {
         let Child::Leaf(idx) = child else {
-            return false;
+            return None;
         };
         let leaf = &ctx.ast.arena.leaves[*idx as usize];
         let (Value::String(window) | Value::QString(window)) = &leaf.value else {
-            return false;
+            return None;
         };
-        ctx.table
-            .with_string(leaf.key.lower, |key| key == "window_name")
-            == Some(true)
-            && ctx.table.with_string(window.normal, |window| {
-                index.contains(WINDOW, unquote(window))
-            }) == Some(true)
+        if ctx.table.with_string(leaf.key.lower, |key| key == field) != Some(true) {
+            return None;
+        }
+        ctx.table.with_string(window.normal, |window| {
+            index.contains(WINDOW, unquote(window))
+        })
     })
 }
 
@@ -107,13 +117,19 @@ fn is_element(index: &TypeIndex, name: &str) -> bool {
         || element_names(index).any(|known| known.eq_ignore_ascii_case(name))
 }
 
+/// The error for `key`, which can belong to any of `names`, the longest first. It is about the
+/// one that comes close to a known element.
 fn unknown_element_error(
     ctx: &ValidationCtx,
     index: &TypeIndex,
     entry: &KeyedClause<'_>,
     key: &str,
-    element: &str,
+    names: &[&str],
 ) -> ValidationError {
+    let suggestion = names
+        .iter()
+        .find_map(|name| Some((*name, best_suggestion(name, element_names(index))?)));
+    let element = suggestion.map_or(names[names.len() - 1], |(name, _)| name);
     let range = key_token_range(entry.pos.start, key.chars().count());
     let error = ValidationError::from_code(
         &error_codes::CW279_UNKNOWN_GUI_ELEMENT,
@@ -123,8 +139,8 @@ fn unknown_element_error(
         &[element],
     )
     .with_end(range.end);
-    match best_suggestion(element, element_names(index)) {
-        Some(candidate) => error.with_fix(SuggestedFix::replace(
+    match suggestion {
+        Some((_, candidate)) => error.with_fix(SuggestedFix::replace(
             cwtools_i18n::format(cwtools_i18n::Key::ActionDidYouMean, &[candidate]),
             range,
             key.replacen(element, candidate, 1),
