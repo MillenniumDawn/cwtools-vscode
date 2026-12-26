@@ -269,6 +269,9 @@ pub(crate) fn misspelled_block_key<'a>(
     for t in types {
         match (t.skip_root_key.first(), &t.type_key_filter) {
             (Some(SkipRootKey::SpecificKey(wrapper)), _) if at_root => known.push(wrapper),
+            (Some(SkipRootKey::MultipleKeys(wrappers, MatchKind::Equals)), _) if at_root => {
+                known.extend(wrappers.iter().map(String::as_str));
+            }
             (Some(_), _) if at_root => return None,
             (_, Some((keys, false))) => known.extend(keys.iter().map(String::as_str)),
             // The key is the definition's own name, so any key is fine.
