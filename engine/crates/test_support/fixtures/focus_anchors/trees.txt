@@ -22,9 +22,15 @@ focus_tree = {
     id = ambiguous
     focus = { id = dup relative_position_id = dup }
     focus = { id = DUP }
+    focus = { id = with.dots relative_position_id = with.dots }
 }
 focus_tree = {
     id = imported
-    shared_focus = external_root
+    shared_focus = shared
+    focus = { id = local relative_position_id = local }
     focus = { id = maybe_replaced relative_position_id = maybe_replaced }
 }
+shared_focus = { id = shared relative_position_id = joint }
+joint_focus = { id = joint relative_position_id = shared }
+shared_focus = { id = twice relative_position_id = twice }
+shared_focus = { id = shared_leaf relative_position_id = shared }

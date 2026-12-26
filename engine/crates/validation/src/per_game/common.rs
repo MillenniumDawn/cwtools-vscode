@@ -56,7 +56,7 @@ pub(crate) fn literal_script_id(value: &Value, table: &StringTable) -> Option<St
         (!id.is_empty()
             && id
                 .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')))
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.')))
         .then(|| id.to_owned())
     })?
 }

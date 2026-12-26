@@ -63,7 +63,7 @@ pub(crate) fn run_game_validators(
                             && error.end <= known.end
                     })
             });
-            focus_anchors::check(ast, table, file_path, &mut errors);
+            focus_anchors::check(ctx, &mut errors);
             hoi4::provinces::check(ctx, &mut errors);
             hoi4::scripted_gui::check(ctx, &mut errors);
             hoi4::outer_names::check(ctx, &mut errors);
