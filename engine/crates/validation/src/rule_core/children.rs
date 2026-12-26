@@ -18,6 +18,7 @@ use cwtools_error_codes as error_codes;
 const INLINE_SCRIPT: &str = "inline_script";
 
 use super::alias::validate_alias_usage;
+use super::definitions::undefined_name_error;
 use super::leaf::{
     accepts_unknown_name, check_key_is_set, check_modifier_value, check_required_instances,
     check_variable_get, field_accepts_unknown_name, field_matches_value, field_scope_error,
@@ -237,7 +238,7 @@ fn pick_best_candidate<F, G>(
     let block_of_text = named_block
         && ctx.game == Some(Game::Hoi4)
         && !candidates.iter().any(|(rule, _)| has_text_parameters(rule));
-    let mut best: Option<(bool, Vec<ValidationError>)> = None;
+    let mut best: Option<((bool, usize, bool), Vec<ValidationError>)> = None;
     let mut unknown_name: Option<Vec<ValidationError>> = None;
     let mut accepted_blindly = false;
     let mut only_match: Option<ValidationError> = None;
@@ -279,11 +280,10 @@ fn pick_best_candidate<F, G>(
                 unknown_name = Some(temp.clone());
             }
             let shape_mismatch = named_block && !matches!(rule, RuleType::NodeRule { .. });
-            if best
-                .as_ref()
-                .is_none_or(|(prev, rows)| (shape_mismatch, temp.len()) < (*prev, rows.len()))
-            {
-                best = Some((shape_mismatch, std::mem::take(&mut temp)));
+            let no_suggestion = temp.iter().all(|error| error.fix.is_none());
+            let rank = (shape_mismatch, temp.len(), no_suggestion);
+            if best.as_ref().is_none_or(|(prev, _)| rank < *prev) {
+                best = Some((rank, std::mem::take(&mut temp)));
             }
         }
     }
@@ -855,21 +855,28 @@ fn count_and_validate_children<'r>(
                         if ctx.game != Some(Game::Hoi4) {
                             continue;
                         }
-                        let error = if let NewField::TypeField(type_type) = right {
-                            with_leaf_value_str(&lv.value, table, |raw| {
-                                missing_instance(ctx, type_type, unquote(raw)).map(|name| {
-                                    let subject = "Bare value";
-                                    missing_instance_error(
-                                        ctx, subject, type_type, name, opts, lv.pos,
-                                    )
+                        let error = match (right, &lv.value) {
+                            (NewField::TypeField(type_type), value) => {
+                                with_leaf_value_str(value, table, |raw| {
+                                    missing_instance(ctx, type_type, unquote(raw)).map(|name| {
+                                        let subject = "Bare value";
+                                        missing_instance_error(
+                                            ctx, subject, type_type, name, opts, lv.pos,
+                                        )
+                                    })
                                 })
-                            })
-                        } else {
-                            None
+                            }
+                            (
+                                NewField::VariableGetField(set),
+                                Value::String(name) | Value::QString(name),
+                            ) => undefined_name_error(ctx, set, name.normal, lv.pos, lv.pos),
+                            _ => None,
                         };
                         known |=
                             error.is_none() && !field_accepts_unknown_name(ctx, right, &lv.value);
-                        missing = missing.or(error);
+                        // The set with a similar name is the one meant.
+                        let found = [missing, error].into_iter().flatten();
+                        missing = found.min_by_key(|error| error.fix.is_none());
                     }
                     if !known {
                         errors.extend(missing);

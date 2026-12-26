@@ -1,5 +1,6 @@
 mod alias;
 mod children;
+mod definitions;
 mod leaf;
 mod matching;
 mod subtype_merge;

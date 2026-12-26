@@ -15,6 +15,7 @@ use crate::scope::scope_target_error;
 use cwtools_error_codes as error_codes;
 
 use super::children::validate_math_clause;
+use super::definitions::undefined_name_error;
 use super::matching::is_uncollected_enum_value;
 use super::suggest::best_suggestion;
 
@@ -304,6 +305,10 @@ pub(super) fn validate_leaf(
         }
 
         if let NewField::VariableGetField(ns) = right {
+            if let Value::String(name) | Value::QString(name) = &leaf.value {
+                let error = undefined_name_error(ctx, ns, name.normal, leaf.pos, leaf.value_pos);
+                errors.extend(error);
+            }
             with_leaf_value_str(&leaf.value, table, |raw| {
                 if !matches!(leaf.value, Value::Clause(_)) {
                     check_never_set(ctx, ns, unquote(raw), leaf.pos, errors);
@@ -353,7 +358,15 @@ pub(super) fn check_key_is_set(
     errors: &mut Vec<ValidationError>,
 ) {
     let (start, end) = (leaf.pos.start, key_token_end(leaf, key, ctx.table));
-    check_never_set(ctx, namespace, key, SourceRange { start, end }, errors);
+    let range = SourceRange { start, end };
+    check_never_set(ctx, namespace, key, range, errors);
+    errors.extend(undefined_name_error(
+        ctx,
+        namespace,
+        leaf.key.normal,
+        range,
+        range,
+    ));
     // A `random_list` weight may be a number. Without the base game, its variables would all be
     // reported.
     if key.parse::<f64>().is_err() && ctx.type_index.is_some_and(|index| index.complete) {
@@ -579,6 +592,7 @@ pub(super) fn only_unknown_names(errors: &[ValidationError]) -> bool {
             error_codes::CW222_UNDEFINED_EVENT.id,
             error_codes::CW292_UNKNOWN_COUNTRY_TAG.id,
             error_codes::CW500_TYPE_NOT_FOUND.id,
+            error_codes::CW504_NAME_NOT_DEFINED.id,
         ]
         .iter()
         .any(|id| error.code == Some(*id))
