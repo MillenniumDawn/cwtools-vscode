@@ -29,6 +29,28 @@ pub(crate) fn is_builtin_variable(ruleset: &RuleSet, token: &str) -> bool {
     ruleset.is_builtin_variable_base(name)
 }
 
+pub(super) fn without_var_prefix(name: &str) -> &str {
+    if starts_with_ci(name, "var:") {
+        &name["var:".len()..]
+    } else {
+        name
+    }
+}
+
+/// The variable that `text` reads in a number field, without its scope: `treasury` in
+/// `GER.treasury`, `var:treasury` and `event_target:buyer.treasury`. `None` for what is no
+/// variable, such as `constant:costs.high`. Other games are only read without a scope.
+fn variable_read<'t>(ctx: &ValidationCtx, text: &'t str) -> Option<&'t str> {
+    if ctx.game != Some(Game::Hoi4) {
+        return (!text.contains(['.', ':'])).then_some(text);
+    }
+    let path = text.split('@').next().unwrap_or(text);
+    let mut parts = path.split('.').map(without_var_prefix);
+    let name = parts.next_back()?;
+    let is_scope = |part: &str| !part.contains(':') || starts_with_ci(part, "event_target:");
+    (!name.contains(':') && parts.all(is_scope)).then_some(name)
+}
+
 pub(super) fn check_variable_get(
     ctx: &ValidationCtx,
     namespace: &str,
@@ -44,11 +66,7 @@ pub(super) fn check_variable_get(
     let v = raw.trim_matches('"').trim();
     let core = v.split(['?', '^']).next().unwrap_or(v).trim();
     let base = core.split('@').next().unwrap_or(core);
-    let base = if starts_with_ci(base, "var:") {
-        &base["var:".len()..]
-    } else {
-        base
-    };
+    let base = without_var_prefix(base);
     // Only the game can resolve `[...]`, `$PARAM$` and prefixes such as `event_target:`.
     if base.is_empty() || base.contains(['[', ':']) || v.contains('$') {
         return;
@@ -224,17 +242,14 @@ pub(super) fn validate_leaf(
         {
             // Integer AST values can be neither a variable name nor
             // over-precise; only the bounds check below applies to them.
-            if !matches!(leaf.value, Value::Int(_)) {
+            if !matches!(leaf.value, Value::Int(_) | Value::Clause(_)) {
                 with_leaf_value_str(&leaf.value, table, |raw| {
                     let v = raw.trim_matches('"').trim();
                     let is_bool = matches!(leaf.value, Value::Bool(_))
                         || v.eq_ignore_ascii_case("yes")
                         || v.eq_ignore_ascii_case("no");
-                    let bypass = v.is_empty()
-                        || v.starts_with('@')
-                        || v.starts_with('[')
-                        || v.contains('$')
-                        || is_bool;
+                    let bypass =
+                        v.is_empty() || v.starts_with('@') || v.contains(['[', '$']) || is_bool;
                     if !bypass {
                         let core = v.split(['?', '^']).next().unwrap_or(v).trim();
                         if let Ok(f) = core.parse::<f64>() {
@@ -264,18 +279,18 @@ pub(super) fn validate_leaf(
                                 );
                             }
                         } else if ctx.var_checks {
-                            let single_token = !core.contains('.') && !core.contains(':');
-                            let is_scopeish = scope_context
-                                .as_ref()
-                                .map(|sc| resolves_as_scope_key(sc, core))
-                                .unwrap_or(false);
-                            if single_token
-                                && !is_scopeish
-                                && !is_builtin_variable(ctx.ruleset, core)
-                                && !ctx.is_loop_var(core)
+                            let is_scopeish = |name: &str| {
+                                scope_context
+                                    .as_ref()
+                                    .is_some_and(|sc| resolves_as_scope_key(sc, name))
+                            };
+                            if let Some(name) = variable_read(ctx, core)
+                                && !is_scopeish(name)
+                                && !is_builtin_variable(ctx.ruleset, name)
+                                && !ctx.is_loop_var(name)
                                 && let Some(idx) = type_index
                                 && !idx.var_index.is_empty()
-                                && !idx.var_index.contains(core)
+                                && !idx.var_index.contains(name)
                             {
                                 let code = &error_codes::CW246_UNSET_VARIABLE;
                                 errors.push(
@@ -638,7 +653,7 @@ fn is_runtime_name(name: &str) -> bool {
     name.contains(['@', '[', '$', ':', '?', '^', '.'])
 }
 
-fn is_known_variable(ctx: &ValidationCtx, name: &str) -> bool {
+pub(super) fn is_known_variable(ctx: &ValidationCtx, name: &str) -> bool {
     ctx.type_index
         .is_some_and(|index| index.var_index.contains(name))
         || is_builtin_variable(ctx.ruleset, name)

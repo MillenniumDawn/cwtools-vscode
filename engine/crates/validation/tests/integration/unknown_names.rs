@@ -162,7 +162,9 @@ fn index() -> TypeIndex {
     );
     idx.value_set_values
         .merge_file("file://tokens.txt", names("advisor_token", "my_advisor"));
-    idx.var_index.add_name("my_state");
+    for name in ["my_state", "my_array"] {
+        idx.var_index.add_name(name);
+    }
     idx.complete = true;
     idx
 }
@@ -248,7 +250,7 @@ set_owner = my_state
 set_owner = prev
 set_owner = PREV.OWNER
 set_owner = GER.my_state
-set_owner = var:nobody
+set_owner = var:my_state
 set_owner = event_target:my_target
 set_owner = nobody@GER
 set_owner = $TAG$
@@ -304,7 +306,7 @@ fn arrays_that_something_may_fill_pass() {
     let body = r#"clear_array = my_array
 clear_array = "MY_ARRAY"
 clear_array = ROOT.my_array
-clear_array = var:my_target.my_array@FROM
+clear_array = var:my_state.my_array@FROM
 clear_array = my_array^ROOT.my_index
 clear_array = my_arrayGER
 clear_array = global.members
@@ -395,7 +397,7 @@ fn names_a_collected_enum_lacks_are_reported_in_plain_lists() {
 #[test]
 fn plain_lists_keep_accepting_names_that_cannot_be_disproved() {
     let body = r#"categories = { cat_air CAT_AIR "cat_air" }
-categories = { $CATEGORY$ @category "[Category]" var:category }
+categories = { $CATEGORY$ @category "[Category]" var:my_state }
 either_category = { cat_air cat_infantry }
 category_or_idea = { cat_air my_idea }
 other_lists = { anything }
@@ -430,7 +432,7 @@ fn names_a_collected_enum_lacks_are_reported_as_values_and_keys() {
 fn values_and_keys_that_cannot_be_disproved_pass() {
     let body = r#"one_category = { category = CAT_AIR }
 one_category = { category = $CATEGORY$ }
-one_category = { category = var:category }
+one_category = { category = var:my_state }
 category_or_folder = { category = my_idea_doctrine }
 research_bonus = { "cat_air" = 0.1 $CATEGORY$ = 0.1 @category = 0.1 }
 stats = { anything = 0.1 cat_listed = 0.1 cat_infantry = { x = 1 } }"#;

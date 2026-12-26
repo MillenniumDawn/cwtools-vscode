@@ -361,6 +361,10 @@ common/doctrines/subdoctrines/land/land_equipment.txt,25,Warning,CW100,Localisat
 common/doctrines/subdoctrines/land/land_equipment.txt,316,Warning,CW100,Localisation key SUBDOCTRINE_BASE_MOTORIZED is not defined for any language
 common/doctrines/subdoctrines/land/land_equipment.txt,432,Warning,CW100,Localisation key SUBDOCTRINE_BASE_MOTORIZED is not defined for any language
 common/dynamic_modifiers/00_MD_dynamic_modifiers.txt,241,Warning,CW100,Localisation key canal_damaged_tt is not defined for any language
+common/dynamic_modifiers/99_BRA_dynamic_modifier.txt,17,Warning,CW246,The variable BRA.BRA_amazon_stability_factor has not been set
+common/dynamic_modifiers/99_BRA_dynamic_modifier.txt,18,Warning,CW246,The variable BRA.BRA_amazon_neutral_drift has not been set
+common/dynamic_modifiers/99_BRA_dynamic_modifier.txt,19,Warning,CW246,The variable BRA.BRA_amazon_research_speed_factor has not been set
+common/dynamic_modifiers/99_BRA_dynamic_modifier.txt,20,Warning,CW246,The variable BRA.BRA_amazon_political_power_factor has not been set
 common/dynamic_modifiers/99_DEN_dynamic_modifiers.txt,10,Warning,CW246,The variable DEN_army_army_leader_cost_factor has not been set
 common/dynamic_modifiers/99_DEN_dynamic_modifiers.txt,102,Warning,CW246,The variable DEN_colonial_holding_master_modifier_1 has not been set
 common/dynamic_modifiers/99_DEN_dynamic_modifiers.txt,103,Warning,CW246,The variable DEN_colonial_holding_master_modifier_2 has not been set
@@ -421,6 +425,7 @@ common/dynamic_modifiers/99_SAU_dynamic_modifiers.txt,242,Warning,CW246,The vari
 common/dynamic_modifiers/99_SAU_dynamic_modifiers.txt,245,Warning,CW246,The variable SAU_corp_stab has not been set
 common/dynamic_modifiers/99_SAU_dynamic_modifiers.txt,258,Warning,CW246,The variable SAU_gip_op_cost has not been set
 common/dynamic_modifiers/99_SAU_dynamic_modifiers.txt,259,Warning,CW246,The variable SAU_gip_op_risk has not been set
+common/dynamic_modifiers/99_TUR_dynamic_modifiers.txt,10,Warning,CW246,The variable TUR.kurdish_resistance_garrison_penetration_chance has not been set
 common/factions/goals/faction_goals_generic.txt,332,Warning,CW100,Localisation key resource_security_tech_bonus is not defined for any language
 common/factions/goals/faction_goals_medium_term.txt,254,Warning,CW100,Localisation key secure_east_asia_continent_goal_name is not defined for any language
 common/factions/goals/faction_goals_medium_term.txt,255,Warning,CW100,Localisation key secure_east_asia_continent_goal_desc is not defined for any language
@@ -1579,6 +1584,7 @@ common/resistance_activity/resistance_activity.txt,178,Warning,CW100,Localisatio
 common/resistance_activity/resistance_activity.txt,207,Warning,CW100,Localisation key building_is_sabotaged is not defined for any language
 common/resistance_activity/resistance_activity.txt,237,Warning,CW100,Localisation key building_is_sabotaged is not defined for any language
 common/resistance_activity/resistance_activity.txt,252,Warning,CW246,The variable targeted_sabotage_resouces has not been set
+common/resistance_activity/resistance_activity.txt,253,Warning,CW246,The variable var:targeted_sabotage_resouces has not been set
 common/resistance_activity/resistance_activity.txt,267,Warning,CW100,Localisation key building_is_sabotaged is not defined for any language
 common/resistance_activity/resistance_activity.txt,297,Warning,CW100,Localisation key building_is_sabotaged is not defined for any language
 common/resistance_activity/resistance_activity.txt,352,Warning,CW100,Localisation key building_is_sabotaged is not defined for any language
@@ -5377,6 +5383,7 @@ common/scripted_localisation/99_GRE_scripted_localisation.txt,2,Error,CW261,Key 
 common/scripted_localisation/99_ISR_scripted_localisation.txt,335,Error,CW261,Key agl_bloc_loc of type scripted_loc is defined multiple times
 common/scripted_localisation/99_ISR_scripted_localisation.txt,377,Error,CW261,Key agl_bloc_loc of type scripted_loc is defined multiple times
 common/scripted_localisation/99_ISR_scripted_localisation.txt,419,Error,CW261,Key agl_bloc_loc of type scripted_loc is defined multiple times
+common/scripted_triggers/05_misc_mechanic_scripted_triggers.txt,252,Warning,CW246,The variable ROOT.defender_state_vs_@FROM has not been set
 common/special_projects/projects/air_projects.txt,1234,Warning,CW100,Localisation key SP_UNLOCK_TECH is not defined for any language
 common/special_projects/projects/air_projects.txt,1305,Warning,CW100,Localisation key SP_UNLOCK_TECH is not defined for any language
 common/special_projects/projects/air_projects.txt,1366,Warning,CW100,Localisation key SP_UNLOCK_TECH is not defined for any language
