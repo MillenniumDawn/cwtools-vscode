@@ -163,10 +163,6 @@ pub(crate) static TEMPLATES: &[(&str, &str)] = &[
     ),
     ("CW271", "Erwartet wurde eine ganze Zahl"),
     (
-        "CW273",
-        "Modifier-Typ {} wird verwendet, ist aber nicht definiert",
-    ),
-    (
         "CW275",
         "Der Lokalisierungswert für {} enthält unerwartete Zeichen und wird eventuell falsch dargestellt",
     ),
