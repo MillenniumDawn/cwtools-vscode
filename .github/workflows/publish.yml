@@ -417,6 +417,30 @@ jobs:
           retention-days: 1
           overwrite: true
 
+  # GitHub cancels a macOS build that finds no runner in about 15 minutes. That
+  # hit 8 of the 15 publishing runs from 12 to 26 December 2026. A run can't
+  # re-run itself before it has ended, so retry-publish.yml does it. A broken
+  # build is a failure, not a cancel, and `cancelled()` covers a run someone
+  # stopped, so neither of those is retried.
+  retry:
+    name: Ask for a macOS runner again
+    needs: build-server
+    if: >-
+      ${{ !cancelled() && needs.build-server.result == 'cancelled'
+      && fromJSON(github.run_attempt) < 8 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Start the retry
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: >-
+          gh workflow run retry-publish.yml --ref main
+          -f run_id="$GITHUB_RUN_ID" -f attempt="$GITHUB_RUN_ATTEMPT"
+
   # One vsix per platform plus a universal fallback. package-prebuilt takes its
   # identity from the environment, so this job is channel-agnostic: `check`
   # already resolved which version and tag are being built.

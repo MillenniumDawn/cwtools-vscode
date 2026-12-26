@@ -461,6 +461,59 @@ mod tests {
     }
 
     #[test]
+    fn every_directive_with_a_value_is_reported_without_its_equals_sign() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("rules.cwt");
+        for (name, _) in DIRECTIVES
+            .iter()
+            .filter(|(_, insert)| insert.contains(" = "))
+        {
+            let rules =
+                ["0..1", "warning", "yes"].map(|value| format!("## {name} {value}\nr = scalar\n"));
+            std::fs::write(&path, rules.concat()).expect("write rules");
+            let (_, errors) = cwtools_rules::ruleset_loader::load_ruleset_from_file(
+                &path,
+                &cwtools_string_table::string_table::StringTable::new(),
+                cwtools_file_manager::file_manager::ScanBudget::default(),
+            )
+            .expect("load rules");
+            assert!(
+                errors.iter().any(|e| e.message.contains("missing `=`")),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_typo_in_any_offered_option_is_reported() {
+        let mut options: Vec<(&str, String)> = Vec::new();
+        for (block, offered) in [
+            ("types", TYPE_OPTIONS),
+            ("enums", COMPLEX_ENUM_OPTIONS),
+            ("links", LINK_OPTIONS),
+            ("scopes", SCOPE_OPTIONS),
+        ] {
+            let entry = |name| format!("{block} = {{ x = {{ {name}e = a }} }}");
+            options.extend(offered.iter().map(|(name, _)| (*name, entry(name))));
+        }
+        for (name, insert) in DIRECTIVES {
+            let value = if insert.contains(" = ") { " = a" } else { "" };
+            options.push((name, format!("## {name}e{value}\nr = scalar")));
+        }
+        let table = cwtools_string_table::string_table::StringTable::new();
+        for (name, rules) in options {
+            let ast = cwtools_parser::parser::parse_string(&rules, &table);
+            let path = std::path::Path::new("rules.cwt");
+            let errors = cwtools_rules::ruleset_loader::validate_rules_file(path, &ast, &table);
+            let hint = format!("Did you mean `{name}`?");
+            assert!(
+                errors.iter().any(|error| error.message.ends_with(&hint)),
+                "{rules}: {errors:?}"
+            );
+        }
+    }
+
+    #[test]
     fn cwt_field_inventory_covers_converter_keywords() {
         let labels: std::collections::HashSet<&str> =
             FIELD_TYPES.iter().map(|(label, _)| *label).collect();

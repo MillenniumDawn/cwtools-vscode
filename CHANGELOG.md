@@ -1,5 +1,6 @@
 ### Unreleased
 
+* A rule option written without its `=`, such as `## cardinality 0..1`, gets a warning (CW603). It used to be ignored in silence, and the rule kept its default. (#1885)
 * New Hearts of Iron IV rules. Versions 4.2.1 and 4.2.2 get them on the next start, without an update of the extension. Versions 4.2.0 and older keep their rules. This is the rules update that some entries below wait for. With the base game loaded, 4.2.2 reports 170 more problems in Millennium Dawn and 20 fewer. The changes that do not need a newer version:
   * Two definitions with the same name are reported (CW261) for 92 more types, such as events, decisions, technologies, opinion modifiers, equipment, traits, states and sprites. The second one is usually a copy that nobody renamed. A mod can still replace a definition of the base game.
   * Missing pictures are reported (CW500) for decisions and their categories, factions, military industrial organization policies, bookmarks and equipment. Completion lists the icons there. This needs the base game loaded.
@@ -9,6 +10,7 @@
   * Correct script that is no longer reported: sprites that `core.gfx` defines among its fonts, such as `GFX_preset_button_save`, equipment variant names without quotes, a second number for the pulse of a particle, the counter of a `for_loop_effect`, the math operators `xor` and `not`, the variable `old_ideology_token`, and about 65 effects and triggers in forms that the game's documentation shows.
   * Every effect and trigger has a hover text. About 40 described another effect, and 103 were written from bottom to top.
 * CI: a pull request that changes the engine runs 10 jobs instead of 21, and one that leaves the engine alone runs 7 or 8. The same checks run in fewer jobs: the three diagnostics guards share one build, the Linux engine tests run once under coverage, and `PR checks` posts the coverage comment.
+* Releases and pre-releases try again by themselves when GitHub has no macOS runner free. Since mid-December, four releases had to be re-run by hand and four pre-releases never came out because of that.
 * The files of the DLC you own now count as base game files. Sprites, images, texts and script that only a DLC has were reported as missing, and completion did not offer them. Go to Definition opens a file inside a DLC archive read-only. The base game is read again once after this update. (#1714)
 * The commands inside a base-game localisation text are no longer checked where a mod uses the text (CW226, CW260, CW266, CW283). A mod cannot fix them. The editor checked them, `cwtools validate --vanilla` only did on its first run, so the results changed once the base game was cached.
 * Checking a whole mod is about 9% faster on Millennium Dawn, with the same results.
@@ -111,6 +113,9 @@
 * In an empty list such as `search_filters = { }`, completion offers the names that belong there. It used to show 2,000 variables until you typed a letter, and in `set_popularities` it never offered the ideologies. (#1954)
 * Completion shows the entries of an array as one name, `my_array^`, no longer as one name per index, and offers variables and `num` after the `^`. (#1954)
 * Completion puts quotes around a name with a space, such as the equipment variant `T-62 M`. (#1954)
+* A field in a `.cwt` rule that cwtools cannot read is reported (CW606), such as `vale[flag]`, `enum[colors],` with a stray comma or `int[1-100]`, with the field it looks like. It used to load as plain text, so the rule only accepted that exact text and nothing said so. (#1909)
+* A name in a `.cwt` rule that leads nowhere is reported (CW607), with the name it looks like: a subtype, scope, alias category, value set or modifier category that nothing defines, a block of rules for no type, or a misspelled option such as `## cardinalty = 0..1`. Such a typo used to turn a check off without a word. A field with `alias_name[efect]`, for example, took anything. (#1927)
+* `no_scope` in a `## replace_scope` comment stands for any scope. It used to be ignored, so the scope around the block still applied. (#1927)
 
 ### 4.2.2
 
