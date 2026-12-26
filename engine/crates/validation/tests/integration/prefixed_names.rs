@@ -239,6 +239,7 @@ text = building_level@
 text = "building_level@dockyrd is a name"
 text = num_days@nothing
 text = my_flag@GRE
+@dockyrd = 1
 text = @dockyrd"#;
     assert_eq!(findings(body, Game::Hoi4, &index()), Vec::<String>::new());
 }
