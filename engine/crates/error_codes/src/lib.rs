@@ -554,6 +554,13 @@ pub const CW295_UNKNOWN_ROW_PROVINCE: ErrorCode = ErrorCode {
     message_template: "Province {} is not in map/definition.csv",
 };
 
+/// A HOI4 province in the block of a state that it is not in. Rust-only.
+pub const CW305_PROVINCE_OF_ANOTHER_STATE: ErrorCode = ErrorCode {
+    id: "CW305",
+    severity: ErrorSeverity::Warning,
+    message_template: "Province {} is {}, not in state {}",
+};
+
 /// A HOI4 flag that a trigger or effect reads, and that no loaded file sets. Rust-only.
 pub const CW296_FLAG_NEVER_SET: ErrorCode = ErrorCode {
     id: "CW296",
@@ -979,6 +986,7 @@ catalog![
     CW293_MALFORMED_ROW,
     CW294_SHORT_RAILWAY,
     CW295_UNKNOWN_ROW_PROVINCE,
+    CW305_PROVINCE_OF_ANOTHER_STATE,
     CW296_FLAG_NEVER_SET,
     CW297_UNDECLARED_NAMESPACE,
     CW298_ARRAY_NEVER_FILLED,

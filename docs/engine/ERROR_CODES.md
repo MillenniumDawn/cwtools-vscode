@@ -228,6 +228,28 @@ game, it is reported only on a workspace file that overrides, by the same path, 
 lower file which listed it. In the editor the other side of a cross-file CW290
 updates at once when that file is open, and at the next workspace scan otherwise.
 
+### CW305 -- HOI4 provinces in the block of another state
+
+| ID | Severity | Message | Meaning | Status |
+|---|---|---|---|---|
+| <a id="cw305"></a>CW305 | Warning | Province {} is {}, not in state {} | HOI4: a script names a province in the block of a state that the province is not in. | Emitted |
+
+**CW305** compares a province written as a number with the state block around it, such as
+`411 = { ... }`. It reads `add_building_construction`, `set_building_level`,
+`any_province_building_level`, `free_building_slots`, `add_province_modifier`,
+`remove_province_modifier` and the `prioritize_location` of `create_unit`. In a file of
+`history/states` it also reads `victory_points` and the provinces in `buildings`.
+`damage_building` and `remove_building` take a province in place of the state, so they are
+left out.
+
+`if`, `limit`, `random_list`, `hidden_effect` and the like keep the state in scope. Inside of
+another scope, such as `OWNER = { ... }`, nothing is reported.
+
+Like CW289, it is judged only when every state file the game would load is known. A province
+that two states list is left to CW290, land in no state to CW289, and an ID that is not on the
+map to CW240 or CW264. In the editor, open scripts are checked again when a state file changes,
+and closed ones at the next workspace scan.
+
 ### CW254-CW268 -- Localisation file headers and content
 
 | ID | Severity | Message | Meaning | Status |

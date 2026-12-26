@@ -15,6 +15,7 @@ pub mod structural;
 /// is what stops this list from drifting as keywords are added.
 pub fn seed_comparison_literals(table: &cwtools_string_table::string_table::StringTable) {
     let _ = structural::Keywords::new(table);
+    let _ = hoi4::provinces::Keys::new(table);
     let _ = stellaris::Keys::new(table);
     let _ = hoi4::redundant_block_defaults(table);
     let _ = hoi4::equipment_icon_keys(table);
