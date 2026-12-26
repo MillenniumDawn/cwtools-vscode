@@ -319,7 +319,7 @@ impl Backend {
                 for entry in files.iter().flat_map(|file| &file.entries) {
                     let lower = entry.key.to_lowercase();
                     if keys.contains(&lower) {
-                        let line0 = (entry.position.line.saturating_sub(1)) as u32;
+                        let line0 = entry.line.saturating_sub(1);
                         sites.push((uri.clone(), line0, lower));
                     }
                 }

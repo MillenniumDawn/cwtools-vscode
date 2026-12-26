@@ -344,11 +344,12 @@ text (shown in hover tooltips) and validates that referenced keys actually exist
        v
   LocService (parses .yml -> Vec<LocFile>)
        |
-       |--> LocIndex (lowercased key sets, per-language)
+       |--> LocIndex (lowercased keys, each with its languages)
        |         - exists_any(key): does this key exist in any language?
        |         - missing_synced_languages(key): which languages lack it?
+       |         - commands(key): the [commands] in its text
        |
-       |--> loc_text map (FxHashMap<Arc<str>, Vec<(Lang, text)>>)
+       |--> loc_text map (key -> translations with their language and file)
                  - used by hover to show translations
                  - rebuilt on the workspace scan, then patched per loc edit
 ```
@@ -359,15 +360,20 @@ All loc data lives in memory:
 
 - **`LocService`**: owns every parsed `LocFile` (the full AST of every `.yml`
   file). Built from disk during the workspace scan. Dropped after the index is
-  built to free memory (~2M entries on Millennium Dawn).
-- **`LocIndex`**: lowercased key sets per language + a union set. Built from
-  `LocService`, then the service is dropped. Answers existence queries for
-  config validation.
-- **`loc_text`**: `FxHashMap<Arc<str>, Vec<(Lang, String)>>` for hover display.
-  Built from `LocService` before it's dropped. Rebuilt on the full workspace
-  scan, then patched on every loc edit. The per-edit merge is lossy when two
-  files share a key: it overwrites that key and the next scan puts the full
-  picture back.
+  built to free memory (2.5M entries on Millennium Dawn with all languages).
+  A file's text is kept once. The key and the value of a `LocEntry` are
+  `TextSlice`s, 16 bytes that point into it, and only the entries whose value
+  holds `$KEY$` references or commands carry a `LocElements`.
+- **`LocIndex`**: one map from each lowercased key to the languages that define
+  it, one bit each, plus the `LocElements` of the texts with commands, shared
+  with the entries. Built from `LocService`, then the service is dropped. Answers
+  existence queries for config validation.
+- **`loc_text`**: the `LocText` map for hover display. Built from `LocService`
+  before it's dropped. Rebuilt on the full workspace scan, then patched on every
+  loc edit: the edited file's translations go and come back at the file's old
+  place, so another file's text for the same key is kept. The texts are
+  `TextSlice`s as well, so a file's text stays in memory as long as the map holds
+  one of its translations.
 - **`loc_live_overlay`**: per-open-file key sets for incremental `$ref$`
   checks. Updated on every loc file edit so newly-added keys resolve
   immediately without a full rescan.

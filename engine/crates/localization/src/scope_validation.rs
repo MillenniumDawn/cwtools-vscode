@@ -1,4 +1,4 @@
-use crate::commands::LocEntry;
+use crate::commands::LocElements;
 use crate::loc_string::JominiCommand;
 use cwtools_game::constants::Game as EngineGame;
 use cwtools_game::scope_engine::{SCOPE_ANY, ScopeContext, ScopeId, ScopeResult};
@@ -66,11 +66,11 @@ fn build_loc_ctx(data: &LocScopeData<'_>, initial: ScopeId) -> ScopeContext {
 }
 
 pub fn validate_loc_commands(
-    entry: &LocEntry,
+    value: &LocElements,
     initial_scope: ScopeId,
     data: &LocScopeData<'_>,
 ) -> Vec<LocCommandDiagnostic> {
-    if entry.commands.is_empty() && entry.jomini_commands.is_empty() {
+    if !value.has_commands() {
         return Vec::new();
     }
 
@@ -78,11 +78,11 @@ pub fn validate_loc_commands(
 
     let terminal_set: &FxHashSet<String> = &data.terminal_commands;
 
-    for cmd in &entry.commands {
+    for cmd in &value.commands {
         validate_command_string(cmd, initial_scope, data, terminal_set, &mut diags);
     }
 
-    for chain in &entry.jomini_commands {
+    for chain in &value.jomini_commands {
         validate_jomini_chain(chain, initial_scope, data, terminal_set, &mut diags);
     }
 
@@ -367,31 +367,18 @@ fn is_terminal_command(lower: &str, terminal_set: &FxHashSet<String>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::{LocEntry, Position};
     use crate::loc_string::JominiCommand;
 
-    fn make_entry_with_commands(commands: Vec<String>) -> LocEntry {
-        LocEntry {
-            key: "test_key".into(),
-            value: None,
-            desc: "test".into(),
-            position: Position::new(Arc::from("test.yml"), 1, 1),
-            desc_column: 10,
-            error_range: None,
+    fn make_entry_with_commands(commands: Vec<String>) -> LocElements {
+        LocElements {
             refs: Vec::new(),
             commands,
             jomini_commands: Vec::new(),
         }
     }
 
-    fn make_entry_with_jomini(jomini: Vec<Vec<JominiCommand>>) -> LocEntry {
-        LocEntry {
-            key: "test_key".into(),
-            value: None,
-            desc: "test".into(),
-            position: Position::new(Arc::from("test.yml"), 1, 1),
-            desc_column: 10,
-            error_range: None,
+    fn make_entry_with_jomini(jomini: Vec<Vec<JominiCommand>>) -> LocElements {
+        LocElements {
             refs: Vec::new(),
             commands: Vec::new(),
             jomini_commands: jomini,
@@ -747,7 +734,7 @@ mod tests {
         );
     }
 
-    fn chain(segments: &[&str]) -> LocEntry {
+    fn chain(segments: &[&str]) -> LocElements {
         make_entry_with_jomini(vec![
             segments
                 .iter()
