@@ -368,6 +368,8 @@ pub(crate) fn constant_items(
         .map(|(name, value)| CompletionItem {
             // Few and close at hand, so ahead of the names of the whole mod.
             sort_text: Some(format!("0_{name}")),
+            // VS Code matches from the start of a word only, and `@` does not count as one.
+            filter_text: Some(format!("{name} {}", &name[1..])),
             label: name,
             kind: Some(CompletionItemKind::CONSTANT),
             detail: value,
@@ -3277,6 +3279,8 @@ mod cap_tests {
             .map(|item| (item.label.as_str(), item.detail.as_deref()))
             .collect();
         assert_eq!(values, [("@cap", Some("5")), ("@inner", Some("0.25"))]);
+        // VS Code only matches from the start of a word, and `@` starts none.
+        assert_eq!(items[0].filter_text.as_deref(), Some("@cap cap"));
     }
 
     #[test]
