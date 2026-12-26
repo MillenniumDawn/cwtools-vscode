@@ -65,6 +65,17 @@ pub(crate) struct RuleCursorInfo {
     pub(crate) resolved_scope: Option<String>,
 }
 
+impl RuleCursorInfo {
+    /// The value under the cursor when byte `at` of `line` is between its quotes.
+    pub(crate) fn quoted_value<'a>(&self, line: &'a str, at: usize) -> Option<&'a str> {
+        let (PositionElement::Leaf { value, .. } | PositionElement::LeafValue { value }) =
+            &self.element;
+        let start = line[..at].rfind('"')? + 1;
+        let quoted = line[start..].split('"').next()?;
+        (quoted == cwtools_parser::unquote(value)).then_some(quoted)
+    }
+}
+
 pub(crate) fn hint_from_rule_right(
     rule_type: &RuleType,
     value: &str,
