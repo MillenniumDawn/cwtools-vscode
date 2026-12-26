@@ -115,6 +115,11 @@ alias[effect:scope_field] = {
 alias[effect:capital_scope] = {
     alias_name[effect] = alias_match_left[effect]
 }
+## scope = country
+## push_scope = state
+alias[effect:ROOT.capital_scope] = {
+    alias_name[effect] = alias_match_left[effect]
+}
 "#;
     assert_eq!(
         codes(rules, "foo = { capital_scope = { } }", &HOI4),
@@ -123,6 +128,11 @@ alias[effect:capital_scope] = {
     assert_eq!(
         codes(rules, "foo = { 129 = { capital_scope = { } } }", &HOI4),
         ["CW105"]
+    );
+    // A chain starts from `ROOT`, not from the state around it.
+    assert_eq!(
+        codes(rules, "foo = { 129 = { ROOT.capital_scope = { } } }", &HOI4),
+        [""; 0]
     );
 }
 

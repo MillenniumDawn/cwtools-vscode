@@ -128,9 +128,10 @@ fn collect_overloads<'a>(
                 PatternMatch::No => {}
             }
         }
-        // A block of its own, `capital_scope = { }`, says which scopes may use it.
+        // A block of its own, `capital_scope = { }`, says which scopes may use it. For a chain,
+        // `ROOT.capital_scope = { }`, that is the scope it starts from, not the current one.
         if let Some(sf_idx) = cat.scope_field_idx
-            && !overloads.iter().any(|((rule, _), _)| is_block_rule(rule))
+            && (key.contains('.') || !overloads.iter().any(|((rule, _), _)| is_block_rule(rule)))
             && is_scope_key(key, ruleset, type_index)
         {
             push_overload(
