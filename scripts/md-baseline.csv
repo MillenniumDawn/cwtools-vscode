@@ -1,6 +1,6 @@
 # cwtools guard baseline. Regenerate with python3 scripts/guard.py md --bless
 # corpus: Millennium-Dawn @ e28bb72afe
-# rules:  cwtools-hoi4-config/Config @ 113e67a
+# rules:  cwtools-hoi4-config/Config @ b908c73
 file,line,severity,code,message
 common/abilities/generic_leader_abilities.txt,104,Warning,CW100,Localisation key ABILITY_STAFF_OFFICE_PLAN is not defined for any language
 common/abilities/generic_leader_abilities.txt,105,Warning,CW100,Localisation key ABILITY_STAFF_OFFICE_PLAN_DESC is not defined for any language
@@ -501,17 +501,6 @@ common/dynamic_modifiers/99_SAU_dynamic_modifiers.txt,258,Warning,CW246,The vari
 common/dynamic_modifiers/99_SAU_dynamic_modifiers.txt,259,Warning,CW246,The variable SAU_gip_op_risk has not been set
 common/dynamic_modifiers/99_TUR_dynamic_modifiers.txt,10,Warning,CW246,The variable TUR.kurdish_resistance_garrison_penetration_chance has not been set
 common/factions/goals/faction_goals_generic.txt,332,Warning,CW100,Localisation key resource_security_tech_bonus is not defined for any language
-common/factions/goals/faction_goals_long_term.txt,235,Error,CW104,is_core_of trigger used in incorrect scope. In country but expected state
-common/factions/goals/faction_goals_long_term.txt,236,Error,CW104,days_since_last_strategic_bombing trigger used in incorrect scope. In country but expected state
-common/factions/goals/faction_goals_long_term.txt,270,Error,CW104,is_core_of trigger used in incorrect scope. In country but expected state
-common/factions/goals/faction_goals_long_term.txt,271,Error,CW104,days_since_last_strategic_bombing trigger used in incorrect scope. In country but expected state
-common/factions/goals/faction_goals_long_term.txt,338,Error,CW104,is_fully_controlled_by trigger used in incorrect scope. In country but expected state
-common/factions/goals/faction_goals_long_term.txt,352,Error,CW104,is_fully_controlled_by trigger used in incorrect scope. In country but expected state
-common/factions/goals/faction_goals_long_term.txt,380,Error,CW104,is_fully_controlled_by trigger used in incorrect scope. In country but expected state
-common/factions/goals/faction_goals_long_term.txt,395,Error,CW104,is_fully_controlled_by trigger used in incorrect scope. In country but expected state
-common/factions/goals/faction_goals_long_term.txt,419,Error,CW104,is_core_of trigger used in incorrect scope. In country but expected state
-common/factions/goals/faction_goals_long_term.txt,435,Error,CW104,is_core_of trigger used in incorrect scope. In country but expected state
-common/factions/goals/faction_goals_long_term.txt,486,Error,CW104,is_fully_controlled_by trigger used in incorrect scope. In country but expected state
 common/factions/goals/faction_goals_long_term.txt,549,Warning,CW100,Localisation key FACTION is not defined for any language
 common/factions/goals/faction_goals_long_term.txt,558,Warning,CW100,Localisation key COLLECTION_AMOUNT_OF_COMMUNIST_CONTROLLED_STATES_SAME_CONTINENT is not defined for any language
 common/factions/goals/faction_goals_long_term.txt,567,Warning,CW100,Localisation key COLLECTION_AMOUNT_OF_COMMUNIST_CONTROLLED_STATES_SAME_CONTINENT is not defined for any language
@@ -525,13 +514,13 @@ common/factions/goals/faction_goals_medium_term.txt,255,Warning,CW100,Localisati
 common/factions/goals/faction_goals_medium_term.txt,272,Warning,CW100,Localisation key COLLECTION_CONTINENTAL_EAST_ASIA_DEFEATED_OR_FACTION_MEMBERS is not defined for any language
 common/factions/goals/faction_goals_medium_term.txt,429,Warning,CW100,Localisation key airborne_corps_goal_name is not defined for any language
 common/factions/goals/faction_goals_medium_term.txt,430,Warning,CW100,Localisation key airborne_corps_goal_desc is not defined for any language
-common/factions/goals/faction_goals_short_term.txt,301,Error,CW104,is_fully_controlled_by trigger used in incorrect scope. In country but expected state
 common/factions/goals/faction_goals_short_term.txt,530,Warning,CW100,Localisation key GOAL_T_TRIGGER_A is not defined for any language
 common/factions/goals/faction_goals_short_term.txt,538,Warning,CW100,Localisation key GOAL_T_TRIGGER_A is not defined for any language
 common/factions/goals/faction_goals_short_term.txt,596,Warning,CW100,Localisation key GOAL_T_TRIGGER_B is not defined for any language
 common/factions/goals/faction_goals_short_term.txt,604,Warning,CW100,Localisation key GOAL_T_TRIGGER_B is not defined for any language
 common/factions/templates/99_ALG.txt,2,Warning,CW100,Localisation key Tamazgha_Confederation is not defined for any language
 common/factions/templates/99_SOV.txt,47,Warning,CW100,Localisation key warsaw_pact is not defined for any language
+common/factions/upgrades/groups/upgrade_groups.txt,21,Warning,CW100,Localisation key FACTION_UPGRADE_DOCTRINE_DESC is not defined for any language
 common/game_rules/00_game_rules.txt,1044,Warning,CW100,Localisation key RULE_OPTION_NO is not defined for any language
 common/game_rules/00_game_rules.txt,1121,Warning,CW100,Localisation key RULE_OPTION_NO is not defined for any language
 common/game_rules/00_game_rules.txt,1143,Warning,CW100,Localisation key RULE_OPTION_NO is not defined for any language
@@ -656,9 +645,6 @@ common/game_rules/00_game_rules.txt,909,Warning,CW100,Localisation key RULE_OPTI
 common/game_rules/00_game_rules.txt,931,Warning,CW100,Localisation key RULE_OPTION_NORMAL is not defined for any language
 common/game_rules/00_game_rules.txt,967,Warning,CW100,Localisation key RULE_OPTION_NORMAL is not defined for any language
 common/game_rules/00_game_rules.txt,995,Warning,CW100,Localisation key RULE_OPTION_NO is not defined for any language
-common/idea_tags/00_idea.txt,103,Error,CW263,Unexpected field 'politics_tab'
-common/idea_tags/00_idea.txt,12,Error,CW263,Unexpected field 'politics_tab'
-common/idea_tags/00_idea.txt,95,Error,CW263,Unexpected field 'politics_tab'
 common/ideas/05_Australia.txt,89,Warning,CW100,Localisation key work_for_the_dole_4 is not defined for any language
 common/ideas/05_china.txt,2928,Warning,CW100,Localisation key industry_repair_factor_tt is not defined for any language
 common/ideas/05_france.txt,2003,Warning,CW251,This OR is unnecessary
@@ -700,6 +686,7 @@ common/ideas/Algerian.txt,1354,Warning,CW100,Localisation key ALG_sahara_expansi
 common/ideas/Algerian.txt,1366,Warning,CW100,Localisation key ALG_sahara_expansion is not defined for any language
 common/ideas/Algerian.txt,1378,Warning,CW100,Localisation key ALG_sahara_expansion is not defined for any language
 common/ideas/Indian.txt,771,Warning,CW100,Localisation key 207_sd_car_expense_effect_TT is not defined for any language
+common/ideas/Iranian.txt,1107,Warning,CW246,The variable irgc_opinion has not been set
 common/ideas/Korea.txt,905,Warning,CW235,Modifier max_command_power has value 0. Modifiers are additive so likely doesn't do anything
 common/ideas/Sahrawi.txt,35,Warning,CW100,Localisation key SHA_algerian_education is not defined for any language
 common/ideas/Serbian.txt,3225,Warning,CW100,Localisation key KOS_international_aid_income_tt is not defined for any language
@@ -848,10 +835,14 @@ common/national_focus/05_algeria.txt,17614,Information,CW272,This is a deprecate
 common/national_focus/05_algeria.txt,17730,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_algeria.txt,18742,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_algeria.txt,18947,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/national_focus/05_algeria.txt,19570,Error,CW263,Unexpected field 'variable'
+common/national_focus/05_algeria.txt,19570,Warning,CW242,"Field 'var' appears 0 time(s), expected at least 1"
 common/national_focus/05_algeria.txt,21572,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/national_focus/05_algeria.txt,22715,Error,CW263,Unexpected field 'variable'
+common/national_focus/05_algeria.txt,22715,Warning,CW242,"Field 'var' appears 0 time(s), expected at least 1"
 common/national_focus/05_armenia.txt,4567,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_armenia.txt,4605,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
-common/national_focus/05_armenia.txt,5634,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
+common/national_focus/05_armenia.txt,5634,Warning,CW272,"This is a deprecated command. Use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
 common/national_focus/05_armenia.txt,7913,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_armenia.txt,7989,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_armenia.txt,8550,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -864,15 +855,15 @@ common/national_focus/05_bashkiriya.txt,2503,Information,CW272,This is a depreca
 common/national_focus/05_bashkiriya.txt,2514,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_bashkiriya.txt,2646,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_bashkiriya.txt,2657,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
-common/national_focus/05_bashkiriya.txt,2823,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
-common/national_focus/05_bashkiriya.txt,2833,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
+common/national_focus/05_bashkiriya.txt,2823,Warning,CW272,"This is a deprecated command. Use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
+common/national_focus/05_bashkiriya.txt,2833,Warning,CW272,"This is a deprecated command. Use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
 common/national_focus/05_bashkiriya.txt,36,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_bashkiriya.txt,50,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_belarus.txt,12217,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_belarus.txt,13939,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_belarus.txt,1730,Warning,CW100,Localisation key bierascie is not defined for any language
 common/national_focus/05_belarus.txt,2807,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
-common/national_focus/05_bosnia.txt,381,Information,CW272,"This is an deprecated command. Uadd_field_marshal_role instead when possible. The created field marshal will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
+common/national_focus/05_bosnia.txt,381,Warning,CW272,"This is a deprecated command. Use add_field_marshal_role instead when possible. The created field marshal will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
 common/national_focus/05_botswana.txt,1211,Warning,CW304,"This removes 'BOT_house_of_chiefs_empowered', but the condition asks for 'BOT_house_of_chiefs_militarised'"
 common/national_focus/05_brazil.txt,9440,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_brazil.txt,9670,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -890,12 +881,12 @@ common/national_focus/05_chechnya.txt,1064,Information,CW272,This is a deprecate
 common/national_focus/05_chechnya.txt,1370,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_chechnya.txt,1510,Warning,CW305,"Province 11632 is in state 672, not in state 693"
 common/national_focus/05_chechnya.txt,1511,Warning,CW305,"Province 3672 is in state 672, not in state 693"
-common/national_focus/05_chechnya.txt,2103,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
-common/national_focus/05_chechnya.txt,2113,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
-common/national_focus/05_chechnya.txt,2123,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
-common/national_focus/05_chechnya.txt,2133,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
+common/national_focus/05_chechnya.txt,2103,Warning,CW272,"This is a deprecated command. Use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
+common/national_focus/05_chechnya.txt,2113,Warning,CW272,"This is a deprecated command. Use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
+common/national_focus/05_chechnya.txt,2123,Warning,CW272,"This is a deprecated command. Use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
+common/national_focus/05_chechnya.txt,2133,Warning,CW272,"This is a deprecated command. Use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
 common/national_focus/05_chechnya.txt,2148,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
-common/national_focus/05_chechnya.txt,3822,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
+common/national_focus/05_chechnya.txt,3822,Warning,CW272,"This is a deprecated command. Use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
 common/national_focus/05_chechnya.txt,3877,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_chechnya.txt,4844,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_chechnya.txt,4897,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -981,11 +972,11 @@ common/national_focus/05_denmark.txt,11681,Warning,CW100,Localisation key conver
 common/national_focus/05_denmark.txt,7951,Warning,CW100,Localisation key conversion_cost_civ_to_mil_factor_tt is not defined for any language
 common/national_focus/05_denmark.txt,8234,Warning,CW100,Localisation key conversion_cost_civ_to_mil_factor_tt is not defined for any language
 common/national_focus/05_donetsk.txt,1747,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
-common/national_focus/05_donetsk.txt,448,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
+common/national_focus/05_donetsk.txt,448,Warning,CW272,"This is a deprecated command. Use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
 common/national_focus/05_donetsk.txt,974,Warning,CW305,"Province 14531 is in state 1087, not in state 693"
 common/national_focus/05_egypt.txt,4248,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_egypt.txt,4400,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
-common/national_focus/05_egypt.txt,5831,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
+common/national_focus/05_egypt.txt,5831,Warning,CW272,"This is a deprecated command. Use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
 common/national_focus/05_egypt.txt,6282,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_ethiopia.txt,2291,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_ethiopia.txt,2870,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -1021,7 +1012,7 @@ common/national_focus/05_georgia.txt,735,Information,CW272,This is a deprecated 
 common/national_focus/05_georgia.txt,7417,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_georgia.txt,7502,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_georgia.txt,812,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
-common/national_focus/05_germany.txt,10726,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
+common/national_focus/05_germany.txt,10726,Warning,CW272,"This is a deprecated command. Use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
 common/national_focus/05_germany.txt,10766,Warning,CW100,Localisation key army_leader_start_attack_level_tt is not defined for any language
 common/national_focus/05_germany.txt,10767,Warning,CW100,Localisation key army_leader_start_defense_level_tt is not defined for any language
 common/national_focus/05_germany.txt,10768,Warning,CW100,Localisation key army_leader_start_logistics_level_tt is not defined for any language
@@ -1031,11 +1022,11 @@ common/national_focus/05_germany.txt,10805,Warning,CW100,Localisation key army_l
 common/national_focus/05_germany.txt,10806,Warning,CW100,Localisation key army_leader_start_logistics_level_tt is not defined for any language
 common/national_focus/05_germany.txt,10807,Warning,CW100,Localisation key army_leader_start_planning_level_tt is not defined for any language
 common/national_focus/05_germany.txt,10834,Warning,CW100,Localisation key army_artillery_defence_factor_tt is not defined for any language
-common/national_focus/05_germany.txt,10840,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
+common/national_focus/05_germany.txt,10840,Warning,CW272,"This is a deprecated command. Use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
 common/national_focus/05_germany.txt,10887,Warning,CW100,Localisation key army_armor_speed_factor_tt is not defined for any language
-common/national_focus/05_germany.txt,10892,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
+common/national_focus/05_germany.txt,10892,Warning,CW272,"This is a deprecated command. Use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
 common/national_focus/05_germany.txt,10940,Warning,CW100,Localisation key mechanized_attack_factor_tt is not defined for any language
-common/national_focus/05_germany.txt,10943,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
+common/national_focus/05_germany.txt,10943,Warning,CW272,"This is a deprecated command. Use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
 common/national_focus/05_germany.txt,11023,Warning,CW100,Localisation key minimum_training_level_tt is not defined for any language
 common/national_focus/05_germany.txt,11274,Warning,CW100,Localisation key intel_from_combat_factor_tt is not defined for any language
 common/national_focus/05_germany.txt,11516,Warning,CW100,Localisation key amphibious_invasion_tt is not defined for any language
@@ -1191,6 +1182,7 @@ common/national_focus/05_netherlands.txt,19369,Information,CW272,This is a depre
 common/national_focus/05_netherlands.txt,20598,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_netherlands.txt,22097,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
 common/national_focus/05_netherlands.txt,25701,Warning,CW305,"Province 363 is in state 439, not in state 363"
+common/national_focus/05_netherlands.txt,27503,Error,CW263,Unexpected field 'java_strength'
 common/national_focus/05_netherlands.txt,29476,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
 common/national_focus/05_netherlands.txt,29684,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
 common/national_focus/05_netherlands.txt,30265,Warning,CW305,"Province 563 is in state 183, not in state 40"
@@ -1220,7 +1212,7 @@ common/national_focus/05_russia.txt,13059,Information,CW272,This is a deprecated
 common/national_focus/05_russia.txt,16216,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_russia.txt,16939,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_russia.txt,17003,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
-common/national_focus/05_russia.txt,26435,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
+common/national_focus/05_russia.txt,26435,Warning,CW272,"This is a deprecated command. Use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
 common/national_focus/05_russia.txt,29153,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_russia.txt,32945,Warning,CW100,Localisation key air_chief_cost_factor_tt is not defined for any language
 common/national_focus/05_russia.txt,7515,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -1442,6 +1434,8 @@ common/on_actions/00_on_actions.txt,834,Information,CW272,This is a deprecated c
 common/on_actions/00_on_actions.txt,887,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/on_actions/00_on_actions.txt,898,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/on_actions/01_tfv_on_actions.txt,13,Warning,CW121,This 'if' trigger contains no effects
+common/on_actions/99_IRQ_on_actions.txt,326,Error,CW263,Unexpected field 'IRQ_sunni_political_influence'
+common/on_actions/99_UZB_on_actions.txt,23,Error,CW263,Unexpected field 'UZB_uzbeks_opinion'
 common/on_actions/MD_event_on_actions.txt,1113,Warning,CW303,"Together with the condition on line 1112, this is never true"
 common/operation_phases/00_operation_phases.txt,1,Warning,CW242,"Field 'picture' appears 0 time(s), expected at least 1"
 common/operation_phases/00_operation_phases.txt,11,Warning,CW242,"Field 'picture' appears 0 time(s), expected at least 1"
@@ -1750,7 +1744,69 @@ common/operations/00_operations.txt,9,Warning,CW100,Localisation key operation_r
 common/operations/00_operations.txt,938,Warning,CW100,Localisation key operation_infiltrate_armed_forces_airforce is not defined for any language
 common/operations/00_operations.txt,939,Warning,CW100,Localisation key operation_infiltrate_armed_forces_airforce_desc is not defined for any language
 common/opinion_modifiers/China.txt,319,Warning,CW242,"Field 'value' appears 2 time(s), expected at most 1"
+common/opinion_modifiers/Czech Republic.txt,36,Error,CW261,Key CZE_czech_opens_new_trade_routes of type opinion is defined multiple times
+common/opinion_modifiers/Czech Republic.txt,58,Error,CW261,Key CZE_czech_opens_new_trade_routes of type opinion is defined multiple times
+common/opinion_modifiers/Poland.txt,123,Error,CW261,Key POL_russia_refuses of type opinion is defined multiple times
+common/opinion_modifiers/Poland.txt,127,Error,CW261,Key POL_russia_accepts of type opinion is defined multiple times
+common/opinion_modifiers/Poland.txt,197,Error,CW261,Key POL_polish_russian_cooperation of type opinion is defined multiple times
+common/opinion_modifiers/Poland.txt,201,Error,CW261,Key POL_polish_american_cooperation of type opinion is defined multiple times
+common/opinion_modifiers/Poland.txt,205,Error,CW261,Key POL_trade_polish_american_cooperation of type opinion is defined multiple times
+common/opinion_modifiers/Poland.txt,228,Error,CW261,Key POL_polish_american_cooperation of type opinion is defined multiple times
+common/opinion_modifiers/Poland.txt,232,Error,CW261,Key POL_trade_polish_american_cooperation of type opinion is defined multiple times
+common/opinion_modifiers/Poland.txt,246,Error,CW261,Key POL_polish_russian_cooperation of type opinion is defined multiple times
+common/opinion_modifiers/Poland.txt,465,Error,CW261,Key POL_russia_refuses of type opinion is defined multiple times
+common/opinion_modifiers/Poland.txt,469,Error,CW261,Key POL_russia_accepts of type opinion is defined multiple times
+common/opinion_modifiers/Trees Events Decisions.txt,72,Error,CW261,Key outrageous_demands of type opinion is defined multiple times
+common/opinion_modifiers/Trees Events Decisions.txt,75,Error,CW261,Key refused_to_be_annexed of type opinion is defined multiple times
+common/opinion_modifiers/USA.txt,21,Error,CW261,Key USA_Negotiate_TTIP of type opinion is defined multiple times
+common/opinion_modifiers/USA.txt,71,Error,CW261,Key USA_NEGOTIATE_TTIP of type opinion is defined multiple times
+common/opinion_modifiers/generic_modifiers.txt,105,Error,CW261,Key friendly_monarchy of type opinion is defined multiple times
+common/opinion_modifiers/generic_modifiers.txt,115,Error,CW261,Key has_expressed_loyalty of type opinion is defined multiple times
+common/opinion_modifiers/generic_modifiers.txt,119,Error,CW261,Key loan_denied of type opinion is defined multiple times
+common/opinion_modifiers/generic_modifiers.txt,124,Error,CW261,Key loan_granted of type opinion is defined multiple times
+common/opinion_modifiers/generic_modifiers.txt,164,Error,CW261,Key imminent_danger_to_national_security of type opinion is defined multiple times
+common/opinion_modifiers/generic_modifiers.txt,188,Error,CW261,Key major_breach_of_trust of type opinion is defined multiple times
+common/opinion_modifiers/generic_modifiers.txt,223,Error,CW261,Key military_cooperation of type opinion is defined multiple times
+common/opinion_modifiers/generic_modifiers.txt,228,Error,CW261,Key military_deals of type opinion is defined multiple times
+common/opinion_modifiers/generic_modifiers.txt,238,Error,CW261,Key new_embassies of type opinion is defined multiple times
+common/opinion_modifiers/generic_modifiers.txt,248,Error,CW261,Key oligarchic_corruption of type opinion is defined multiple times
+common/opinion_modifiers/generic_modifiers.txt,252,Error,CW261,Key peace_talks of type opinion is defined multiple times
+common/opinion_modifiers/generic_modifiers.txt,257,Error,CW261,Key political_outreach of type opinion is defined multiple times
+common/opinion_modifiers/generic_modifiers.txt,289,Error,CW261,Key resisted_territorial_ambition of type opinion is defined multiple times
+common/opinion_modifiers/generic_modifiers.txt,308,Error,CW261,Key secured_minority_rights of type opinion is defined multiple times
+common/opinion_modifiers/generic_modifiers.txt,349,Error,CW261,Key trade_mission of type opinion is defined multiple times
+common/opinion_modifiers/generic_modifiers.txt,411,Error,CW261,Key guarantee of type opinion is defined multiple times
+common/opinion_modifiers/generic_modifiers.txt,415,Error,CW261,Key guarantee of type opinion is defined multiple times
+common/opinion_modifiers/generic_modifiers.txt,518,Error,CW261,Key peace_talks of type opinion is defined multiple times
+common/opinion_modifiers/generic_modifiers.txt,523,Error,CW261,Key economic_mission of type opinion is defined multiple times
+common/opinion_modifiers/generic_modifiers.txt,55,Error,CW261,Key diplomatic_distance of type opinion is defined multiple times
+common/opinion_modifiers/generic_modifiers.txt,64,Error,CW261,Key diplomatic_proximity of type opinion is defined multiple times
+common/opinion_modifiers/generic_modifiers.txt,76,Error,CW261,Key eased_border_tensions of type opinion is defined multiple times
+common/opinion_modifiers/generic_modifiers.txt,81,Error,CW261,Key economic_mission of type opinion is defined multiple times
+common/opinion_modifiers/new_opinion_modifiers.txt,136,Error,CW261,Key has_expressed_loyalty of type opinion is defined multiple times
+common/opinion_modifiers/new_opinion_modifiers.txt,139,Error,CW261,Key loan_denied of type opinion is defined multiple times
+common/opinion_modifiers/new_opinion_modifiers.txt,143,Error,CW261,Key loan_granted of type opinion is defined multiple times
+common/opinion_modifiers/new_opinion_modifiers.txt,147,Error,CW261,Key political_outreach of type opinion is defined multiple times
+common/opinion_modifiers/new_opinion_modifiers.txt,151,Error,CW261,Key trade_mission of type opinion is defined multiple times
+common/opinion_modifiers/new_opinion_modifiers.txt,164,Error,CW261,Key imminent_danger_to_national_security of type opinion is defined multiple times
+common/opinion_modifiers/new_opinion_modifiers.txt,169,Error,CW261,Key military_deals of type opinion is defined multiple times
+common/opinion_modifiers/new_opinion_modifiers.txt,174,Error,CW261,Key secured_minority_rights of type opinion is defined multiple times
+common/opinion_modifiers/new_opinion_modifiers.txt,179,Error,CW261,Key friendly_monarchy of type opinion is defined multiple times
+common/opinion_modifiers/new_opinion_modifiers.txt,184,Error,CW261,Key military_cooperation of type opinion is defined multiple times
+common/opinion_modifiers/new_opinion_modifiers.txt,189,Error,CW261,Key oligarchic_corruption of type opinion is defined multiple times
+common/opinion_modifiers/new_opinion_modifiers.txt,193,Error,CW261,Key new_embassies of type opinion is defined multiple times
+common/opinion_modifiers/new_opinion_modifiers.txt,198,Error,CW261,Key eased_border_tensions of type opinion is defined multiple times
+common/opinion_modifiers/new_opinion_modifiers.txt,203,Error,CW261,Key major_breach_of_trust of type opinion is defined multiple times
+common/opinion_modifiers/new_opinion_modifiers.txt,223,Error,CW261,Key resisted_territorial_ambition of type opinion is defined multiple times
+common/opinion_modifiers/new_opinion_modifiers.txt,228,Error,CW261,Key diplomatic_distance of type opinion is defined multiple times
+common/opinion_modifiers/new_opinion_modifiers.txt,232,Error,CW261,Key diplomatic_proximity of type opinion is defined multiple times
+common/opinion_modifiers/spain_modifiers.txt,19,Error,CW261,Key outrageous_demands of type opinion is defined multiple times
+common/opinion_modifiers/spain_modifiers.txt,22,Error,CW261,Key refused_to_be_annexed of type opinion is defined multiple times
 common/peace_conference/ai_peace/00_misc.txt,192,Warning,CW242,"Field 'peace_action_type' appears 0 time(s), expected at least 1"
+common/peace_conference/ai_peace/00_misc.txt,586,Error,CW261,Key SER_NATO_liberate_kosovo of type peace_ai_desires is defined multiple times
+common/peace_conference/ai_peace/00_misc.txt,595,Error,CW261,Key SER_NATO_liberate_kosovo of type peace_ai_desires is defined multiple times
+common/peace_conference/cost_modifiers/faction_peace_action_modifiers.txt,111,Error,CW261,Key faction_rule_modifier_encourage_take_claimed_states of type peace_action_modifiers is defined multiple times
+common/peace_conference/cost_modifiers/faction_peace_action_modifiers.txt,44,Error,CW261,Key faction_rule_modifier_encourage_take_claimed_states of type peace_action_modifiers is defined multiple times
 common/raids/carrier_raids.txt,529,Warning,CW242,"Field 'arrow' appears 0 time(s), expected at least 1"
 common/raids/carrier_raids.txt,739,Warning,CW242,"Field 'arrow' appears 0 time(s), expected at least 1"
 common/raids/special_forces_raids.txt,2148,Warning,CW242,"Field 'critical_success' appears 0 time(s), expected at least 1"
@@ -1810,7 +1866,6 @@ common/scripted_effects/99_ARM_scripted_effects.txt,1034,Information,CW272,This 
 common/scripted_effects/99_ARM_scripted_effects.txt,2363,Warning,CW305,"Province 7661 is in state 713, not in state 668"
 common/scripted_effects/99_ARM_scripted_effects.txt,701,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_BRA_scripted_effects.txt,42,Warning,CW302,"This branch never runs, because an earlier branch has the same condition"
-common/scripted_effects/99_CZE_scripted_effects.txt,1140,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
 common/scripted_effects/99_CZE_scripted_effects.txt,1350,Warning,CW242,"Field 'name' appears 0 time(s), expected at least 1"
 common/scripted_effects/99_CZE_scripted_effects.txt,1392,Warning,CW100,Localisation key acclimatization_hot_climate_gain_factor_tt is not defined for any language
 common/scripted_effects/99_CZE_scripted_effects.txt,1525,Warning,CW100,Localisation key acclimatization_hot_climate_gain_factor_tt is not defined for any language
@@ -1821,7 +1876,6 @@ common/scripted_effects/99_CZE_scripted_effects.txt,3194,Information,CW272,This 
 common/scripted_effects/99_CZE_scripted_effects.txt,3264,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_CZE_scripted_effects.txt,3368,Warning,CW242,"Field 'value' appears 0 time(s), expected at least 1"
 common/scripted_effects/99_CZE_scripted_effects.txt,3370,Error,CW263,Unexpected field 'val'
-common/scripted_effects/99_CZE_scripted_effects.txt,3605,Error,CW240,"Field 'days' has value 'CZE_skoda_sale_duration', expected a whole number"
 common/scripted_effects/99_IRQ_scripted_effects.txt,3738,Warning,CW305,"Province 14401 is in state 1124, not in state 171"
 common/scripted_effects/99_IRQ_scripted_effects.txt,3810,Warning,CW305,"Province 14635 is in state 168, not in state 1142"
 common/scripted_effects/99_IRQ_scripted_effects.txt,3856,Warning,CW305,"Province 14516 is in state 1141, not in state 1143"
@@ -5550,30 +5604,6 @@ common/scripted_guis/00_missiles_scripted_guis.txt,2447,Error,CW240,"Field 'pare
 common/scripted_guis/00_missiles_scripted_guis.txt,2960,Error,CW240,"Field 'parent_window_token' has value 'MD_satellite_orbit_view', expected one of the 30 names in 'parent_window_token', such as top_bar, decision_tab, technology_tab"
 common/scripted_guis/00_missiles_scripted_guis.txt,30,Error,CW240,"Field 'parent_window_token' has value 'topbar', expected one of the 30 names in 'parent_window_token', such as top_bar, decision_tab, technology_tab"
 common/scripted_guis/01_european_union_guis.txt,1657,Warning,CW279,No interface element is named 'epp-ed'
-common/scripted_guis/99_CZE_scripted_gui.txt,2451,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
-common/scripted_guis/99_CZE_scripted_gui.txt,2501,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
-common/scripted_guis/99_CZE_scripted_gui.txt,2518,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
-common/scripted_guis/99_CZE_scripted_gui.txt,2536,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
-common/scripted_guis/99_CZE_scripted_gui.txt,2649,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
-common/scripted_guis/99_CZE_scripted_gui.txt,2666,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
-common/scripted_guis/99_CZE_scripted_gui.txt,2689,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
-common/scripted_guis/99_CZE_scripted_gui.txt,2706,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
-common/scripted_guis/99_CZE_scripted_gui.txt,2814,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
-common/scripted_guis/99_CZE_scripted_gui.txt,2875,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
-common/scripted_guis/99_CZE_scripted_gui.txt,2892,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
-common/scripted_guis/99_CZE_scripted_gui.txt,3020,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
-common/scripted_guis/99_CZE_scripted_gui.txt,3038,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
-common/scripted_guis/99_CZE_scripted_gui.txt,3056,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
-common/scripted_guis/99_CZE_scripted_gui.txt,3143,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
-common/scripted_guis/99_CZE_scripted_gui.txt,3160,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
-common/scripted_guis/99_CZE_scripted_gui.txt,3238,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
-common/scripted_guis/99_CZE_scripted_gui.txt,3257,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
-common/scripted_guis/99_CZE_scripted_gui.txt,3334,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
-common/scripted_guis/99_CZE_scripted_gui.txt,3353,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
-common/scripted_guis/99_CZE_scripted_gui.txt,3448,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
-common/scripted_guis/99_CZE_scripted_gui.txt,3466,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
-common/scripted_guis/99_CZE_scripted_gui.txt,3484,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
-common/scripted_guis/99_CZE_scripted_gui.txt,3503,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
 common/scripted_guis/99_HEZ_scripted_guis.txt,12,Warning,CW246,The variable hez_days_remaining_loc has not been set
 common/scripted_guis/99_HEZ_scripted_guis.txt,12,Warning,CW279,No interface element is named 'mission_progressbar_container'
 common/scripted_guis/99_HEZ_scripted_guis.txt,55,Warning,CW279,No interface element is named 'hezbollah_first_special_mission_icon'
@@ -5619,6 +5649,10 @@ common/scripted_localisation/00_MD_politicsview_scripted_localisation.txt,6971,E
 common/scripted_localisation/00_MD_politicsview_scripted_localisation.txt,7048,Error,CW261,Key election_num_partypos_6 of type scripted_loc is defined multiple times
 common/scripted_localisation/00_MD_politicsview_scripted_localisation.txt,7125,Error,CW261,Key election_num_partypos_7 of type scripted_loc is defined multiple times
 common/scripted_localisation/00_MD_politicsview_scripted_localisation.txt,7202,Error,CW261,Key election_num_partypos_8 of type scripted_loc is defined multiple times
+common/scripted_localisation/99_ALG_scripted_localisation.txt,22,Error,CW263,Unexpected field 'ALG_people_grievance'
+common/scripted_localisation/99_ALG_scripted_localisation.txt,22,Warning,CW242,"Field 'var' appears 0 time(s), expected at least 1"
+common/scripted_localisation/99_ALG_scripted_localisation.txt,32,Error,CW263,Unexpected field 'ALG_army_influence'
+common/scripted_localisation/99_ALG_scripted_localisation.txt,32,Warning,CW242,"Field 'var' appears 0 time(s), expected at least 1"
 common/scripted_localisation/99_ARM_scripted_localisation.txt,393,Error,CW261,Key ARM_Davisur_loc of type scripted_loc is defined multiple times
 common/scripted_localisation/99_ARM_scripted_localisation.txt,403,Error,CW261,Key ARM_Davisur_loc of type scripted_loc is defined multiple times
 common/scripted_localisation/99_GER_scripted_localisation.txt,1,Error,CW261,Key gre_support_north of type scripted_loc is defined multiple times
@@ -5790,14 +5824,6 @@ common/unit_medals/MD_default.txt,47,Warning,CW242,"Field 'officer_xp' appears 0
 common/unit_medals/MD_default.txt,64,Warning,CW242,"Field 'officer_xp' appears 0 time(s), expected at least 1"
 common/unit_medals/MD_default.txt,81,Warning,CW242,"Field 'officer_xp' appears 0 time(s), expected at least 1"
 common/unit_medals/MD_default.txt,99,Warning,CW242,"Field 'officer_xp' appears 0 time(s), expected at least 1"
-common/units/MD_division_support.txt,677,Warning,CW242,"Field 'battalion_mult' appears 2 time(s), expected at most 1"
-common/units/MD_division_support.txt,741,Warning,CW242,"Field 'battalion_mult' appears 2 time(s), expected at most 1"
-common/units/MD_hq_support_companies.txt,1031,Error,CW263,Unexpected field 'regimental'
-common/units/MD_hq_support_companies.txt,1126,Error,CW263,Unexpected field 'regimental'
-common/units/MD_hq_support_companies.txt,688,Error,CW263,Unexpected field 'regimental'
-common/units/MD_hq_support_companies.txt,742,Error,CW263,Unexpected field 'regimental'
-common/units/MD_hq_support_companies.txt,831,Error,CW263,Unexpected field 'regimental'
-common/units/MD_hq_support_companies.txt,929,Error,CW263,Unexpected field 'regimental'
 common/units/critical_parts/00_critical_parts.txt,157,Error,CW263,Unexpected field 'armor_value'
 common/units/critical_parts/00_critical_parts.txt,170,Error,CW263,Unexpected field 'fuel_consumption'
 common/units/critical_parts/00_critical_parts.txt,183,Error,CW263,Unexpected field 'fuel_consumption'
@@ -5823,6 +5849,8 @@ common/units/names_divisions/SPR_names_divisions.txt,28,Warning,CW242,"Bare valu
 common/units/names_divisions/SPR_names_divisions.txt,29,Warning,CW242,"Bare value appears 3 time(s), expected at most 2"
 common/units/names_divisions/SPR_names_divisions.txt,30,Warning,CW242,"Bare value appears 3 time(s), expected at most 2"
 common/units/names_divisions/SPR_names_divisions.txt,99,Warning,CW242,"Bare value appears 3 time(s), expected at most 2"
+common/units/names_divisions/SWE_names_divisions.txt,150,Error,CW261,Key SWE_AIR_01 of type division_name is defined multiple times
+common/units/names_divisions/SWE_names_divisions.txt,35,Error,CW261,Key SWE_AIR_01 of type division_name is defined multiple times
 common/units/names_divisions/UKR_names_divisions.txt,162,Warning,CW242,"Bare value appears 3 time(s), expected at most 2"
 common/units/names_divisions/UKR_names_divisions.txt,163,Warning,CW242,"Bare value appears 4 time(s), expected at most 2"
 common/units/names_ships/EGY_ship_names.txt,118,Warning,CW100,Localisation key NAME_THEME_REGIONS is not defined for any language
@@ -5871,6 +5899,7 @@ events/05_australia_events.txt,6748,Warning,CW123,"This is a text of another eve
 events/05_australia_events.txt,7574,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/05_australia_events.txt,7825,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/05_australia_events.txt,7889,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/05_australia_events.txt,7951,Error,CW240,"Field 'add_stability' has value '-15', expected a number between -1 and 1"
 events/05_australia_events.txt,7952,Error,CW240,"Field 'add_war_support' has value '-2', expected a number between -1 and 1"
 events/05_australia_events.txt,8927,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/05_bulgaria.txt,520,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -6002,7 +6031,7 @@ events/Afghanistan.txt,4211,Information,CW272,This is a deprecated command. Use 
 events/Afghanistan.txt,88,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Algeria.txt,1251,Warning,CW123,"This is a text of another event, and no event in this file uses 'algeria_invest.4.a'"
 events/Algeria.txt,1352,Warning,CW123,"This is a text of another event, and no event in this file uses 'algeria_invest.7.a'"
-events/Algeria.txt,1881,Information,CW272,"This is an deprecated command. Uadd_field_marshal_role instead when possible. The created field marshal will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
+events/Algeria.txt,1881,Warning,CW272,"This is a deprecated command. Use add_field_marshal_role instead when possible. The created field marshal will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
 events/Algeria.txt,2165,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Algeria.txt,2185,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Algeria.txt,2201,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -6017,8 +6046,8 @@ events/Algeria.txt,2889,Information,CW272,This is a deprecated command. Use add_
 events/Algeria.txt,2905,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Algeria.txt,2917,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Algeria.txt,378,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
-events/Algeria.txt,5491,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
-events/Algeria.txt,5522,Information,CW272,"This is an deprecated command. Uadd_field_marshal_role instead when possible. The created field marshal will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
+events/Algeria.txt,5491,Warning,CW272,"This is a deprecated command. Use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
+events/Algeria.txt,5522,Warning,CW272,"This is a deprecated command. Use add_field_marshal_role instead when possible. The created field marshal will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
 events/Algeria.txt,5550,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Algeria.txt,5570,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Algeria.txt,5590,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -6033,7 +6062,7 @@ events/Armenia.txt,1782,Information,CW272,This can fail to carry over the contro
 events/Armenia.txt,1898,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Armenia.txt,3574,Warning,CW123,"This event has the same text above, and no event in this file uses 'arme.80.b'"
 events/Armenia.txt,3649,Warning,CW123,"This is a text of another event, and no event in this file uses 'arme.82.a'"
-events/Armenia.txt,7272,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
+events/Armenia.txt,7272,Warning,CW272,"This is a deprecated command. Use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
 events/Armenia.txt,8725,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Armenia.txt,8743,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Armenia.txt,9891,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -6059,7 +6088,7 @@ events/Central African Republic.txt,682,Information,CW272,This is a deprecated c
 events/Chechnya.txt,580,Warning,CW123,"This is a text of another event, and no event in this file uses 'chechnya.21.a'"
 events/Cuba.txt,1072,Warning,CW123,"This event has the same text above, and no event in this file uses 'cuba.66.b'"
 events/Cuba.txt,111,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
-events/Cuba.txt,20,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
+events/Cuba.txt,20,Warning,CW272,"This is a deprecated command. Use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
 events/Cuba.txt,79,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Cuba.txt,879,Warning,CW123,"This event has the same text above, and no event in this file uses 'cuba.54.b'"
 events/Czech Republic.txt,4514,Warning,CW242,"Field 'name' appears 0 time(s), expected at least 1"
@@ -6069,8 +6098,8 @@ events/Czech Republic.txt,9030,Information,CW272,This is a deprecated command. U
 events/Czech Republic.txt,9141,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Czech Republic.txt,9152,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/DPR.txt,135,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
-events/Denmark.txt,385,Information,CW272,"This is an deprecated command. Uadd_field_marshal_role instead when possible. The created field marshal will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
-events/Denmark.txt,395,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
+events/Denmark.txt,385,Warning,CW272,"This is a deprecated command. Use add_field_marshal_role instead when possible. The created field marshal will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
+events/Denmark.txt,395,Warning,CW272,"This is a deprecated command. Use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
 events/Denmark.txt,425,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Denmark.txt,881,Warning,CW305,"Province 12512 is in state 1161, not in state 1"
 events/Ecuador.txt,112,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -6244,8 +6273,8 @@ events/Germany.txt,8226,Warning,CW284,"Icon ""gfx/interface/technologies/SOV/AIR
 events/Germany.txt,8247,Warning,CW284,"Icon ""gfx/interface/technologies/SOV/AIR/MR2.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 events/Germany.txt,8272,Warning,CW284,"Icon ""gfx/interface/technologies/SOV/AIR/MR2.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 events/Germany.txt,8290,Warning,CW284,"Icon ""gfx/interface/technologies/SOV/AIR/MR2.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
-events/Germany.txt,8990,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
-events/Germany.txt,9001,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
+events/Germany.txt,8990,Warning,CW272,"This is a deprecated command. Use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
+events/Germany.txt,9001,Warning,CW272,"This is a deprecated command. Use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
 events/Global Reactions.txt,445,Warning,CW123,"This is a text of another event, and no event in this file uses 'SOV_Global.12.a'"
 events/Greece.txt,206,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Gulf.txt,4280,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -6497,10 +6526,10 @@ events/Russia.txt,8182,Information,CW272,This is a deprecated command. Use add_c
 events/Russia.txt,8200,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Russia.txt,9200,Warning,CW123,"This event has the same text above, and no event in this file uses 'sov_economic.10.b'"
 events/Russia.txt,9259,Warning,CW123,"This event has the same text above, and no event in this file uses 'sov_economic.11.b'"
-events/Russia.txt,928,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
-events/Russia.txt,938,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
-events/Russia.txt,948,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
-events/Russia.txt,974,Information,CW272,"This is an deprecated command. Uadd_field_marshal_role instead when possible. The created field marshal will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
+events/Russia.txt,928,Warning,CW272,"This is a deprecated command. Use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
+events/Russia.txt,938,Warning,CW272,"This is a deprecated command. Use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
+events/Russia.txt,948,Warning,CW272,"This is a deprecated command. Use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
+events/Russia.txt,974,Warning,CW272,"This is a deprecated command. Use add_field_marshal_role instead when possible. The created field marshal will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
 events/SAU_events.txt,1006,Information,CW272,Events - ai_chance - use `base` instead of `factor`
 events/SAU_events.txt,101,Information,CW272,Events - ai_chance - use `base` instead of `factor`
 events/SAU_events.txt,1014,Information,CW272,Events - ai_chance - use `base` instead of `factor`
@@ -6831,7 +6860,7 @@ events/Sweden.txt,4427,Warning,CW242,"Field 'name' appears 0 time(s), expected a
 events/Sweden.txt,4434,Warning,CW242,"Field 'name' appears 0 time(s), expected at least 1"
 events/Sweden.txt,4781,Information,CW272,This is the default value and can be omitted
 events/Sweden.txt,4833,Information,CW272,This is the default value and can be omitted
-events/Syria.txt,1115,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
+events/Syria.txt,1115,Warning,CW272,"This is a deprecated command. Use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
 events/Syria.txt,1806,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Taiwan.txt,269,Warning,CW242,"Field 'name' appears 0 time(s), expected at least 1"
 events/Tajikistan.txt,1127,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -6875,7 +6904,7 @@ events/Thailand.txt,759,Information,CW272,This is a deprecated command. Use add_
 events/Thailand.txt,777,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Tibesti.txt,27,Warning,CW123,"This event has the same text above, and no event in this file uses 'TibestiFocusEvents.1.b'"
 events/Tibesti.txt,97,Warning,CW123,"This event has the same text above, and no event in this file uses 'TibestiFocusEvents.4.b'"
-events/Transnistria.txt,424,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
+events/Transnistria.txt,424,Warning,CW272,"This is a deprecated command. Use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
 events/Turkey.txt,1825,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Turkey.txt,1836,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Turkey.txt,2065,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -6948,6 +6977,98 @@ events/centralasia_events.txt,938,Information,CW272,This is a deprecated command
 events/comoros.txt,29,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/comoros.txt,55,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/comoros.txt,925,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+gfx/entities/CZE_MD_infantryandvehicle.gfx,380,Error,CW261,Key ivecoLMV_mesh of type pdxmesh is defined multiple times
+gfx/entities/EGY_MD_infantryandvehicle.gfx,2,Error,CW261,Key EGY_MDinfantry1_mesh of type pdxmesh is defined multiple times
+gfx/entities/ITA_MD_infantryandvehicle.gfx,777,Error,CW261,Key ivecolmv_mesh of type pdxmesh is defined multiple times
+gfx/entities/MD_units_planes.asset,1220,Error,CW261,Key SLO_strike_fighter1_entity of type entity is defined multiple times
+gfx/entities/MD_units_planes.asset,1246,Error,CW261,Key SLO_strike_fighter2_entity of type entity is defined multiple times
+gfx/entities/MD_units_planes.asset,1272,Error,CW261,Key SLO_strike_fighter3_entity of type entity is defined multiple times
+gfx/entities/MD_units_planes.asset,1298,Error,CW261,Key SLO_strike_fighter4_entity of type entity is defined multiple times
+gfx/entities/MD_units_planes.asset,1324,Error,CW261,Key SLO_strike_fighter5_entity of type entity is defined multiple times
+gfx/entities/MD_units_planes.asset,1350,Error,CW261,Key SLO_strike_fighter6_entity of type entity is defined multiple times
+gfx/entities/MD_units_planes.asset,1376,Error,CW261,Key SLO_strike_fighter7_entity of type entity is defined multiple times
+gfx/entities/MD_units_planes.asset,197,Error,CW261,Key CZE_strike_fighter1_entity of type entity is defined multiple times
+gfx/entities/MD_units_planes.asset,223,Error,CW261,Key CZE_strike_fighter2_entity of type entity is defined multiple times
+gfx/entities/MD_units_planes.asset,249,Error,CW261,Key CZE_strike_fighter3_entity of type entity is defined multiple times
+gfx/entities/MD_units_planes.asset,275,Error,CW261,Key CZE_strike_fighter4_entity of type entity is defined multiple times
+gfx/entities/MD_units_planes.asset,301,Error,CW261,Key CZE_strike_fighter5_entity of type entity is defined multiple times
+gfx/entities/MD_units_planes.asset,327,Error,CW261,Key CZE_strike_fighter6_entity of type entity is defined multiple times
+gfx/entities/MD_units_planes.asset,353,Error,CW261,Key CZE_strike_fighter7_entity of type entity is defined multiple times
+gfx/entities/MD_vehicles.gfx,3,Error,CW261,Key motorized_frame_mesh of type pdxmesh is defined multiple times
+gfx/entities/NRY_MD_infantryandvehicle.gfx,470,Error,CW261,Key NRY_MDinfantry2winter_mesh of type pdxmesh is defined multiple times
+gfx/entities/NRY_MD_infantryandvehicle.gfx,498,Error,CW261,Key NRY_MDinfantry2winter_mesh of type pdxmesh is defined multiple times
+gfx/entities/NRY_MD_infantryandvehicle.gfx,552,Error,CW261,Key NRY_MDinfantry2gwinter_mesh of type pdxmesh is defined multiple times
+gfx/entities/NRY_MD_infantryandvehicle.gfx,580,Error,CW261,Key NRY_MDinfantry2gwinter_mesh of type pdxmesh is defined multiple times
+gfx/entities/SOV_MD_planes.asset,19343,Error,CW261,Key CZE_Strike_fighter1_entity of type entity is defined multiple times
+gfx/entities/SOV_MD_planes.asset,19347,Error,CW261,Key CZE_Strike_fighter2_entity of type entity is defined multiple times
+gfx/entities/SOV_MD_planes.asset,19351,Error,CW261,Key CZE_Strike_fighter3_entity of type entity is defined multiple times
+gfx/entities/SOV_MD_planes.asset,19355,Error,CW261,Key CZE_Strike_fighter4_entity of type entity is defined multiple times
+gfx/entities/SOV_MD_planes.asset,19359,Error,CW261,Key CZE_Strike_fighter5_entity of type entity is defined multiple times
+gfx/entities/SOV_MD_planes.asset,19363,Error,CW261,Key CZE_Strike_fighter6_entity of type entity is defined multiple times
+gfx/entities/SOV_MD_planes.asset,19367,Error,CW261,Key CZE_Strike_fighter7_entity of type entity is defined multiple times
+gfx/entities/SOV_MD_planes.asset,19371,Error,CW261,Key SLO_Strike_fighter1_entity of type entity is defined multiple times
+gfx/entities/SOV_MD_planes.asset,19375,Error,CW261,Key SLO_Strike_fighter2_entity of type entity is defined multiple times
+gfx/entities/SOV_MD_planes.asset,19379,Error,CW261,Key SLO_Strike_fighter3_entity of type entity is defined multiple times
+gfx/entities/SOV_MD_planes.asset,19383,Error,CW261,Key SLO_Strike_fighter4_entity of type entity is defined multiple times
+gfx/entities/SOV_MD_planes.asset,19387,Error,CW261,Key SLO_Strike_fighter5_entity of type entity is defined multiple times
+gfx/entities/SOV_MD_planes.asset,19391,Error,CW261,Key SLO_Strike_fighter6_entity of type entity is defined multiple times
+gfx/entities/SOV_MD_planes.asset,19395,Error,CW261,Key SLO_Strike_fighter7_entity of type entity is defined multiple times
+gfx/entities/USA_MD_tanks.gfx,143,Error,CW261,Key future_tank_3_mesh of type pdxmesh is defined multiple times
+gfx/entities/USA_MD_tanks.gfx,151,Error,CW261,Key future_tank_3_mesh of type pdxmesh is defined multiple times
+gfx/entities/___MD_planes.gfx,184,Error,CW261,Key missile_default_launch_mesh of type pdxmesh is defined multiple times
+gfx/entities/___MD_planes.gfx,190,Error,CW261,Key missile_default_mesh of type pdxmesh is defined multiple times
+gfx/entities/___MD_planes.gfx,198,Error,CW261,Key fighter_1_patrol_mesh of type pdxmesh is defined multiple times
+gfx/entities/___MD_planes.gfx,203,Error,CW261,Key fighter_1_kamikaze_mesh of type pdxmesh is defined multiple times
+gfx/entities/___MD_planes.gfx,209,Error,CW261,Key fighter_3_patrol_mesh of type pdxmesh is defined multiple times
+gfx/entities/___MD_planes.gfx,214,Error,CW261,Key fighter_3_kamikaze_mesh of type pdxmesh is defined multiple times
+gfx/entities/___MD_planes.gfx,220,Error,CW261,Key bomber_1_CAS_mesh of type pdxmesh is defined multiple times
+gfx/entities/___MD_planes.gfx,226,Error,CW261,Key bomber_3_CAS_mesh of type pdxmesh is defined multiple times
+gfx/entities/___MD_planes.gfx,232,Error,CW261,Key bomber_1_bombing_mesh of type pdxmesh is defined multiple times
+gfx/entities/___MD_planes.gfx,237,Error,CW261,Key bomber_3_bombing_mesh of type pdxmesh is defined multiple times
+gfx/entities/___MD_planes.gfx,242,Error,CW261,Key missile_1_bombing_mesh of type pdxmesh is defined multiple times
+gfx/entities/___MD_planes.gfx,247,Error,CW261,Key fighter_1_vs_bomber_1_mesh of type pdxmesh is defined multiple times
+gfx/entities/___MD_planes.gfx,253,Error,CW261,Key fighter_1_vs_fighter_1_mesh of type pdxmesh is defined multiple times
+gfx/entities/___MD_planes.gfx,260,Error,CW261,Key fighter_3_vs_fighter_3_mesh of type pdxmesh is defined multiple times
+gfx/entities/___MD_planes.gfx,267,Error,CW261,Key fighter_1_vs_transport_1_mesh of type pdxmesh is defined multiple times
+gfx/entities/___MD_planes.gfx,273,Error,CW261,Key transport_1_supplying_mesh of type pdxmesh is defined multiple times
+gfx/entities/___MD_planes.gfx,278,Error,CW261,Key transport_3_supplying_mesh of type pdxmesh is defined multiple times
+gfx/entities/infantry.gfx,1036,Error,CW261,Key ARM_infantry_rifle_mesh of type pdxmesh is defined multiple times
+gfx/entities/infantry.gfx,1064,Error,CW261,Key ARM_infantry_weapon_rifle_mesh of type pdxmesh is defined multiple times
+gfx/entities/infantry.gfx,1069,Error,CW261,Key ARM_infantry_weapon_mg_mesh of type pdxmesh is defined multiple times
+gfx/entities/infantry.gfx,377,Error,CW261,Key generic_western_european_rifle_infantry_mesh of type pdxmesh is defined multiple times
+gfx/entities/infantry.gfx,404,Error,CW261,Key generic_western_european_mg_infantry_mesh of type pdxmesh is defined multiple times
+gfx/entities/infantry.gfx,431,Error,CW261,Key western_european_infantry_weapon_rifle_mesh of type pdxmesh is defined multiple times
+gfx/entities/infantry.gfx,436,Error,CW261,Key western_european_infantry_weapon_mg_mesh of type pdxmesh is defined multiple times
+gfx/entities/infantry.gfx,512,Error,CW261,Key generic_western_european_rifle_infantry_mesh of type pdxmesh is defined multiple times
+gfx/entities/infantry.gfx,539,Error,CW261,Key generic_western_european_mg_infantry_mesh of type pdxmesh is defined multiple times
+gfx/entities/infantry.gfx,566,Error,CW261,Key western_european_infantry_weapon_rifle_mesh of type pdxmesh is defined multiple times
+gfx/entities/infantry.gfx,571,Error,CW261,Key western_european_infantry_weapon_mg_mesh of type pdxmesh is defined multiple times
+gfx/entities/infantry.gfx,638,Error,CW261,Key EGY_MDinfantry1_mesh of type pdxmesh is defined multiple times
+gfx/entities/infantry.gfx,735,Error,CW261,Key ARM_infantry_rifle_mesh of type pdxmesh is defined multiple times
+gfx/entities/infantry.gfx,761,Error,CW261,Key ARM_infantry_weapon_rifle_mesh of type pdxmesh is defined multiple times
+gfx/entities/infantry.gfx,765,Error,CW261,Key ARM_infantry_weapon_mg_mesh of type pdxmesh is defined multiple times
+gfx/entities/landmarks.gfx,293,Error,CW261,Key landmark_milad_mesh of type pdxmesh is defined multiple times
+gfx/entities/landmarks.gfx,304,Error,CW261,Key landmark_milad_destroyed_mesh of type pdxmesh is defined multiple times
+gfx/entities/landmarks.gfx,437,Error,CW261,Key landmark_milad_mesh of type pdxmesh is defined multiple times
+gfx/entities/landmarks.gfx,448,Error,CW261,Key landmark_milad_destroyed_mesh of type pdxmesh is defined multiple times
+gfx/entities/planes.gfx,104,Error,CW261,Key bomber_3_bombing_mesh of type pdxmesh is defined multiple times
+gfx/entities/planes.gfx,110,Error,CW261,Key missile_1_bombing_mesh of type pdxmesh is defined multiple times
+gfx/entities/planes.gfx,116,Error,CW261,Key fighter_1_vs_bomber_1_mesh of type pdxmesh is defined multiple times
+gfx/entities/planes.gfx,122,Error,CW261,Key fighter_1_vs_fighter_1_mesh of type pdxmesh is defined multiple times
+gfx/entities/planes.gfx,129,Error,CW261,Key fighter_3_vs_fighter_3_mesh of type pdxmesh is defined multiple times
+gfx/entities/planes.gfx,136,Error,CW261,Key fighter_1_vs_transport_1_mesh of type pdxmesh is defined multiple times
+gfx/entities/planes.gfx,142,Error,CW261,Key transport_1_supplying_mesh of type pdxmesh is defined multiple times
+gfx/entities/planes.gfx,147,Error,CW261,Key transport_3_supplying_mesh of type pdxmesh is defined multiple times
+gfx/entities/planes.gfx,51,Error,CW261,Key missile_default_launch_mesh of type pdxmesh is defined multiple times
+gfx/entities/planes.gfx,58,Error,CW261,Key missile_default_mesh of type pdxmesh is defined multiple times
+gfx/entities/planes.gfx,65,Error,CW261,Key fighter_1_patrol_mesh of type pdxmesh is defined multiple times
+gfx/entities/planes.gfx,70,Error,CW261,Key fighter_1_kamikaze_mesh of type pdxmesh is defined multiple times
+gfx/entities/planes.gfx,76,Error,CW261,Key fighter_3_patrol_mesh of type pdxmesh is defined multiple times
+gfx/entities/planes.gfx,81,Error,CW261,Key fighter_3_kamikaze_mesh of type pdxmesh is defined multiple times
+gfx/entities/planes.gfx,87,Error,CW261,Key bomber_1_CAS_mesh of type pdxmesh is defined multiple times
+gfx/entities/planes.gfx,93,Error,CW261,Key bomber_3_CAS_mesh of type pdxmesh is defined multiple times
+gfx/entities/planes.gfx,99,Error,CW261,Key bomber_1_bombing_mesh of type pdxmesh is defined multiple times
+gfx/entities/vehicles.gfx,26,Error,CW261,Key motorized_frame_mesh of type pdxmesh is defined multiple times
 gfx/interface/equipmentdesigner/graphic_db/00_afv_icons.txt,10,Warning,CW284,"Icon ""gfx/interface/technologies/POL/LAND/SKOT-1A.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 gfx/interface/equipmentdesigner/graphic_db/00_afv_icons.txt,1000,Warning,CW284,"Icon ""gfx/interface/technologies/ENG/LAND/Ares_A2.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 gfx/interface/equipmentdesigner/graphic_db/00_afv_icons.txt,1008,Warning,CW284,"Icon ""gfx/interface/technologies/ENG/LAND/Astute_APC.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
@@ -15524,8 +15645,8 @@ gfx/interface/equipmentdesigner/graphic_db/MD_ship_icons.txt,982,Warning,CW284,"
 gfx/interface/equipmentdesigner/graphic_db/MD_ship_icons.txt,983,Warning,CW284,"Icon ""gfx/interface/technologies/SPR/NAV/CRV3.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 gfx/interface/equipmentdesigner/graphic_db/MD_ship_icons.txt,99,Warning,CW284,"Icon ""gfx/interface/technologies/USA/NAV/McCain.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 gfx/interface/equipmentdesigner/graphic_db/MD_ship_icons.txt,993,Warning,CW284,"Icon ""gfx/interface/technologies/FRA/NAV/SS1.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
-gfx/particles/MD_air_trail.asset,23,Warning,CW242,"Bare value (a number between 0 and 255) appears 2 time(s), expected at most 1"
-gfx/particles/MD_air_trail.asset,32,Error,CW240,"Field 'emission_pulse_silence' has value '{...}', expected a number"
+gfx/models/units/tanks/SOV/SOV__animation_tanks.asset,28,Error,CW261,Key SOV_IFV_BMP_2_moving_animation of type model_animation is defined multiple times
+gfx/models/units/tanks/SOV/SOV__animation_tanks.asset,38,Error,CW261,Key SOV_IFV_BMP_2_moving_animation of type model_animation is defined multiple times
 history/countries/ABK - Abkhazia.txt,163,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 history/countries/ACE - Aceh.txt,107,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 history/countries/ADJ - Adjara.txt,92,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -17048,7 +17169,6 @@ history/countries/ZAM - Zambia.txt,171,Information,CW272,This is a deprecated co
 history/countries/ZAN - Zanzibar.txt,85,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 history/countries/ZIM - Zimbabwe.txt,159,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 history/countries/ZOM - Zombies.txt,29,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
-history/general/taog_hq_template.txt,6,Warning,CW242,"Field 'name' appears 0 time(s), expected at least 1"
 history/states/533-Solomon Islands.txt,15,Warning,CW305,"Province 10291 is in state 1225, not in state 533"
 history/states/533-Solomon Islands.txt,16,Warning,CW305,"Province 7437 is in state 1225, not in state 533"
 history/units/PHI_2000_nsb.txt,314,Warning,CW242,"Field 'start_equipment_factor' appears 2 time(s), expected at most 1"
@@ -17058,6 +17178,9 @@ interface/ENG_British_guis.gui,12,Warning,CW100,Localisation key OPEN_devolution
 interface/ENG_British_guis.gui,183,Warning,CW100,Localisation key ENG_scottish_dependency is not defined for any language
 interface/ENG_British_guis.gui,240,Warning,CW100,Localisation key ENG_scottish_dependency is not defined for any language
 interface/ENG_British_guis.gui,297,Warning,CW100,Localisation key ENG_scottish_dependency is not defined for any language
+interface/Iran_factions_civil_war.gui,12,Warning,CW100,Localisation key PER_reza_shah_pahlavi is not defined for any language
+interface/Iran_factions_civil_war.gui,20,Warning,CW100,Localisation key PER_boroumand is not defined for any language
+interface/Iran_factions_civil_war.gui,28,Warning,CW100,Localisation key PER_pendar_pezeshkpour is not defined for any language
 interface/MD_PER_decision.gui,416,Warning,CW100,Localisation key PER_IRGC_attack_text1_loc is not defined for any language
 interface/MD_PER_decision.gui,423,Warning,CW100,Localisation key PER_IRGC_attack_text2_loc is not defined for any language
 interface/MD_PER_decision.gui,430,Warning,CW100,Localisation key PER_IRGC_attack_text3_loc is not defined for any language
@@ -17074,6 +17197,7 @@ interface/MD_countrymissilesview.gui,3576,Warning,CW100,Localisation key CLOSE i
 interface/MD_countrymissilesview.gui,4340,Warning,CW100,Localisation key CLOSE is not defined for any language
 interface/MD_countrymissilesview.gui,4537,Warning,CW100,Localisation key CLOSE is not defined for any language
 interface/MD_countrymissilesview.gui,8413,Warning,CW100,Localisation key CLOSE is not defined for any language
+interface/MD_countrypoliticsview.gui,948,Warning,CW100,Localisation key IP_socialist_category_delayed is not defined for any language
 interface/MD_energy_scripted.gui,325,Warning,CW100,Localisation key CLOSE is not defined for any language
 interface/MD_market_window.gui,45,Warning,CW100,Localisation key CLOSE is not defined for any language
 interface/MD_nukes.gui,10,Warning,CW100,Localisation key LAUNCH_NUKE_TOOLTIP is not defined for any language
@@ -17084,6 +17208,7 @@ interface/airgroupview.gui,57,Warning,CW100,Localisation key 99 is not defined f
 interface/airselectionview.gui,144,Warning,CW100,Localisation key CLOSE is not defined for any language
 interface/airselectionview.gui,1767,Warning,CW100,Localisation key DESELECT_UNIT is not defined for any language
 interface/airselectionview.gui,318,Warning,CW100,Localisation key DESELECT_UNIT is not defined for any language
+interface/airselectionview.gui,354,Warning,CW100,Localisation key GIE_AIRWING_SELECTION_ITEM_EXILE_FLAG is not defined for any language
 interface/airselectionview.gui,458,Warning,CW100,Localisation key DESELECT_UNIT is not defined for any language
 interface/airselectionview.gui,523,Warning,CW100,Localisation key AGGRESSIVE_CLICK_TO is not defined for any language
 interface/airselectionview.gui,567,Warning,CW100,Localisation key DAY_NIGHT_CLICK_TO is not defined for any language
@@ -17094,10 +17219,15 @@ interface/airselectionview.gui,905,Warning,CW100,Localisation key SELECT_ROCKET 
 interface/airwingdetails.gui,35,Warning,CW100,Localisation key CLOSE is not defined for any language
 interface/airwingreorganization.gui,207,Warning,CW100,Localisation key CLOSE is not defined for any language
 interface/command_character_view.gui,122,Warning,CW100,Localisation key CLOSE is not defined for any language
+interface/core.gfx,2214,Warning,CW264,Unexpected bare value ';'
+interface/core.gfx,372,Error,CW261,Key facebook of type spriteType is defined multiple times
 interface/countryarmyview.gui,198,Warning,CW100,Localisation key CLOSE is not defined for any language
 interface/countryarmyview.gui,207,Warning,CW100,Localisation key naval_headquarters is not defined for any language
 interface/countryarmyview.gui,216,Warning,CW100,Localisation key SUNK_SHIP_DETAILS is not defined for any language
 interface/countryarmyview.gui,225,Warning,CW100,Localisation key EQUIPMENT_DETAILS is not defined for any language
+interface/countryarmyview.gui,715,Warning,CW100,Localisation key IN_COMBAT is not defined for any language
+interface/countryarmyview.gui,722,Warning,CW100,Localisation key DECOMMISSIONED_TEMPLATE_WARNING_TOOLTIP is not defined for any language
+interface/countryarmyview.gui,981,Warning,CW100,Localisation key GIE_AIRWING_SELECTION_ITEM_EXILE_FLAG is not defined for any language
 interface/countryconstructionsview.gui,1035,Warning,CW100,Localisation key conversion_tooltip is not defined for any language
 interface/countryconstructionsview.gui,1060,Warning,CW100,Localisation key PRODUCTION_DRAG_N_DROP is not defined for any language
 interface/countryconstructionsview.gui,1163,Warning,CW100,Localisation key PRODUCTION_INCREASE_PRIORITY_LABEL is not defined for any language
@@ -17106,11 +17236,14 @@ interface/countryconstructionsview.gui,1172,Warning,CW100,Localisation key PRODU
 interface/countryconstructionsview.gui,1173,Warning,CW100,Localisation key PRODUCTION_PRIORITY_DELAYED is not defined for any language
 interface/countryconstructionsview.gui,1181,Warning,CW100,Localisation key CONSTRUCTION_INCREASE_AMOUNT_LABEL is not defined for any language
 interface/countryconstructionsview.gui,1182,Warning,CW100,Localisation key CONSTRUCTION_MAXIMIZE is not defined for any language
+interface/countryconstructionsview.gui,1206,Warning,CW100,Localisation key SCORCHED_EARTH_STATE_PREVENT_REPAIRS is not defined for any language
 interface/countryconstructionsview.gui,1219,Warning,CW100,Localisation key PRODUCTION_DRAG_N_DROP is not defined for any language
 interface/countryconstructionsview.gui,1307,Warning,CW100,Localisation key PRODUCTION_INCREASE_PRIORITY_LABEL is not defined for any language
 interface/countryconstructionsview.gui,1308,Warning,CW100,Localisation key PRODUCTION_PRIORITY_DELAYED is not defined for any language
 interface/countryconstructionsview.gui,1316,Warning,CW100,Localisation key PRODUCTION_DECREASE_PRIORITY_LABEL is not defined for any language
 interface/countryconstructionsview.gui,1317,Warning,CW100,Localisation key PRODUCTION_PRIORITY_DELAYED is not defined for any language
+interface/countryconstructionsview.gui,459,Warning,CW100,Localisation key REPAIR_ASSIGNMENT_INFO_FACTORIES is not defined for any language
+interface/countryconstructionsview.gui,467,Warning,CW100,Localisation key REPAIR_ASSIGNMENT_INFO_FACTORIES is not defined for any language
 interface/countryconstructionsview.gui,480,Warning,CW100,Localisation key REPAIR_ASSIGNMENT_INFO_FACTORIES is not defined for any language
 interface/countryconstructionsview.gui,488,Warning,CW100,Localisation key PRODUCTION_SUB_FACTORIES_CLICK is not defined for any language
 interface/countryconstructionsview.gui,496,Warning,CW100,Localisation key PRODUCTION_SUB_FACTORIES_CLICK is not defined for any language
@@ -17148,6 +17281,7 @@ interface/countrydiplomacyview.gui,2206,Warning,CW100,Localisation key DIPLOMACY
 interface/countrydiplomacyview.gui,2219,Warning,CW100,Localisation key DIPLOMACY_CANCEL is not defined for any language
 interface/countrydiplomacyview.gui,2350,Warning,CW100,Localisation key DIPLOMACY_SEND is not defined for any language
 interface/countrydiplomacyview.gui,2363,Warning,CW100,Localisation key DIPLOMACY_CANCEL is not defined for any language
+interface/countrydiplomacyview.gui,2406,Warning,CW100,Localisation key MONTHLY_LL_FREEDOM_VALUE_DESC is not defined for any language
 interface/countrydiplomacyview.gui,2417,Warning,CW100,Localisation key MONTHLY_LL_FREEDOM_VALUE_DESC is not defined for any language
 interface/countrydiplomacyview.gui,2547,Warning,CW100,Localisation key DIPLOMACY_SEND is not defined for any language
 interface/countrydiplomacyview.gui,2560,Warning,CW100,Localisation key DIPLOMACY_CANCEL is not defined for any language
@@ -17173,6 +17307,14 @@ interface/countrydiplomacyview.gui,4155,Warning,CW100,Localisation key DIPLOMACY
 interface/countrydiplomacyview.gui,4223,Warning,CW100,Localisation key DIPLOMACY_CANCEL is not defined for any language
 interface/countrydiplomacyview.gui,4426,Warning,CW100,Localisation key DIPLOMACY_CANCEL is not defined for any language
 interface/countrydiplomacyview.gui,4485,Warning,CW100,Localisation key DIPLOMACY_CANCEL is not defined for any language
+interface/countrydiplomacyview.gui,540,Warning,CW100,Localisation key ESTIMATED_MILITARY_FORCES is not defined for any language
+interface/countrydiplomacyview.gui,563,Warning,CW100,Localisation key ESTIMATED_NAVY_FORCES is not defined for any language
+interface/countrydiplomacyview.gui,586,Warning,CW100,Localisation key ESTIMATED_AIR_FORCES is not defined for any language
+interface/countrydiplomacyview.gui,609,Warning,CW100,Localisation key ESTIMATED_CIVIL_INDUSTRY is not defined for any language
+interface/countrydiplomacyview.gui,632,Warning,CW100,Localisation key ESTIMATED_MIL_INDUSTRY is not defined for any language
+interface/countrydiplomacyview.gui,655,Warning,CW100,Localisation key ESTIMATED_NAVAL_INDUSTRY is not defined for any language
+interface/countrydiplomacyview.gui,678,Warning,CW100,Localisation key ESTIMATED_CONVOYS_ICON is not defined for any language
+interface/countrydiplomacyview.gui,701,Warning,CW100,Localisation key ESTIMATED_MANPOWER is not defined for any language
 interface/countrydiplomacyview.gui,914,Warning,CW100,Localisation key CLOSE is not defined for any language
 interface/countrydoctrinetreeview.gui,255,Warning,CW100,Localisation key CLOSE is not defined for any language
 interface/countryintelledger.gui,1074,Warning,CW100,Localisation key LEDGER_CIV_GRAPH_SHOW_INDUSTRY is not defined for any language
@@ -17183,6 +17325,9 @@ interface/countryintelledger.gui,1138,Warning,CW100,Localisation key LEDGER_CIV_
 interface/countryintelledger.gui,1159,Warning,CW100,Localisation key LEDGER_CIV_LINECHART_DETAILS_3_YEARS_TOOLTIP is not defined for any language
 interface/countryintelledger.gui,1169,Warning,CW100,Localisation key LEDGER_CIV_LINECHART_DETAILS_1_YEAR_TOOLTIP is not defined for any language
 interface/countryintelledger.gui,1179,Warning,CW100,Localisation key LEDGER_CIV_LINECHART_DETAILS_3_MONTHS_TOOLTIP is not defined for any language
+interface/countryintelledger.gui,1392,Warning,CW100,Localisation key ESTIMATED_MILITARY_FORCES is not defined for any language
+interface/countryintelledger.gui,1725,Warning,CW100,Localisation key ESTIMATED_MILITARY_FORCES is not defined for any language
+interface/countryintelledger.gui,2025,Warning,CW100,Localisation key ESTIMATED_MILITARY_FORCES is not defined for any language
 interface/countryintelligenceagencyview.gui,1426,Warning,CW100,Localisation key DELETE is not defined for any language
 interface/countryintelligenceagencyview.gui,46,Warning,CW100,Localisation key CLOSE is not defined for any language
 interface/countryintelligenceagencyview.gui,780,Warning,CW100,Localisation key DESELECT_UNIT is not defined for any language
@@ -17210,6 +17355,7 @@ interface/countryofficercorpview.gui,870,Warning,CW100,Localisation key COMMANDE
 interface/countryofficercorpview.gui,871,Warning,CW100,Localisation key COMMANDER_ROSTER_NAVY_TOOLTIP_DELAYED is not defined for any language
 interface/countrypoliticsview.gui,1284,Warning,CW100,Localisation key CLOSE is not defined for any language
 interface/countrypoliticsview.gui,1472,Warning,CW100,Localisation key CLOSE is not defined for any language
+interface/countrypoliticsview.gui,1659,Warning,CW100,Localisation key GIE_PLAYER_CONTROLLED is not defined for any language
 interface/countrypoliticsview.gui,1803,Warning,CW100,Localisation key CLOSE is not defined for any language
 interface/countrypoliticsview.gui,689,Warning,CW100,Localisation key CLOSE is not defined for any language
 interface/countrypoliticsview.gui,730,Warning,CW100,Localisation key MANAGE_EXILED_GOVERNMENTS is not defined for any language
@@ -17218,12 +17364,14 @@ interface/countryproductionlineview.gui,1254,Warning,CW100,Localisation key CLOS
 interface/countryproductionlineview.gui,1401,Warning,CW100,Localisation key CLOSE is not defined for any language
 interface/countryproductionlineview.gui,1467,Warning,CW100,Localisation key CLOSE is not defined for any language
 interface/countryproductionlineview.gui,1480,Warning,CW100,Localisation key PRODUCTION_DRAG_N_DROP is not defined for any language
+interface/countryproductionlineview.gui,1632,Warning,CW100,Localisation key INDUSTRIAL_ORG_TOOLTIP_UPGRADE_ALREADY_ASSIGNED_MIO_DELAYED is not defined for any language
 interface/countryproductionlineview.gui,1796,Warning,CW100,Localisation key PRODUCTION_INCREASE_PRIORITY_LABEL is not defined for any language
 interface/countryproductionlineview.gui,1804,Warning,CW100,Localisation key PRODUCTION_DECREASE_PRIORITY_LABEL is not defined for any language
 interface/countryproductionlineview.gui,1805,Warning,CW100,Localisation key PRODUCTION_PRIORITY_DELAYED is not defined for any language
 interface/countryproductionlineview.gui,1819,Warning,CW100,Localisation key PRODUCTION_DRAG_N_DROP is not defined for any language
 interface/countryproductionlineview.gui,2353,Warning,CW100,Localisation key CLOSE is not defined for any language
 interface/countryproductionlineview.gui,2409,Warning,CW100,Localisation key PRODUCTION_DRAG_N_DROP is not defined for any language
+interface/countryproductionlineview.gui,2500,Warning,CW100,Localisation key INDUSTRIAL_ORG_TOOLTIP_UPGRADE_ALREADY_ASSIGNED_MIO_DELAYED is not defined for any language
 interface/countryproductionlineview.gui,2520,Warning,CW100,Localisation key NAVAL_SERIES_INCREASE_DESC is not defined for any language
 interface/countryproductionlineview.gui,2528,Warning,CW100,Localisation key NAVAL_SERIES_DECREASE_DESC is not defined for any language
 interface/countryproductionlineview.gui,2547,Warning,CW100,Localisation key NAVAL_SERIES_AMOUNT_DESC is not defined for any language
@@ -17236,6 +17384,7 @@ interface/countryproductionlineview.gui,2862,Warning,CW100,Localisation key NAVA
 interface/countryproductionlineview.gui,2875,Warning,CW100,Localisation key NAVAL_SERIES_AMOUNT_DESC is not defined for any language
 interface/countryproductionlineview.gui,2893,Warning,CW100,Localisation key CARRIER_AIR_WING_COMPOSITION_TITLE is not defined for any language
 interface/countryproductionlineview.gui,3100,Warning,CW100,Localisation key PRODUCTION_DRAG_N_DROP is not defined for any language
+interface/countryproductionlineview.gui,3166,Warning,CW100,Localisation key INDUSTRIAL_ORG_TOOLTIP_UPGRADE_ALREADY_ASSIGNED_MIO_DELAYED is not defined for any language
 interface/countryproductionlineview.gui,3382,Warning,CW100,Localisation key PRODUCTION_INCREASE_PRIORITY_LABEL is not defined for any language
 interface/countryproductionlineview.gui,3390,Warning,CW100,Localisation key PRODUCTION_DECREASE_PRIORITY_LABEL is not defined for any language
 interface/countryproductionlineview.gui,3391,Warning,CW100,Localisation key PRODUCTION_PRIORITY_DELAYED is not defined for any language
@@ -17255,9 +17404,13 @@ interface/countryproductionlineview.gui,3933,Warning,CW100,Localisation key PROD
 interface/countryproductionlineview.gui,4179,Warning,CW100,Localisation key NAVAL_SERIES_INCREASE_DESC is not defined for any language
 interface/countryproductionlineview.gui,4187,Warning,CW100,Localisation key NAVAL_SERIES_DECREASE_DESC is not defined for any language
 interface/countryproductionlineview.gui,4199,Warning,CW100,Localisation key NAVAL_SERIES_AMOUNT_DESC is not defined for any language
+interface/countryproductionlineview.gui,4365,Warning,CW100,Localisation key INDUSTRIAL_ORG_TOOLTIP_UPGRADE_ALREADY_ASSIGNED_MIO_DELAYED is not defined for any language
+interface/countryproductionlineview.gui,4515,Warning,CW100,Localisation key INDUSTRIAL_ORG_TOOLTIP_UPGRADE_ALREADY_ASSIGNED_MIO_DELAYED is not defined for any language
 interface/countryproductionlineview.gui,461,Warning,CW100,Localisation key PRODUCTION_FILTER_DOCKYARDS is not defined for any language
 interface/countryproductionlineview.gui,479,Warning,CW100,Localisation key PRODUCTION_FILTER_DOCKYARDS is not defined for any language
 interface/countryproductionlineview.gui,497,Warning,CW100,Localisation key PRODUCTION_FILTER_DOCKYARDS is not defined for any language
+interface/countryproductionlineview.gui,705,Warning,CW100,Localisation key REPAIR_ASSIGNMENT_INFO is not defined for any language
+interface/countryproductionlineview.gui,713,Warning,CW100,Localisation key REPAIR_ASSIGNMENT_INFO is not defined for any language
 interface/countryproductionlineview.gui,726,Warning,CW100,Localisation key REPAIR_ASSIGNMENT_INFO is not defined for any language
 interface/countryproductionlineview.gui,734,Warning,CW100,Localisation key PRODUCTION_SUB_FACTORIES_CLICK is not defined for any language
 interface/countryproductionlineview.gui,742,Warning,CW100,Localisation key PRODUCTION_SUB_FACTORIES_CLICK is not defined for any language
@@ -17348,6 +17501,7 @@ interface/factions/countryfactionview.gui,1484,Warning,CW100,Localisation key UN
 interface/factions/countryfactionview.gui,1547,Warning,CW100,Localisation key CLOSE is not defined for any language
 interface/factions/countryfactionview.gui,1857,Warning,CW100,Localisation key CLOSE is not defined for any language
 interface/factions/countryfactionview.gui,2032,Warning,CW100,Localisation key CLOSE is not defined for any language
+interface/factions/countryfactionview.gui,206,Error,CW240,"Field 'y' has value '1s', expected a number"
 interface/factions/countryfactionview.gui,2536,Warning,CW100,Localisation key PROGRAM_ITEM_CLICK_TO_ASSIGN_SCIENTIST is not defined for any language
 interface/factions/countryfactionview.gui,2546,Warning,CW100,Localisation key PROGRAM_ITEM_CHANGE_SCIENTIST_BUTTON is not defined for any language
 interface/factions/countryfactionview.gui,2555,Warning,CW100,Localisation key PROGRAM_ITEM_UNASSIGN_SCIENTIST_BUTTON is not defined for any language
@@ -17397,6 +17551,13 @@ interface/frontendmainview.gui,301,Warning,CW100,Localisation key MENU_ACHIEVEME
 interface/frontendmainview.gui,651,Warning,CW100,Localisation key MENU_ACHIEVEMENTS is not defined for any language
 interface/frontendmainview.gui,689,Warning,CW100,Localisation key MENU_PRIVACY_POLICY is not defined for any language
 interface/gdp_graph.gui,40,Warning,CW100,Localisation key CLOSE is not defined for any language
+interface/goals.gfx,21238,Error,CW261,Key focus_GER_total_control_over_domestic_affairs of type spriteType is defined multiple times
+interface/goals.gfx,37345,Error,CW261,Key grey_wolves of type spriteType is defined multiple times
+interface/goals.gfx,3896,Error,CW261,Key benelux of type spriteType is defined multiple times
+interface/goals.gfx,41293,Error,CW261,Key Grey_Wolves of type spriteType is defined multiple times
+interface/goals.gfx,6872,Error,CW261,Key BeNeLux of type spriteType is defined multiple times
+interface/goals.gfx,8016,Error,CW261,Key facebook of type spriteType is defined multiple times
+interface/goals.gfx,8896,Error,CW261,Key Focus_GER_total_control_over_domestic_affairs of type spriteType is defined multiple times
 interface/ingamemenu.gui,144,Warning,CW100,Localisation key MENU_PRIVACY_POLICY is not defined for any language
 interface/ingamemenu.gui,166,Warning,CW100,Localisation key MENU_X is not defined for any language
 interface/ingamemenu.gui,184,Warning,CW100,Localisation key MENU_INSTAGRAM is not defined for any language
@@ -17409,6 +17570,8 @@ interface/mapmodes_interface.gui,1041,Warning,CW100,Localisation key TOGGLE_UNIT
 interface/mapmodes_interface.gui,1083,Warning,CW100,Localisation key TOGGLE_FOG_OF_WAR is not defined for any language
 interface/mapmodes_interface.gui,1104,Warning,CW100,Localisation key TOGGLE_RADAR is not defined for any language
 interface/mapmodes_interface.gui,1237,Warning,CW100,Localisation key CONFIG_MAPMODE_DEFAULT is not defined for any language
+interface/mapmodes_interface.gui,41,Warning,CW100,Localisation key SOCIAL_NEW_MESSAGE is not defined for any language
+interface/mapmodes_interface.gui,48,Warning,CW100,Localisation key SOCIAL_NEW_FRIEND is not defined for any language
 interface/mapmodes_interface.gui,68,Warning,CW100,Localisation key SEARCH is not defined for any language
 interface/mapmodes_interface.gui,80,Warning,CW100,Localisation key MAPMODE_ALL is not defined for any language
 interface/mapmodes_interface.gui,996,Warning,CW100,Localisation key TOGGLE_NIGHT_ENABLED is not defined for any language
@@ -17423,14 +17586,18 @@ interface/military_industrial_organization/zz_mio_unlock_catalog.gui,66,Warning,
 interface/military_raids/country_raids_view.gui,481,Warning,CW100,Localisation key tooltip_additional_equipment_header is not defined for any language
 interface/military_raids/country_raids_view.gui,666,Warning,CW100,Localisation key RAID_OUTCOME_DISMISS is not defined for any language
 interface/music_station_md_soundtrack.gui,102,Warning,CW100,Localisation key MUSICPLAYER_ADJUST_VOL is not defined for any language
+interface/music_station_md_soundtrack.gui,137,Error,CW263,Unexpected field 'allwaystransparent'
+interface/music_station_md_soundtrack.gui,14,Error,CW263,Unexpected field 'allwaystransparent'
 interface/music_station_md_soundtrack.gui,177,Warning,CW100,Localisation key MUSICPLAYER_PREV is not defined for any language
 interface/music_station_md_soundtrack.gui,196,Warning,CW100,Localisation key MUSICPLAYER_NEXT is not defined for any language
 interface/music_station_md_soundtrack.gui,217,Warning,CW100,Localisation key MUSICPLAYER_ADJUST_VOL is not defined for any language
 interface/music_station_md_soundtrack.gui,225,Warning,CW100,Localisation key MUSICPLAYER_ADJUST_VOL is not defined for any language
+interface/music_station_md_soundtrack.gui,261,Error,CW263,Unexpected field 'allwaystransparent'
 interface/music_station_md_soundtrack.gui,301,Warning,CW100,Localisation key MUSICPLAYER_PREV is not defined for any language
 interface/music_station_md_soundtrack.gui,320,Warning,CW100,Localisation key MUSICPLAYER_NEXT is not defined for any language
 interface/music_station_md_soundtrack.gui,341,Warning,CW100,Localisation key MUSICPLAYER_ADJUST_VOL is not defined for any language
 interface/music_station_md_soundtrack.gui,349,Warning,CW100,Localisation key MUSICPLAYER_ADJUST_VOL is not defined for any language
+interface/music_station_md_soundtrack.gui,385,Error,CW263,Unexpected field 'allwaystransparent'
 interface/music_station_md_soundtrack.gui,425,Warning,CW100,Localisation key MUSICPLAYER_PREV is not defined for any language
 interface/music_station_md_soundtrack.gui,444,Warning,CW100,Localisation key MUSICPLAYER_NEXT is not defined for any language
 interface/music_station_md_soundtrack.gui,465,Warning,CW100,Localisation key MUSICPLAYER_ADJUST_VOL is not defined for any language
@@ -17443,6 +17610,8 @@ interface/musicplayer.gui,145,Warning,CW100,Localisation key MUSICPLAYER_PLAY_TR
 interface/nationalfocusview.gui,102,Warning,CW100,Localisation key FOCUS_ZOOM_SLIDER_TOOLTIP is not defined for any language
 interface/nationalfocusview.gui,367,Warning,CW100,Localisation key CLOSE is not defined for any language
 interface/nationalfocusview.gui,393,Warning,CW100,Localisation key CONSTRUCTION_MINIMIZE is not defined for any language
+interface/nationalfocusview.gui,41,Warning,CW100,Localisation key FOCUS_SEARCH_TOOLTIP is not defined for any language
+interface/nationalfocusview.gui,485,Warning,CW100,Localisation key HISTORICAL_FOCUS is not defined for any language
 interface/nationalfocusview.gui,49,Warning,CW100,Localisation key FOCUS_SEARCH_TOOLTIP is not defined for any language
 interface/nationalfocusview.gui,640,Warning,CW100,Localisation key CLOSE is not defined for any language
 interface/nationalfocusview.gui,788,Warning,CW100,Localisation key CLOSE is not defined for any language
@@ -17451,6 +17620,7 @@ interface/naviesview.gui,1105,Warning,CW100,Localisation key CLICK_TO_ASSIGN_TRA
 interface/naviesview.gui,1338,Warning,CW100,Localisation key OPEN_TASK_FORCE_COMPOSITION_EDITOR is not defined for any language
 interface/naviesview.gui,1339,Warning,CW100,Localisation key TASK_FORCE_COMPOSITION_EDITOR_DESC is not defined for any language
 interface/naviesview.gui,1396,Warning,CW100,Localisation key DESELECT_UNIT is not defined for any language
+interface/naviesview.gui,1405,Warning,CW100,Localisation key TASK_FORCE_IS_RESERVE_FLEET is not defined for any language
 interface/naviesview.gui,1723,Warning,CW100,Localisation key SHIP_REFIT_UPGRADE_TOOLTIP is not defined for any language
 interface/naviesview.gui,1724,Warning,CW100,Localisation key SHIP_REFIT_TOOLTIP_DELAYED is not defined for any language
 interface/naviesview.gui,1798,Warning,CW100,Localisation key 99 is not defined for any language
@@ -17471,6 +17641,8 @@ interface/naviesview.gui,593,Warning,CW100,Localisation key NAVY_CARRIER_DEFENSI
 interface/naviesview.gui,678,Warning,CW100,Localisation key NAVY_AGGRESSIVENESS is not defined for any language
 interface/naviesview.gui,941,Warning,CW100,Localisation key DESELECT_UNIT is not defined for any language
 interface/naviesview.gui,950,Warning,CW100,Localisation key CHOOSE_INSIGNIA is not defined for any language
+interface/naviesview.gui,958,Warning,CW100,Localisation key FLEET_CONTAINS_PRIDE_OF_THE_FLEET is not defined for any language
+interface/operationoverview.gui,473,Warning,CW100,Localisation key OPERATION_BONUS_REWARD is not defined for any language
 interface/operationoverview.gui,57,Warning,CW100,Localisation key CLOSE is not defined for any language
 interface/operativeleader.gui,546,Warning,CW100,Localisation key DESELECT_UNIT is not defined for any language
 interface/plane_designer_view.gui,1012,Warning,CW100,Localisation key EQUIPMENT_DESIGNER_PRODUCTION_RESOURCE_DESC is not defined for any language
@@ -17581,6 +17753,7 @@ interface/unitview.gui,2051,Warning,CW100,Localisation key CLOSE is not defined 
 interface/unitview.gui,2254,Warning,CW100,Localisation key DESIGNER_MAIN_COLUMN_TITLE is not defined for any language
 interface/unitview.gui,2320,Warning,CW100,Localisation key DESIGNER_HQ_COMPOSITION_DESC is not defined for any language
 interface/unitview.gui,2361,Warning,CW100,Localisation key DESIGNER_HQ_MODIFIERS_HEADER_DESC is not defined for any language
+interface/unitview.gui,2811,Warning,CW100,Localisation key DECOMMISSIONED_TEMPLATE_WARNING_TOOLTIP is not defined for any language
 interface/unitview.gui,3460,Warning,CW100,Localisation key CLOSE is not defined for any language
 interface/unitview.gui,443,Warning,CW100,Localisation key DESELECT_UNIT is not defined for any language
 interface/unitview.gui,534,Warning,CW100,Localisation key TOGGLE_ARMY_GROUP_VIEW_ARMIES_DIVISIONS is not defined for any language
