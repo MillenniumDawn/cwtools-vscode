@@ -4,7 +4,7 @@ Guidance for AI coding agents working in this repository. `CLAUDE.md` imports th
 
 ## Project Overview
 
-CWTools MD Edition is the Millennium Dawn fork of the CWTools VS Code extension. It provides language services for Paradox Interactive game modding, with official support for Hearts of Iron IV, Stellaris, and Europa Universalis IV. Europa Universalis V, Crusader Kings II/III, Victoria 2/3, and Imperator: Rome still load, but have no official support and are prone to breaking. The extension offers syntax validation, autocomplete, tooltips, localization checking, and visual graph analysis for game scripts.
+CWTools MD Edition is the Millennium Dawn fork of the CWTools VS Code extension. It provides language services for modding Hearts of Iron IV, Stellaris, and Europa Universalis IV. The extension offers syntax validation, autocomplete, tooltips, localization checking, and visual graph analysis for game scripts.
 
 ## Architecture
 

@@ -374,7 +374,7 @@ suite("rulesSetup", () => {
 			assert.strictEqual(setup.fetchUpstream, false);
 			assert.strictEqual(setup.deferInitialScan, false);
 			assert.deepStrictEqual(warnings(), [
-				"CWTools: this mod was not recognized as one for a supported game (Stellaris, Hearts of Iron IV, Europa Universalis IV), so only syntax errors are reported. If it is for one of them, add the game to the folder's name, such as my_mod_hoi4, and reload the window.",
+				"CWTools: this mod was not recognized as one for a supported game (Stellaris, Hearts of Iron IV, Europa Universalis IV), so only syntax and localisation errors are reported. If it is for one of them, add the game to the folder's name, such as my_mod_hoi4, and reload the window.",
 			]);
 
 			vscode.showWarningMessage.mockClear();

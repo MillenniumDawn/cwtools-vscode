@@ -235,7 +235,7 @@ Then `run_game_validators` (`validation/src/per_game/mod.rs`) adds:
 - `common` checks (duplicate `unique` type keys, CW261),
 - cross-game `structural` hints (empty `if`/`limit`, `NOT` misuse, redundant booleans), then
 - a dispatch on `Game`: `stellaris` (full validators), `hoi4` (cleanup hints),
-  and `_ =>` common-only for every other game, EU4 included.
+  and `_ =>` common-only for EU4 and `custom`.
 
 The `_ =>` fallback is intentional: a game with no per-game module still gets the
 common + structural checks. Scope and link behavior is config-driven, not hardcoded

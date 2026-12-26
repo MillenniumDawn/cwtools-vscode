@@ -131,10 +131,10 @@ export async function resolveRulesCache(
 		);
 	}
 	if (!rules && !manualRules.existed) {
-		logWarn("The game was not recognized; only syntax errors are reported.");
+		logWarn("The game was not recognized; only syntax and localisation errors are reported.");
 		void window.showWarningMessage(
 			l10n.t(
-				"CWTools: this mod was not recognized as one for a supported game ({0}), so only syntax errors are reported. If it is for one of them, add the game to the folder's name, such as my_mod_hoi4, and reload the window.",
+				"CWTools: this mod was not recognized as one for a supported game ({0}), so only syntax and localisation errors are reported. If it is for one of them, add the game to the folder's name, such as my_mod_hoi4, and reload the window.",
 				GAMES.map((game) => game.display).join(", "),
 			),
 		);

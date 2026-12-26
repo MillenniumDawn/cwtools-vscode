@@ -33,17 +33,8 @@ Pre-releases are test builds and may break.
 * Hearts of Iron IV
 * Europa Universalis IV
 
-### No official support
-
-The extension still loads these games, but we don't maintain their rules or test
-against them. Expect missing or wrong diagnostics, and any update may break them:
-
-* Europa Universalis V
-* Imperator: Rome
-* Crusader Kings II
-* Crusader Kings III
-* Victoria 2
-* Victoria 3
+Crusader Kings II and III, Victoria 2 and 3, Imperator: Rome, and Europa
+Universalis V are no longer supported.
 
 ## Features
 
@@ -81,16 +72,19 @@ the server. If you add a descriptor after activation, reload the VS Code window.
 
 Game detection checks the fixed content markers first (for
 example, `common/ai_strategy` selects HOI4), then names. In the
-`<game>/mod/<mod>` and `<game>/game` layouts the recognized game folder names
+`<game>/mod/<mod>` layout the recognized game folder names
 the game, ahead of any keyword in the opened folder's own name. Otherwise the
 opened folder's name is the hint; unrelated ancestor names are ignored. Conflicting
-content markers use this order: Stellaris, HOI4, EU4, CK3. Content takes
-precedence over conflicting names, and overlapping names prefer the newer
-game (CK3 before CK2, EU5 before EU4). The shared `common/dynasties` marker
-selects CK2 when that name hint is CK2; otherwise it
-defaults to CK3. Earlier content markers, including HOI4, still take precedence.
-If neither content nor names identify a game, detection checks supported game
-executables before using generic Paradox mode. Detection does not recursively scan content for hints.
+content markers use this order: Stellaris, HOI4, EU4. Content takes
+precedence over conflicting names. If neither content nor names identify a
+game, detection checks supported game executables. Detection does not
+recursively scan content for hints.
+
+If nothing identifies a supported game, a message says so and only syntax and
+localisation errors are reported. Add the game to the folder's name, such as
+`my_mod_hoi4`, and reload the window, or point `cwtools.rules_folder` at your own
+rules. CWTools does not start for a mod in the launcher folder of another game,
+such as `Paradox Interactive/Crusader Kings III/mod/my_mod`.
 
 ### Submods
 
@@ -245,11 +239,6 @@ this repo under [`engine/`](https://github.com/MillenniumDawn/cwtools-vscode/tre
 
 ## Links
 
-* [vic2-config](https://github.com/cwtools/cwtools-vic2-config)
-* [vic3-config](https://github.com/cwtools/cwtools-vic3-config)
-* [ck2-config](https://github.com/cwtools/cwtools-ck2-config)
 * [eu4-config](https://github.com/MillenniumDawn/cwtools-eu4-config)
 * [hoi4-config](https://github.com/MillenniumDawn/cwtools-hoi4-config)
 * [stellaris-config](https://github.com/MillenniumDawn/cwtools-stellaris-config)
-* [ir-config](https://github.com/cwtools/cwtools-ir-config)
-* [ck3-config](https://github.com/cwtools/cwtools-ck3-config)

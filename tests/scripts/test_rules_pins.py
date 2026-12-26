@@ -9,7 +9,6 @@ import pytest
 import rules_pins
 from paths import REPO_ROOT
 from rules_pins import (
-    REJECTED_HEADS,
     parse_games_source,
     parse_manifest,
     refresh_pins,
@@ -20,24 +19,17 @@ PINS = {
     "stellaris": "a" * 40,
     "hoi4": "b" * 40,
     "eu4": "c" * 40,
-    "ck3": "d" * 40,
-    "ck2": "e" * 40,
-    "vic3": "f" * 40,
-    "vic2": "1" * 40,
-    "imperator": "2" * 40,
-    "eu5": "3" * 40,
 }
+
+# Games only versions up to 4.2.2 know, which refuse a manifest that lacks one of them.
+DROPPED_PINS = dict.fromkeys(
+    ["ck3", "ck2", "vic3", "vic2", "imperator", "eu5"], "d" * 40
+)
 
 REPOS = {
     "stellaris": "https://github.com/MillenniumDawn/cwtools-stellaris-config",
     "hoi4": "https://github.com/MillenniumDawn/cwtools-hoi4-config",
     "eu4": "https://github.com/MillenniumDawn/cwtools-eu4-config",
-    "ck3": "https://github.com/cwtools/cwtools-ck3-config",
-    "ck2": "https://github.com/cwtools/cwtools-ck2-config",
-    "vic3": "https://github.com/cwtools/cwtools-vic3-config",
-    "vic2": "https://github.com/cwtools/cwtools-vic2-config",
-    "imperator": "https://github.com/cwtools/cwtools-ir-config",
-    "eu5": "https://github.com/kaiser-chris/cwtools-eu5-config",
 }
 
 TODAY = "2026-08-07"
@@ -61,7 +53,7 @@ def games_source(revision: int = 1) -> str:
 def manifest(
     revision: int = 1, pins: dict[str, str] | None = None
 ) -> dict[str, object]:
-    return {"schema": 1, "revision": revision, "pins": dict(pins or PINS)}
+    return {"schema": 1, "revision": revision, "pins": DROPPED_PINS | (pins or PINS)}
 
 
 def game_id_for(repo: str) -> str:
@@ -153,6 +145,20 @@ def test_fails_before_fetching_when_a_manifest_pin_disagrees() -> None:
     assert not calls
 
 
+def test_fails_before_fetching_when_a_dropped_game_has_no_commit() -> None:
+    calls: list[str] = []
+
+    def ls_remote(repo: str) -> str:
+        calls.append(repo)
+        return "0" * 40
+
+    with pytest.raises(RuntimeError, match="invalid ck3 ref"):
+        refresh_pins(
+            games_source(), manifest(pins=PINS | {"ck3": "main"}), ls_remote, TODAY
+        )
+    assert not calls
+
+
 def test_parses_the_checked_in_games_file() -> None:
     source = (REPO_ROOT / "extension" / "src" / "host" / "games.ts").read_text(
         encoding="utf-8"
@@ -183,65 +189,48 @@ def test_replaces_the_hoi4_multiline_pin() -> None:
     assert old not in updated
 
 
-def test_round_trips_manifest_json() -> None:
-    text = (REPO_ROOT / "rules-pins-v2.json").read_text(encoding="utf-8")
-    parsed = parse_manifest(json.loads(text))
+@pytest.mark.parametrize("name", ["rules-pins.json", "rules-pins-v2.json"])
+def test_the_checked_in_manifests_pin_every_game_released_versions_ask_for(
+    name: str,
+) -> None:
+    text = (REPO_ROOT / name).read_text(encoding="utf-8")
+    pins = parse_manifest(json.loads(text))["pins"]
 
-    assert parsed["schema"] == 1
-    assert "hoi4" in parsed["pins"]
+    assert set(pins) == set(PINS | DROPPED_PINS), "4.2.2 rejects any other game list"
+    for ref in pins.values():
+        assert re.fullmatch(r"[0-9a-f]{40}", ref)
 
 
-def test_the_checked_in_legacy_manifest_still_suits_old_versions() -> None:
+def test_the_checked_in_manifest_of_4_2_0_keeps_the_rules_it_can_read() -> None:
     text = (REPO_ROOT / "rules-pins.json").read_text(encoding="utf-8")
     pins = parse_manifest(json.loads(text))["pins"]
 
-    assert set(pins) == set(PINS), "4.2.0 rejects any other game list"
     assert pins["stellaris"] == "99147efe8072b331005b50536762dcc0b8573224"
     assert pins["eu4"] == "a85622d368bbb7afca938ed70fdd5eda44aec769"
     assert pins["hoi4"] == "c357fb322f58ed287f0c1f520e933e30701f64f6"
 
 
-@pytest.mark.parametrize(
-    ("game", "legacy_moves"),
-    [("ck3", True), ("hoi4", False), ("stellaris", False), ("eu4", False)],
-)
-def test_a_refresh_leaves_the_frozen_legacy_pins_alone(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, game: str, legacy_moves: bool
+def test_a_refresh_writes_the_games_file_and_the_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     head = "9" * 40
-    moved = PINS | {game: head}
     for name, text in {
         "GAMES_FILE": games_source(),
         "MANIFEST_FILE": json.dumps(manifest()),
-        "LEGACY_MANIFEST_FILE": json.dumps(manifest(7)),
     }.items():
         path = tmp_path / name
         path.write_text(text, encoding="utf-8")
         monkeypatch.setattr(rules_pins, name, path)
     monkeypatch.setattr(rules_pins, "git_ls_remote", lambda _repo: head)
 
-    assert rules_pins.main(["--game", game]) == 0
+    assert rules_pins.main(["--game", "hoi4"]) == 0
 
-    current = json.loads((tmp_path / "MANIFEST_FILE").read_text(encoding="utf-8"))
-    legacy = json.loads((tmp_path / "LEGACY_MANIFEST_FILE").read_text(encoding="utf-8"))
-    assert current == manifest(2, moved)
-    assert legacy == (manifest(8, moved) if legacy_moves else manifest(7))
-
-
-def test_a_rejected_head_is_held_while_other_games_move() -> None:
-    rejected = next(iter(REJECTED_HEADS))
-    moved = {"hoi4": "9" * 40, "vic3": rejected}
-
-    _source, new_manifest, lines = refresh_pins(
-        games_source(),
-        manifest(),
-        lambda repo: moved.get(game_id_for(repo), PINS[game_id_for(repo)]),
-        TODAY,
-    )
-
-    assert new_manifest is not None
-    assert new_manifest["pins"] == PINS | {"hoi4": moved["hoi4"]}
-    assert lines[1].startswith(f"- `vic3` held at {PINS['vic3']}: ")
+    written = json.loads((tmp_path / "MANIFEST_FILE").read_text(encoding="utf-8"))
+    assert written == manifest(2, PINS | {"hoi4": head})
+    source = (tmp_path / "GAMES_FILE").read_text(encoding="utf-8")
+    revision, games = parse_games_source(source)
+    assert revision == 2
+    assert {game.game_id: game.repo_ref for game in games} == PINS | {"hoi4": head}
 
 
 def test_only_the_named_game_moves() -> None:
@@ -257,7 +246,7 @@ def test_only_the_named_game_moves() -> None:
 
     assert asked == [REPOS["hoi4"]]
     assert new_manifest is not None
-    assert new_manifest["pins"] == PINS | {"hoi4": "9" * 40}
+    assert new_manifest["pins"] == DROPPED_PINS | PINS | {"hoi4": "9" * 40}
 
 
 def test_an_unknown_game_is_refused() -> None:
