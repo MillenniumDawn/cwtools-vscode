@@ -31,8 +31,8 @@ edition = "2024"
 # enforces it per crate. 1.88 is the floor for let-chains (`if let ... && let
 # ...`), which the parser, the scope registry and ~20 other modules rely on;
 # 1.86 and 1.87 reject them as E0658. Dependencies want 1.86 independently.
-# CI's "Rust MSRV build" job in test.yml builds at exactly this version so it
-# cannot drift upward unnoticed.
+# CI's "Rust lint & MSRV" job checks at exactly this version so it cannot drift
+# upward unnoticed.
 rust-version = "1.88.0"
 license = "MIT"
 repository = "https://github.com/MillenniumDawn/cwtools-vscode"
