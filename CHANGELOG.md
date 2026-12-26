@@ -1,5 +1,7 @@
 ### Unreleased
 
+* HOI4: a misspelled name after `sp:`, `mio:`, `collection:` or `constant:` is reported wherever it is written, such as `complete_special_project = sp:sp_missle_project` or `mio:GER_ruger_manufacturer = { ... }` (CW500). Most places used to accept any name there. This needs the base game loaded. (#1913)
+* HOI4: warn about an event target that nothing saves (CW299), such as a misspelled `event_target:influence_sendr = { ... }` or `has_event_target = my_targte`. This needs the base game loaded. (#1913)
 * HOI4: an event whose ID uses a namespace that no event file declares with `add_namespace` is reported (CW297), once per file. This needs the base game loaded, and takes effect with the next Hearts of Iron IV rules update.
 * HOI4: warn about an array that is read or cleared but that nothing fills (CW298), such as a misspelled `for_each_scope_loop = { array = global.EU_membr }`. This needs the base game loaded. (#1893)
 * HOI4: warn about a variable that nothing sets when `check_variable` reads it or `random_list` uses it as a weight, such as a misspelled `check_variable = { my_vra > 5 }` (CW246). This needs the base game loaded and updated HOI4 rules. (#1896)

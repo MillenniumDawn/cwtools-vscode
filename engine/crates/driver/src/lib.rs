@@ -383,7 +383,7 @@ pub fn vanilla_gated_checks(game: Game, has_vanilla: bool) -> &'static [&'static
     match game {
         Game::Stellaris => &["CW113", "CW222", "CW227", "CW229", "CW250", "CW500"],
         Game::Hoi4 => &[
-            "CW113", "CW222", "CW292", "CW296", "CW297", "CW298", "CW500",
+            "CW113", "CW222", "CW292", "CW296", "CW297", "CW298", "CW299", "CW500",
         ],
         _ => &["CW113", "CW222", "CW500"],
     }
@@ -3107,7 +3107,7 @@ mod tests {
         assert_eq!(
             vanilla_gated_checks(Game::Hoi4, false),
             [
-                "CW113", "CW222", "CW292", "CW296", "CW297", "CW298", "CW500"
+                "CW113", "CW222", "CW292", "CW296", "CW297", "CW298", "CW299", "CW500"
             ]
         );
         assert_eq!(
