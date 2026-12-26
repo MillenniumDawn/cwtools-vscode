@@ -8,6 +8,7 @@ use cwtools_parser::ast::ParsedFile;
 use cwtools_rules::rules_types::RuleSet;
 use cwtools_string_table::string_table::StringTable;
 
+use crate::equipment_variants::collect_equipment_variants;
 use crate::{
     CollectedTypeInstances, CollectedVariablesAndValueSets, DefinedVariable, ProvinceList,
     TypeIndex, collect_scripted_gui_callback_names, collect_scripted_loc_names,
@@ -38,6 +39,7 @@ impl FileSymbols {
     ) -> Self {
         let mut names = collect_variables_and_value_sets(ast, ruleset, table, var_effects);
         collect_type_value_sets(ruleset, ast, logical_path, table, &mut names);
+        collect_equipment_variants(ast, table, &mut names.value_sets);
         let CollectedVariablesAndValueSets {
             variables,
             value_sets,

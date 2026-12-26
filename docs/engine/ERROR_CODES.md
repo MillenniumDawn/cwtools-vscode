@@ -276,6 +276,16 @@ updates at once when that file is open, and at the next workspace scan otherwise
 
 CW501 (duplicate type) and CW502 (unused type) were Rust-invented IDs that have been retired in favour of their F# equivalents CW261 and CW239 respectively.
 
+### CW505 -- HOI4 equipment variants
+
+| ID | Severity | Message | Meaning | Status |
+|---|---|---|---|---|
+| <a id="cw505"></a>CW505 | Warning | '{}' is a variant of {}, not of {} | HOI4: `variant_name`, `version_name` or `equipment_variant` names a variant that `create_equipment_variant` makes only for another type, so the game does not find it for the type that is asked for. | Emitted (needs a base-game index) |
+
+A name that nothing creates is left to CW504 and a type that does not exist to CW500. Nothing is
+reported when the type asked for is an archetype, or when a script puts either type together at
+run time.
+
 ---
 
 ## CW600-CW605 -- Rules config (Rust-only)

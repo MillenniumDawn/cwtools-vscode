@@ -81,6 +81,14 @@ impl NamedValueIndex {
             .is_some_and(|m| m.contains_key(value))
     }
 
+    /// The names that have the value `value`.
+    pub fn names_with(&self, value: &str) -> impl Iterator<Item = &str> {
+        self.by_name
+            .iter()
+            .filter(move |(_, vals)| vals.contains_key(value))
+            .map(|(name, _)| name.as_ref())
+    }
+
     /// The files whose content gave `name` the value `value`, in any case, sorted.
     pub fn files_with(&self, name: &str, value: &str) -> Vec<&str> {
         let mut files: Vec<&str> = self

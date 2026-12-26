@@ -17,6 +17,7 @@ mod derived_equipment;
 mod dispatch_resolution;
 mod duplicate_type_defs;
 mod enum_scope_keys;
+mod equipment_variants;
 mod error_if_only_match;
 mod event_namespaces;
 mod file_paths;

@@ -791,6 +791,14 @@ pub const CW504_NAME_NOT_DEFINED: ErrorCode = ErrorCode {
     message_template: "Nothing defines the {} '{}'",
 };
 
+/// HOI4 equipment that is asked for as a variant of another type than the one it was created for.
+/// Rust-only.
+pub const CW505_VARIANT_OF_OTHER_TYPE: ErrorCode = ErrorCode {
+    id: "CW505",
+    severity: ErrorSeverity::Warning,
+    message_template: "'{}' is a variant of {}, not of {}",
+};
+
 // CW501 (duplicate type) retired: converged onto F#'s CW261
 // (`CW261_DUPLICATE_TYPE_DEF`). See the reconciliation note there.
 
@@ -986,6 +994,7 @@ catalog![
     CW500_TYPE_NOT_FOUND,
     CW503_WRONG_SUBTYPE,
     CW504_NAME_NOT_DEFINED,
+    CW505_VARIANT_OF_OTHER_TYPE,
     CW600_RULES_FILE_UNREADABLE,
     CW601_RULES_UNDEFINED_REFERENCE,
     CW602_RULES_UNEXPANDED_ALIAS,
