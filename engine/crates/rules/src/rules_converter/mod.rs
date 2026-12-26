@@ -4,6 +4,7 @@ pub(crate) mod field_parser;
 mod scopes_links;
 mod subtypes;
 mod types;
+mod unreadable_fields;
 
 pub(crate) use comment_directives::*;
 pub(crate) use enums::*;
@@ -11,6 +12,7 @@ pub(crate) use field_parser::*;
 pub(crate) use scopes_links::*;
 pub(crate) use subtypes::*;
 pub(crate) use types::*;
+pub(crate) use unreadable_fields::validate_rule_fields;
 
 use crate::rules_types::*;
 use cwtools_parser::{

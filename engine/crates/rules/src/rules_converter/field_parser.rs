@@ -307,7 +307,7 @@ fn strip_bracket<'a>(trimmed: &'a str, prefix: &str) -> Option<&'a str> {
         .strip_suffix(']')
 }
 
-fn parse_int_sentinel(s: &str) -> Option<i32> {
+pub(super) fn parse_int_sentinel(s: &str) -> Option<i32> {
     match s {
         "inf" => Some(INT_MAX),
         "-inf" => Some(INT_MIN),
@@ -315,7 +315,7 @@ fn parse_int_sentinel(s: &str) -> Option<i32> {
     }
 }
 
-fn parse_float_sentinel(s: &str) -> Option<f64> {
+pub(super) fn parse_float_sentinel(s: &str) -> Option<f64> {
     match s {
         "inf" => Some(FLOAT_MAX),
         "-inf" => Some(FLOAT_MIN),
