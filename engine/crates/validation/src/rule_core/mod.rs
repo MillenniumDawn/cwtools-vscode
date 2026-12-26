@@ -4,6 +4,7 @@ mod definitions;
 mod expected;
 mod leaf;
 mod matching;
+mod scope_variables;
 mod subtype_merge;
 mod suggest;
 pub(crate) mod variable_target;
@@ -19,6 +20,7 @@ pub(crate) use leaf::{
 pub(crate) use matching::{
     MatchingCandidatesIndex, matching_candidates, matching_candidates_from_refs,
 };
+pub(crate) use scope_variables::unset_variables;
 pub(crate) use subtype_merge::{
     flattened_subtype_rules, merged_rules_for_type, validate_with_type,
 };

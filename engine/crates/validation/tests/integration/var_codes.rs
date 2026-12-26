@@ -191,6 +191,150 @@ fn var_prefixed_reference_is_clean() {
     assert!(!c.contains(&"CW246".to_string()), "got: {:?}", c);
 }
 
+/// Whether `foo = { ref = value }` reads a variable that nothing sets. Only `treasury` is set.
+fn reads_unset(value: &str, game: Game) -> bool {
+    let scopes = r#"
+scopes = { Country = { aliases = { country } } State = { aliases = { state } } }
+links = { controller = { output_scope = country input_scopes = state } }
+"#;
+    let rules = format!("{scopes}{RULES}");
+    let idx = vars(&["treasury"]);
+    let opts = Opts {
+        game: Some(game),
+        ..with_index(&idx)
+    };
+    codes(&rules, &format!("foo = {{ ref = {value} }}"), &opts).contains(&"CW246".to_string())
+}
+
+#[test]
+fn an_unset_variable_in_another_scope_is_cw246() {
+    for value in [
+        "ROOT.tresury",
+        "global.tresury",
+        "GER.tresury",
+        "42.tresury",
+        "FROM.controller.tresury",
+        "event_target:buyer.tresury",
+        "event_target:buyer.controller.tresury",
+        "var:tresury",
+        "var:buyer.tresury",
+        "ROOT.var:tresury",
+        "ROOT.tresury@GER",
+        "tresury@var:buyer",
+        "ROOT.tresury^0",
+        "\"ROOT.tresury\"",
+    ] {
+        assert!(reads_unset(value, Game::Hoi4), "{value}");
+        assert!(!reads_unset(value, Game::Stellaris), "{value}");
+    }
+}
+
+#[test]
+fn a_value_with_a_scope_that_may_be_set_is_clean() {
+    for value in [
+        "ROOT.treasury",
+        "ROOT.Treasury@GER",
+        "var:treasury",
+        "event_target:buyer.treasury",
+        "GER.faction_leader",
+        "GER.party_popularity@democratic",
+        // A scope is a number too: the ID of its country or state.
+        "FROM.FROM",
+        "ROOT.controller",
+        "event_target:buyer",
+        // Only the game can resolve these.
+        "constant:costs.tresury",
+        "token:tresury",
+        "$TAG$.tresury",
+        "[ROOT.GetTag].tresury",
+        "ROOT.tresury_[THIS.GetTag]",
+        "{ value = treasury multiply = 2 }",
+    ] {
+        assert!(!reads_unset(value, Game::Hoi4), "{value}");
+    }
+}
+
+/// What is reported for `foo = { effect }`.
+fn target_errors(effect: &str, opts: &Opts) -> Vec<String> {
+    let rules = r#"
+types = { type[foo] = { path = "game/common/foo" } }
+values = { value[variable] = { faction_leader opinion@enum[country_tags] } }
+scopes = { Country = { aliases = { country } } State = { aliases = { state } } }
+links = { controller = { output_scope = country input_scopes = state } }
+foo = { alias_name[effect] = alias_match_left[effect] }
+alias[effect:scope_field] = { alias_name[effect] = alias_match_left[effect] }
+alias[effect:transfer_state] = scope[any]
+alias[effect:add] = variable_field
+alias[effect:targets] = {
+    ## cardinality = 0..inf
+    scope[any]
+}
+"#;
+    let errors = validate(rules, &format!("foo = {{ {effect} }}"), opts).into_iter();
+    errors.map(|error| error.message).collect()
+}
+
+#[test]
+fn an_unset_variable_that_stands_for_a_scope_is_cw246() {
+    let mut idx = vars(&["treasury", "buyer"]);
+    idx.complete = true;
+    for (effect, unset) in [
+        ("var:byuer = { add = 1 }", "var:byuer"),
+        ("var:byuer^0 = { add = 1 }", "var:byuer"),
+        ("var:ROOT.byuer = { add = 1 }", "var:ROOT.byuer"),
+        ("var:byuer.controller = { add = 1 }", "var:byuer"),
+        ("var:buyer.byuer = { add = 1 }", "var:buyer.byuer"),
+        ("ROOT.var:byuer = { add = 1 }", "ROOT.var:byuer"),
+        ("transfer_state = var:byuer", "var:byuer"),
+        ("transfer_state = \"var:byuer\"", "var:byuer"),
+        ("targets = { var:buyer var:byuer }", "var:byuer"),
+        // A number field reads it too, and reports it once.
+        ("add = var:byuer", "var:byuer"),
+        ("add = var:byuer.treasury", "var:byuer"),
+        ("add = opinion@var:byuer", "var:byuer"),
+    ] {
+        let expected = [format!("The variable {unset} has not been set")];
+        let found = target_errors(effect, &with_index(&idx));
+        assert_eq!(found, expected, "{effect}");
+    }
+}
+
+#[test]
+fn a_variable_that_may_stand_for_a_scope_is_clean() {
+    let mut idx = vars(&["treasury", "buyer"]);
+    idx.complete = true;
+    for effect in [
+        "var:buyer = { add = 1 }",
+        "VAR:Buyer^0 = { add = 1 }",
+        "var:ROOT.buyer.controller = { add = 1 }",
+        "var:GER.buyer = { add = 1 }",
+        "transfer_state = var:faction_leader",
+        "transfer_state = var:buyer@GER",
+        "transfer_state = var:buyer^i",
+        "add = opinion@var:buyer",
+        // Only the game can resolve these.
+        "transfer_state = var:buyer_[THIS.GetTag]",
+        "transfer_state = var:$TARGET$",
+    ] {
+        let found = target_errors(effect, &with_index(&idx));
+        assert!(found.is_empty(), "{effect}: {found:?}");
+    }
+
+    let unset = "var:byuer = { add = 1 }";
+    let switched_off = Opts {
+        var_checks: false,
+        ..with_index(&idx)
+    };
+    assert!(target_errors(unset, &switched_off).is_empty());
+    let other_game = Opts {
+        game: Some(Game::Stellaris),
+        ..with_index(&idx)
+    };
+    assert!(target_errors(unset, &other_game).is_empty());
+    idx.complete = false;
+    assert!(target_errors(unset, &with_index(&idx)).is_empty());
+}
+
 #[test]
 fn numeric_value_is_never_cw246() {
     let c = codes(

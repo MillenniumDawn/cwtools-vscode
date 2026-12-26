@@ -110,6 +110,9 @@ fn unknown_names(
         .filter_map(|link| split_prefix(link).or_else(|| Some((bare?, link))))
         .filter(|(kind, name)| !may_exist(ctx, index, *kind, name))
         .map(|(kind, name)| unknown_name_error(ctx, kind, name, chain, place))
+        .chain(crate::rule_core::unset_variables(ctx, chain, || {
+            subject_and_range(ctx, chain, place).1
+        }))
         .collect()
 }
 
