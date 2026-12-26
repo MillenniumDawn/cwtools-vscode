@@ -710,11 +710,8 @@ mod tests {
             let expected = text.find(&**piece).unwrap() - text.find("first").unwrap();
             assert_eq!(offset(piece), expected, "{piece}");
         }
-        assert_eq!(
-            first.elements().commands.len() + first.elements().refs.len(),
-            0
-        );
         assert!(first.elements.is_none() && second.elements.is_some());
+        assert_eq!(file.entries.capacity(), 2);
     }
 
     #[test]

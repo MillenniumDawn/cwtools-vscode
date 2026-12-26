@@ -517,7 +517,10 @@ mod tests {
                 "v_l_english.yml",
                 "l_english:\n shared: \"base [ROOT.GetName]\"\n base_only: \"base [ROOT.GetFlag]\"\n",
             ),
-            ("v_l_german.yml", "l_german:\n base_only: \"b\"\n"),
+            (
+                "v_l_german.yml",
+                "l_german:\n shared: \"b\"\n base_only: \"b\"\n",
+            ),
         ]));
         let mut merged = workspace;
         merged.merge_from(&vanilla, None);
@@ -533,6 +536,7 @@ mod tests {
             merged.missing_synced_languages("ws_only"),
             vec![Lang::German]
         );
+        assert!(merged.missing_synced_languages("shared").is_empty());
         assert_eq!(command_text(&merged, "shared").unwrap(), "ROOT.GetMod");
         assert_eq!(command_text(&merged, "base_only").unwrap(), "ROOT.GetFlag");
         assert!(Arc::ptr_eq(
@@ -554,6 +558,37 @@ mod tests {
         english_only.merge_from(&vanilla, Some(&[Lang::English]));
         assert_eq!(english_only.languages_with_data(), &[Lang::English]);
         assert!(english_only.exists_any("base_only"));
+    }
+
+    #[test]
+    fn merge_from_skips_keys_of_languages_the_other_index_leaves_out() {
+        let mut merged = LocIndex::build(&service_from(&[(
+            "ws_l_english.yml",
+            "l_english:\n ws_only: \"w\"\n",
+        )]));
+        let base = LocIndex::build_scoped(
+            &service_from(&[
+                ("v_l_english.yml", "l_english:\n base_only: \"b\"\n"),
+                ("v_l_german.yml", "l_german:\n german_only: \"b\"\n"),
+            ]),
+            Some(&[Lang::English]),
+        );
+        merged.merge_from(&base, None);
+        assert!(merged.exists_any("base_only"));
+        assert!(!merged.exists_any("german_only"));
+    }
+
+    #[test]
+    fn cached_keys_count_for_their_language() {
+        let mut idx = LocIndex::build(&service_from(&[(
+            "ws_l_english.yml",
+            "l_english:\n both: \"x\"\n english: \"x\"\n",
+        )]));
+        let german = vec!["both".to_string(), "german".to_string()];
+        idx.merge_cached_keys(vec![(Lang::German, german)], None);
+        assert!(idx.missing_synced_languages("both").is_empty());
+        assert_eq!(idx.missing_synced_languages("english"), [Lang::German]);
+        assert_eq!(idx.missing_synced_languages("german"), [Lang::English]);
     }
 
     #[test]
@@ -636,6 +671,22 @@ mod tests {
             merged.commands("shared").is_none(),
             "workspace English without commands must not pick up vanilla's"
         );
+    }
+
+    #[test]
+    fn merge_from_adopts_commands_when_only_another_language_has_the_key() {
+        let mut merged = LocIndex::build(&service_from(&[(
+            "ws_l_german.yml",
+            "l_german:\n shared: \"plain\"\n",
+        )]));
+        merged.merge_from(
+            &LocIndex::build(&service_from(&[(
+                "v_l_english.yml",
+                "l_english:\n shared: \"[ROOT.GetName]\"\n",
+            )])),
+            None,
+        );
+        assert_eq!(command_text(&merged, "shared").unwrap(), "ROOT.GetName");
     }
 
     /// What the build must find, worked out one entry after the other in plain sets.

@@ -298,6 +298,13 @@ mod tests {
     }
 
     #[test]
+    fn spaces_around_a_key_are_not_part_of_it() {
+        let entries = parse_csv_loc_for_lang(" key ;Text;;;;", Lang::English);
+        assert_eq!(entries[0].key, "key");
+        assert_eq!(entries[0].desc_column, 6);
+    }
+
+    #[test]
     fn test_per_lang_english() {
         let entries = parse_csv_loc_for_lang(SAMPLE, Lang::English);
         assert_eq!(entries.len(), 3);
