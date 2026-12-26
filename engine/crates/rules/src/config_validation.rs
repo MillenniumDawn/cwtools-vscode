@@ -241,7 +241,8 @@ impl<'a> Collector<'a> {
                         if key == "modifiers" {
                             self.modifiers(&leaf.value);
                         }
-                        self.child(option, Some(owner));
+                        // Not the key, since `subtype[joint] = { }` defines the name.
+                        self.value(leaf, Some(owner));
                     }
                     Child::LeafValue(_) | Child::ConditionalParam(_) => {}
                 }
@@ -859,6 +860,21 @@ localisation_links = { }
         let errors = check("a = <focus.joint>\n");
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert_eq!(errors[0].code, "CW601");
+    }
+
+    /// An open file is checked against the rules as they were loaded, without what is typed since.
+    #[test]
+    fn a_subtype_is_not_reported_where_it_is_defined() {
+        let table = StringTable::new();
+        let types = |subtypes: &str| format!("types = {{ type[focus] = {{ {subtypes} }} }}\n");
+        let mut loaded = ast_to_ruleset(&parse_string(&types("path = \"a\""), &table), &table);
+        loaded.reindex();
+        let typed =
+            types("subtype[joint] = { }\n## only_if_not = { jiont }\nsubtype[shared] = { }");
+        let files = [(PathBuf::from("a.cwt"), parse_string(&typed, &table))];
+        let errors = validate_ruleset_references(&files, &loaded, &table);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].message.contains("jiont"), "{errors:?}");
     }
 
     #[test]

@@ -54,7 +54,7 @@ const BLOCK_OPTIONS: [(&str, &[&str]); 5] = [
 ];
 
 /// Those of a `##` comment.
-const COMMENT_OPTIONS: [&str; 21] = [
+const COMMENT_OPTIONS: [&str; 22] = [
     "cardinality",
     "severity",
     "scope",
@@ -64,6 +64,7 @@ const COMMENT_OPTIONS: [&str; 21] = [
     "error_if_only_match",
     "default_bool",
     "required_instances",
+    "required_any_instance",
     "outgoingReferenceLabel",
     "incomingReferenceLabel",
     "type_key_filter",
