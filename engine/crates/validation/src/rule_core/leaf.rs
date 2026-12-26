@@ -72,18 +72,41 @@ pub(super) fn check_variable_get(
     }
 }
 
-fn texture_sibling_exists(candidate: &str, file_index: &cwtools_index::FileIndex) -> bool {
-    let swap = if ends_with_ci(candidate, ".dds") {
+/// Whether `path` is a file, or a texture that is there as `.dds` instead of `.tga` or the
+/// other way round.
+pub(crate) fn texture_exists(files: &cwtools_index::FileIndex, path: &str) -> bool {
+    if files.contains(path) {
+        return true;
+    }
+    let swap = if ends_with_ci(path, ".dds") {
         ".tga"
-    } else if ends_with_ci(candidate, ".tga") {
+    } else if ends_with_ci(path, ".tga") {
         ".dds"
     } else {
         return false;
     };
-    let mut sibling = candidate.to_ascii_lowercase();
-    sibling.truncate(sibling.len() - 4);
-    sibling.push_str(swap);
-    file_index.contains(&sibling)
+    files.contains(&format!("{}{swap}", &path[..path.len() - swap.len()]))
+}
+
+/// The error for a file that is not there. `on_disk` is what it is called in another case.
+pub(crate) fn missing_file_error(
+    ctx: &ValidationCtx,
+    path: &str,
+    on_disk: Option<&str>,
+    pos: SourceRange,
+) -> ValidationError {
+    let error = ValidationError::from_code(
+        &error_codes::CW113_MISSING_FILE,
+        ctx.file_path,
+        pos.start.line,
+        pos.start.col,
+        &[path],
+    )
+    .with_end(pos.end);
+    match on_disk {
+        Some(on_disk) => error.with_related(format!("indexed as {on_disk}"), pos),
+        None => error,
+    }
 }
 
 pub(super) fn missing_value_quotes(opts: &Options, value: &Value) -> bool {
@@ -194,23 +217,9 @@ pub(super) fn validate_leaf(
                             && idx
                                 .file_index
                                 .resolve_relative(ctx.logical_path, &rel_value);
-                        if !idx.file_index.contains(candidate)
-                            && !texture_sibling_exists(candidate, &idx.file_index)
-                            && !asset_relative
-                        {
-                            let code = &error_codes::CW113_MISSING_FILE;
-                            let mut err = ValidationError::from_code(
-                                code,
-                                file_path,
-                                leaf.pos.start.line,
-                                leaf.pos.start.col,
-                                &[candidate],
-                            )
-                            .with_end(leaf.pos.end);
-                            if let Some(on_disk) = idx.file_index.on_disk_case(candidate) {
-                                err = err.with_related(format!("indexed as {on_disk}"), leaf.pos);
-                            }
-                            errors.push(err);
+                        if !texture_exists(&idx.file_index, candidate) && !asset_relative {
+                            let on_disk = idx.file_index.on_disk_case(candidate);
+                            errors.push(missing_file_error(ctx, candidate, on_disk, leaf.pos));
                         }
                     }
                 });
@@ -520,7 +529,7 @@ fn type_field_name(type_type: &TypeType) -> &str {
 /// The name `value` looks up, when no loaded file defines an instance of the type and its
 /// subtype by it. `None` also when that cannot be known: no base game, or a name built at run
 /// time.
-pub(super) fn missing_instance<'v>(
+pub(crate) fn missing_instance<'v>(
     ctx: &ValidationCtx,
     type_type: &TypeType,
     value: &'v str,

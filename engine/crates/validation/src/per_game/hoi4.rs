@@ -1,6 +1,7 @@
 mod at_constants;
 mod bop;
 pub(super) mod events;
+pub(super) mod leader_pictures;
 pub(super) mod map_rows;
 mod mio;
 pub(super) mod outer_names;

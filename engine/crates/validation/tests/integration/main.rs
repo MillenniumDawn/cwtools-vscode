@@ -24,6 +24,7 @@ mod filepath_texture;
 mod gfx_gui_sprites;
 mod gui_music_enum_false_positives;
 mod inline_script_expansion;
+mod leader_pictures;
 mod leafvalue_cardinality;
 mod localisation_field;
 mod log_modifiers;

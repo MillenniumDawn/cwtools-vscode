@@ -18,6 +18,7 @@ pub fn seed_comparison_literals(table: &cwtools_string_table::string_table::Stri
     let _ = stellaris::Keys::new(table);
     let _ = hoi4::redundant_block_defaults(table);
     let _ = hoi4::equipment_icon_keys(table);
+    let _ = hoi4::leader_pictures::effects_and_fields(table);
     let _ = hoi4::prefixed_names::event_target_fields(table);
 }
 
@@ -69,6 +70,7 @@ pub(crate) fn run_game_validators(
             hoi4::outer_names::check(ctx, &mut errors);
             hoi4::map_rows::check(ctx, &mut errors);
             hoi4::events::check(ctx, &mut errors);
+            hoi4::leader_pictures::check(ctx, &mut errors);
             hoi4::prefixed_names::check(ctx, reported, &mut errors);
         }
         _ => {}
