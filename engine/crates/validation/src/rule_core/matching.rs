@@ -621,6 +621,15 @@ pub(super) fn get_rule_key(rule_type: &RuleType) -> Option<&str> {
     }
 }
 
+/// Whether the rule takes any name as its key, as `value_set[variable] = ...` does.
+pub(super) fn takes_any_name(rule_type: &RuleType) -> bool {
+    matches!(
+        rule_type,
+        RuleType::LeafRule { left, .. } | RuleType::NodeRule { left, .. }
+            if matches!(left, NewField::VariableSetField(_) | NewField::VariableGetField(_))
+    )
+}
+
 fn field_to_key(field: &NewField) -> Option<&str> {
     match field {
         NewField::SpecificField(s) => Some(s.as_str()),

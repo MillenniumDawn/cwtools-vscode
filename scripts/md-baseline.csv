@@ -282,6 +282,10 @@ common/decisions/Bosnia.txt,1353,Information,CW272,This is a deprecated command.
 common/decisions/Bosnia.txt,1374,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/decisions/Bosnia.txt,1402,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/decisions/Bosnia.txt,1423,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/decisions/Czech_Republic.txt,7615,Warning,CW242,"Field 'value' appears 0 time(s), expected at least 1"
+common/decisions/Czech_Republic.txt,7617,Error,CW263,Unexpected field 'val'
+common/decisions/Czech_Republic.txt,7666,Warning,CW242,"Field 'value' appears 0 time(s), expected at least 1"
+common/decisions/Czech_Republic.txt,7668,Error,CW263,Unexpected field 'val'
 common/decisions/Denmark.txt,582,Warning,CW100,Localisation key max_dig_in_tt is not defined for any language
 common/decisions/Denmark.txt,757,Warning,CW100,Localisation key max_dig_in_tt is not defined for any language
 common/decisions/EH_decisions.txt,1423,Warning,CW242,"Field 'rotation' appears 0 time(s), expected at least 1"
@@ -1619,6 +1623,8 @@ common/scripted_effects/99_CZE_scripted_effects.txt,1525,Warning,CW100,Localisat
 common/scripted_effects/99_CZE_scripted_effects.txt,3121,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_CZE_scripted_effects.txt,3194,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_CZE_scripted_effects.txt,3264,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/scripted_effects/99_CZE_scripted_effects.txt,3368,Warning,CW242,"Field 'value' appears 0 time(s), expected at least 1"
+common/scripted_effects/99_CZE_scripted_effects.txt,3370,Error,CW263,Unexpected field 'val'
 common/scripted_effects/99_CZE_scripted_effects.txt,3605,Error,CW240,"Field 'days' has value 'CZE_skoda_sale_duration', expected Int { min: -2147483648, max: 2147483647 }"
 common/scripted_effects/99_IRQ_scripted_effects.txt,4458,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_IRQ_scripted_effects.txt,4476,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
