@@ -1,3 +1,4 @@
+mod at_constants;
 mod bop;
 pub(super) mod map_rows;
 mod mio;
@@ -73,6 +74,7 @@ pub fn validate_hoi4(
         warn_redundant_default(block, &defaults, ast, table, file_path, &mut redundant);
     });
     errors.append(&mut redundant);
+    at_constants::check(ast, table, file_path, errors);
     bop::check(ast, table, file_path, errors);
     mio::check(ast, table, file_path, logical_path, errors);
 }

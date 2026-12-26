@@ -95,6 +95,13 @@ pub const CW100_MISSING_LOCALISATION: ErrorCode = ErrorCode {
     message_template: "Localisation key {} is not defined for {}",
 };
 
+/// A HOI4 `@name` that its file does not define. F# `UndefinedVariable`.
+pub const CW101_UNDEFINED_CONSTANT: ErrorCode = ErrorCode {
+    id: "CW101",
+    severity: ErrorSeverity::Error,
+    message_template: "Constant {} is not defined in this file",
+};
+
 pub const CW104_INCORRECT_TRIGGER_SCOPE: ErrorCode = ErrorCode {
     id: "CW104",
     severity: ErrorSeverity::Error,
@@ -839,6 +846,7 @@ macro_rules! catalog {
 catalog![
     CW001_PARSE_ERROR,
     CW100_MISSING_LOCALISATION,
+    CW101_UNDEFINED_CONSTANT,
     CW104_INCORRECT_TRIGGER_SCOPE,
     CW105_INCORRECT_EFFECT_SCOPE,
     CW106_INCORRECT_SCOPE_SCOPE,
