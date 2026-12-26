@@ -301,6 +301,7 @@ The largest areas are directory modules, each a thin `mod`/`lib` over focused fi
 - `game/src/scope_engine/`: `engine` (`ScopeId`/`ScopeContext`/transitions)
   over `mod`.
 - `lsp/src/completion/`: `request` (the `textDocument/completion` handler),
+  `gui_entries` (the entries of a HOI4 scripted GUI),
   `builders` (item construction), `filter` (ranking and subsequence prefilter),
   `snippets`, `scope_names`, `cwt` (completion inside the rules files
   themselves), `loc_keys` (the prefix-searchable view of the loc-key union),
@@ -320,6 +321,8 @@ The largest areas are directory modules, each a thin `mod`/`lib` over focused fi
   server-wide state `main` used to carry inline.
 - `lsp/src/cursor.rs`: cursor resolution types and rule→hint mapping (shared by
   hover, goto, rename).
+- `lsp/src/gui_elements.rs`: the buttons, icons and texts in the window of a HOI4 scripted
+  GUI (shared by completion and goto).
 - `info/src/`: `position` (element-at-cursor), `references` (reverse type-ref
   index), `lib` (InfoService + FileInfo).
 - `driver/src/`: `lib` (`Session`, discovery and the parse cache), `base_game` (the base

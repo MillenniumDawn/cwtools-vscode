@@ -12,7 +12,7 @@ use tower_lsp::lsp_types::*;
 use cwtools_game::scope_engine::{SCOPE_ANY, ScopeId};
 use cwtools_game::scope_registry::ScopeRegistry;
 use cwtools_info::{InfoService, skip_root_key_matches};
-use cwtools_parser::ast::{Child, ParsedFile, SourcePos, Value as AstValue};
+use cwtools_parser::ast::ParsedFile;
 use cwtools_rules::rules_types::{
     MatchKind, NewField, PatternKind, RootRule, RuleSet, RuleType, SkipRootKey, SubTypeDefinition,
     TypeDefinition, TypeType, ValueType,
@@ -27,6 +27,7 @@ use super::snippets::{
     alias_completion_snippet, generate_named_snippet, leaf_right_placeholder, quote_if_needed,
 };
 use super::sort_for_kind;
+use crate::cursor::open_blocks;
 use crate::state::{Modifier, ModifierScopes};
 
 type ScopeCtx<'a> = Option<(ScopeId, &'a ScopeRegistry)>;
@@ -1812,34 +1813,6 @@ fn value_completions_with<'a>(
     (items, flt.dropped())
 }
 
-/// The keys of the blocks around `cursor`, outermost first. `None` where a value is due, so
-/// that no block can start.
-fn keys_around(file: &ParsedFile, table: &StringTable, cursor: (u32, u16)) -> Option<Vec<String>> {
-    let at = |pos: SourcePos| (pos.line, pos.col);
-    let mut keys = Vec::new();
-    let mut children = &file.root_children[..];
-    while let Some((leaf, key)) = children.iter().rev().find_map(|child| {
-        let Child::Leaf(idx) = child else { return None };
-        let leaf = &file.arena.leaves[*idx as usize];
-        let (line, col) = at(leaf.pos.start);
-        if cursor <= (line, col) || at(leaf.value_pos.end) < cursor {
-            return None;
-        }
-        let key = table.get_string(leaf.key.normal)?;
-        let past_key = (line, col + key.chars().count() as u16) < cursor;
-        past_key.then_some((leaf, key))
-    }) {
-        match &leaf.value {
-            AstValue::Clause(nested) if at(leaf.value_pos.start) < cursor => {
-                keys.push(key);
-                children = nested;
-            }
-            _ => return None,
-        }
-    }
-    Some(keys)
-}
-
 /// What can open a block at `cursor`, going by the types of the file. That is for where no rule
 /// applies: at the outermost level, and in a word that only wraps the blocks of a type, such as
 /// `characters = { ... }`. `None` when no type covers the file.
@@ -1860,7 +1833,7 @@ pub(crate) fn root_type_snippets(
         .filter(|td| matches_path(&td.path_options))
         .peekable();
     types.peek()?;
-    let Some(around) = keys_around(file, table, cursor) else {
+    let Some(around) = open_blocks(file, table, cursor) else {
         return Some((Vec::new(), 0));
     };
 
@@ -1874,7 +1847,7 @@ pub(crate) fn root_type_snippets(
         if !passed
             .iter()
             .zip(&around)
-            .all(|(skip, key)| skip_root_key_matches(skip, key))
+            .all(|(skip, (key, _))| skip_root_key_matches(skip, key))
         {
             continue;
         }

@@ -810,6 +810,11 @@ impl TypeIndex {
         found.into_iter().map(|index| &entries[index]).collect()
     }
 
+    /// Whether the base game has the file `uri`, not the mod.
+    pub fn is_base_game_file(&self, uri: &str) -> bool {
+        self.base_game_uris.contains(uri)
+    }
+
     /// Drain the names that came or went since the last drain. Opposing changes
     /// within a file replacement cancel out, so an unchanged set of exports gives none.
     pub fn take_instance_name_changes(&self) -> InstanceNames {
