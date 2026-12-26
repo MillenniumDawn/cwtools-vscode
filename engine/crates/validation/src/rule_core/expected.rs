@@ -58,6 +58,7 @@ pub(super) fn expected(ctx: &ValidationCtx, field: &NewField, actual: &str) -> S
         NewField::LocalisationField { .. } => "a localisation key".into(),
         NewField::FilepathField { .. } => "a file path".into(),
         NewField::IconField(folder) => format!("the name of an image in {folder}"),
+        NewField::AliasValueKeysField(category) => format!("a name from '{category}'"),
         _ => "another value".into(),
     }
 }

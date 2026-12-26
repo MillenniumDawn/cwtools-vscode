@@ -146,6 +146,11 @@ fn an_unexpected_value_names_what_the_field_takes() {
             "{ a }",
             "the name of an image in gfx/things",
         ),
+        (
+            "alias_keys_field[modifier]",
+            "{ a }",
+            "a name from 'modifier'",
+        ),
     ] {
         let actual = if value.starts_with('{') {
             "{...}"
