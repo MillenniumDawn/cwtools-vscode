@@ -184,6 +184,12 @@ pub struct FileInfo {
     pub export_instance_names: HashSet<String>,
 }
 
+/// Whether a namespace of `defined_variables_ns` holds variables or `@` constants. The others hold
+/// the rest of the names a file defines for a `value[...]` rule, such as MIO trait tokens.
+fn is_variable_namespace(namespace: &str) -> bool {
+    matches!(namespace, "variable" | "@")
+}
+
 /// One definition of a variable, as `find_variable_definitions` answers it:
 /// the file and where in it. The value stays in that file's
 /// `defined_variables_ns`, so it is stored once; `variable_values` reads it
@@ -530,7 +536,9 @@ impl InfoService {
         let uri_arc: Arc<str> = Arc::from(uri);
         for (ns, vars) in &info.defined_variables_ns {
             for v in vars {
-                *self.variable_counts.entry(v.name.clone()).or_insert(0) += 1;
+                if is_variable_namespace(ns) {
+                    *self.variable_counts.entry(v.name.clone()).or_insert(0) += 1;
+                }
                 self.variable_defs
                     .entry(v.name.to_ascii_lowercase())
                     .or_default()
@@ -538,7 +546,7 @@ impl InfoService {
                         uri: Arc::clone(&uri_arc),
                         location: v.location,
                     });
-                if ns != "@" {
+                if ns == "variable" {
                     Arc::make_mut(&mut self.type_index)
                         .var_index
                         .add_name(&v.name);
@@ -799,7 +807,9 @@ impl InfoService {
             let mut cleared_defs: HashSet<String> = HashSet::new();
             for (ns, vars) in &info.defined_variables_ns {
                 for v in vars {
-                    if let Some(count) = self.variable_counts.get_mut(&v.name) {
+                    if is_variable_namespace(ns)
+                        && let Some(count) = self.variable_counts.get_mut(&v.name)
+                    {
                         *count -= 1;
                         if *count == 0 {
                             self.variable_counts.remove(&v.name);
@@ -814,7 +824,7 @@ impl InfoService {
                             self.variable_defs.remove(&lower);
                         }
                     }
-                    if ns != "@" {
+                    if ns == "variable" {
                         Arc::make_mut(&mut self.type_index)
                             .var_index
                             .remove_name(&v.name);
@@ -2144,6 +2154,34 @@ alias[effect:set_variable] = {
         assert!(svc.type_index.var_index.contains("real_var"));
         assert!(!svc.type_index.var_index.contains("@my_at"));
         assert!(!svc.type_index.var_index.contains("my_at"));
+    }
+
+    #[test]
+    fn only_variables_and_constants_count_as_variables() {
+        let table = StringTable::new();
+        let rules = "types = { type[org] = { path = \"game/common/foo\" } }\n\
+            org = {\n\ttoken = value_set[trait_token]\n\tsize = value_set[variable]\n}\n";
+        let ruleset =
+            cwtools_rules::rules_converter::ast_to_ruleset(&parse_string(rules, &table), &table);
+        let script = "@cap = 5\nan_org = { token = a_trait size = a_size }";
+        let mut svc = InfoService::new();
+        svc.index_file_with_path(
+            "f.txt",
+            &parse_string(script, &table),
+            &table,
+            &ruleset,
+            "game/common/foo/f.txt",
+        );
+        let mut names: Vec<_> = svc.variable_counts.keys().collect();
+        names.sort_unstable();
+        assert_eq!(names, ["@cap", "a_size"]);
+        assert!(svc.type_index.var_index.contains("a_size"));
+        assert!(!svc.type_index.var_index.contains("a_trait"));
+        assert_eq!(svc.find_variable_definitions("a_trait").len(), 1);
+
+        svc.clear_file("f.txt");
+        assert!(svc.variable_counts.is_empty());
+        assert!(svc.type_index.var_index.is_empty());
     }
 
     #[test]

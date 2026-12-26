@@ -954,6 +954,7 @@ mod tests {
             \tname = localisation\n\
             \tpicture = filepath\n\
             \tamount = variable_field\n\
+            \tcheck = {\n\t\tvalue[variable] = int\n\t}\n\
             }\n";
         let table = StringTable::new();
         let parsed = parse_string(rules_text, &table);
@@ -995,6 +996,10 @@ mod tests {
             (
                 "picture = \"gfx/flags/big o|\"",
                 &["picture = \"gfx/flags/big one.dds\""],
+            ),
+            (
+                "check = { FRA.trea| > 5 }",
+                &["check = { FRA.treasury > 5 }"],
             ),
             ("amount = @c|", &["amount = @cap"]),
             ("amount = 0.|", &[]),

@@ -60,6 +60,9 @@ pub struct ScopeRegistry {
     pub data_links: Vec<(DataSource, ScopeId)>,
     pub links: FxHashMap<String, ScopeLink>,
     pub prefix_links: Vec<(String, ScopeLink)>,
+    /// The `links` a script can write as a scope, such as `owner`. Not those that stand for data,
+    /// such as `country` for any country tag, nor the iterators `from_config` adds.
+    pub scope_words: Vec<String>,
 }
 
 impl ScopeRegistry {
@@ -215,7 +218,11 @@ impl ScopeRegistry {
             match &li.prefix {
                 Some(p) => reg.prefix_links.push((p.to_ascii_lowercase(), link)),
                 None => {
-                    reg.links.insert(li.name.to_ascii_lowercase(), link);
+                    let name = li.name.to_ascii_lowercase();
+                    if !li.from_data {
+                        reg.scope_words.push(name.clone());
+                    }
+                    reg.links.insert(name, link);
                 }
             }
         }
