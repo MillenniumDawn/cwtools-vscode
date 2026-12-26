@@ -1,5 +1,7 @@
 ### Unreleased
 
+### 4.2.3
+
 * CI: a pull request that changes the engine runs 10 jobs instead of 21, and one that leaves the engine alone runs 7 or 8. The same checks run in fewer jobs: the three diagnostics guards share one build, the Linux engine tests run once under coverage, and `PR checks` posts the coverage comment.
 * The commands inside a base-game localisation text are no longer checked where a mod uses the text (CW226, CW260, CW266, CW283). A mod cannot fix them. The editor checked them, `cwtools validate --vanilla` only did on its first run, so the results changed once the base game was cached.
 * Checking a whole mod is about 9% faster on Millennium Dawn, with the same results.
