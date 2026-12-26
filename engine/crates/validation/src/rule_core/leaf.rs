@@ -10,7 +10,7 @@ use cwtools_string_table::string_table::StringTable;
 use crate::common::*;
 use crate::ctx::ValidationCtx;
 use crate::loc_field::validate_localisation_field;
-use crate::scope::scope_target_error;
+use crate::scope::{ScopeData, scope_target_error};
 use cwtools_error_codes as error_codes;
 
 use super::children::validate_math_clause;
@@ -530,11 +530,14 @@ pub(super) fn missing_instance_error(
     .with_end(pos.end)
 }
 
-/// Whether every error in a failed overload says that a name is not defined.
+/// Whether every error in a failed overload says that a name is not defined or that it is
+/// another scope.
 pub(super) fn only_unknown_names(errors: &[ValidationError]) -> bool {
     errors.iter().all(|error| {
         [
             error_codes::CW222_UNDEFINED_EVENT.id,
+            error_codes::CW243_TARGET_WRONG_SCOPE.id,
+            error_codes::CW245_ERROR_IN_TARGET.id,
             error_codes::CW292_UNKNOWN_COUNTRY_TAG.id,
             error_codes::CW500_TYPE_NOT_FOUND.id,
         ]
@@ -543,9 +546,19 @@ pub(super) fn only_unknown_names(errors: &[ValidationError]) -> bool {
     })
 }
 
-/// Whether `rule` takes `value` without knowing it: a `value[...]` name that
-/// nothing sets, or a bare number where a scope can go. Such a match must not
-/// hide a `<type>` or country tag overload that looked the name up in vain.
+/// Whether a failed overload says that the value is another scope. That tells more than that
+/// no `<state>` is called `THIS`.
+pub(super) fn is_wrong_scope(errors: &[ValidationError]) -> bool {
+    errors.iter().all(|error| {
+        error.code == Some(error_codes::CW243_TARGET_WRONG_SCOPE.id)
+            || error.code == Some(error_codes::CW245_ERROR_IN_TARGET.id)
+    })
+}
+
+/// Whether `rule` takes `value` without knowing it: a `value[...]` name that nothing
+/// sets, a number that is no state where a scope can go, or anything but a tag where a tag
+/// goes. Such a match must not hide a `<type>`, scope or country tag overload that looked the
+/// name up in vain.
 pub(super) fn accepts_unknown_name(ctx: &ValidationCtx, rule: &RuleType, value: &Value) -> bool {
     matches!(rule, RuleType::LeafRule { right, .. } if field_accepts_unknown_name(ctx, right, value))
 }
@@ -574,7 +587,17 @@ pub(super) fn field_accepts_unknown_name(
         return false;
     }
     match (field, value) {
-        (NewField::ScopeField(_), Value::Int(_)) => true,
+        (NewField::ScopeField(_), Value::Int(id)) => {
+            !index.instances("state").is_empty() && !index.contains("state", &id.to_string())
+        }
+        (NewField::ValueField(ValueType::Enum(name)), _) if name == COUNTRY_TAGS => {
+            with_leaf_value_str(value, ctx.table, |raw| {
+                !index
+                    .complex_enum_values
+                    .contains(name, &unquote(raw).to_ascii_uppercase())
+            })
+        }
+        (NewField::VariableGetField(namespace), Value::Int(_)) => namespace == "variable",
         (NewField::VariableGetField(namespace), Value::String(_) | Value::QString(_)) => {
             with_leaf_value_str(value, ctx.table, |raw| {
                 let name = unquote(raw);
@@ -639,7 +662,11 @@ pub(super) fn field_scope_error(
                     .type_index
                     .is_some_and(|idx| idx.var_index.contains(name))
         };
-        scope_target_error(sc, target, expected, is_variable, pos, ctx.file_path)
+        let data = ScopeData {
+            game: ctx.game,
+            type_index: ctx.type_index,
+        };
+        scope_target_error(sc, target, expected, data, is_variable, pos, ctx.file_path)
     })
 }
 

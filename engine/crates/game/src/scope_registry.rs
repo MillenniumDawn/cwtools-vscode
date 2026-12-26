@@ -27,10 +27,37 @@ pub struct ScopeDefOwned {
     pub subscope_of: Vec<ScopeId>,
 }
 
+/// Where a `from_data` link takes its names from.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DataSource {
+    /// `<state>`
+    Type(String),
+    /// `enum[country_tags]`
+    Enum(String),
+    /// `value[character_token]`
+    ValueSet(String),
+}
+
+impl DataSource {
+    fn parse(source: &str) -> Option<Self> {
+        let within = |open, close| {
+            let name: &str = source.strip_prefix(open)?.strip_suffix(close)?;
+            Some(name.trim().to_string())
+        };
+        within("<", ">")
+            .map(Self::Type)
+            .or_else(|| within("enum[", "]").map(Self::Enum))
+            .or_else(|| within("value[", "]").map(Self::ValueSet))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ScopeRegistry {
     pub by_id: FxHashMap<ScopeId, ScopeDefOwned>,
     pub by_name: FxHashMap<String, ScopeId>,
+    /// The `from_data` links without a prefix: the names of a source are scopes
+    /// themselves, as the country tag `GER` is.
+    pub data_links: Vec<(DataSource, ScopeId)>,
     pub links: FxHashMap<String, ScopeLink>,
     pub prefix_links: Vec<(String, ScopeLink)>,
 }
@@ -173,6 +200,13 @@ impl ScopeRegistry {
                     })
                 })
                 .collect();
+            if li.from_data
+                && li.prefix.is_none()
+                && let Some(target) = target
+            {
+                let sources = li.data_source.iter().filter_map(|s| DataSource::parse(s));
+                reg.data_links.extend(sources.map(|s| (s, target)));
+            }
             let link = ScopeLink {
                 valid_scopes: valid,
                 target,
@@ -214,7 +248,7 @@ impl ScopeRegistry {
 
 #[cfg(test)]
 mod tests {
-    use super::{LinkInput, ScopeInput, ScopeRegistry};
+    use super::{DataSource, LinkInput, ScopeInput, ScopeRegistry};
     use crate::constants::Game;
 
     fn country_only() -> Vec<ScopeInput> {
@@ -258,6 +292,35 @@ mod tests {
         let owner = reg.links.get("owner").expect("owner link resolves");
         assert_eq!(owner.target, Some(country));
         assert_eq!(owner.valid_scopes, vec![country]);
+    }
+
+    #[test]
+    fn names_from_the_data_lead_to_the_scope_of_their_link() {
+        let link = |prefix: Option<&str>, output_scope: Option<&str>| LinkInput {
+            name: "link".to_string(),
+            output_scope: output_scope.map(str::to_string),
+            input_scopes: Vec::new(),
+            prefix: prefix.map(str::to_string),
+            from_data: true,
+            data_source: ["<state>", "enum[tags]", "value[tokens]", "state"]
+                .map(str::to_string)
+                .to_vec(),
+        };
+        let links = [
+            link(None, Some("country")),
+            link(Some("var:"), Some("country")),
+            link(None, None),
+        ];
+        let reg = ScopeRegistry::from_config(&country_only(), &links, Game::Hoi4);
+        let country = reg.id_of("country").expect("country resolves");
+        assert_eq!(
+            reg.data_links,
+            [
+                (DataSource::Type("state".to_string()), country),
+                (DataSource::Enum("tags".to_string()), country),
+                (DataSource::ValueSet("tokens".to_string()), country),
+            ]
+        );
     }
 
     #[test]

@@ -342,6 +342,8 @@ common/decisions/SubjectsOfRussia.txt,3294,Information,CW272,'is_puppet' is ofte
 common/decisions/Sudan.txt,1040,Information,CW272,This can fail to carry over the control. Use 'transfer_state' unless transferring ownership w/o control.
 common/decisions/Tajikistan.txt,2355,Information,CW272,This can fail to carry over the control. Use 'transfer_state' unless transferring ownership w/o control.
 common/decisions/Turkey.txt,52,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/decisions/UnitedArabRepublic.txt,1029,Error,CW243,"Target ""THIS"" has incorrect scope. Is state but expect country"
+common/decisions/UnitedArabRepublic.txt,934,Error,CW243,"Target ""THIS"" has incorrect scope. Is state but expect country"
 common/decisions/categories/00_decision_categories.txt,204,Warning,CW100,Localisation key LAR_recruitment_europe is not defined for any language
 common/decisions/categories/00_decision_categories.txt,216,Warning,CW100,Localisation key LAR_recruitment_north_america is not defined for any language
 common/decisions/categories/00_decision_categories.txt,228,Warning,CW100,Localisation key LAR_recruitment_south_america is not defined for any language

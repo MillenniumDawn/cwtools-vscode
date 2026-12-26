@@ -12,7 +12,7 @@ use std::sync::{Arc, LazyLock};
 use crate::common::*;
 use crate::ctx::ValidationCtx;
 use crate::inline_script;
-use crate::scope::{enter_block_scope, scope_matches_required};
+use crate::scope::{BlockKey, enter_block_scope, scope_matches_required};
 use cwtools_error_codes as error_codes;
 
 const INLINE_SCRIPT: &str = "inline_script";
@@ -20,7 +20,7 @@ const INLINE_SCRIPT: &str = "inline_script";
 use super::alias::validate_alias_usage;
 use super::leaf::{
     accepts_unknown_name, check_modifier_value, check_required_instances, check_variable_get,
-    field_accepts_unknown_name, field_matches_value, field_scope_error, is_off_map,
+    field_accepts_unknown_name, field_matches_value, field_scope_error, is_off_map, is_wrong_scope,
     missing_instance, missing_instance_error, missing_value_quotes, only_unknown_names,
     validate_leaf, value_quote_error,
 };
@@ -163,11 +163,7 @@ fn validate_leaf_against_rule<'a>(
             } else if let Value::Clause(clause_children) = &leaf.value {
                 let saved = scope_context.as_ref().map(|sc| sc.save());
                 if let Some(sc) = scope_context.as_mut() {
-                    // A free-text key may match an instance's name without naming a scope.
-                    let instances = ctx
-                        .type_index
-                        .filter(|_| !matches!(left, NewField::ScalarField));
-                    enter_block_scope(sc, key, opts, ctx.game, false, instances);
+                    enter_block_scope(sc, key, BlockKey::of(left), opts, ctx.game, ctx.type_index);
                 }
                 validate_children(
                     ctx,
@@ -273,9 +269,12 @@ fn pick_best_candidate<F, G>(
                 unknown_name = Some(temp.clone());
             }
             let shape_mismatch = named_block && !matches!(rule, RuleType::NodeRule { .. });
+            let rank = |shape_mismatch, errors: &[ValidationError]| {
+                (shape_mismatch, errors.len(), !is_wrong_scope(errors))
+            };
             if best
                 .as_ref()
-                .is_none_or(|(prev, rows)| (shape_mismatch, temp.len()) < (*prev, rows.len()))
+                .is_none_or(|(prev, rows)| rank(shape_mismatch, &temp) < rank(*prev, rows))
             {
                 best = Some((shape_mismatch, std::mem::take(&mut temp)));
             }

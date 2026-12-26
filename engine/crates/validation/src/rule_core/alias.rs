@@ -9,12 +9,12 @@ use smallvec::SmallVec;
 
 use crate::common::*;
 use crate::ctx::ValidationCtx;
-use crate::scope::{enter_block_scope, scope_matches_required};
+use crate::scope::{BlockKey, enter_block_scope, scope_matches_required};
 use cwtools_error_codes as error_codes;
 
 use super::children::{rule_right_is_math_expr, validate_children};
 use super::leaf::{
-    accepts_unknown_name, check_required_instances, is_modifier_switch_or_variable,
+    accepts_unknown_name, check_required_instances, is_modifier_switch_or_variable, is_wrong_scope,
     only_unknown_names, unknown_country_tag, unknown_country_tag_error, validate_leaf,
 };
 use super::matching::{
@@ -128,7 +128,9 @@ fn collect_overloads<'a>(
                 PatternMatch::No => {}
             }
         }
+        // A block of its own, `capital_scope = { }`, says which scopes may use it.
         if let Some(sf_idx) = cat.scope_field_idx
+            && !overloads.iter().any(|((rule, _), _)| is_block_rule(rule))
             && is_scope_key(key, ruleset, type_index)
         {
             push_overload(
@@ -342,19 +344,15 @@ fn validate_alias_usage_uncached<'a>(
     {
         let reg = sc.registry.as_ref();
         let current = sc.current();
-        let mut any_confident = false;
-        let mut any_ok = false;
-        for &((_, opts), confident) in &overloads_conf {
-            if !confident {
-                continue;
-            }
-            any_confident = true;
-            if scope_matches_required(current, reg, &opts.required_scopes) {
-                any_ok = true;
-                break;
-            }
-        }
-        if any_confident && !any_ok {
+        let wrong_scope = |(rule, confident): &(&(RuleType, Options), bool)| {
+            *confident && !scope_matches_required(current, reg, &rule.1.required_scopes)
+        };
+        let confident = overloads_conf.iter().filter(|(_, c)| *c).count();
+        let wrong = overloads_conf.iter().filter(|o| wrong_scope(o)).count();
+        if 0 < wrong && wrong < confident {
+            // An overload for another scope would accept what the ones for this scope reject.
+            overloads_conf.retain(|o| !wrong_scope(o));
+        } else if 0 < wrong {
             let mut expected: Vec<String> = overloads_conf
                 .iter()
                 .filter(|(_, c)| *c)
@@ -440,7 +438,7 @@ fn validate_alias_usage_uncached<'a>(
                 if let Some(children) = children {
                     let saved = scope_context.as_ref().map(|sc| sc.save());
                     if let Some(sc) = scope_context.as_mut() {
-                        enter_block_scope(sc, key, opts, ctx.game, true, ctx.type_index);
+                        enter_block_scope(sc, key, BlockKey::Scope, opts, ctx.game, ctx.type_index);
                     }
                     let loop_var_base = ctx.loop_vars.borrow().len();
                     let seeded = collect_loop_vars(alias_inner, children, ctx.ast, table);
@@ -524,7 +522,9 @@ fn validate_alias_usage_uncached<'a>(
             }
             Some(b)
                 if b.len() < temp.len()
-                    || (b.len() == temp.len() && first_failure(b) >= first_failure(&temp)) => {}
+                    || (b.len() == temp.len()
+                        && (first_failure(b), is_wrong_scope(b))
+                            >= (first_failure(&temp), is_wrong_scope(&temp))) => {}
             _ => {
                 best = Some(std::mem::take(&mut temp));
                 best_is_block = is_block;
