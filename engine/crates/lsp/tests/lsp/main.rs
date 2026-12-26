@@ -26,6 +26,7 @@ mod province_map;
 mod reindex_and_caches;
 mod rules_reload;
 mod scripted_effect_params;
+mod scripted_guis;
 mod semantic_color_format;
 mod set_names;
 mod unused_instances;

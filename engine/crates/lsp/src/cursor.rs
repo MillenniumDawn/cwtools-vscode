@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use cwtools_info::{PositionElement, ReferenceHint};
-use cwtools_parser::ast::{ParsedFile, Value};
+use cwtools_parser::ast::{Child, ParsedFile, SourcePos, Value};
 use cwtools_rules::rules_types::{
     NewField, NewRule, Options, RuleSet, RuleType, TypeType, ValueType,
 };
@@ -45,6 +45,38 @@ pub(crate) fn outermost_block_rule(
         }),
         ..RuleContext::default()
     })
+}
+
+/// The blocks that are open at `cursor`, outermost first: the key of each and what is in it.
+/// `None` where a value is due, so that no block can start.
+pub(crate) fn open_blocks<'a>(
+    file: &'a ParsedFile,
+    table: &StringTable,
+    cursor: (u32, u16),
+) -> Option<Vec<(String, &'a [Child])>> {
+    let at = |pos: SourcePos| (pos.line, pos.col);
+    let mut blocks = Vec::new();
+    let mut children = &file.root_children[..];
+    while let Some((leaf, key)) = children.iter().rev().find_map(|child| {
+        let Child::Leaf(idx) = child else { return None };
+        let leaf = &file.arena.leaves[*idx as usize];
+        let (line, col) = at(leaf.pos.start);
+        if cursor <= (line, col) || at(leaf.value_pos.end) < cursor {
+            return None;
+        }
+        let key = table.get_string(leaf.key.normal)?;
+        let past_key = (line, col + key.chars().count() as u16) < cursor;
+        past_key.then_some((leaf, key))
+    }) {
+        match &leaf.value {
+            Value::Clause(nested) if at(leaf.value_pos.start) < cursor => {
+                blocks.push((key, &nested[..]));
+                children = nested;
+            }
+            _ => return None,
+        }
+    }
+    Some(blocks)
 }
 
 pub(crate) struct RuleCursorInfo {

@@ -29,6 +29,7 @@ mod cursor;
 mod documentlink;
 mod format;
 mod graph;
+mod gui_elements;
 mod hover;
 mod inlay;
 mod lines;
