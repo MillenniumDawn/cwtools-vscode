@@ -981,9 +981,15 @@ async fn watched_skipped_files_keep_semantic_cache_but_real_changes_invalidate_i
 
     open_stale_publication_doc(&backend, &uri, "test = no");
     std::fs::write(&path, "changed_on_disk = yes").unwrap();
+    let validations = backend.state.next_debounce_id.load(Ordering::Relaxed);
     backend
         .process_watched_batch(changes.clone(), Vec::new())
         .await;
+    assert_eq!(
+        backend.state.next_debounce_id.load(Ordering::Relaxed),
+        validations,
+        "the open script is checked as the editor has it"
+    );
     assert_eq!(
         backend.state.semantic_tokens_cache.lock()[&uri].result_id,
         "keep"
