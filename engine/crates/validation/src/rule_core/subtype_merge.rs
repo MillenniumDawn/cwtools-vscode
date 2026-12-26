@@ -244,7 +244,7 @@ pub(crate) fn merged_rules_for_type<'a>(
                             let is_active = active_subtype_names.contains(name.as_str());
                             let should_include = if *positive { is_active } else { !is_active };
                             if should_include {
-                                merged.extend(subtype_rules.iter().map(zero_min));
+                                merged.extend(subtype_rules.iter().map(matched_subtype_rule));
                             }
                         }
                         _ => merged.push(without_nested(rule, inactive)),
@@ -409,6 +409,16 @@ fn without_nested((rule, opts): &NewRule, pick: impl Fn(&RuleType) -> bool) -> N
     (rule, opts.clone())
 }
 
+/// A rule of a `subtype[...]` block that applies. Many of these blocks leave the cardinality out on
+/// fields the game does not need, so only an explicit one makes the field required.
+fn matched_subtype_rule(rule: &NewRule) -> NewRule {
+    if rule.1.explicit_cardinality {
+        rule.clone()
+    } else {
+        zero_min(rule)
+    }
+}
+
 fn zero_min((rt, opts): &(RuleType, Options)) -> (RuleType, Options) {
     let mut o = opts.clone();
     o.min = 0;
@@ -561,16 +571,15 @@ mod tests {
         assert!(names(first.0.as_ref()).contains(&"alpha_value"));
         assert!(names(first.0.as_ref()).contains(&"fallback"));
         assert!(!names(first.0.as_ref()).contains(&"beta_value"));
-        assert_eq!(
-            first
-                .0
-                .as_ref()
-                .iter()
-                .find(|(rule, _)| matches!(rule, RuleType::LeafRule { left: NewField::SpecificField(key), .. } if key == "alpha_value"))
-                .map(|(_, options)| options.min),
-            Some(0),
-            "merged subtype rules retain the min=0 transformation"
-        );
+        let min = |name: &str| {
+            let rules = first.0.as_ref().iter();
+            let mut found = rules.filter(|(rule, _)| {
+                matches!(rule, RuleType::LeafRule { left: NewField::SpecificField(key), .. } if key == name)
+            });
+            found.next().map(|(_, options)| options.min)
+        };
+        assert_eq!(min("alpha_value"), Some(2), "an explicit cardinality stays");
+        assert_eq!(min("fallback"), Some(0), "without one it is optional");
 
         let repeated = merged_rules_for_type(&ctx, foo, alpha_children, foo_inner, None, false);
         assert!(Arc::ptr_eq(
