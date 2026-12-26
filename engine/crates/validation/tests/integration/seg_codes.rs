@@ -270,6 +270,43 @@ fn replace_scope_prev_chain_orders_prev_blocks() {
     assert!(!c.contains(&"CW104".to_string()), "got: {:?}", c);
 }
 
+/// Like an on_action where FROM is a country and the FROM behind it a state.
+const FROM_CHAIN_RULES: &str = r#"
+scopes = {
+    Country = { aliases = { country } }
+    State = { aliases = { state } }
+}
+types = { type[foo] = { path = "game/common/foo" } }
+## replace_scope = { this = country root = country from = country fromfrom = state }
+foo = {
+    alias_name[trigger] = alias_match_left[trigger]
+}
+alias[trigger:scope_field] = {
+    alias_name[trigger] = alias_match_left[trigger]
+}
+alias[trigger:has_state] = scope[state]
+## scope = country
+alias[trigger:country_only] = bool
+## scope = state
+alias[trigger:state_only] = bool
+"#;
+
+#[test]
+fn from_from_is_the_second_from() {
+    for (trigger, expected) in [
+        ("FROM = { country_only = yes }", None),
+        ("FROM = { state_only = yes }", Some("CW104")),
+        ("FROM.FROM = { state_only = yes }", None),
+        ("FROM.FROM = { country_only = yes }", Some("CW104")),
+        ("ROOT.FROM.FROM = { country_only = yes }", Some("CW104")),
+        ("has_state = FROM.FROM", None),
+        ("has_state = ROOT.FROM", Some("CW243")),
+    ] {
+        let found = codes(FROM_CHAIN_RULES, &format!("foo = {{ {trigger} }}"), &HOI4);
+        assert_eq!(found, Vec::from_iter(expected), "{trigger}");
+    }
+}
+
 #[test]
 fn sparse_replacement_scopes_keep_their_parsed_depth() {
     for depth in [

@@ -1,5 +1,7 @@
 ### Unreleased
 
+* `FROM.FROM` is checked as the `FROM` behind the first one, as the game reads it, and the same goes for `FROM.FROM.FROM`. It used to count as the first `FROM` again. In the Hearts of Iron IV on_action `on_operative_detected_during_operation`, where `FROM.FROM` is the state, `FROM.FROM = { add_resistance = 5 }` was reported and a country effect in its place was not. (#1929)
+
 ### 4.2.2
 
 * Versions 4.2.0 and older stay on the Hearts of Iron IV rules from before idea pictures were checked. Those rules need 4.2.1, and on 4.2.0 they reported every idea `picture` as unknown, about 10,000 false errors on Millennium Dawn with a base game. Update to 4.2.1 or later for newer HOI4 rules.

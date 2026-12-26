@@ -202,10 +202,20 @@ impl ScopeContext {
     fn change_scope_dotted(&mut self, key: &str) -> ScopeResult {
         let mut segments = key.split('.').peekable();
         let mut last_result = ScopeResult::NotFound;
+        let mut from_steps = 0;
 
         while let Some(seg) = segments.next() {
             let is_last = segments.peek().is_none();
-            let result = self.resolve_single(seg);
+            // `FROM.FROM` is the FROM behind the first one, not that one again.
+            from_steps = match steps_up_from_chain(seg) {
+                0 => 0,
+                steps => from_steps + steps,
+            };
+            let result = if from_steps > 0 {
+                self.apply_from(from_steps)
+            } else {
+                self.resolve_single(seg)
+            };
             match &result {
                 ScopeResult::NewScope { .. } | ScopeResult::AnyScope => {
                     last_result = result;
@@ -300,10 +310,9 @@ impl ScopeContext {
             "prevprev" | "prev_prev" => self.apply_prev(2),
             "prevprevprev" | "prev_prev_prev" => self.apply_prev(3),
             "prevprevprevprev" | "prev_prev_prev_prev" => self.apply_prev(4),
-            "from" => self.apply_from(1),
-            "fromfrom" => self.apply_from(2),
-            "fromfromfrom" => self.apply_from(3),
-            "fromfromfromfrom" => self.apply_from(4),
+            "from" | "fromfrom" | "fromfromfrom" | "fromfromfromfrom" => {
+                self.apply_from(steps_up_from_chain(lower))
+            }
             "root_from" => {
                 let r = self.root;
                 self.scopes.push(r);
@@ -357,5 +366,15 @@ impl ScopeContext {
             scope,
             ignore_keys: vec![],
         }
+    }
+}
+
+/// 2 for `FROMFROM` and so on, 0 for a name that is no FROM.
+fn steps_up_from_chain(name: &str) -> usize {
+    let is_from = |part: &[u8]| part.eq_ignore_ascii_case(b"from");
+    if name.as_bytes().chunks(4).all(is_from) {
+        name.len() / 4
+    } else {
+        0
     }
 }

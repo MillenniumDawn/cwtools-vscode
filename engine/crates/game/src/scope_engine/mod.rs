@@ -380,6 +380,31 @@ mod tests {
         );
     }
 
+    /// The scope that `key` leads to where FROM is 203, the next FROM 202 and the last one 204.
+    fn scope_behind(key: &str) -> ScopeId {
+        let mut ctx = stl_ctx();
+        ctx.from = vec![ScopeId(203), ScopeId(202), ScopeId(204)];
+        match ctx.change_scope(key) {
+            ScopeResult::NewScope { scope, .. } => scope,
+            other => panic!("{key}: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn each_from_in_a_chain_goes_one_further() {
+        for (key, scope) in [
+            ("FROM", ScopeId(203)),
+            ("FROM.FROM", ScopeId(202)),
+            ("From.from.FROM", ScopeId(204)),
+            ("FROM.FROM.FROM.FROM", SCOPE_ANY),
+            ("ROOT.FROM.FROM", ScopeId(202)),
+            ("FROMFROM.FROM", ScopeId(204)),
+            ("FROM.THIS.FROM", ScopeId(203)),
+        ] {
+            assert_eq!(scope_behind(key), scope, "{key}");
+        }
+    }
+
     #[test]
     fn dotted_single_segment_same_as_plain() {
         let reg = eu4_registry();
