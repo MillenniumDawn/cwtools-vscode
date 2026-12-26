@@ -191,6 +191,69 @@ fn var_prefixed_reference_is_clean() {
     assert!(!c.contains(&"CW246".to_string()), "got: {:?}", c);
 }
 
+/// Whether `foo = { ref = value }` reads a variable that nothing sets. Only `treasury` is set.
+fn reads_unset(value: &str, game: Game) -> bool {
+    let scopes = r#"
+scopes = { Country = { aliases = { country } } State = { aliases = { state } } }
+links = { controller = { output_scope = country input_scopes = state } }
+"#;
+    let rules = format!("{scopes}{RULES}");
+    let idx = vars(&["treasury"]);
+    let opts = Opts {
+        game: Some(game),
+        ..with_index(&idx)
+    };
+    codes(&rules, &format!("foo = {{ ref = {value} }}"), &opts).contains(&"CW246".to_string())
+}
+
+#[test]
+fn an_unset_variable_in_another_scope_is_cw246() {
+    for value in [
+        "ROOT.tresury",
+        "global.tresury",
+        "GER.tresury",
+        "42.tresury",
+        "FROM.controller.tresury",
+        "event_target:buyer.tresury",
+        "event_target:buyer.controller.tresury",
+        "var:tresury",
+        "var:buyer.tresury",
+        "ROOT.var:tresury",
+        "ROOT.tresury@GER",
+        "tresury@var:buyer",
+        "ROOT.tresury^0",
+        "\"ROOT.tresury\"",
+    ] {
+        assert!(reads_unset(value, Game::Hoi4), "{value}");
+        assert!(!reads_unset(value, Game::Stellaris), "{value}");
+    }
+}
+
+#[test]
+fn a_value_with_a_scope_that_may_be_set_is_clean() {
+    for value in [
+        "ROOT.treasury",
+        "ROOT.Treasury@GER",
+        "var:treasury",
+        "event_target:buyer.treasury",
+        "GER.faction_leader",
+        "GER.party_popularity@democratic",
+        // A scope is a number too: the ID of its country or state.
+        "FROM.FROM",
+        "ROOT.controller",
+        "event_target:buyer",
+        // Only the game can resolve these.
+        "constant:costs.tresury",
+        "token:tresury",
+        "$TAG$.tresury",
+        "[ROOT.GetTag].tresury",
+        "ROOT.tresury_[THIS.GetTag]",
+        "{ value = treasury multiply = 2 }",
+    ] {
+        assert!(!reads_unset(value, Game::Hoi4), "{value}");
+    }
+}
+
 #[test]
 fn numeric_value_is_never_cw246() {
     let c = codes(
