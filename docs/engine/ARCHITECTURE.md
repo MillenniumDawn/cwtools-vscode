@@ -28,7 +28,7 @@ Then, roughly bottom-up:
 - `error_codes`: the shared `CW###` catalog (on `i18n`).
 - `parser`: Paradox script text to an arena AST (on `string_table`).
 - `file_manager`: file discovery + parse orchestration (which dirs/files to walk,
-  the exclude globs; on `parser`, `string_table`).
+  the exclude globs, the files in a game's DLC archives; on `parser`, `string_table`).
 - `cache`: rkyv+zstd on-disk AST cache (`.cwb`), plus the per-file workspace parse
   cache both front ends share (`workspace.rs`) (on `parser`, `string_table`).
 - `rules`: `.cwt` rule loading, giving a `RuleSet` of types/aliases/enums and
@@ -107,6 +107,22 @@ and a per-file revalidation replaces its own file's entry, re-checks that
 file, and sweeps the open files that define an instance whose used-status
 changed. Same staleness contract as CW100: open files update on edit, closed
 files catch up on the next scan.
+
+### DLC archives
+
+The game mounts every `dlc/<pack>/<name>.zip` and `integrated_dlc/<pack>/<name>.zip` of its
+install at the root, so `interface/a.gfx` in an archive is `interface/a.gfx` to every script.
+`file_manager::discover_packed_paths` lists those files under that name, and the base game load
+adds them after the loose files. From there on they are base game files like any other: type
+paths, `replace_path` and file checks see the mounted name.
+
+Their path on disk is the archive's path with the name behind it,
+`<install>/dlc/dlc001/dlc001.zip/interface/a.gfx`. `read_text_capped` reads such a path from the
+archive. No editor can open it, so the LSP gives out a `cwtools-dlc:` URI for it, and the client
+asks for the text with the `getPackedText` command.
+
+An archive that cannot be read is named on stderr and left out; the rest of the base game still
+loads. The base game cache is built again when an archive is added, removed or changes size.
 
 ### CLI vs LSP
 

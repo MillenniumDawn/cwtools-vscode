@@ -32,9 +32,10 @@ pub mod diagnostic_hash;
 use base_game::BaseGameLoader;
 use cwtools_cache::workspace::{self as workspace_cache, SourceCacheKey};
 use cwtools_file_manager::file_manager::{
-    DirectoryType, DiscoveredFile, DiscoveredPath, DiscoveryReport, FileError, FileKind,
-    FileManager, FileManagerConfig, LayerShadow, ScanBudget, ScanBytes, classify_directory,
-    discover_paths, discover_paths_multi_mod, read_text_reserved,
+    DirectoryType, DiscoveredFile, DiscoveredPath, DiscoveryFailure, DiscoveryReport, FileError,
+    FileKind, FileManager, FileManagerConfig, LayerShadow, ScanBudget, ScanBytes,
+    classify_directory, discover_packed_paths, discover_paths, discover_paths_multi_mod,
+    read_text_reserved,
 };
 use cwtools_file_manager::read_text;
 use cwtools_game::constants::Game;
@@ -1835,11 +1836,29 @@ fn index_game_dir_with_cache_and_shadow(
     let mut config = search_config_for(dir);
     apply_config_folders(&mut config, &ruleset.folders);
     let mgr = FileManager::with_string_table(config, table.clone());
-    let discovered = mgr.discover_files()?;
-    let discovered: Vec<_> = discovered
+    let mut discovered = mgr.discover_files()?;
+    let packed = discover_packed_paths(&mgr.config, &[FileKind::Script]);
+    for failure in &packed.failures {
+        if failure.is_file_count_budget() {
+            return Err(FileError::FileCountBudget(dir.to_path_buf()));
+        }
+        eprintln!(
+            "warn: skipping DLC archive {}: {}",
+            failure.path.display(),
+            failure.error
+        );
+    }
+    let mut packed: Vec<_> = packed
+        .files
         .into_iter()
-        .filter(|file| !shadow.is_some_and(|shadow| shadow.hides(&file.logical_path)))
+        .map(|file| DiscoveredFile {
+            path: file.path,
+            logical_path: file.root_relative_path,
+        })
         .collect();
+    for files in [&mut discovered, &mut packed] {
+        files.retain(|file| !shadow.is_some_and(|shadow| shadow.hides(&file.logical_path)));
+    }
     let files = parse_discovered_files_for_index(discovered, table, cache, &mgr.config);
     // Before `?`, so a scan that fails on one file still prunes what it wrote.
     if let Some(cache) = cache
@@ -1847,8 +1866,10 @@ fn index_game_dir_with_cache_and_shadow(
     {
         workspace_cache::prune(&cache.dir, cache.fingerprint);
     }
+    let mut files = files?;
+    files.extend(mgr.parse_files(packed));
     Ok(index_discovered_files(
-        files?,
+        files,
         ruleset,
         table,
         Some(var_effects),
@@ -2033,63 +2054,21 @@ pub fn discover_workspace(
     let mut report = DiscoveryReport::default();
     let unlimited = config.scan_budget.max_files == 0;
     let mut remaining = config.scan_budget.files_remaining();
-    if kinds.contains(&FileKind::Script) {
+    let (script, other): (Vec<FileKind>, Vec<FileKind>) = kinds
+        .into_iter()
+        .partition(|kind| *kind == FileKind::Script);
+    for kinds in [script, other].iter().filter(|kinds| !kinds.is_empty()) {
         for root in &roots {
-            let mut script_config = config.clone();
-            script_config.root = root.clone();
+            let mut root_config = config.clone();
+            root_config.root = root.clone();
             // A one-file probe detects an omitted eligible file when the shared
             // countdown is already zero; zero in ScanBudget means unlimited.
-            script_config.scan_budget.max_files = if unlimited { 0 } else { remaining.max(1) };
-            let (files, failures, examined) =
-                discover_workspace_files_with_failures(script_config)?;
-            if !unlimited && remaining == 0 && examined > 0 {
-                report.failures.push(
-                    cwtools_file_manager::file_manager::DiscoveryFailure::file_count_budget(
-                        root.clone(),
-                    ),
-                );
-                return Ok(report);
-            }
-            remaining = remaining.saturating_sub(examined);
-            report.examined = report.examined.saturating_add(examined);
-            report.failures.extend(failures);
-            report
-                .files
-                .extend(files.into_iter().map(|file| DiscoveredPath {
-                    path: file.path,
-                    root_relative_path: file.logical_path,
-                    kind: FileKind::Script,
-                }));
-            if report
-                .failures
-                .iter()
-                .any(|failure| failure.is_file_count_budget())
-            {
-                return Ok(report);
-            }
-        }
-    }
-
-    let other_kinds: Vec<FileKind> = kinds
-        .into_iter()
-        .filter(|kind| *kind != FileKind::Script)
-        .collect();
-    if !other_kinds.is_empty() {
-        for root in &roots {
-            let mut other_config = config.clone();
-            other_config.root = root.clone();
-            other_config.scan_budget.max_files = if unlimited { 0 } else { remaining.max(1) };
-            let discovered = if classify_directory(root) == DirectoryType::MultipleMod {
-                discover_paths_multi_mod(&other_config, &other_kinds)
-            } else {
-                discover_paths(&[root], &other_config, &other_kinds)?
-            };
-            if !unlimited && remaining == 0 && discovered.examined > 0 {
-                report.failures.push(
-                    cwtools_file_manager::file_manager::DiscoveryFailure::file_count_budget(
-                        root.clone(),
-                    ),
-                );
+            root_config.scan_budget.max_files = if unlimited { 0 } else { remaining.max(1) };
+            let discovered = discover_root(root_config, kinds, policy)?;
+            if !unlimited && discovered.examined > remaining {
+                report
+                    .failures
+                    .push(DiscoveryFailure::file_count_budget(root.clone()));
                 return Ok(report);
             }
             remaining = remaining.saturating_sub(discovered.examined);
@@ -2104,6 +2083,47 @@ pub fn discover_workspace(
                 return Ok(report);
             }
         }
+    }
+    Ok(report)
+}
+
+/// The files of `kinds` under `config.root`: scripts alone, or any of the others. A base game's
+/// also come from its DLC archives.
+fn discover_root(
+    config: FileManagerConfig,
+    kinds: &[FileKind],
+    policy: DiscoveryPolicy,
+) -> Result<DiscoveryReport, FileError> {
+    let packed =
+        (policy == DiscoveryPolicy::Vanilla).then(|| discover_packed_paths(&config, kinds));
+    let mut report = if kinds == [FileKind::Script] {
+        let (files, failures, examined) = discover_workspace_files_with_failures(config)?;
+        DiscoveryReport {
+            files: files
+                .into_iter()
+                .map(|file| DiscoveredPath {
+                    path: file.path,
+                    root_relative_path: file.logical_path,
+                    kind: FileKind::Script,
+                })
+                .collect(),
+            failures,
+            examined,
+        }
+    } else if classify_directory(&config.root) == DirectoryType::MultipleMod {
+        discover_paths_multi_mod(&config, kinds)
+    } else {
+        discover_paths(&[&config.root], &config, kinds)?
+    };
+    if let Some(packed) = packed {
+        report.files.extend(packed.files);
+        // `index_game_dir` reports an archive that cannot be read.
+        report.failures.extend(
+            packed
+                .failures
+                .into_iter()
+                .filter(DiscoveryFailure::is_file_count_budget),
+        );
     }
     Ok(report)
 }

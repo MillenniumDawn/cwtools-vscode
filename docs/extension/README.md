@@ -130,6 +130,9 @@ server indexing.
 
 If you want to browse vanilla files, you can use the "CWTOOLS LOADED FILES" section in the Explorer tab.
 
+The files inside the archives of the game's `dlc` and `integrated_dlc` folders count as base game files.
+Go to Definition opens such a file read-only.
+
 ### Completion
 
 ![Completion](https://raw.githubusercontent.com/MillenniumDawn/cwtools-vscode/refs/heads/main/docs/extension/media/completion.gif)

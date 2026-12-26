@@ -1,5 +1,6 @@
 ### Unreleased
 
+* The files inside the DLC archives of a game install now count as base game files. Sprites, images, texts and script that only a DLC has were reported as missing, and completion did not offer them. Go to Definition opens such a file read-only. The base game is read again once after this update. (#1714)
 * The commands inside a base-game localisation text are no longer checked where a mod uses the text (CW226, CW260, CW266, CW283). A mod cannot fix them. The editor checked them, `cwtools validate --vanilla` only did on its first run, so the results changed once the base game was cached.
 
 ### 4.2.2

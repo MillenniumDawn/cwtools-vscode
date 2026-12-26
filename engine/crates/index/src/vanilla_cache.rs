@@ -16,7 +16,7 @@ const FILE_PREFIX: &str = "vanilla-";
 const FILE_EXT: &str = ".cwv";
 
 // Bump when serialized fields or derived vanilla-index data change; old versions are rejected.
-const CACHE_VERSION: u8 = 23;
+const CACHE_VERSION: u8 = 24;
 
 /// Hard caps on a `.cwv` read and on what its body may decompress to. The path is
 /// client-chosen (#162), so going over reads as a miss and the install is re-indexed.
@@ -73,8 +73,23 @@ pub struct VanillaCacheData {
 
 /// A stable fingerprint of a base-game install, used to invalidate the cache when the
 /// game updates. It combines a hash of the canonicalized install path with the launcher
-/// version, or the directory's mtime when no version file exists.
+/// version, or the directory's mtime when no version file exists, and with the DLC
+/// archives: buying a DLC adds one without a new version.
 pub fn fingerprint(dir: &Path) -> String {
+    let version = version_fingerprint(dir);
+    let archives = cwtools_file_manager::dlc_archives(dir);
+    if archives.is_empty() {
+        return version;
+    }
+    let hash = archives.iter().fold(FNV_OFFSET, |hash, archive| {
+        let name = archive.strip_prefix(dir).unwrap_or(archive);
+        let size = std::fs::metadata(archive).map_or(0, |meta| meta.len());
+        fnv1a(format!("{}:{size};", name.display()).as_bytes(), hash)
+    });
+    format!("{version}-dlc-{hash:016x}")
+}
+
+fn version_fingerprint(dir: &Path) -> String {
     let root = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
     let root_hash = fnv1a(root.to_string_lossy().as_bytes(), FNV_OFFSET);
     let root_id = format!("root-{root_hash:016x}");
@@ -669,6 +684,30 @@ mod tests {
             fingerprint(&b),
             "the install root must remain part of the identity when versions match"
         );
+    }
+
+    #[test]
+    fn fingerprint_changes_with_the_dlc_archives() {
+        let install = tempfile::tempdir().expect("tmpdir");
+        std::fs::write(
+            install.path().join("launcher-settings.json"),
+            r#"{"rawVersion":"1.16.4"}"#,
+        )
+        .unwrap();
+        let mut seen = vec![fingerprint(install.path())];
+        for (archive, bytes) in [
+            ("dlc/dlc001/dlc001.zip", "one"),
+            ("dlc/dlc001/dlc001.zip", "longer"),
+            ("integrated_dlc/dlc002/dlc002.zip", "two"),
+        ] {
+            let path = install.path().join(archive);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+            let after = fingerprint(install.path());
+            assert_eq!(after, fingerprint(install.path()));
+            assert!(!seen.contains(&after), "{archive} {bytes}");
+            seen.push(after);
+        }
     }
 
     #[test]

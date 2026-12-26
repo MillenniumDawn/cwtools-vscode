@@ -453,6 +453,15 @@ fn read_text_with_budget(
     Ok(Some(text))
 }
 
+/// The text of a file in a DLC archive under one of `roots`.
+pub(crate) fn read_packed_text(uri: &str, roots: &[PathBuf], max_bytes: u64) -> Option<String> {
+    let path = crate::paths::packed_uri_to_path(uri)?;
+    let (archive, _) = cwtools_file_manager::split_packed_path(&path)?;
+    authorized_path(&crate::paths::path_to_uri(archive), roots)?;
+    let (text, _) = cwtools_file_manager::read_text_capped(&path, max_bytes).ok()?;
+    Some(text)
+}
+
 pub(crate) fn read_authorized(uri: &str, roots: &[PathBuf], max_bytes: u64) -> FileRead {
     let Some(path) = authorized_path(uri, roots) else {
         return FileRead::Refused;

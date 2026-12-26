@@ -12,5 +12,6 @@
   "formatWorkspace": true,
   "validateWorkspace": true,
   "writeDiagnosticsBaseline": true,
-  "getSetupReport": true
+  "getSetupReport": true,
+  "getPackedText": true
 }
