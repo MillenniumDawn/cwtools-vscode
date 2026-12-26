@@ -1,3 +1,6 @@
+//! The server's shared state: settings, rules, the base game, open documents and the caches
+//! built from them. Lock order is noted at the types that take part in it.
+
 #[cfg(test)]
 use parking_lot::Condvar;
 use parking_lot::Mutex;
@@ -304,6 +307,16 @@ pub(crate) struct PendingExportSweep {
     pub(crate) names: NameTokens,
 }
 
+impl PendingExportSweep {
+    /// Queue the open files that use one of `names`, or all of them when it is empty.
+    pub(crate) fn add(&mut self, names: NameTokens) {
+        self.revision = self.revision.wrapping_add(1);
+        self.pending = true;
+        self.full |= names.is_empty();
+        self.names.extend(names);
+    }
+}
+
 /// One write to the inline-script registry from an open-buffer refresh or a watched
 /// delete, kept so a full scan can replay it over the registry snapshot it built
 /// earlier (#1239).
@@ -468,7 +481,9 @@ pub(crate) struct DocumentState {
     /// Document open/change refusals already warned about, keyed by URI and reason, so one
     /// refusal toasts once (#1137). An entry is dropped when the URI is admitted or closed.
     pub(crate) document_refusal_toasts: parking_lot::Mutex<HashSet<(String, &'static str)>>,
-    pub(crate) published_rule_uris: parking_lot::Mutex<HashSet<String>>,
+    /// What the last rules load found wrong, by file. An open file shows its live lint instead,
+    /// and gets these back when it closes.
+    pub(crate) rule_diagnostics: parking_lot::Mutex<HashMap<String, Vec<Diagnostic>>>,
     pub(crate) published_loc_uris: parking_lot::Mutex<HashSet<String>>,
     pub(crate) edit_generation: AtomicU64,
     /// Case-folded content hashes, not `StringId`s: a token interned into a
@@ -1851,7 +1866,6 @@ pub(crate) fn same_text(a: &str, b: &str) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AstSource {
     StoredCurrent,
-    StoredStale,
     FreshParse,
     None,
 }
@@ -1860,14 +1874,9 @@ impl AstSource {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             AstSource::StoredCurrent => "stored_current",
-            AstSource::StoredStale => "stored_stale",
             AstSource::FreshParse => "fresh_parse",
             AstSource::None => "none",
         }
-    }
-
-    pub(crate) fn is_current(self) -> bool {
-        matches!(self, AstSource::StoredCurrent | AstSource::FreshParse)
     }
 }
 
@@ -1878,7 +1887,7 @@ pub(crate) struct AstSnapshot {
 
 /// A user-visible rules-load message parked until `initialized` (#98): `Log`
 pub(crate) enum DeferredRulesMessage {
-    Log(String),
+    Log(MessageType, String),
     Toast(String),
 }
 
@@ -2310,7 +2319,7 @@ impl DocumentState {
             last_rules_toast: parking_lot::Mutex::new(None),
             format_refusal_toasts: parking_lot::Mutex::new(HashSet::new()),
             document_refusal_toasts: parking_lot::Mutex::new(HashSet::new()),
-            published_rule_uris: parking_lot::Mutex::new(HashSet::new()),
+            rule_diagnostics: parking_lot::Mutex::new(HashMap::new()),
             published_loc_uris: parking_lot::Mutex::new(HashSet::new()),
             edit_generation: AtomicU64::new(0),
             doc_tokens: parking_lot::RwLock::new(HashMap::new()),

@@ -97,7 +97,8 @@ pub(crate) fn validate_with_type(
     }
 }
 
-/// Report the instances a matched subtype's `## required_instances` asks for, named from
+/// Report the instances a matched subtype's `## required_instances` or
+/// `## required_any_instance` asks for, named from
 /// the definition's key, that nothing defines.
 fn check_subtype_required_instances(
     ctx: &ValidationCtx,
@@ -116,7 +117,7 @@ fn check_subtype_required_instances(
             .severity
             .as_ref()
             .map_or(code.severity, severity_to_error);
-        for (name, required) in missing_required_instances(ctx, key, &subtype.required_instances) {
+        for missing in missing_required_instances(ctx, key, &subtype.required_instances) {
             errors.push(
                 ValidationError::from_code_with(
                     code,
@@ -124,10 +125,7 @@ fn check_subtype_required_instances(
                     ctx.file_path,
                     line,
                     col,
-                    format!(
-                        "The {} '{key}' needs '{name}', which is not a known instance of type '{}'",
-                        type_def.name, required.type_name
-                    ),
+                    format!("The {} '{key}' needs {missing}", type_def.name),
                 )
                 .with_end(SourcePos {
                     line,

@@ -134,8 +134,8 @@ The rule applies to **values**, not field keys or text in comment directives.
 ## Rule options this engine adds
 
 The [upstream `.cwt` guidance](https://github.com/cwtools/cwtools/wiki/.cwt-config-file-guidance)
-covers the rules format. This engine reads two more options. Both need 4.2.1
-or later.
+covers the rules format. This engine reads three more options. They need 4.2.1
+or later, `required_any_instance` a release after 4.2.2.
 
 `## required_instances = { <type> = <prefix>$<suffix> }` goes above a field or
 a `subtype[...]`. It names instances the game looks up by a name it builds. `$`
@@ -151,6 +151,13 @@ sprite = scalar
 
 With `sprite = stealth_destroyer`, both
 `GFX_unit_stealth_destroyer_icon_medium_white` and `..._black` must exist.
+
+`## required_any_instance = { ... }` is written the same way and needs only one
+of the names:
+
+```
+## required_any_instance = { spriteType = GFX_EMI_$ spriteType = GFX_SMI_$ }
+```
 
 `name_prefix = <prefix>` goes inside a `type[...]` definition, for values the
 game completes with a prefix. Only names that begin with the prefix are

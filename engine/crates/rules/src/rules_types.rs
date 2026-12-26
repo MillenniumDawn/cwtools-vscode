@@ -13,8 +13,17 @@ pub struct SubtypeRuleKeyGroup {
     pub node_rule_groups: Vec<Vec<SubtypeRuleKeyGroup>>,
 }
 
-/// Effect names mapped to the value-set namespace they collect.
-type ValueSetEffects = rustc_hash::FxHashMap<String, String>;
+/// The value sets that an effect adds names to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValueSetEffect {
+    /// The first set in its rules.
+    pub set: String,
+    /// The set for the name in `effect = my_name`. `None` when the effect takes only a block.
+    pub text_set: Option<String>,
+}
+
+/// Effect names mapped to the value sets they fill.
+type ValueSetEffects = rustc_hash::FxHashMap<String, ValueSetEffect>;
 
 /// Effect names mapped to their collected field and value-set namespace pairs.
 type ValueSetEffectFields = rustc_hash::FxHashMap<String, Vec<(String, String)>>;
@@ -23,35 +32,69 @@ type ValueSetEffectFields = rustc_hash::FxHashMap<String, Vec<(String, String)>>
 /// trigger files when a config uses it without defining it.
 pub const SCRIPTED_EFFECT_PARAMS: &str = "scripted_effect_params";
 
-/// The `key = value_set[ns]` fields of a rule block and of the blocks nested in it.
-/// `variable` is left out, because variables are collected by the effects that set them.
+/// The names a rule block and the blocks nested in it add to value sets.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ValueSetBlock {
+    /// `key = value_set[ns]`: the value is a name.
     pub fields: Vec<(String, String)>,
-    pub blocks: Vec<(String, ValueSetBlock)>,
+    /// The nested blocks by key. `None` stands for every key that is not in `named`, as in
+    /// `value[ns] = { ... }`.
+    pub blocks: Vec<(Option<String>, ValueSetBlock)>,
+    /// `value_set[ns] = ...`: every key is a name, except those in `named`.
+    pub keys: Option<String>,
+    /// The keys that the rules spell out.
+    pub named: Vec<String>,
+    /// `value_set[ns]` in a list: every item is a name.
+    pub items: Vec<String>,
 }
 
 impl ValueSetBlock {
-    fn is_empty(&self) -> bool {
-        self.fields.is_empty() && self.blocks.is_empty()
+    pub fn is_named(&self, key: &str) -> bool {
+        self.named.iter().any(|name| key.eq_ignore_ascii_case(name))
     }
 
-    fn read(&mut self, rules: &[NewRule]) {
+    fn is_empty(&self) -> bool {
+        self.fields.is_empty()
+            && self.blocks.is_empty()
+            && self.keys.is_none()
+            && self.items.is_empty()
+    }
+
+    /// The set named `variable` counts only with `variables`: the effects that set variables
+    /// are read elsewhere.
+    fn read(&mut self, rules: &[NewRule], variables: bool) {
+        let set = |field: &NewField| match field {
+            NewField::VariableSetField(ns) if variables || ns != "variable" => Some(ns.clone()),
+            _ => None,
+        };
         for (rule, _) in rules {
+            let left = match rule {
+                RuleType::LeafRule { left, .. } | RuleType::NodeRule { left, .. } => left,
+                RuleType::SubtypeRule { rules, .. } => {
+                    self.read(rules, variables);
+                    continue;
+                }
+                RuleType::LeafValueRule { right } => {
+                    self.items.extend(set(right));
+                    continue;
+                }
+                RuleType::ValueClauseRule { .. } => continue,
+            };
+            let key = match left {
+                NewField::SpecificField(key) => Some(key.clone()),
+                _ => None,
+            };
+            self.named.extend(key.clone());
+            self.keys = set(left).or(self.keys.take());
             match rule {
-                RuleType::LeafRule {
-                    left: NewField::SpecificField(key),
-                    right: NewField::VariableSetField(ns),
-                } if ns != "variable" => self.fields.push((key.clone(), ns.clone())),
-                RuleType::SubtypeRule { rules, .. } => self.read(rules),
-                RuleType::NodeRule {
-                    left: NewField::SpecificField(key),
-                    rules,
-                } => {
+                RuleType::LeafRule { right, .. } => {
+                    self.fields.extend(key.zip(set(right)));
+                }
+                RuleType::NodeRule { rules, .. } => {
                     let mut nested = ValueSetBlock::default();
-                    nested.read(rules);
+                    nested.read(rules, variables);
                     if !nested.is_empty() {
-                        self.blocks.push((key.clone(), nested));
+                        self.blocks.push((key, nested));
                     }
                 }
                 _ => {}
@@ -85,16 +128,20 @@ pub struct RuleSet {
     type_rules_idx: rustc_hash::FxHashMap<String, usize>,
     root_type_rules_idx: rustc_hash::FxHashMap<String, Vec<usize>>,
     type_reference_rules: rustc_hash::FxHashMap<String, Vec<TypeReferenceRule>>,
-    value_set_effects: rustc_hash::FxHashMap<String, String>,
+    type_list_keys: rustc_hash::FxHashSet<String>,
+    type_links: Vec<(String, Vec<String>)>,
+    value_set_effects: ValueSetEffects,
     value_set_effect_fields: rustc_hash::FxHashMap<String, Vec<(String, String)>>,
     type_value_set_fields: rustc_hash::FxHashMap<usize, ValueSetBlock>,
     value_set_effect_blocks: rustc_hash::FxHashMap<String, ValueSetBlock>,
     effects_with_effects: rustc_hash::FxHashSet<String>,
+    scope_value_sets: Vec<String>,
     enum_values_lower: Vec<rustc_hash::FxHashSet<String>>,
     enum_has_at: Vec<bool>,
     value_sets: rustc_hash::FxHashMap<String, rustc_hash::FxHashSet<String>>,
     rule_body_candidate_indexes: RuleBodyCandidateIndexCache,
     builtin_variable_bases: rustc_hash::FxHashSet<String>,
+    builtin_variable_prefixes: Vec<String>,
     pretriggers: rustc_hash::FxHashMap<String, rustc_hash::FxHashSet<String>>,
     subtype_rule_key_groups: Vec<Vec<Vec<SubtypeRuleKeyGroup>>>,
     supplies_scripted_effect_params: bool,
@@ -125,6 +172,8 @@ pub enum PatternKind {
     Type,
     Enum,
     Value,
+    /// `alias[category:scalar]`: any key.
+    Any,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -138,6 +187,15 @@ pub struct ParsedAliasPattern {
 
 impl ParsedAliasPattern {
     pub fn parse(rest: &str, alias_idx: usize) -> Option<Self> {
+        if rest == "scalar" {
+            return Some(ParsedAliasPattern {
+                alias_idx,
+                prefix: String::new(),
+                suffix: String::new(),
+                kind: PatternKind::Any,
+                placeholder_name: String::new(),
+            });
+        }
         if let Some(open) = rest.find('<') {
             let close = open + rest[open..].find('>')?;
             return Some(ParsedAliasPattern {
@@ -331,6 +389,13 @@ fn rule_body_key_hash(key: &str) -> u64 {
 }
 
 impl AliasCategoryIndex {
+    /// Whether an `alias[category:scalar]` takes every key.
+    pub fn takes_any_key(&self) -> bool {
+        self.parsed_patterns
+            .iter()
+            .any(|pattern| pattern.kind == PatternKind::Any)
+    }
+
     /// The patterns whose prefix can match `key`, in declaration order.
     pub fn patterns_for_key<'a>(&'a self, key: &str) -> AliasPatternCandidates<'a> {
         self.pattern_buckets
@@ -487,6 +552,9 @@ impl Default for RuleSet {
     }
 }
 
+/// The alias categories whose keys fill a value set wherever they stand.
+const VALUE_SET_CATEGORIES: [&str; 3] = ["effect", "trigger", "gui"];
+
 impl RuleSet {
     /// Invalid groups are config errors, not an alternative spelling of `scope[any]`.
     pub fn scope_group_members(&self, name: &str) -> Option<&[String]> {
@@ -558,16 +626,20 @@ impl RuleSet {
             type_rules_idx: rustc_hash::FxHashMap::default(),
             root_type_rules_idx: rustc_hash::FxHashMap::default(),
             type_reference_rules: rustc_hash::FxHashMap::default(),
+            type_list_keys: rustc_hash::FxHashSet::default(),
+            type_links: Vec::new(),
             value_set_effects: rustc_hash::FxHashMap::default(),
             value_set_effect_fields: rustc_hash::FxHashMap::default(),
             type_value_set_fields: rustc_hash::FxHashMap::default(),
             value_set_effect_blocks: rustc_hash::FxHashMap::default(),
             effects_with_effects: rustc_hash::FxHashSet::default(),
+            scope_value_sets: Vec::new(),
             enum_values_lower: Vec::new(),
             enum_has_at: Vec::new(),
             value_sets: rustc_hash::FxHashMap::default(),
             rule_body_candidate_indexes: RuleBodyCandidateIndexCache::default(),
             builtin_variable_bases: rustc_hash::FxHashSet::default(),
+            builtin_variable_prefixes: Vec::new(),
             pretriggers: rustc_hash::FxHashMap::default(),
             subtype_rule_key_groups: Vec::new(),
             supplies_scripted_effect_params: false,
@@ -679,19 +751,17 @@ impl RuleSet {
                 )
             })
             .collect();
-        self.builtin_variable_bases = self
-            .values
-            .get("variable")
-            .map(|members| {
-                members
-                    .iter()
-                    .map(|m| {
-                        let base = m.split('@').next().unwrap_or(m);
-                        base.to_ascii_lowercase()
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        self.builtin_variable_bases.clear();
+        self.builtin_variable_prefixes.clear();
+        for member in self.values.get("variable").into_iter().flatten() {
+            let (start, is_prefix) = builtin_variable_start(member);
+            let start = start.to_ascii_lowercase();
+            if is_prefix {
+                self.builtin_variable_prefixes.push(start);
+            } else {
+                self.builtin_variable_bases.insert(start);
+            }
+        }
         self.type_rules_idx.clear();
         self.root_type_rules_idx.clear();
         self.type_reference_rules.clear();
@@ -707,6 +777,7 @@ impl RuleSet {
         self.type_value_set_fields = self.type_value_set_field_definitions();
         self.value_set_effect_blocks = self.value_set_effect_block_definitions();
         self.effects_with_effects = self.effects_with_effects_definitions();
+        self.scope_value_sets = self.scope_value_set_definitions();
         let reference_roots = self
             .root_rules
             .iter()
@@ -775,6 +846,8 @@ impl RuleSet {
                 });
             }
         }
+        self.type_list_keys = self.type_list_key_definitions();
+        self.type_links = self.type_link_definitions();
         self.subtype_rule_key_groups = self
             .types
             .iter()
@@ -803,7 +876,7 @@ impl RuleSet {
         self.supplies_scripted_effect_params
     }
 
-    /// Every `## required_instances` entry in the rules, with the key of the field it is on,
+    /// Every `## required_instances` and `## required_any_instance` entry in the rules, with the key of the field it is on,
     /// or `None` for a subtype, which names them from the definition's own key.
     pub fn required_instances(&self) -> &[(Option<String>, RequiredInstance)] {
         self.assert_reindexed();
@@ -924,16 +997,25 @@ impl RuleSet {
 
     pub fn is_builtin_variable_base(&self, base: &str) -> bool {
         if self.builtin_variable_bases.is_empty() {
-            return match self.values.get("variable") {
-                Some(members) => members.iter().any(|m| {
-                    let b = m.split('@').next().unwrap_or(m);
-                    b.eq_ignore_ascii_case(base)
-                }),
-                None => false,
-            };
+            return self.values.get("variable").is_some_and(|members| {
+                members.iter().any(|member| {
+                    let (start, is_prefix) = builtin_variable_start(member);
+                    (is_prefix || base.len() == start.len())
+                        && base
+                            .get(..start.len())
+                            .is_some_and(|b| b.eq_ignore_ascii_case(start))
+                })
+            });
         }
+        let known = |base: &str| {
+            self.builtin_variable_bases.contains(base)
+                || self
+                    .builtin_variable_prefixes
+                    .iter()
+                    .any(|prefix| base.starts_with(prefix.as_str()))
+        };
         if !base.bytes().any(|b| b.is_ascii_uppercase()) {
-            return self.builtin_variable_bases.contains(base);
+            return known(base);
         }
         thread_local! {
             static LOWER_BUF: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
@@ -942,7 +1024,7 @@ impl RuleSet {
             let mut buf = buf.borrow_mut();
             buf.clear();
             buf.extend(base.chars().map(|c| c.to_ascii_lowercase()));
-            self.builtin_variable_bases.contains(buf.as_str())
+            known(&buf)
         })
     }
 
@@ -1041,6 +1123,105 @@ impl RuleSet {
         &self.type_reference_rules
     }
 
+    /// Whether a block under `key` holds type names as plain entries or under keys the
+    /// rules leave open, as `traits = { brave }` and `modules = { slot_1 = gun }` do.
+    pub fn lists_type_names(&self, key: &str) -> bool {
+        if key.bytes().any(|b| b.is_ascii_uppercase()) {
+            self.type_list_keys.contains(&*key.to_ascii_lowercase())
+        } else {
+            self.type_list_keys.contains(key)
+        }
+    }
+
+    fn type_list_key_definitions(&self) -> rustc_hash::FxHashSet<String> {
+        fn lists_types(rules: &[NewRule]) -> bool {
+            rules.iter().any(|(rule, _)| match rule {
+                RuleType::LeafValueRule {
+                    right: NewField::TypeField(TypeType::Simple(_)),
+                } => true,
+                RuleType::SubtypeRule { rules, .. } => lists_types(rules),
+                _ => rule.is_open_key_type_reference(),
+            })
+        }
+        fn read(key: Option<&str>, rule: &RuleType, out: &mut rustc_hash::FxHashSet<String>) {
+            let (key, rules) = match rule {
+                RuleType::NodeRule {
+                    left: NewField::SpecificField(own),
+                    rules,
+                } => (key.or(Some(own)), rules),
+                RuleType::NodeRule { rules, .. } => (key, rules),
+                RuleType::ValueClauseRule { rules } | RuleType::SubtypeRule { rules, .. } => {
+                    (None, rules)
+                }
+                RuleType::LeafRule { .. } | RuleType::LeafValueRule { .. } => return,
+            };
+            if let Some(key) = key
+                && lists_types(rules)
+            {
+                out.insert(key.to_ascii_lowercase());
+            }
+            for (inner, _) in rules.iter() {
+                read(None, inner, out);
+            }
+        }
+        let mut out = rustc_hash::FxHashSet::default();
+        for root in &self.root_rules {
+            let (RootRule::TypeRule(_, rule)
+            | RootRule::AliasRule(_, rule)
+            | RootRule::SingleAliasRule(_, rule)) = root;
+            read(None, &rule.0, &mut out);
+        }
+        // `alias[effect:add_ideas] = { <idea> }` has its key in the alias name.
+        for (name, (rule, _)) in &self.aliases {
+            read(name.split_once(':').map(|(_, key)| key), rule, &mut out);
+        }
+        for (_, (rule, _)) in &self.single_aliases {
+            read(None, rule, &mut out);
+        }
+        out
+    }
+
+    /// The instance name in a text that starts with the prefix of a link into
+    /// types, with those types: `sp:my_project` names the `special_project`
+    /// `my_project`. A link such as `token:` takes names of several types.
+    pub fn linked_instance<'r, 't>(&'r self, text: &'t str) -> Option<(&'t str, &'r [String])> {
+        self.type_links.iter().find_map(|(prefix, types)| {
+            let head = text.get(..prefix.len())?;
+            let name = &text[prefix.len()..];
+            (head.eq_ignore_ascii_case(prefix) && !name.is_empty())
+                .then_some((name, types.as_slice()))
+        })
+    }
+
+    /// Every link prefix that takes a type's instance names, with the types.
+    pub fn type_links(&self) -> &[(String, Vec<String>)] {
+        self.assert_reindexed();
+        &self.type_links
+    }
+
+    fn type_link_definitions(&self) -> Vec<(String, Vec<String>)> {
+        let mut out: Vec<(String, Vec<String>)> = Vec::new();
+        for link in &self.link_inputs {
+            let Some(prefix) = link.prefix.as_deref().filter(|prefix| !prefix.is_empty()) else {
+                continue;
+            };
+            let types = link
+                .data_source
+                .iter()
+                .filter_map(|source| source.strip_prefix('<')?.strip_suffix('>'))
+                .map(str::to_string)
+                .collect::<Vec<_>>();
+            if types.is_empty() {
+                continue;
+            }
+            match out.iter_mut().find(|(known, _)| known == prefix) {
+                Some((_, known)) => known.extend(types),
+                None => out.push((prefix.to_string(), types)),
+            }
+        }
+        out
+    }
+
     /// Derive the value-set collection rules from aliases. This can be used before
     /// reindexing, when the cached lookup maps are not yet available.
     pub fn value_set_effect_definitions(&self) -> (ValueSetEffects, ValueSetEffectFields) {
@@ -1109,13 +1290,20 @@ impl RuleSet {
         let mut fields: rustc_hash::FxHashMap<String, Vec<(String, String)>> =
             rustc_hash::FxHashMap::default();
         for (name, (rule, _)) in &self.aliases {
-            if let Some((cat, key)) = name.split_once(':')
-                && (cat == "effect" || cat == "trigger")
+            if let Some((category, key)) = name.split_once(':')
+                && VALUE_SET_CATEGORIES.contains(&category)
             {
                 if let Some(ns) = first_value_set_ns(rule) {
-                    effects
-                        .entry(key.to_ascii_lowercase())
-                        .or_insert_with(|| ns.to_string());
+                    let effect =
+                        effects
+                            .entry(key.to_ascii_lowercase())
+                            .or_insert_with(|| ValueSetEffect {
+                                set: ns.to_string(),
+                                text_set: None,
+                            });
+                    if matches!(rule, RuleType::LeafRule { .. }) {
+                        effect.text_set.get_or_insert_with(|| ns.to_string());
+                    }
                 }
                 let mut bindings = Vec::new();
                 collect_binding_fields(rule, &self.enums, &mut bindings);
@@ -1140,21 +1328,36 @@ impl RuleSet {
     }
 
     fn type_value_set_field_definitions(&self) -> rustc_hash::FxHashMap<usize, ValueSetBlock> {
-        let mut by_type = rustc_hash::FxHashMap::<usize, ValueSetBlock>::default();
+        self.type_value_set_blocks()
+            .into_iter()
+            .filter_map(|(name, block)| Some((*self.type_by_name.get(&name)?, block)))
+            .collect()
+    }
+
+    fn type_value_set_blocks(&self) -> rustc_hash::FxHashMap<String, ValueSetBlock> {
+        let mut by_type = rustc_hash::FxHashMap::<String, ValueSetBlock>::default();
         for root in &self.root_rules {
-            if let RootRule::TypeRule(name, (RuleType::NodeRule { rules, .. }, _)) = root
-                && let Some(&type_idx) = self.type_by_name.get(name)
-            {
-                by_type.entry(type_idx).or_default().read(rules);
+            if let RootRule::TypeRule(name, (RuleType::NodeRule { rules, .. }, _)) = root {
+                by_type.entry(name.clone()).or_default().read(rules, true);
             }
         }
         by_type.retain(|_, block| !block.is_empty());
         by_type
     }
 
-    /// The same fields for effects and triggers, keyed by lowercase name. Kept only where a
-    /// nested block declares one, such as `advisor` in HOI4's `add_advisor_role`;
-    /// `value_set_effect_fields` covers the direct fields.
+    /// The blocks that collection reads for types, effects and triggers, by their name.
+    /// Like [`Self::value_set_effect_definitions`], this works before reindexing.
+    pub fn value_set_block_definitions(&self) -> Vec<(String, ValueSetBlock)> {
+        self.type_value_set_blocks()
+            .into_iter()
+            .chain(self.value_set_effect_block_definitions())
+            .collect()
+    }
+
+    /// The same for effects and triggers, keyed by lowercase name. Kept only where a nested
+    /// block declares a name, such as `advisor` in HOI4's `add_advisor_role`, or the keys are
+    /// names, as in `add_to_array = { my_array = 1 }`. `value_set_effect_fields` covers the
+    /// direct fields.
     pub fn value_set_effect_blocks(&self) -> &rustc_hash::FxHashMap<String, ValueSetBlock> {
         self.assert_reindexed();
         &self.value_set_effect_blocks
@@ -1163,16 +1366,19 @@ impl RuleSet {
     fn value_set_effect_block_definitions(&self) -> rustc_hash::FxHashMap<String, ValueSetBlock> {
         let mut by_key = rustc_hash::FxHashMap::<String, ValueSetBlock>::default();
         for (name, (rule, _)) in &self.aliases {
-            if let Some(("effect" | "trigger", key)) = name.split_once(':')
+            if let Some((category, key)) = name.split_once(':')
+                && VALUE_SET_CATEGORIES.contains(&category)
                 && let RuleType::NodeRule { rules, .. } = rule
             {
                 by_key
                     .entry(key.to_ascii_lowercase())
                     .or_default()
-                    .read(rules);
+                    .read(rules, false);
             }
         }
-        by_key.retain(|_, block| !block.blocks.is_empty());
+        by_key.retain(|_, block| {
+            !block.blocks.is_empty() || block.keys.is_some() || !block.items.is_empty()
+        });
         by_key
     }
 
@@ -1181,6 +1387,27 @@ impl RuleSet {
     pub fn effect_holds_effects(&self, key: &str) -> bool {
         self.assert_reindexed();
         self.effects_with_effects.contains(key)
+    }
+
+    /// The value sets whose members are scopes themselves, from links like
+    /// `data_source = value[event_target]`. Each is listed once.
+    pub fn scope_value_sets(&self) -> &[String] {
+        self.assert_reindexed();
+        &self.scope_value_sets
+    }
+
+    fn scope_value_set_definitions(&self) -> Vec<String> {
+        let mut sets: Vec<String> = self
+            .link_inputs
+            .iter()
+            .filter(|link| link.from_data)
+            .flat_map(|link| &link.data_source)
+            .filter_map(|source| source.strip_prefix("value[")?.strip_suffix(']'))
+            .map(|set| set.trim().to_string())
+            .collect();
+        sets.sort_unstable();
+        sets.dedup();
+        sets
     }
 
     fn effects_with_effects_definitions(&self) -> rustc_hash::FxHashSet<String> {
@@ -1205,7 +1432,7 @@ impl RuleSet {
             .collect()
     }
 
-    pub fn value_set_effects(&self) -> &rustc_hash::FxHashMap<String, String> {
+    pub fn value_set_effects(&self) -> &ValueSetEffects {
         self.assert_reindexed();
         &self.value_set_effects
     }
@@ -1246,6 +1473,67 @@ mod tests {
     use super::*;
 
     #[test]
+    fn list_keys_and_link_prefixes_that_take_type_names() {
+        let table = cwtools_string_table::string_table::StringTable::new();
+        let ruleset = crate::rules_converter::ast_to_ruleset(
+            &cwtools_parser::parser::parse_string(
+                r#"
+                links = {
+                    owner = { output_scope = country }
+                    sp = { from_data = yes prefix = sp: data_source = <project> }
+                    token = { from_data = yes prefix = token: data_source = <idea> data_source = <project> }
+                    flag = { from_data = yes prefix = flag: data_source = value[flag] }
+                    state = { from_data = yes data_source = <state> }
+                }
+                leader = {
+                    Traits = {
+                        ## cardinality = 0..inf
+                        <trait>
+                    }
+                    slots = { subtype[any] = { inner = { subtype[deep] = { <module.engine> } } } }
+                    parts = { enum[slot] = <module> }
+                    random_events = { int = 0 int = <event> }
+                    colors = { int }
+                    fields = { trait = <trait> }
+                }
+                alias[effect:add_ideas] = <idea>
+                alias[effect:add_ideas] = { <idea> }
+                alias[effect:remove_idea] = <idea>
+                single_alias[named] = { modules = { <module> } }
+                "#,
+                &table,
+            ),
+            &table,
+        );
+        for (key, expected) in [
+            ("traits", true),
+            ("TRAITS", true),
+            ("inner", true),
+            ("parts", true),
+            ("random_events", true),
+            ("add_ideas", true),
+            ("modules", true),
+            ("slots", false),
+            ("colors", false),
+            ("fields", false),
+            ("remove_idea", false),
+        ] {
+            assert_eq!(ruleset.lists_type_names(key), expected, "{key}");
+        }
+        let linked = |text| {
+            ruleset
+                .linked_instance(text)
+                .map(|(name, types)| (name, types.join(" ")))
+        };
+        assert_eq!(linked("sp:laser"), Some(("laser", "project".to_string())));
+        assert_eq!(linked("SP:laser"), Some(("laser", "project".to_string())));
+        assert_eq!(linked("token:a"), Some(("a", "idea project".to_string())));
+        for text in ["sp:", "sp", "laser", "flag:a", "état:x", "owner"] {
+            assert_eq!(linked(text), None, "{text}");
+        }
+    }
+
+    #[test]
     fn alias_category_index_separates_plain_keys_without_reordering_overloads() {
         let mut ruleset = RuleSet::new();
         for name in [
@@ -1254,6 +1542,7 @@ mod tests {
             "effect:scope_field",
             "effect:second",
             "effect:first",
+            "parameter:scalar",
         ] {
             ruleset.aliases.push((
                 name.to_string(),
@@ -1273,6 +1562,11 @@ mod tests {
         assert_eq!(category.parsed_patterns.len(), 1);
         assert_eq!(category.parsed_patterns[0].alias_idx, 1);
         assert_eq!(category.scope_field_idx, Some(2));
+        assert!(!category.takes_any_key());
+
+        let any_key = &ruleset.alias_categories()["parameter"];
+        assert!(any_key.plain_alias_indices.is_empty());
+        assert!(any_key.takes_any_key());
     }
 
     #[test]
@@ -1292,6 +1586,40 @@ mod tests {
         assert!(ruleset.is_builtin_variable_base("FACTION_LEADER"));
         assert!(!ruleset.is_builtin_variable_base("party_popularity@social_democrat"));
         assert!(!ruleset.is_builtin_variable_base("unrelated_var"));
+    }
+
+    #[test]
+    fn builtin_variable_families_match_by_their_fixed_start() {
+        let mut ruleset = RuleSet::new();
+        ruleset.values.insert(
+            "variable".to_string(),
+            [
+                "sabotaged_<resource>",
+                "ambition_area_enum[country_tags]",
+                "preparing_for_war_with_scope[country]",
+                "province_controllers^enum[provinces]",
+            ]
+            .map(String::from)
+            .to_vec(),
+        );
+
+        for reindexed in [false, true] {
+            if reindexed {
+                ruleset.reindex();
+            }
+            for name in [
+                "sabotaged_oil",
+                "SABOTAGED_OIL",
+                "ambition_area_GER",
+                "preparing_for_war_with_ROOT",
+                "province_controllers",
+            ] {
+                assert!(ruleset.is_builtin_variable_base(name), "{name}");
+            }
+            for name in ["sabotage_oil", "ambition_are", "province_controllers_x"] {
+                assert!(!ruleset.is_builtin_variable_base(name), "{name}");
+            }
+        }
     }
 
     #[test]
@@ -1744,6 +2072,20 @@ pub type NewRule = (RuleType, Options);
 
 pub type RuleBody = std::sync::Arc<[NewRule]>;
 
+impl RuleType {
+    /// Whether this is a `<type>` under a key the rules leave open, such as
+    /// `enum[slot] = <module>` or `int = <event>`.
+    pub fn is_open_key_type_reference(&self) -> bool {
+        matches!(
+            self,
+            RuleType::LeafRule {
+                left,
+                right: NewField::TypeField(TypeType::Simple(_)),
+            } if !matches!(left, NewField::SpecificField(_) | NewField::AliasField(_))
+        )
+    }
+}
+
 /// The `key = <type>` rules anywhere inside `rule`'s blocks, its subtypes
 /// included, as `(key, type)`.
 pub fn nested_type_references<'a>(rule: &'a RuleType, out: &mut Vec<(&'a str, &'a String)>) {
@@ -1894,6 +2236,17 @@ fn collect_required_instances(
             }
         }
     }
+}
+
+/// The fixed start of a built-in variable, and whether the game adds more to it: `opinion` for
+/// `opinion@enum[country_tags]`, but `sabotaged_` for `sabotaged_<resource>`.
+fn builtin_variable_start(member: &str) -> (&str, bool) {
+    let name = member.split(['@', '^']).next().unwrap_or(member);
+    let pattern = ["<", "enum[", "scope["]
+        .into_iter()
+        .filter_map(|open| name.find(open))
+        .min();
+    (&name[..pattern.unwrap_or(name.len())], pattern.is_some())
 }
 
 fn rule_uses_enum(rule_type: &RuleType, name: &str) -> bool {
@@ -2073,12 +2426,15 @@ impl Default for Options {
 }
 
 /// An instance the game looks up by a name it builds from the field's value, such as
-/// `GFX_unit_<sprite>_icon_medium_black`. `## required_instances` lists them.
+/// `GFX_unit_<sprite>_icon_medium_black`. `## required_instances` lists the ones it needs,
+/// `## required_any_instance` the ones of which it needs any.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RequiredInstance {
     pub type_name: String,
     pub prefix: String,
     pub suffix: String,
+    /// One of the names is enough, among those with this set on the same field or subtype.
+    pub any: bool,
 }
 
 impl RequiredInstance {

@@ -511,3 +511,29 @@ fn test_hover_on_a_scripted_effect_call_shows_its_comment_not_yes() {
     );
     assert!(!plain.contains("Yes"), "{plain}");
 }
+
+#[test]
+fn hover_on_a_constant_shows_its_value() {
+    let rules = "types = { type[decision] = { path = \"game/common/decisions\" } }\n\
+        decision = {\n\tcost = int\n\tpicks = { int }\n}\n";
+    let script = "@cap = 5\nmy_dec = {\n\tcost = @cap\n\tpicks = { @cap }\n}\n@late = 9\n";
+    let files = [
+        ("common/decisions/a.txt", script),
+        ("folder_without_rules/b.txt", script),
+    ];
+    for (file, _) in files {
+        for (line, text) in script.lines().enumerate().skip(2).take(2) {
+            let result = feature_request_once(
+                rules,
+                &files,
+                &[file],
+                json!({}),
+                file,
+                "textDocument/hover",
+                json!({ "position": { "line": line, "character": text.find('@').unwrap() + 1 } }),
+            );
+            let md = result["contents"]["value"].as_str().unwrap_or_default();
+            assert!(md.ends_with("`@cap` = `5`"), "{file}: {text}: {md}");
+        }
+    }
+}

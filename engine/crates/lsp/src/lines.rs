@@ -10,7 +10,7 @@ use crate::paths::{encoded_position_len, position_byte_index, source_column_to_l
 
 /// A document's lines plus the negotiated position encoding. The parser reports CHAR columns
 /// but the client reads the negotiated encoding, so every published position goes through
-/// [`source_column_to_lsp`]; a raw column split a diagnostic from its fix on non-BMP lines.
+/// `source_column_to_lsp`; a raw column split a diagnostic from its fix on non-BMP lines.
 pub struct DocLines<'a> {
     lines: Vec<&'a str>,
     encoding: PositionEncodingKind,

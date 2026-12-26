@@ -20,20 +20,20 @@ Each diagnostic the validator emits carries a `CWxxx` code. The codes mirror the
 - **Defined, emission pending (subsystem)** -- the const exists but the check is not wired in; see [Pending subsystems](#currently-not-emitted-pending-subsystems).
 - **Defined, not wired** -- the const exists but nothing emits it yet. Either it's superseded by a more specific code, or a generic check would need a complete registry to stay false-positive-safe (the project never trades correctness for coverage).
 - **Emitted (escape hatch `CWTOOLS_...`)** -- runs by default; the env var disables it.
-- **Emitted (needs a base-game index)** -- runs only when `--vanilla` or `--vanilla-cache` gave the run one. Every check with this status answers against the union of the mod's definitions and the base game's; with only the mod indexed it cannot tell a genuinely missing definition from one the base game supplies, so it reports nothing rather than flagging every vanilla reference. `cwtools validate` says so on stderr when it happens ("no base-game data loaded, so CW113, CW222, CW500 report nothing"), and carries the same line as a `::notice::` in the `github` report and a `toolConfigurationNotifications` entry in the `sarif` one. The codes are CW113, CW222, CW292, CW296, CW500 and, for Stellaris, CW227, CW229 and CW250.
+- **Emitted (needs a base-game index)** -- runs only when `--vanilla` or `--vanilla-cache` gave the run one. Every check with this status answers against the union of the mod's definitions and the base game's; with only the mod indexed it cannot tell a genuinely missing definition from one the base game supplies, so it reports nothing rather than flagging every vanilla reference. `cwtools validate` says so on stderr when it happens ("no base-game data loaded, so CW113, CW222, CW500 report nothing"), and carries the same line as a `::notice::` in the `github` report and a `toolConfigurationNotifications` entry in the `sarif` one. The codes are CW113, CW222, CW292, CW296, CW297, CW298, CW299, CW500, CW503, CW504 and, for Stellaris, CW227, CW229 and CW250.
 
 Every row carries an anchor of its lowercased code, so `#cw113` lands on CW113
 and keeps working when the headings around it change. The editor's "open
 documentation" link on a diagnostic and the SARIF `helpUri` both point here that
 way.
 
-63 of F#'s 71 codes (after the experimental/dead cleanup) have a Rust
+64 of F#'s 71 codes (after the experimental/dead cleanup) have a Rust
 definition. Codes with no emission site in either engine were removed from
 both; see [Removed](#removed-experimental--dead-deleted-from-both-engines).
 
-The other 8 F# codes were superseded placeholders, dropped rather than kept
+The other 7 F# codes were superseded placeholders, dropped rather than kept
 as unwired consts: CW002, CW249, CW998, CW999 had no path to emission;
-CW101/102/103 are covered by the rules-engine structural codes CW262/263,
+CW102/103 are covered by the rules-engine structural codes CW262/263,
 and CW241 by CW262-265.
 
 ## Suppressing a diagnostic
@@ -80,6 +80,7 @@ and `CWTOOLS_NO_VAR_CHECKS`, are described under
 | ID | Severity | Message | Meaning | Status |
 |---|---|---|---|---|
 | <a id="cw100"></a>CW100 | Warning | Localisation key {} is not defined for {} | A referenced localisation key has no entry for the named language. Also covers the `## required` keys a type declares, both the name-derived form (`name = "$_desc"`) and the explicit-field form, where the key is the value of a child field (`title = title`). An instance that omits the explicit field is not flagged; the missing field is the rules' cardinality complaint. | Emitted |
+| <a id="cw101"></a>CW101 | Error | Constant {} is not defined in this file | HOI4: a script uses an `@name` constant that its file does not define. The game reads a constant only in the file that defines it. Quoted text, such as the flag icon `"@GER"`, is not checked, nor is a file with a syntax error. | Emitted |
 | <a id="cw104"></a>CW104 | Error | {} trigger used in incorrect scope. In {} but expected {} | A trigger is used in a scope it doesn't accept. | Emitted (escape hatch `CWTOOLS_NO_SCOPE_CHECKS=1`). Scope tracking handles links/iterators/data-refs/root-scope; a DLC-scope long tail may still surface false positives |
 | <a id="cw105"></a>CW105 | Error | {} effect used in incorrect scope. In {} but expected {} | An effect is used in the wrong scope. | Emitted (escape hatch `CWTOOLS_NO_SCOPE_CHECKS=1`) |
 | <a id="cw106"></a>CW106 | Error | {} scope command used in incorrect scope. In {} but expected {} | A scope command is used outside its valid scope. | Emitted (escape hatch `CWTOOLS_NO_SCOPE_CHECKS=1`) |
@@ -160,20 +161,20 @@ sits on.
 
 ### CW240-CW248 -- Rules-engine dynamic codes
 
-These are the core rules-engine codes. A `## severity` option on the rule overrides the default for CW240 and CW242, and for CW222 and CW500 on a `<type>` field. When the rule also has `## error_if_only_match`, the option sets the severity of that message (CW272) instead of CW240, CW222 and CW500. The other codes keep the severity listed here.
+These are the core rules-engine codes. A `## severity` option on the rule overrides the default for CW240 and CW242, and for CW222, CW500 and CW503 on a `<type>` field. When the rule also has `## error_if_only_match`, the option sets the severity of that message (CW272) instead of CW240, CW222, CW500 and CW503. The other codes keep the severity listed here.
 
 | ID | Severity | Message | Meaning | Status |
 |---|---|---|---|---|
 | <a id="cw240"></a>CW240 | Error | {} | A value didn't match its rule's field type (int/float/enum/bool/date, etc.). An enum accepts only its listed members, whatever its size. An enum with no listed members, or with an `@` constant member, accepts any value, and `complex_enum` values are not checked, except that with a base game loaded HOI4 reports one the game files lack in a bare list (CW264; country tags excluded). The other exception is HOI4's `enum[provinces]`, whose members are the IDs in the `map/definition.csv` in effect (the mod's, else a parent's, else the base game's) instead of the ones collected from strategic regions. A whole number off that map is not accepted where the rules expect a province: CW240 for a value, CW264 in a bare list, and a key is judged by the block's other rules. Variables and scope names pass, and province 0 is always valid. Without a readable map, provinces are not checked. | Emitted |
 | <a id="cw242"></a>CW242 | Warning | {} | A field appears too few or too many times (cardinality violation). | Emitted |
-| <a id="cw243"></a>CW243 | Error | Target "{}" has incorrect scope. Is {} but expect {} | A scope target resolves to a scope the field doesn't expect. | Emitted (escape hatch `CWTOOLS_NO_SCOPE_CHECKS=1`) |
+| <a id="cw243"></a>CW243 | Error | Target "{}" has incorrect scope. Is {} but expect {} | The value is another scope than the field expects: a country tag or a chain that leads to a country where a state goes, or `THIS` in the wrong block. | Emitted (escape hatch `CWTOOLS_NO_SCOPE_CHECKS=1`) |
 | <a id="cw244"></a>CW244 | Error | {} is not a target. Expected a target in scope(s) {} | A value is not a valid target in any of the expected scopes. | Emitted (escape hatch `CWTOOLS_NO_SCOPE_CHECKS=1`) |
 | <a id="cw245"></a>CW245 | Error | Error in target. Link {} was used in scope {} but expected {} | A scope link inside a target chain was used in the wrong scope. | Emitted (escape hatch `CWTOOLS_NO_SCOPE_CHECKS=1`) |
-| <a id="cw246"></a>CW246 | Warning | The variable {} has not been set | A referenced variable hasn't been assigned anywhere the engine can see. | Emitted (escape hatch `CWTOOLS_NO_VAR_CHECKS=1`) |
+| <a id="cw246"></a>CW246 | Warning | The variable {} has not been set | A referenced variable hasn't been assigned anywhere the engine can see. A variable named by a key, as in `check_variable = { my_var > 1 }`, is checked only with a base-game index. | Emitted (escape hatch `CWTOOLS_NO_VAR_CHECKS=1`) |
 | <a id="cw247"></a>CW247 | Error | Trigger/Effect/Modifier {} used in wrong scope. In {} but expect {} | A trigger, effect, or modifier rule was used in the wrong scope. | Emitted |
 | <a id="cw248"></a>CW248 | Error | Invalid scope command {} | A scope command is not valid here. | Emitted (escape hatch `CWTOOLS_NO_SCOPE_CHECKS=1`) |
 
-### CW250-CW253, CW280-CW296 -- Game-specific and cleanup hints
+### CW250-CW253, CW280-CW299 -- Game-specific and cleanup hints
 
 | ID | Severity | Message | Meaning | Status |
 |---|---|---|---|---|
@@ -192,11 +193,14 @@ These are the core rules-engine codes. A `## severity` option on the rule overri
 | <a id="cw289"></a>CW289 | Warning | Land provinces in no state ({}): {} | HOI4: land provinces that no `state` lists. Sea provinces and lakes need none. One diagnostic gives the count and the first IDs. | Emitted |
 | <a id="cw290"></a>CW290 | Warning | Province {} is listed more than once, also {} | HOI4: a province in more than one strategic region or more than one state, or twice in one list. Reported at each workspace entry. | Emitted |
 | <a id="cw291"></a>CW291 | Warning | Sea province {} cannot be part of a state | HOI4: a `state` lists a sea province. | Emitted |
-| <a id="cw292"></a>CW292 | Warning | Country tag {} is not defined | HOI4: a value or a `TAG = { ... }` block names a country tag that no file in `common/country_tags` or `common/country_tag_aliases` defines. A block's name counts only when it is two to four capitals and digits. A value counts whenever it is a plain word that no tag, scope or variable has. | Emitted (needs a base-game index) |
+| <a id="cw292"></a>CW292 | Warning | Country tag {} is not defined | HOI4: a value or a `TAG = { ... }` block names a country tag that no file in `common/country_tags` or `common/country_tag_aliases` defines. A block's name counts only when it is two to four capitals and digits. That includes the outermost blocks of `common/countries/colors.txt`, `portraits`, `common/names`, `common/units/names` and the equipment designer's `graphic_db`. A value counts whenever it is a plain word that no tag, scope or variable has. | Emitted (needs a base-game index) |
 | <a id="cw293"></a>CW293 | Error | Malformed row: expected {} | HOI4: a row of `map/railways.txt` or `map/supply_nodes.txt` lacks a level, province count or province ID, or has something there that is not a whole number from 0 up. | Emitted |
 | <a id="cw294"></a>CW294 | Error | Railway declares {} provinces but lists {} | HOI4: a `map/railways.txt` row lists fewer provinces than its count. | Emitted |
 | <a id="cw295"></a>CW295 | Error | Province {} is not in map/definition.csv | HOI4: a railway or supply node names a province that the map in effect lacks. Province 0 is always valid. | Emitted |
 | <a id="cw296"></a>CW296 | Warning | Flag {} is never set | HOI4: a trigger or effect reads or clears a country, state, global or character flag that no loaded file sets. A flag set as `my_flag_@FROM` counts for every name that starts with `my_flag_`, and one set as `my_flag@FROM` counts for `my_flagGER`. | Emitted (needs a base-game index) |
+| <a id="cw297"></a>CW297 | Error | Event namespace {} is not declared with add_namespace | HOI4: an event ID such as `my_mod.1` uses a namespace that no loaded event file declares with `add_namespace`. Reported once per file, on the first event that uses it. | Emitted (needs a base-game index) |
+| <a id="cw298"></a>CW298 | Warning | Array {} is never filled | HOI4: a trigger or effect reads or clears an array that no loaded file fills, for example with `add_to_array` or `set_variable = { my_array^0 = 1 }`, and that is not one of the game's own. The scope in front of the name does not matter, so `my_array` counts for `global.my_array`. | Emitted (needs a base-game index) |
+| <a id="cw299"></a>CW299 | Warning | Event target {} is never saved | HOI4: `event_target:my_target`, `has_event_target` or `clear_global_event_target` names an event target that no loaded file saves with `save_event_target_as` or `save_global_event_target_as`. | Emitted (needs a base-game index) |
 
 **CW293 to CW295** read one record per line: `<level> <count> <province>...` in
 `map/railways.txt` and `<level> <province>` in `map/supply_nodes.txt`. `#` comments and
@@ -244,7 +248,7 @@ updates at once when that file is open, and at the next workspace scan otherwise
 | <a id="cw267"></a>CW267 | Error | Expected a {} value, got {} | An alias key/value didn't match the expected alias category. | Emitted |
 | <a id="cw268"></a>CW268 | Warning | Localisation key {} doesn't start and end with double quotes | A loc value is missing its enclosing double-quote delimiters. | Emitted |
 
-### CW269-CW277 -- Optimisation, precision, custom errors, inline scripts, invalid chars, key validation
+### CW269-CW279 -- Optimisation, precision, custom errors, inline scripts, invalid chars, key validation, operators, scripted GUIs
 
 | ID | Severity | Message | Meaning | Status |
 |---|---|---|---|---|
@@ -257,6 +261,8 @@ updates at once when that file is open, and at the next workspace scan otherwise
 | <a id="cw275"></a>CW275 | Warning | Localisation value for {} contains unexpected characters, and may not render correctly | A loc value contains characters outside the expected set for that game. | Emitted |
 | <a id="cw276"></a>CW276 | Warning | Localisation key {} contains invalid characters (spaces or special characters are not allowed) | A loc key contains a space or character not valid in a loc key (only alphanumeric, `_`, `.`, `-` are allowed). Rust-only (no F# equivalent). | Emitted |
 | <a id="cw277"></a>CW277 | Warning | Validation stopped after reaching the alias branch limit | A file's recursive alias overloads exceeded the validator's per-file branch budget. Other diagnostics from that file, and project-wide unused-definition diagnostics from the run, may be incomplete. Rust-only (no F# equivalent). | Emitted |
+| <a id="cw278"></a>CW278 | Error | Hearts of Iron IV has no '{}' operator, use {} | HOI4: a line uses `>=`, `<=`, `!=`, `==` or `?=`. The game reads only `=`, `<` and `>`. Write `num_of_factories >= 10` as `NOT = { num_of_factories < 10 }`, and `check_variable = { x >= 5 }` as `check_variable = { var = x value = 5 compare = greater_than_or_equals }`. Rust-only (no F# equivalent). | Emitted (`per_game::hoi4::unknown_operators`) |
+| <a id="cw279"></a>CW279 | Warning | No interface element is named '{}' | HOI4: a name under `effects`, `triggers`, `properties`, `dynamic_lists` or `ai_weights` of a scripted GUI has to start with the `name` of a button, icon or other element in a `.gui` file, such as `my_button` in `my_button_right_click` or `my_button_visible`. The game ignores any other name, so the button does nothing. Checked when the `window_name` of the scripted GUI is a known window. Upper and lower case count as the same. Rust-only (no F# equivalent). | Emitted (`per_game::hoi4::scripted_gui`) |
 
 ---
 
@@ -264,7 +270,9 @@ updates at once when that file is open, and at the next workspace scan otherwise
 
 | ID | Severity | Message | Meaning | Status |
 |---|---|---|---|---|
-| <a id="cw500"></a>CW500 | Error | Type '{}' not found | A type name referenced in rules or script has no definition. Names in a plain list, such as `add_ideas = { a b }`, are checked for HOI4 only. Also a name the game builds from a value: a rule with `## required_instances = { spriteType = GFX_unit_$_icon_medium_black }` needs that sprite for the value in place of `$`. On a `subtype[...]`, `$` is the definition's own key and `## severity` sets the severity. The option takes several `type = name` pairs, and still applies when another rule for the same key accepts the value. No F# equivalent. | Emitted (needs a base-game index: the check only runs once the type index is complete) |
+| <a id="cw500"></a>CW500 | Error | Type '{}' not found | A type name referenced in rules or script has no definition. Names in a plain list, such as `add_ideas = { a b }`, are checked for HOI4 only. So is a name after `sp:`, `mio:`, `collection:` or `constant:`, wherever it is written. So is the decision category that an outermost block in `common/decisions` is named after. Also a name the game builds from a value: a rule with `## required_instances = { spriteType = GFX_unit_$_icon_medium_black }` needs that sprite for the value in place of `$`. On a `subtype[...]`, `$` is the definition's own key and `## severity` sets the severity. The option takes several `type = name` pairs, and `## required_any_instance` asks for only one of its pairs. It still applies when another rule for the same key accepts the value. No F# equivalent. | Emitted (needs a base-game index: the check only runs once the type index is complete) |
+| <a id="cw503"></a>CW503 | Warning | {} references '{}', which is a known '{}' but not a '{}' | A HOI4 name of another kind than its field takes: `activate_mission = <decision.mission>` with a decision that has no `days_mission_timeout`, or `has_design_based_on = <equipment.archetype_equip>` with a variant. The conditions of the `subtype[...]` decide the kind, `## only_if_not` included. A copy in `duplicate_archetypes` also has the kinds of its source. Not checked for events, since `country_event` and `news_event` both fire either kind, nor for a subtype without a single instance. No F# equivalent. | Emitted (needs a base-game index) |
+| <a id="cw504"></a>CW504 | Warning | Nothing defines the {} '{}' | HOI4: a name that the game looks up in a set of definitions, and that no loaded file defines, such as `slot = polticial_advisor`. Checked for MIO traits, division templates, equipment variants, fonts, advisor and idea slots, cosmetic tags, game rule options, building tags, difficulty settings, AI equipment and template roles, and the sides and ranges of a balance of power. A definition that the game completes, such as `set_cosmetic_tag = [TAG]_REBEL`, counts for every name that starts and ends the same way. | Emitted (needs a base-game index) |
 
 CW501 (duplicate type) and CW502 (unused type) were Rust-invented IDs that have been retired in favour of their F# equivalents CW261 and CW239 respectively.
 
@@ -274,14 +282,14 @@ CW501 (duplicate type) and CW502 (unused type) were Rust-invented IDs that have 
 
 Both a rules directory and a single `.cwt` file passed to `rules` or `validate --rules` use these checks. Syntax recovery keeps successfully parsed rules; a single file that cannot be read still fails discovery.
 
-Problems in the `.cwt` ruleset itself rather than in the script it checks. Emitted from `crates/rules` as the config loads and reported against the `.cwt` file that carries them, so a broken ruleset surfaces in `cwtools rules`, in a `validate` report and in the editor's Problems panel instead of degrading every later check in silence. F# only ever printed these as text, so there is no ID to converge on.
+Problems in the `.cwt` ruleset itself rather than in the script it checks. Emitted from `crates/rules` as the config loads and reported against the `.cwt` file that carries them, so a broken ruleset surfaces in `cwtools rules`, in a `validate` report and in the editor's Problems panel instead of degrading every later check in silence. An open `.cwt` file gets the same checks while you type. Only errors raise the message at startup. F# only ever printed these as text, so there is no ID to converge on.
 
 | ID | Severity | Message | Meaning | Status |
 |---|---|---|---|---|
 | <a id="cw600"></a>CW600 | Error | Rules file could not be read: {} | A `.cwt` file or rules directory the loader could not read: a missing or unreadable path, an unreadable directory entry, or a file over the scan budget. The offending path is the diagnostic's file, so a directory-targeted one lands on the folder. | Emitted |
 | <a id="cw601"></a>CW601 | Error | Rule references undefined {} `{}` | A rule names a type, enum or single_alias that no `.cwt` file defines. Resolved after every file is merged, so a cross-file definition counts; alias categories are deliberately out of scope. | Emitted |
 | <a id="cw602"></a>CW602 | Error | {} | A `single_alias_right[...]` the post-processor refused to expand: a reference cycle, a chain past the depth limit, or the node budget. Reported on the `single_alias` definition it names, which is where the fix goes. | Emitted |
-| <a id="cw603"></a>CW603 | Warning | {} | A `##` directive whose value the loader can't parse (a `cardinality` that is not a `min..max` range, an unrecognised `severity`, a `required_instances` that is not `{ type = prefix$suffix }`), so the option silently falls back to its default. One rule under-checks; the ruleset still loads. | Emitted |
+| <a id="cw603"></a>CW603 | Warning | {} | A `##` directive whose value the loader can't parse (a `cardinality` that is not a `min..max` range, an unrecognised `severity`, a `required_instances` or `required_any_instance` that is not `{ type = prefix$suffix }`), so the option silently falls back to its default. One rule under-checks; the ruleset still loads. | Emitted |
 | <a id="cw604"></a>CW604 | Error | {} | A syntax error in a `.cwt` file, such as an unclosed clause or quote, or an extra `}`. The loader still builds a ruleset from what the parser recovered, so the rules that did parse keep working. The live lint of an open `.cwt` file reports the same error with the same code. | Emitted |
 | <a id="cw605"></a>CW605 | Error | {} | A reserved root `alias[category:name]` or `single_alias[name]` key is missing brackets, names, or an alias category separator, or has unmatched brackets or trailing text. The malformed definition is skipped while other rules continue to load. Ordinary root type names and nested fields in valid alias names remain supported. | Emitted |
 
@@ -329,6 +337,9 @@ they see different things:
 - `cwtools loc --game <game> --rules <path>` runs them over every entry in the
   scan, starting from an unknown scope. There are no game files to name a
   reference site, so only what is wrong in *every* scope is reported.
+
+A text from the base game is never judged: a mod cannot fix it, and the base-game
+cache holds only its key.
 
 CW226's scripted-variable registry follows the same split. The two passes that
 walk the game files collect one (the config's built-in `value[variable]` reads
@@ -378,7 +389,8 @@ hits and Kaiserreich 1, all genuine unset variables.
 ### Rust-only extensions (no F# equivalent)
 
 - **CW283** — a `[!name]` localisation call whose scripted-GUI callback does not exist.
-- **CW500** — an `<type>` reference that resolves to no known instance (the event-specific case is F#'s CW222). A `<type.subtype>` reference is checked against every instance of the type. For HOI4, a name that only fits because the rules also allow a variable, a scope or another set there is reported too, unless something sets that name.
+- **CW500** — an `<type>` reference that resolves to no known instance (the event-specific case is F#'s CW222). A name of another subtype than a `<type.subtype>` reference wants passes, except in HOI4 (CW503). For HOI4, a name that only fits because the rules also allow a variable, a scope or another set there is reported too, unless something sets that name.
+- **CW503** — a HOI4 `<type.subtype>` reference to a known instance of another subtype.
 - **CW600-CW605** — problems in the `.cwt` ruleset itself, which F# only ever printed as text.
 
 CW301 (pre-trigger at event root) was a Rust-invented ID that duplicated F#'s

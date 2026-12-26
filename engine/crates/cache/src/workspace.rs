@@ -1,3 +1,6 @@
+//! The parse cache on disk: one entry per source file, one directory per workspace, pruned to
+//! a limit on entries and size.
+
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs;

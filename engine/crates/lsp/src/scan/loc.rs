@@ -278,7 +278,8 @@ impl Backend {
             loc_languages,
             game,
         );
-        let built = Arc::new(VanillaLoc::build(&service, primary_lang, hover_all));
+        let index = cwtools_localization::LocIndex::build(&service);
+        let built = Arc::new(VanillaLoc::build(&service, index, primary_lang, hover_all));
         tracing::info!(
             "[loc] indexed parent-mod loc: {} files, {} keys",
             service.files().len(),
@@ -352,7 +353,8 @@ impl Backend {
             *cached = None;
             return Ok(None);
         }
-        let built = Arc::new(VanillaLoc::build(&service, primary_lang, hover_all));
+        let index = cwtools_localization::LocIndex::build_keys(&service);
+        let built = Arc::new(VanillaLoc::build(&service, index, primary_lang, hover_all));
         tracing::info!(
             "[loc] indexed base-game loc: {} files, {} keys, {} hover entries (kept for the session)",
             service.files().len(),

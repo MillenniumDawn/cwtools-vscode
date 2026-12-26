@@ -1,3 +1,6 @@
+//! Conversions between URIs, file paths and mod-relative paths, and between character columns
+//! and the position encoding agreed with the client.
+
 use std::borrow::Cow;
 
 use tower_lsp::lsp_types::Url;
@@ -206,6 +209,15 @@ pub(crate) fn prefix_in_line<'a>(
     &line[..position_byte_index(line, char0, encoding)]
 }
 
+/// The rest of `line` from column `char0` on.
+pub(crate) fn suffix_in_line<'a>(
+    line: &'a str,
+    char0: u32,
+    encoding: &tower_lsp::lsp_types::PositionEncodingKind,
+) -> &'a str {
+    &line[position_byte_index(line, char0, encoding)..]
+}
+
 pub(crate) fn position_byte_index(
     text: &str,
     column: u32,
@@ -240,7 +252,21 @@ pub(crate) fn value_key_in_line(
     Some(key.to_string())
 }
 
-/// The range of the identifier ending at column `char0` of `line`, which is line `line0`.
+/// Where the name at the end of `prefix` starts. A name takes in its scope, as in
+/// `global.EU_member`, its target, as in `opinion@GER`, and the dashes and slashes of
+/// `GER_hans-peter` or a file path. Only a quoted one has spaces.
+fn name_start(prefix: &str) -> usize {
+    let quoted = prefix.matches('"').count() % 2 == 1;
+    let in_name = |c: char| match c {
+        ' ' => quoted,
+        _ if quoted => !matches!(c, '"' | '[' | ']' | '$'),
+        _ => c.is_alphanumeric() || matches!(c, '_' | '.' | ':' | '@' | '-' | '/'),
+    };
+    let name = &prefix[prefix.trim_end_matches(in_name).len()..];
+    prefix.len() - name.trim_start_matches([' ', '-']).len()
+}
+
+/// The range of the name ending at column `char0` of `line`, which is line `line0`.
 pub(crate) fn current_token_range_in_line(
     line: &str,
     line0: u32,
@@ -249,15 +275,10 @@ pub(crate) fn current_token_range_in_line(
 ) -> tower_lsp::lsp_types::Range {
     use tower_lsp::lsp_types::{Position, Range};
     let prefix = prefix_in_line(line, char0, encoding);
-    let start_byte = prefix
-        .char_indices()
-        .rev()
-        .find_map(|(byte, c)| (!(c.is_alphanumeric() || c == '_')).then_some(byte + c.len_utf8()))
-        .unwrap_or(0);
     Range {
         start: Position {
             line: line0,
-            character: encoded_position_len(&prefix[..start_byte], encoding),
+            character: encoded_position_len(&prefix[..name_start(prefix)], encoding),
         },
         end: Position {
             line: line0,
@@ -759,9 +780,39 @@ mod tests {
         let r3 = current_token_range_in_line(line3, 0, cur3, &PositionEncodingKind::UTF16);
         assert_eq!(
             r3.start.character,
-            "value = event_target:".chars().count() as u32,
-            "`:` is a boundary; token is `foo`"
+            "value = ".chars().count() as u32,
+            "the scope is part of the name"
         );
+    }
+
+    #[test]
+    fn a_name_takes_in_its_scope_target_dashes_and_slashes() {
+        for (prefix, name) in [
+            ("set_variable = { gdpc_conv", "gdpc_conv"),
+            ("country_event = { id = belarus_LTB.", "belarus_LTB."),
+            ("x={y=event_target:home.va", "event_target:home.va"),
+            ("recruit_character = GER_hans-pet", "GER_hans-pet"),
+            ("texturefile = gfx/flags/a", "gfx/flags/a"),
+            ("value = -my_va", "my_va"),
+            ("value = opinion@GE", "opinion@GE"),
+            ("value = @my_const", "@my_const"),
+            ("check_variable = { x > ", ""),
+        ] {
+            assert_eq!(&prefix[name_start(prefix)..], name, "{prefix}");
+        }
+    }
+
+    #[test]
+    fn only_an_open_quote_puts_spaces_in_a_name() {
+        for (prefix, name) in [
+            ("texturefile = \"gfx/pictures/die Li", "gfx/pictures/die Li"),
+            ("division_template = \" Light Inf", "Light Inf"),
+            ("name = \"Light Infantry\" fir", "fir"),
+            ("log = \"[ROOT.GetNa", "ROOT.GetNa"),
+            ("text = \"", ""),
+        ] {
+            assert_eq!(&prefix[name_start(prefix)..], name, "{prefix}");
+        }
     }
 
     #[test]
@@ -1185,6 +1236,7 @@ pub(crate) mod cursor_line_parity {
 
     /// The helpers as they were before the line was resolved once: verbatim bodies, with the
     /// byte-index helpers copied too, so nothing here can be satisfied by the code under test.
+    /// Only where a name starts on that line comes from [`name_start`], which has its own tests.
     /// The completion request tests take their expected values from here.
     pub(crate) mod oracle {
         use tower_lsp::lsp_types::{Position, PositionEncodingKind, Range};
@@ -1275,13 +1327,7 @@ pub(crate) mod cursor_line_parity {
             encoding: &PositionEncodingKind,
         ) -> Range {
             let prefix = line_prefix(text, line0, char0, encoding);
-            let start_byte = prefix
-                .char_indices()
-                .rev()
-                .find_map(|(byte, c)| {
-                    (!(c.is_alphanumeric() || c == '_')).then_some(byte + c.len_utf8())
-                })
-                .unwrap_or(0);
+            let start_byte = super::super::name_start(prefix);
             Range {
                 start: Position {
                     line: line0,
