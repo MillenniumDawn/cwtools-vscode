@@ -235,10 +235,11 @@ set_capital = { state = $STATE$ }";
 
 #[test]
 fn an_unknown_state_is_underlined_in_the_name_of_its_block() {
+    let idx = index();
     let opts = Opts {
         path: "common/scripted_effects/a.txt",
         game: Some(Game::Hoi4),
-        type_index: Some(&index()),
+        type_index: Some(&idx),
         ..Opts::DEFAULT
     };
     let found = validate(RULES, "e = { 999 = { set_owner = GER } }", &opts);
