@@ -7,6 +7,8 @@
 * The Problems panel keeps the problems of a `.cwt` rules file when you open or close it. Opening one used to hide problems in `##` comments and alias names, so a mistake in them never showed while you were writing the rule, and closing it hid the rest. (#1907)
 * A warning in the rules no longer raises the "rules-config error(s)" message at startup. It is still listed in the Problems panel and in the log. (#1907)
 * `cwtools rules` and the startup check of the editor respect a `# cwtools-ignore` comment in a `.cwt` file, as `cwtools validate` does. (#1907)
+* A warning about a missing name goes away in every open file once you add the name in another one, and comes back when you remove it. For flags, country tags, states, names in quotes and names inside a longer value, such as `mio:my_org` or `my_flag@ROOT`, it used to stay until you edited the file with the warning. (#1916)
+* Open files are checked again when a file they depend on changes on disk, such as after `git pull` or a branch switch. Only edits in the editor did that before. (#1916)
 
 ### 4.2.2
 

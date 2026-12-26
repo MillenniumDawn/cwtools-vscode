@@ -1469,6 +1469,12 @@ fn export_tokens_equal_the_tokens_a_document_stores_for_the_name() {
             "\u{422}\u{415}\u{421}\u{422}_\u{418}\u{43c}\u{44f}",
             "\u{442}\u{435}\u{441}\u{442}_\u{438}\u{43c}\u{44f}",
         ),
+        ("\"quoted_name\"", "quoted_name"),
+        ("event_target:My_Target.owner", "my_target"),
+        ("my_flag@ROOT", "my_flag"),
+        ("ROOT.my_array^0", "GER.my_array"),
+        ("area_GER", "area_@ROOT"),
+        ("7", "7"),
     ] {
         let parsed = parse_string(
             &format!("key = {{ ref = {in_document} }}"),

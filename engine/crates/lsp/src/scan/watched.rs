@@ -7,7 +7,7 @@ use tower_lsp::lsp_types::*;
 use crate::Backend;
 use crate::command_progress::ScanOutcome;
 use crate::paths::{is_province_map, is_resource_file, is_stray_loc_file, uri_to_path_str};
-use crate::validate::{NameTokens, name_tokens};
+use crate::validate::{NameTokens, export_name_tokens, name_tokens};
 
 const WATCHED_FOLDER_EXPANSION_MAX_ENTRIES: usize = 10_000;
 
@@ -328,14 +328,26 @@ impl Backend {
                             changed_loc_keys.extend(changed);
                             diagnostics
                         } else {
-                            self.parse_and_validate(
-                                &uri,
-                                &text,
-                                crate::ValidateTrigger::Watched,
-                                None,
-                            )
-                            .await
-                            .0
+                            let exports = || {
+                                let info = self.state.info_service.read();
+                                let names = export_name_tokens(&info, &uri);
+                                (info.export_fingerprint(&uri), names)
+                            };
+                            let (before, mut names) = exports();
+                            let (diagnostics, _) = self
+                                .parse_and_validate(
+                                    &uri,
+                                    &text,
+                                    crate::ValidateTrigger::Watched,
+                                    None,
+                                )
+                                .await;
+                            let (after, names_after) = exports();
+                            if before != after {
+                                names.extend(names_after);
+                                self.state.pending_export_sweep.lock().add(names);
+                            }
+                            diagnostics
                         };
                         refresh_features = true;
                         if let Some(sig) = sig {
@@ -370,6 +382,7 @@ impl Backend {
             }
             let sweep_pending = !changed_loc_keys.is_empty()
                 || !self.state.pending_changed_names.lock().is_empty()
+                || self.state.pending_export_sweep.lock().pending
                 || resources_changed
                 || index_changed;
             if sweep_pending {
@@ -383,14 +396,18 @@ impl Backend {
                 }
                 let queued: NameTokens =
                     { self.state.pending_changed_names.lock().drain().collect() };
-                if resources_changed || index_changed || !queued.is_empty() {
-                    let generation = self.state.edit_generation.load(Ordering::Relaxed);
-                    // Any filepath can resolve differently after a resource change or an added
-                    // or dropped index entry, so those sweeps have no name scope (#1023, #1067).
-                    let scope = (!(resources_changed || index_changed)).then_some(&queued);
-                    self.revalidate_open_dependents("", generation, scope).await;
-                    self.sweep_pending_exports(generation).await;
+                {
+                    let mut pending = self.state.pending_export_sweep.lock();
+                    if resources_changed || index_changed {
+                        // Any filepath can resolve differently after a resource change or an
+                        // added or dropped index entry, so no name limits this (#1023, #1067).
+                        pending.add(NameTokens::default());
+                    } else if !queued.is_empty() {
+                        pending.add(queued);
+                    }
                 }
+                let generation = self.state.edit_generation.load(Ordering::Relaxed);
+                self.sweep_pending_exports(generation).await;
             }
             if province_files_moved {
                 tokio::task::block_in_place(|| self.reload_province_snapshot());
