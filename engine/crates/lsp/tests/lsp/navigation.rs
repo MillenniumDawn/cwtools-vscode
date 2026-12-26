@@ -880,6 +880,60 @@ fn test_rename_does_not_edit_through_a_symlink() {
     );
 }
 
+/// The game makes `flame_chassis_1` from `tank_chassis_1`. A rename would change its uses
+/// and leave them without a definition, so both requests refuse and say why.
+#[test]
+fn test_rename_refuses_a_name_that_duplicate_archetypes_makes() {
+    const RULES: &str = r#"
+types = {
+    type[equipment] = {
+        skip_root_key = equipments
+        skip_root_key = duplicate_archetypes
+        path = "game/common/units/equipment"
+    }
+    type[dec] = { path = "game/common/decisions" }
+}
+dec = { equipment = <equipment> }
+"#;
+    let rel = "common/decisions/a.txt";
+    let text = "d = {\n    equipment = flame_chassis_1\n    equipment = tank_chassis_1\n}\n";
+    let mut server = TestServer::builder()
+        .rules_file("r.cwt", RULES)
+        .file(
+            "common/units/equipment/a.txt",
+            "equipments = { tank_chassis = { } tank_chassis_1 = { archetype = tank_chassis } }\n\
+             duplicate_archetypes = { flame_chassis = { archetype = tank_chassis } }\n",
+        )
+        .file(rel, text)
+        .spawn();
+    server.initialized();
+    server.wait_for_scan_done();
+    server.open_and_wait(rel, text);
+    let request = |line: u32| {
+        json!({
+            "textDocument": { "uri": server.uri(rel) },
+            "position": { "line": line, "character": 20 },
+            "newName": "new_chassis_1",
+        })
+    };
+    let (copy, declared) = (request(1), request(2));
+    let refused = ["textDocument/prepareRename", "textDocument/rename"]
+        .map(|method| server.call(method, copy.clone()));
+    let renamed = server.call("textDocument/rename", declared);
+    server.stop();
+
+    for response in refused {
+        let message = response["error"]["message"].as_str().unwrap_or_default();
+        assert!(
+            message
+                .contains("'flame_chassis_1' for the duplicate_archetypes entry 'flame_chassis'"),
+            "{response}"
+        );
+    }
+    let changes = renamed["result"]["changes"].as_object();
+    assert_eq!(changes.map(|files| files.len()), Some(2), "{renamed}");
+}
+
 #[test]
 fn test_rename_at_constant_renames_file_locally() {
     // `@` script constants are file-local: renaming from the definition

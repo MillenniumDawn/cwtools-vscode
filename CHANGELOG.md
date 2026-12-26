@@ -23,6 +23,8 @@
 * Mistakes inside a flag block, such as `set_country_flag = { flg = my_flag value = 1 }`, are reported. The plain `set_country_flag = my_flag` form used to accept any block.
 * HOI4: an event whose ID uses a namespace that no event file declares with `add_namespace` is reported (CW297), once per file. This needs the base game loaded, and takes effect with the next Hearts of Iron IV rules update.
 * Rules can ask for one of several names the game may look up, with `## required_any_instance = { spriteType = GFX_EMI_$ spriteType = GFX_SMI_$ }`. The Hearts of Iron IV rules will use it to warn about ship, plane and tank modules with no icon.
+* Hearts of Iron IV: completion suggests the tank and plane variants that `duplicate_archetypes` copies, such as `medium_tank_flame_chassis_2`, and variants that are a plane or a ship only through their archetype. Go to Definition on a copied name opens the variant it was copied from and the `duplicate_archetypes` entry. (#1889)
+* Hearts of Iron IV: renaming such a copied name is refused, and the message names the `duplicate_archetypes` entry it comes from. It used to change every use of the name, 94 places for `medium_tank_flame_chassis_2` in Millennium Dawn, and leave them all without a definition. (#1889)
 
 ### 4.2.2
 

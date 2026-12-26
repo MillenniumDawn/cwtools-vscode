@@ -4,7 +4,7 @@
 //! With a complete index, a type-keyed field rejects names the index lacks, so
 //! these must resolve or every OOB that uses them reports CW262.
 
-use cwtools_index::TypeIndex;
+use cwtools_index::{NameOrigin, TypeIndex};
 use cwtools_parser::parser::parse_string;
 use cwtools_string_table::string_table::StringTable;
 use cwtools_validation::{Game, subtype_membership_for_instance};
@@ -90,10 +90,14 @@ duplicate_archetypes = {
     medium_tank_artillery_chassis = {
         archetype = medium_tank_chassis
     }
+    Medium_Tank_AA_Chassis = {
+        archetype = Medium_Tank_Chassis
+    }
 }
 "#;
 
 const EQUIPMENT_URI: &str = "file://equipment.txt";
+const DUPLICATES_URI: &str = "file://x_chassis.txt";
 
 fn build_index(ruleset: &cwtools_rules::rules_types::RuleSet, table: &StringTable) -> TypeIndex {
     let mut idx = TypeIndex::new();
@@ -104,7 +108,7 @@ fn build_index(ruleset: &cwtools_rules::rules_types::RuleSet, table: &StringTabl
             EQUIPMENT,
         ),
         (
-            "file://x_chassis.txt",
+            DUPLICATES_URI,
             "common/units/equipment/x_chassis.txt",
             DUPLICATES,
         ),
@@ -225,4 +229,45 @@ fn removing_the_archetype_file_drops_derived_names() {
     idx.remove_file(EQUIPMENT_URI);
     assert!(!idx.contains("equipment.naval_equip", "corvette_hull_1"));
     assert!(!idx.contains("equipment", "medium_tank_artillery_chassis_1"));
+}
+
+fn names_and_files(origins: &[NameOrigin]) -> Vec<(&str, &str)> {
+    origins.iter().map(|o| (&*o.name, &*o.uri)).collect()
+}
+
+#[test]
+fn derived_names_are_listed_as_written_with_their_files() {
+    let (table, ruleset) = ruleset(CWT);
+    let idx = build_index(&ruleset, &table);
+    let copies = [
+        ("medium_tank_artillery_chassis_1", DUPLICATES_URI),
+        ("Medium_Tank_AA_Chassis_1", DUPLICATES_URI),
+    ];
+    let listed = idx.derived_members("equipment");
+    assert_eq!(names_and_files(&listed), copies);
+    let listed = idx.derived_members("equipment.regular_equip");
+    assert_eq!(names_and_files(&listed), copies);
+    let listed = idx.derived_members("equipment.naval_equip");
+    assert_eq!(
+        names_and_files(&listed),
+        [("corvette_hull_1", EQUIPMENT_URI)]
+    );
+    assert!(idx.derived_members("oob").is_empty());
+}
+
+#[test]
+fn a_copied_name_leads_to_its_variant_and_the_entry_that_copies_it() {
+    let (table, ruleset) = ruleset(CWT);
+    let idx = build_index(&ruleset, &table);
+    let origins = idx.copied_from("equipment", "medium_tank_aa_chassis_1");
+    assert_eq!(
+        names_and_files(&origins),
+        [
+            ("medium_tank_chassis_1", EQUIPMENT_URI),
+            ("Medium_Tank_AA_Chassis", DUPLICATES_URI),
+        ]
+    );
+    for other in ["medium_tank_aa_chassis_2", "medium_tank_chassis_1"] {
+        assert!(idx.copied_from("equipment", other).is_empty(), "{other}");
+    }
 }

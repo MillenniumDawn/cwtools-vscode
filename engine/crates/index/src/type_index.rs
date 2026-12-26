@@ -11,8 +11,8 @@ use std::sync::Arc;
 use crate::derived::DerivedIndex;
 use crate::dynamic_values;
 use crate::{
-    DerivedNames, PROVINCES_ENUM, ProvinceLists, ProvinceTable, SourceLocation, dec_ref,
-    is_subtype_key,
+    DerivedNames, NameOrigin, PROVINCES_ENUM, ProvinceLists, ProvinceTable, SourceLocation,
+    base_type_name, dec_ref, is_subtype_key,
 };
 
 /// How many derivations one lookup follows: a renamed copy of a variant that
@@ -709,22 +709,67 @@ impl TypeIndex {
                 }))
     }
 
+    /// The members of `type_name` that no file declares as such: the game derives them from
+    /// other definitions.
+    pub fn derived_members(&self, type_name: &str) -> Vec<NameOrigin> {
+        let mut seen = FxHashSet::default();
+        self.derived
+            .candidates(type_name, self.instances(base_type_name(type_name)))
+            .filter(|member| {
+                let lower = member.name.to_ascii_lowercase();
+                !self.contains_declared(type_name, &lower)
+                    && self.contains_lower(type_name, &lower, DERIVATION_DEPTH)
+                    && seen.insert(lower)
+            })
+            .collect()
+    }
+
+    /// The definitions behind a name that HOI4's `duplicate_archetypes` makes: the variant
+    /// it was copied from, then the entry that copies it. Empty for any other name.
+    pub fn copied_from(&self, type_name: &str, name: &str) -> Vec<NameOrigin> {
+        let name = ascii_lowercase_if_needed(name);
+        let mut origins = Vec::new();
+        for (entry, source) in self.derived.duplicate_entries(type_name, &name) {
+            if self.contains(type_name, &source) {
+                let variants = self.instances_named(base_type_name(type_name), &source);
+                origins.extend(variants.into_iter().map(|(uri, variant)| NameOrigin {
+                    name: variant.name.clone(),
+                    uri: Arc::clone(uri),
+                    location: variant.location,
+                }));
+                origins.push(entry);
+            }
+        }
+        origins
+    }
+
     /// Store every derived membership as a plain instance, for an index that
     /// is about to lose its derivation records (the base-game cache keeps only
     /// instances).
     pub fn materialize_derived(&mut self) {
-        let type_names: Vec<&str> = self.instance_sets.keys().map(String::as_str).collect();
-        let per_file = self.derived.materialize(
-            &type_names,
-            |type_name| {
-                self.instance_sets
-                    .get(type_name)
-                    .map(|names| names.keys().map(AsRef::as_ref).collect())
-                    .unwrap_or_default()
-            },
-            |type_name, name| self.contains_declared(type_name, name),
-            |type_name, name| self.contains(type_name, name),
-        );
+        let type_names: FxHashSet<&str> = self
+            .instance_sets
+            .keys()
+            .map(String::as_str)
+            .chain(self.derived.inherited_subtypes())
+            .collect();
+        let mut per_file: FxHashMap<Arc<str>, HashMap<String, Vec<TypeInstance>>> =
+            FxHashMap::default();
+        for type_name in type_names {
+            for member in self.derived_members(type_name) {
+                per_file
+                    .entry(member.uri)
+                    .or_default()
+                    .entry(type_name.to_string())
+                    .or_default()
+                    .push(TypeInstance {
+                        name: member.name,
+                        location: member.location,
+                        primary_loc_key: None,
+                        required_loc_keys: Vec::new(),
+                    });
+            }
+        }
         for (uri, per_type) in per_file {
             self.merge(&uri, per_type);
         }

@@ -165,16 +165,17 @@ impl<'a> BuildFilter<'a> {
     fn admit_best(
         &mut self,
         kind: CompletionItemKind,
-        names: impl IntoIterator<Item = &'a str>,
+        names: impl IntoIterator<Item: Into<Cow<'a, str>>>,
         items: &[CompletionItem],
     ) -> Vec<Cow<'a, str>> {
         let prefix = kind_prefix(kind);
         let mut candidates: Vec<_> = names
             .into_iter()
+            .map(Into::into)
             .filter(|name| self.admit(name))
-            .map(|name| Candidate {
+            .map(|label| Candidate {
                 prefix,
-                label: name.into(),
+                label,
                 source: (),
             })
             .collect();
@@ -190,13 +191,14 @@ impl<'a> BuildFilter<'a> {
         &mut self,
         kind: CompletionItemKind,
         prefix: &str,
-        names: impl IntoIterator<Item = &'a str>,
+        names: impl IntoIterator<Item: Into<Cow<'a, str>>>,
         suffix: &str,
         items: &[CompletionItem],
     ) -> Vec<Cow<'a, str>> {
         let mut candidates: Vec<_> = names
             .into_iter()
-            .filter(|name| self.admit_parts(&[prefix, name, suffix]))
+            .map(Into::into)
+            .filter(|name: &Cow<'a, str>| self.admit_parts(&[prefix, name, suffix]))
             .map(|name| Candidate {
                 prefix: kind_prefix(kind),
                 label: format!("{prefix}{name}{suffix}").into(),
@@ -665,6 +667,15 @@ fn find_subtype<'a>(ruleset: &'a RuleSet, t: &str) -> Option<&'a SubTypeDefiniti
     ruleset.types[i].subtypes.iter().find(|st| st.name == sub)
 }
 
+/// The names of `t`'s instances: the declared ones, then the ones the game derives.
+fn instance_names<'a>(info: &'a InfoService, t: &str) -> impl Iterator<Item = Cow<'a, str>> {
+    let declared = info.type_index.instances(t).iter();
+    let derived = info.type_index.derived_members(t).into_iter();
+    declared
+        .map(|(_, inst)| Cow::Borrowed(inst.name.as_str()))
+        .chain(derived.map(|member| Cow::Owned(member.name)))
+}
+
 #[tracing::instrument(skip_all, fields(type_name = %t))]
 fn push_type_instances<'a>(
     items: &mut Vec<CompletionItem>,
@@ -679,9 +690,7 @@ fn push_type_instances<'a>(
         }
         TypeInstanceStyle::Reference => CompletionItemKind::REFERENCE,
     };
-    let names = info.type_index.instances(t).iter();
-    let names = names.map(|(_, inst)| inst.name.as_str());
-    for name in flt.admit_best(kind, names, items) {
+    for name in flt.admit_best(kind, instance_names(info, t), items) {
         let insert_text = match style {
             TypeInstanceStyle::NodeKey => Some(format!("{name} = {{\n\t$0\n}}")),
             TypeInstanceStyle::LeafKey { quoted: true } => Some(format!("{name} = \"${{1}}\"")),
@@ -706,22 +715,18 @@ pub(crate) fn type_instance_detail(
     t: &str,
     name: &str,
 ) -> Option<String> {
-    info.type_index
-        .instances(t)
-        .iter()
-        .any(|(_, inst)| inst.name == name)
-        .then(|| {
-            let display_name = ruleset
-                .and_then(|rs| find_subtype(rs, t))
-                .and_then(|st| st.display_name.as_deref());
-            match display_name {
-                Some(d) => {
-                    let base = t.split_once('.').map_or(t, |(base, _)| base);
-                    format!("{}.{} instance", base, d)
-                }
-                None => format!("{} instance", t),
+    info.type_index.contains(t, name).then(|| {
+        let display_name = ruleset
+            .and_then(|rs| find_subtype(rs, t))
+            .and_then(|st| st.display_name.as_deref());
+        match display_name {
+            Some(d) => {
+                let base = t.split_once('.').map_or(t, |(base, _)| base);
+                format!("{}.{} instance", base, d)
             }
-        })
+            None => format!("{} instance", t),
+        }
+    })
 }
 
 /// Expand type-pattern aliases like `alias[effect:<scripted_effect>] = yes` into one KEYWORD
@@ -1398,8 +1403,7 @@ fn value_completions_with<'a>(
                 );
             }
             NewField::TypeField(TypeType::Simple(t)) => {
-                let names = info.type_index.instances(t).iter();
-                let names = names.map(|(_, inst)| inst.name.as_str());
+                let names = instance_names(info, t);
                 for name in flt.admit_best(CompletionItemKind::REFERENCE, names, &items) {
                     push(
                         name.into_owned(),
@@ -1417,8 +1421,7 @@ fn value_completions_with<'a>(
                 suffix,
             }) => {
                 let kind = CompletionItemKind::REFERENCE;
-                let names = info.type_index.instances(name).iter();
-                let names = names.map(|(_, inst)| inst.name.as_str());
+                let names = instance_names(info, name);
                 for label in flt.admit_best_affixed(kind, prefix, names, suffix, &items) {
                     push(
                         label.into_owned(),
@@ -2196,6 +2199,49 @@ mod resolve_data_tests {
         let (items, dropped) = field_value_items(field, &RuleSet::new(), &info, "missing");
         assert!(items.is_empty());
         assert_eq!(dropped, 1);
+    }
+
+    #[test]
+    fn copied_equipment_names_are_completed_like_declared_ones() {
+        let mut info = InfoService::new();
+        merge_one_instance(&mut info, "equipment", "tank_chassis_1");
+        let copy = cwtools_info::DuplicateArchetype {
+            type_name: "equipment".into(),
+            name: "flame_tank_chassis".into(),
+            source: "tank_chassis".into(),
+            location: cwtools_info::SourceLocation {
+                line: 1,
+                col: 0,
+                end: (1, 0),
+            },
+        };
+        let derived = cwtools_info::DerivedNames {
+            duplicates: vec![copy],
+            ..Default::default()
+        };
+        Arc::make_mut(&mut info.type_index).merge_derived("file:///copies.txt", derived);
+        let rules = RuleSet::new();
+        let kind = CompletionItemKind::REFERENCE;
+
+        let simple = NewField::TypeField(TypeType::Simple("equipment".into()));
+        let (items, _) = field_value_items(simple, &rules, &info, "flame");
+        assert_completion_items(&items, &[("flame_tank_chassis_1", kind, None)]);
+
+        let complex = NewField::TypeField(TypeType::Complex {
+            prefix: "GFX_".into(),
+            name: "equipment".into(),
+            suffix: "_medium".into(),
+        });
+        let (items, _) = field_value_items(complex, &rules, &info, "GFX_flame");
+        assert_completion_items(&items, &[("GFX_flame_tank_chassis_1_medium", kind, None)]);
+
+        let mut keys = Vec::new();
+        let style = TypeInstanceStyle::Reference;
+        let mut filter = BuildFilter::new("flame");
+        push_type_instances(&mut keys, &info, "equipment", style, &mut filter);
+        assert_completion_items(&keys, &[("flame_tank_chassis_1", kind, None)]);
+        let detail = type_instance_detail(None, &info, "equipment", "flame_tank_chassis_1");
+        assert_eq!(detail.as_deref(), Some("equipment instance"));
     }
 
     #[test]

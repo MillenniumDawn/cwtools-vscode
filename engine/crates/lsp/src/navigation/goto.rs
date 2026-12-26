@@ -3,8 +3,7 @@ use tower_lsp::lsp_types::*;
 
 use cwtools_parser::unquote;
 
-use cwtools_info::PositionElement;
-use cwtools_info::ReferenceHint;
+use cwtools_info::{PositionElement, ReferenceHint};
 
 use crate::lines::DocLines;
 use crate::paths::{logical_path_from_uri, parse_uri};
@@ -249,16 +248,28 @@ impl Backend {
         match hint {
             ReferenceHint::TypeRef { type_name, value } => {
                 let value = unquote(value);
-                let defs = {
+                let (defs, copied_from) = {
                     let svc = self.state.info_service.read();
-                    svc.type_index
+                    let defs: Vec<_> = svc
+                        .type_index
                         .instances_named(type_name, value)
                         .into_iter()
                         .filter(|(_, inst)| inst.name == value)
                         .map(|(file_uri, inst)| (file_uri.to_string(), inst.location))
-                        .collect::<Vec<_>>()
+                        .collect();
+                    let copied_from = if defs.is_empty() {
+                        svc.type_index.copied_from(type_name, value)
+                    } else {
+                        Vec::new()
+                    };
+                    (defs, copied_from)
                 };
-                Some(locations_at(self, defs, value, fallback))
+                let mut locations = locations_at(self, defs, value, fallback);
+                for origin in copied_from {
+                    let place = [(origin.uri.to_string(), origin.location)];
+                    locations.extend(locations_at(self, place, &origin.name, fallback));
+                }
+                Some(locations)
             }
             ReferenceHint::Variable { name, .. } => {
                 let defs = {
@@ -543,6 +554,68 @@ mod tests {
         assert_eq!(lines(&backend).len(), 1);
         merge("file:///b.txt", "My_Event", 2);
         assert_eq!(lines(&backend).len(), 2);
+    }
+
+    #[test]
+    fn goto_on_a_copied_equipment_name_opens_the_variant_and_the_entry_that_copies_it() {
+        use std::sync::Arc;
+
+        use cwtools_info::{DerivedNames, DuplicateArchetype, TypeInstance};
+        let (backend, _workspace) = workspace_backend();
+        {
+            let mut svc = backend.state.info_service.write();
+            let index = Arc::make_mut(&mut svc.type_index);
+            let variant = TypeInstance {
+                name: "tank_chassis_1".to_string(),
+                location: at(5, 1),
+                primary_loc_key: None,
+                required_loc_keys: Vec::new(),
+            };
+            index.merge(
+                "file:///tanks.txt",
+                std::collections::HashMap::from([("equipment".to_string(), vec![variant])]),
+            );
+            let entry = DuplicateArchetype {
+                type_name: "equipment".to_string(),
+                name: "flame_tank_chassis".to_string(),
+                source: "tank_chassis".to_string(),
+                location: at(2, 1),
+            };
+            index.merge_derived(
+                "file:///copies.txt",
+                DerivedNames {
+                    duplicates: vec![entry],
+                    ..DerivedNames::default()
+                },
+            );
+        }
+        let places = |value: &str| -> Vec<(String, u32, u32)> {
+            let hint = ReferenceHint::TypeRef {
+                type_name: "equipment".to_string(),
+                value: value.to_string(),
+            };
+            backend
+                .indexed_hint_locations(&hint, &fallback())
+                .expect("type refs resolve from the index")
+                .into_iter()
+                .map(|l| {
+                    let width = l.range.end.character - l.range.start.character;
+                    (l.uri.path().to_string(), l.range.start.line, width)
+                })
+                .collect()
+        };
+        assert_eq!(
+            places("flame_tank_chassis_1"),
+            [
+                ("/tanks.txt".to_string(), 4, "tank_chassis_1".len() as u32),
+                (
+                    "/copies.txt".to_string(),
+                    1,
+                    "flame_tank_chassis".len() as u32
+                ),
+            ]
+        );
+        assert_eq!(places("flame_tank_chassis_2"), []);
     }
 
     #[test]

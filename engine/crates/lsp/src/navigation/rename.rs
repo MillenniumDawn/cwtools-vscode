@@ -392,7 +392,8 @@ impl Backend {
 
         tokio::task::block_in_place(|| {
             let type_ref = self.type_ref_at_cursor(&uri, pos, &logical_path);
-            if let Some((_, instance_name)) = type_ref {
+            if let Some((type_name, instance_name)) = type_ref {
+                self.refuse_copied_name(&type_name, &instance_name)?;
                 let range =
                     prepare_rename_range(text.as_deref(), pos, &instance_name, &position_encoding);
                 return Ok(Some(PrepareRenameResponse::Range(range)));
@@ -1199,6 +1200,7 @@ impl Backend {
             Some(r) => r,
             None => return Ok(None),
         };
+        self.refuse_copied_name(&type_name, &instance_name)?;
         validate_replacement_name(&new_name, RenameNameKind::Type)?;
         if let Some((key, new_key)) = self.coupled_loc_key(&type_name, &instance_name, &new_name)
             && let Some(edit) = self.rename_loc(&uri, &key, &new_key, &snapshot).await?
@@ -1215,6 +1217,24 @@ impl Backend {
             return Err(refused);
         }
         Ok(Some(self.build_workspace_edit(by_uri, &snapshot)?))
+    }
+
+    /// Refuse to rename a name that HOI4's `duplicate_archetypes` makes: only its uses could
+    /// change, and none of them would name anything any more.
+    fn refuse_copied_name(&self, type_name: &str, name: &str) -> Result<()> {
+        let type_name = type_name.split('.').next().unwrap_or(type_name);
+        let info = self.state.info_service.read();
+        let index = &info.type_index;
+        match index.copied_from(type_name, name).last() {
+            Some(entry) if index.instances_named(type_name, name).is_empty() => {
+                Err(rename_error(format!(
+                    "the game makes '{name}' for the duplicate_archetypes entry '{}', so there is \
+                     no definition to rename",
+                    entry.name
+                )))
+            }
+            _ => Ok(()),
+        }
     }
 
     /// The first existing localisation key the rules derive from the instance
