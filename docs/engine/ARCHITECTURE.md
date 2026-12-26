@@ -302,9 +302,10 @@ The largest areas are directory modules, each a thin `mod`/`lib` over focused fi
   over `mod`.
 - `lsp/src/completion/`: `request` (the `textDocument/completion` handler),
   `builders` (item construction), `filter` (ranking and subsequence prefilter),
-  `snippets`, `scope_names`, `cwt` (completion inside the rules files
-  themselves), `loc_keys` (the prefix-searchable view of the loc-key union),
-  `resolve` (lazy `completionItem/resolve`), over `mod`.
+  `snippets`, `scopes` (scopes in a script), `scope_names` (scopes in a
+  localisation text), `cwt` (completion inside the rules files themselves),
+  `loc_keys` (the prefix-searchable view of the loc-key union), `resolve` (lazy
+  `completionItem/resolve`), over `mod`.
 - `lsp/src/code_action/`: `payload` (Diagnostic.data codec + document quickfix),
   `create_loc_key` (CW100), `fix_all` (`fixAllWorkspace`), `ignore_code` (the
   "Ignore CWxxx in this workspace" action), over `mod`.

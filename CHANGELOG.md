@@ -54,6 +54,12 @@
 * With the cursor before the first letter of a word, hover, Go to Definition and the other cursor commands use that word. They used to take the entry before it when both are on one line.
 * The language server needs half the memory on a large mod, 650 MB instead of 1,300 MB on Millennium Dawn, and loads it about a quarter faster. (#1424)
 * Renaming a decision category also renames it around its decisions in `common/decisions`. They used to keep the old name, which nothing defines any more. Find All References and the reference count now include those blocks, and both commands work from them too.
+* Completion offers the scopes that can open a block: `ROOT = { ... }`, `capital_scope = { ... }`, and once you start to type also country tags, states and characters, such as `GER = { ... }`. A field for a variable or a number offers the scopes that can stand in front, as in `ROOT.treasury`. (#1954)
+* Completion after a prefix such as `event_target:`, `var:`, `sp:` or `mio:` lists the names that can follow it and nothing else. After `ROOT.` it lists scopes and variables, no longer 1,000 effects. (#1954)
+* Completion after an `@` offers what the game takes there: resources after `resource_produced@`, buildings after `building_level@`, modifiers after `modifier@`, and scopes after the name of a flag. It used to offer nothing. (#1954)
+* In an empty list such as `search_filters = { }`, completion offers the names that belong there. It used to show 2,000 variables until you typed a letter, and in `set_popularities` it never offered the ideologies. (#1954)
+* Completion shows the entries of an array as one name, `my_array^`, no longer as one name per index, and offers variables and `num` after the `^`. (#1954)
+* Completion puts quotes around a name with a space, such as the equipment variant `T-62 M`. (#1954)
 
 ### 4.2.2
 

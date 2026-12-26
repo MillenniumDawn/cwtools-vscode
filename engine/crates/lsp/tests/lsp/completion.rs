@@ -1108,12 +1108,24 @@ fn test_completion_scope_link_keys_in_effect_block() {
         "scope-link key mio:MY_ORG must be offered in an effect block, got: {:?}",
         labels
     );
-    // The prefix-less `<country_tag>` from-data link must NOT be flooded in as a
-    // bare scope-switch key: a raw country tag is high-cardinality and rarely the
-    // way a scope switch is completed (#76 wanted only the prefixed keys).
+    // A mod has hundreds of country tags, so they wait until one is started.
     assert!(
         !labels.iter().any(|l| l == "GER"),
-        "bare country-tag scope-link key must not flood the list, got: {:?}",
+        "a country tag must not be offered before it is started, got: {:?}",
+        labels
+    );
+    let started = "my_dec = {\n    complete_effect = {\n        G\n    }\n}\n";
+    let labels = completion_labels_custom_rules(
+        MIO_SCOPE_RULES,
+        "common/decisions/d.txt",
+        started,
+        &[MIO_INSTANCE, country_tags],
+        2,
+        9,
+    );
+    assert!(
+        labels.iter().any(|l| l == "GER"),
+        "a country tag must open a block, got: {:?}",
         labels
     );
 }
@@ -1447,6 +1459,79 @@ fn test_completion_label_details_absent_without_support() {
         "no labelDetails without client support, got: {}",
         result
     );
+}
+
+const WORDS_RULES: &str = r#"
+types = {
+    type[focus] = { path = "game/common/national_focus" }
+    type[ideology] = { path = "game/common/ideologies" }
+}
+modifiers = { stability = politics war_support = politics }
+values = { value[filter] = { FILTER_WAR } }
+enums = { enum[game] = { base_game "extra pack" } }
+focus = {
+    filters = { value_set[filter] }
+    games = { enum[game] }
+    risk_modifiers = { alias_keys_field[modifier] }
+    states = { int variable_field }
+    shares = { <ideology> = variable_field }
+    variant = value[variant]
+    variants = { value[variant] }
+    alias_name[effect] = alias_match_left[effect]
+}
+alias[effect:create_variant] = { name = value_set[variant] }
+alias[effect:add_to_array] = { value_set[array] = variable_field }
+alias[effect:for_each] = { array = value[array] index = value_set[variable] }
+alias[effect:set_variable] = { value_set[variable] = variable_field }
+"#;
+
+#[test]
+fn names_are_inserted_the_way_they_are_written() {
+    let mut server = completion_server(
+        WORDS_RULES,
+        "common/national_focus/seed.txt",
+        "seed = {
+            filters = { FILTER_PEACE }
+            create_variant = { name = \"T-62 M\" }
+            create_variant = { name = T-80 }
+            add_to_array = { queue = 1 }
+            for_each = { array = queue index = slot }
+        }",
+        &[(
+            "common/ideologies/all.txt",
+            "communism = { } neutrality = { }",
+        )],
+    );
+    let cases: &[(&str, &[&str])] = &[
+        ("filters = { | }", &["FILTER_PEACE", "FILTER_WAR"]),
+        ("games = { | }", &["\"extra pack\"", "base_game"]),
+        ("games = { \"ext| }", &["extra pack\""]),
+        ("risk_modifiers = { | }", &["stability", "war_support"]),
+        ("shares = { | }", &["communism = ${1}", "neutrality = ${1}"]),
+        ("variant = |", &["\"T-62 M\"", "T-80"]),
+        ("variant = \"|\"", &["T-62 M", "T-80"]),
+        ("variant = \"T-62 |", &["T-62 M\""]),
+        ("variants = { T-80 \"T-6| }", &["T-62 M\""]),
+        // What is typed is a new name by now.
+        ("set_variable = { queu| = 1 }", &["queu", "queue", "queue^"]),
+        ("set_variable = { queue^sl| = 1 }", &["slot"]),
+        ("states = { 1 queue^sl| }", &["slot"]),
+    ];
+    for (i, (marked, wanted)) in cases.iter().enumerate() {
+        let (before, after) = marked.split_once('|').expect("a cursor");
+        let rel_path = format!("common/national_focus/case_{i}.txt");
+        let text = format!("my_focus = {{\n{before}{after}\n}}\n");
+        server.open_and_wait(&rel_path, &text);
+        let response = request_completion(&mut server, &rel_path, 1, before.len() as u32);
+        let items = completion_items(&response).iter();
+        let mut texts: Vec<_> = items
+            .filter(|item| item["detail"] != "scope")
+            .map(|item| item["textEdit"]["newText"].as_str().unwrap())
+            .collect();
+        texts.sort_unstable();
+        assert_eq!(&texts, wanted, "{marked}");
+    }
+    server.stop();
 }
 
 /// Types whose blocks a file wraps, opens with fixed words, or names freely.

@@ -253,14 +253,14 @@ pub(crate) fn value_key_in_line(
 }
 
 /// Where the name at the end of `prefix` starts. A name takes in its scope, as in
-/// `global.EU_member`, its target, as in `opinion@GER`, and the dashes and slashes of
-/// `GER_hans-peter` or a file path. Only a quoted one has spaces.
+/// `global.EU_member`, its target, as in `opinion@GER`, its index, as in `my_array^i`, and the
+/// dashes and slashes of `GER_hans-peter` or a file path. Only a quoted one has spaces.
 fn name_start(prefix: &str) -> usize {
     let quoted = prefix.matches('"').count() % 2 == 1;
     let in_name = |c: char| match c {
         ' ' => quoted,
         _ if quoted => !matches!(c, '"' | '[' | ']' | '$'),
-        _ => c.is_alphanumeric() || matches!(c, '_' | '.' | ':' | '@' | '-' | '/'),
+        _ => c.is_alphanumeric() || matches!(c, '_' | '.' | ':' | '@' | '^' | '-' | '/'),
     };
     let name = &prefix[prefix.trim_end_matches(in_name).len()..];
     prefix.len() - name.trim_start_matches([' ', '-']).len()
@@ -795,6 +795,7 @@ mod tests {
             ("texturefile = gfx/flags/a", "gfx/flags/a"),
             ("value = -my_va", "my_va"),
             ("value = opinion@GE", "opinion@GE"),
+            ("value = my_array^ROOT.in", "my_array^ROOT.in"),
             ("value = @my_const", "@my_const"),
             ("check_variable = { x > ", ""),
         ] {
