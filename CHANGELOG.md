@@ -46,6 +46,7 @@
 * Completion for a variable offers the game's own, such as `political_power` and `opinion@`, and no longer mixes in other names a mod defines, such as military industrial organization traits and focus filters. (#1902)
 * Completion for a scope no longer lists `any_country`, `every_state` and similar names, which cannot be written as a scope. After `has_war_with = ` it lists 6 scope items instead of 21. (#1902)
 * Completing a key that already has its operator inserts only the key. Correcting `add_stabil = 0.05` used to give `add_stability =  = 0.05`, and on a block it inserted a second block. (#1904)
+* Go to Definition and Find All References no longer list every block named like the key when the value has no definition. In Millennium Dawn, `state = var:target_state` listed all 40,162 `state` blocks. The language server also needs about 40 MB less memory there.
 
 ### 4.2.2
 

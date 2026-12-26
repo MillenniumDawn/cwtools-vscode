@@ -172,13 +172,10 @@ pub mod bench_support {
 
 #[derive(Debug, Clone, Default)]
 pub struct FileInfo {
-    pub type_definitions: HashMap<String, Vec<SourceLocation>>,
-    pub type_references: HashMap<String, Vec<SourceLocation>>,
     pub defined_variables_ns: HashMap<String, Vec<DefinedVariable>>,
     pub defined_variables: HashMap<String, SourceLocation>,
     pub saved_event_targets_detailed: Vec<SavedEventTarget>,
     pub saved_event_targets: HashSet<String>,
-    pub inline_scripts: HashMap<String, SourceLocation>,
     pub export_instances_hash: u64,
     pub export_loc_registry_hash: u64,
     pub export_instance_names: HashSet<String>,
@@ -196,7 +193,6 @@ struct VariableDef {
 
 pub struct InfoService {
     pub files: HashMap<String, FileInfo>,
-    pub all_type_defs: HashMap<String, Vec<(String, SourceLocation)>>,
     pub type_index: Arc<TypeIndex>,
     pub event_target_counts: HashMap<String, usize>,
     pub variable_counts: HashMap<String, usize>,
@@ -206,7 +202,6 @@ pub struct InfoService {
     /// `variable_counts` in `index_file_with_precomputed_instances` and
     /// `clear_file`.
     variable_defs: HashMap<String, Vec<VariableDef>>,
-    pub inline_script_counts: HashMap<String, usize>,
     var_effects: Arc<HashSet<String>>,
     pub reference_index: ReferenceIndex,
     pub alias_key_index: ReferenceIndex,
@@ -260,9 +255,8 @@ impl FileCollector {
     ) -> CollectedFile {
         let mut info = FileInfo::default();
 
-        let type_names = ruleset.type_by_name();
         for child in &ast.root_children {
-            InfoService::index_child_heuristic(child, &ast.arena, table, type_names, &mut info);
+            InfoService::collect_names(child, &ast.arena, table, &mut info);
         }
 
         let mut symbols = FileSymbols::collect(
@@ -388,12 +382,10 @@ impl InfoService {
     pub fn new() -> Self {
         Self {
             files: HashMap::new(),
-            all_type_defs: HashMap::new(),
             type_index: Arc::new(TypeIndex::new()),
             event_target_counts: HashMap::new(),
             variable_counts: HashMap::new(),
             variable_defs: HashMap::new(),
-            inline_script_counts: HashMap::new(),
             var_effects: Arc::default(),
             reference_index: ReferenceIndex::default(),
             alias_key_index: ReferenceIndex::default(),
@@ -412,13 +404,12 @@ impl InfoService {
     pub fn profile_summary(&self) -> String {
         let cross_file: usize = self.type_index.map().values().map(|v| v.len()).sum();
         format!(
-            "info: {} files | type_index {} instances / {} types | {} vars | {} targets | {} type_defs",
+            "info: {} files | type_index {} instances / {} types | {} vars | {} targets",
             self.files.len(),
             cross_file,
             self.type_index.map().len(),
             self.variable_counts.len(),
             self.event_target_counts.len(),
-            self.all_type_defs.len(),
         )
     }
 
@@ -518,12 +509,6 @@ impl InfoService {
 
         Arc::make_mut(&mut self.type_index).merge_file_symbols(uri, symbols, base_game);
 
-        for (type_name, locs) in &info.type_definitions {
-            self.all_type_defs
-                .entry(type_name.clone())
-                .or_default()
-                .extend(locs.iter().map(|l| (uri.to_string(), *l)));
-        }
         for et in &info.saved_event_targets {
             *self.event_target_counts.entry(et.clone()).or_insert(0) += 1;
         }
@@ -544,9 +529,6 @@ impl InfoService {
                         .add_name(&v.name);
                 }
             }
-        }
-        for script in info.inline_scripts.keys() {
-            *self.inline_script_counts.entry(script.clone()).or_insert(0) += 1;
         }
 
         self.reference_index.merge(uri, type_refs);
@@ -776,14 +758,6 @@ impl InfoService {
 
     pub fn clear_file(&mut self, uri: &str) {
         if let Some(info) = self.files.remove(uri) {
-            for type_name in info.type_definitions.keys() {
-                if let Some(locs) = self.all_type_defs.get_mut(type_name) {
-                    locs.retain(|(u, _)| u != uri);
-                    if locs.is_empty() {
-                        self.all_type_defs.remove(type_name);
-                    }
-                }
-            }
             Arc::make_mut(&mut self.type_index).remove_file(uri);
             self.reference_index.remove_file(uri);
             self.alias_key_index.remove_file(uri);
@@ -821,19 +795,7 @@ impl InfoService {
                     }
                 }
             }
-            for script in info.inline_scripts.keys() {
-                if let Some(count) = self.inline_script_counts.get_mut(script) {
-                    *count -= 1;
-                    if *count == 0 {
-                        self.inline_script_counts.remove(script);
-                    }
-                }
-            }
         }
-    }
-
-    pub fn find_definitions(&self, name: &str) -> Option<&Vec<(String, SourceLocation)>> {
-        self.all_type_defs.get(name)
     }
 
     fn variable_defs_for(&self, name: &str) -> &[VariableDef] {
@@ -881,160 +843,45 @@ impl InfoService {
         (values, truncated)
     }
 
-    pub fn find_references(&self, name: &str) -> Option<Vec<(String, SourceLocation)>> {
-        let mut result = Vec::new();
-        for (uri, info) in &self.files {
-            if let Some(locs) = info.type_references.get(name) {
-                for loc in locs {
-                    result.push((uri.clone(), *loc));
-                }
-            }
-        }
-        if result.is_empty() {
-            None
-        } else {
-            Some(result)
-        }
-    }
-
-    fn index_child_heuristic<S: std::hash::BuildHasher>(
-        child: &Child,
-        arena: &Arena,
-        table: &StringTable,
-        type_names: &HashMap<String, usize, S>,
-        info: &mut FileInfo,
-    ) {
-        if let Child::Leaf(idx) = child {
-            let leaf = &arena.leaves[*idx as usize];
-            let key = table.get_string(leaf.key.normal).unwrap_or_default();
-
-            Self::record_top_level_key(leaf, &key, type_names, info);
-
-            let value_str = leaf_value_string(&leaf.value, table);
-
-            Self::record_type_reference(leaf, &value_str, info);
-
-            if let Value::Clause(children) = &leaf.value {
-                for c in children {
-                    Self::index_child_heuristic(c, arena, table, type_names, info);
-                }
-            }
-
-            Self::record_saved_event_target(leaf, &key, &value_str, info);
-            Self::record_inline_script(leaf, arena, table, &key, info);
-
-            Self::record_defined_variable(leaf, key, info);
-        }
-    }
-
-    fn record_top_level_key<S: std::hash::BuildHasher>(
-        leaf: &cwtools_parser::ast::Leaf,
-        key: &str,
-        type_names: &HashMap<String, usize, S>,
-        info: &mut FileInfo,
-    ) {
-        if let Value::Clause(_) = &leaf.value
-            && type_names.contains_key(key)
-        {
-            info.type_definitions
-                .entry(key.to_string())
-                .or_default()
-                .push(SourceLocation {
-                    line: leaf.pos.start.line,
-                    col: leaf.pos.start.col,
-                    end: (leaf.pos.end.line, leaf.pos.end.col),
-                });
-        }
-    }
-
-    fn record_type_reference(
-        leaf: &cwtools_parser::ast::Leaf,
-        value_str: &str,
-        info: &mut FileInfo,
-    ) {
-        if value_str.starts_with('<') && value_str.ends_with('>') {
-            let inner = &value_str[1..value_str.len() - 1];
-            info.type_references
-                .entry(inner.to_string())
-                .or_default()
-                .push(SourceLocation {
-                    line: leaf.pos.start.line,
-                    col: leaf.pos.start.col,
-                    end: (leaf.pos.end.line, leaf.pos.end.col),
-                });
-        }
-    }
-
-    fn record_saved_event_target(
-        leaf: &cwtools_parser::ast::Leaf,
-        key: &str,
-        value_str: &str,
-        info: &mut FileInfo,
-    ) {
-        if key.starts_with("event_target:") {
-            let target = key.strip_prefix("event_target:").unwrap_or("");
-            if !target.is_empty() {
-                info.saved_event_targets.insert(target.to_string());
-            }
-        }
-
-        if (key == "save_event_target_as" || key == "save_global_event_target_as")
-            && !value_str.is_empty()
-        {
-            info.saved_event_targets_detailed.push(SavedEventTarget {
-                name: value_str.to_string(),
-                location: SourceLocation {
-                    line: leaf.pos.start.line,
-                    col: leaf.pos.start.col,
-                    end: (leaf.pos.end.line, leaf.pos.end.col),
-                },
-                is_global: key == "save_global_event_target_as",
-            });
-        }
-    }
-
-    fn record_inline_script(
-        leaf: &cwtools_parser::ast::Leaf,
-        arena: &Arena,
-        table: &StringTable,
-        key: &str,
-        info: &mut FileInfo,
-    ) {
-        if key == "inline_script"
-            && let Value::Clause(children) = &leaf.value
-        {
+    /// Record the `@` variables and event targets in `child`.
+    fn collect_names(child: &Child, arena: &Arena, table: &StringTable, info: &mut FileInfo) {
+        let Child::Leaf(idx) = child else { return };
+        let leaf = &arena.leaves[*idx as usize];
+        if let Value::Clause(children) = &leaf.value {
             for c in children {
-                if let Child::Leaf(script_idx) = c {
-                    let script_leaf = &arena.leaves[*script_idx as usize];
-                    let script_key = table.get_string(script_leaf.key.normal).unwrap_or_default();
-                    if script_key == "script" {
-                        let script_name = leaf_value_string(&script_leaf.value, table);
-                        if !script_name.is_empty() {
-                            info.inline_scripts.insert(
-                                script_name,
-                                SourceLocation {
-                                    line: script_leaf.pos.start.line,
-                                    col: script_leaf.pos.start.col,
-                                    end: (script_leaf.pos.end.line, script_leaf.pos.end.col),
-                                },
-                            );
-                        }
-                    }
-                }
+                Self::collect_names(c, arena, table, info);
             }
         }
-    }
-
-    fn record_defined_variable(leaf: &cwtools_parser::ast::Leaf, key: String, info: &mut FileInfo) {
-        if key.starts_with('@') {
-            info.defined_variables.insert(
-                key,
-                SourceLocation {
-                    line: leaf.pos.start.line,
-                    col: leaf.pos.start.col,
-                    end: (leaf.pos.end.line, leaf.pos.end.col),
-                },
-            );
+        let location = SourceLocation {
+            line: leaf.pos.start.line,
+            col: leaf.pos.start.col,
+            end: (leaf.pos.end.line, leaf.pos.end.col),
+        };
+        let saves_globally = table
+            .with_string(leaf.key.normal, |key| match key {
+                "save_event_target_as" => Some(false),
+                "save_global_event_target_as" => Some(true),
+                _ => {
+                    if key.starts_with('@') {
+                        info.defined_variables.insert(key.to_string(), location);
+                    } else if let Some(target) = key.strip_prefix("event_target:")
+                        && !target.is_empty()
+                    {
+                        info.saved_event_targets.insert(target.to_string());
+                    }
+                    None
+                }
+            })
+            .flatten();
+        if let Some(is_global) = saves_globally {
+            let name = leaf_value_string(&leaf.value, table);
+            if !name.is_empty() {
+                info.saved_event_targets_detailed.push(SavedEventTarget {
+                    name,
+                    location,
+                    is_global,
+                });
+            }
         }
     }
 }
@@ -1079,21 +926,14 @@ mod tests {
         rs
     }
 
-    fn make_info_heuristic(source: &str) -> (FileInfo, StringTable) {
+    fn collected_names(source: &str) -> FileInfo {
         let table = StringTable::new();
         let parsed = parse_string(source, &table);
         let mut info = FileInfo::default();
-        let type_names = HashMap::new();
         for child in &parsed.root_children {
-            InfoService::index_child_heuristic(
-                child,
-                &parsed.arena,
-                &table,
-                &type_names,
-                &mut info,
-            );
+            InfoService::collect_names(child, &parsed.arena, &table, &mut info);
         }
-        (info, table)
+        info
     }
 
     #[test]
@@ -1159,30 +999,27 @@ mod tests {
 
     #[test]
     fn test_defined_variables() {
-        let source = "@my_var = 5\nfoo = { bar = @my_var }";
-        let (info, _) = make_info_heuristic(source);
-        assert!(info.defined_variables.contains_key("@my_var"));
-    }
-
-    #[test]
-    fn test_type_references() {
-        let source = "create_country = { ethos = <ethos> }";
-        let (info, _) = make_info_heuristic(source);
-        assert!(info.type_references.contains_key("ethos"));
+        let info = collected_names("@my_var = 5\nfoo = { bar = @my_var }");
+        let names: Vec<_> = info.defined_variables.keys().collect();
+        assert_eq!(names, ["@my_var"]);
     }
 
     #[test]
     fn test_event_targets() {
-        let source = "event_target:my_target = { foo = bar }";
-        let (info, _) = make_info_heuristic(source);
-        assert!(info.saved_event_targets.contains("my_target"));
-    }
-
-    #[test]
-    fn test_inline_scripts() {
-        let source = "inline_script = { script = my_inline_script }";
-        let (info, _) = make_info_heuristic(source);
-        assert!(info.inline_scripts.contains_key("my_inline_script"));
+        let info = collected_names(
+            "event_target:my_target = { foo = bar }\n\
+             a = { save_event_target_as = here }\n\
+             save_global_event_target_as = everywhere\n\
+             save_event_target_as = { }",
+        );
+        let used: Vec<_> = info.saved_event_targets.iter().collect();
+        assert_eq!(used, ["my_target"]);
+        let saved: Vec<_> = info
+            .saved_event_targets_detailed
+            .iter()
+            .map(|t| (t.name.as_str(), t.location.line, t.is_global))
+            .collect();
+        assert_eq!(saved, [("here", 2, false), ("everywhere", 3, true)]);
     }
 
     #[test]
