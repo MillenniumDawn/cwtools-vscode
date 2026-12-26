@@ -242,6 +242,13 @@ fn pick_best_candidate<F, G>(
         } => matches!(value, Value::Clause(block) if is_formula(ctx, block)),
         _ => false,
     };
+    // A rule that lists the fields of a formula checks it on its own. Both checks together would
+    // double the work with every level of a nested formula.
+    let formula_is_listed = ctx.game == Some(Game::Hoi4)
+        && candidates.iter().any(|(rule, _)| {
+            matches!(rule, RuleType::NodeRule { rules, .. }
+                if rules.iter().any(|(rule, _)| get_rule_key(rule) == Some("value")))
+        });
     let declared = named_block
         || candidates
             .iter()
@@ -255,15 +262,16 @@ fn pick_best_candidate<F, G>(
         if ctx.stop_traversal() {
             return;
         }
-        let only_a_word = match rule {
+        let is_left_to_block_rule = match rule {
             RuleType::LeafRule { right, .. } => match right {
                 NewField::SpecificField(_) => named_block,
                 NewField::LocalisationField { .. } => block_of_text,
+                NewField::VariableField { .. } => formula_is_listed && takes_block(rule),
                 _ => false,
             },
             _ => false,
         };
-        if only_a_word {
+        if is_left_to_block_rule {
             continue;
         }
         temp.clear();
