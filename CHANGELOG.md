@@ -1,5 +1,13 @@
 ### Unreleased
 
+* New Hearts of Iron IV rules. Versions 4.2.1 and 4.2.2 get them on the next start, without an update of the extension. Versions 4.2.0 and older keep their rules. This is the rules update that some entries below wait for. With the base game loaded, 4.2.2 reports 170 more problems in Millennium Dawn and 20 fewer. The changes that do not need a newer version:
+  * Two definitions with the same name are reported (CW261) for 92 more types, such as events, decisions, technologies, opinion modifiers, equipment, traits, states and sprites. The second one is usually a copy that nobody renamed. A mod can still replace a definition of the base game.
+  * Missing pictures are reported (CW500) for decisions and their categories, factions, military industrial organization policies, bookmarks and equipment. Completion lists the icons there. This needs the base game loaded.
+  * Icons in `.gui` files are checked, for example for a sprite that does not exist, a tooltip without a text or a misspelled field such as `allwaystransparent`. So is the `hint_tag` of a button.
+  * Numbers outside the range the game documents are reported (CW240), such as `fascism > 20` or `add_stability = -15`, where 1 stands for 100%.
+  * More misspelled names are reported: equipment in `send_equipment` and `create_production_license`, tank and plane variants in technologies, special projects, units and air wings, modifiers that end in `_cost_factor`, the graphical culture of a country, portraits of officers in an order of battle, and states in `highlight_state_targets` and `army_manpower_in_state`.
+  * Correct script that is no longer reported: sprites that `core.gfx` defines among its fonts, such as `GFX_preset_button_save`, equipment variant names without quotes, a second number for the pulse of a particle, the counter of a `for_loop_effect`, the math operators `xor` and `not`, and about 65 effects and triggers in forms that the game's documentation shows.
+  * Every effect and trigger has a hover text. About 40 described another effect, and 103 were written from bottom to top.
 * CI: a pull request that changes the engine runs 10 jobs instead of 21, and one that leaves the engine alone runs 7 or 8. The same checks run in fewer jobs: the three diagnostics guards share one build, the Linux engine tests run once under coverage, and `PR checks` posts the coverage comment.
 * The commands inside a base-game localisation text are no longer checked where a mod uses the text (CW226, CW260, CW266, CW283). A mod cannot fix them. The editor checked them, `cwtools validate --vanilla` only did on its first run, so the results changed once the base game was cached.
 * Checking a whole mod is about 9% faster on Millennium Dawn, with the same results.
