@@ -34,6 +34,7 @@
 * HOI4: the variables that `dynamic_lists` of a scripted GUI name with `index` and `value` are known, so completion offers them and using one is no longer reported as an unset variable. (#1893)
 * HOI4: warn about a name that nothing defines (CW504), such as a misspelled `slot = polticial_advisor` or `division_template = "Armored Divison"`. This covers MIO traits, division templates, equipment variants, fonts, advisor and idea slots, cosmetic tags, game rule options, building tags, AI roles, and the sides and ranges of a balance of power. Most warnings offer the closest name as a quick fix. This needs the base game loaded.
 * HOI4: report decisions under a category that does not exist, such as a misspelled `GER_econmy_category = { ... }` in `common/decisions` (CW500). Every decision needs a category from `common/decisions/categories`. This needs the base game loaded.
+* HOI4: focuses that are placed relative to each other in a circle (CW286) are also found in focus trees that take in shared focuses, and among shared and joint focuses. Half of the focus trees in Millennium Dawn were never checked. (#1720)
 * HOI4: warn about a block for a country tag that does not exist in `common/countries/colors.txt`, `portraits`, `common/names`, `common/units/names` and the icon lists of the equipment designer (CW292). This needs the base game loaded.
 * Completion in an empty file, or between two blocks, lists the words the game reads there, such as `characters`, `technologies` or `country_event`, and in a decisions file the names of the categories. It used to list names from the rules, such as `decision`, or the fields of the block above.
 * Completion fits the block you are typing in, even while a brace or a quote is still open and right after `=`. It used to go by the file as it was before the last edits, so it often listed unrelated names.
@@ -54,7 +55,6 @@
 * With the cursor before the first letter of a word, hover, Go to Definition and the other cursor commands use that word. They used to take the entry before it when both are on one line.
 * The language server needs half the memory on a large mod, 650 MB instead of 1,300 MB on Millennium Dawn, and loads it about a quarter faster. (#1424)
 * Renaming a decision category also renames it around its decisions in `common/decisions`. They used to keep the old name, which nothing defines any more. Find All References and the reference count now include those blocks, and both commands work from them too.
-* HOI4: focuses that are placed relative to each other in a circle (CW286) are also found in focus trees that take in shared focuses, and among shared and joint focuses. Half of the focus trees in Millennium Dawn were never checked. (#1720)
 
 ### 4.2.2
 
