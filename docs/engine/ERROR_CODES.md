@@ -27,13 +27,13 @@ and keeps working when the headings around it change. The editor's "open
 documentation" link on a diagnostic and the SARIF `helpUri` both point here that
 way.
 
-63 of F#'s 71 codes (after the experimental/dead cleanup) have a Rust
+64 of F#'s 71 codes (after the experimental/dead cleanup) have a Rust
 definition. Codes with no emission site in either engine were removed from
 both; see [Removed](#removed-experimental--dead-deleted-from-both-engines).
 
-The other 8 F# codes were superseded placeholders, dropped rather than kept
+The other 7 F# codes were superseded placeholders, dropped rather than kept
 as unwired consts: CW002, CW249, CW998, CW999 had no path to emission;
-CW101/102/103 are covered by the rules-engine structural codes CW262/263,
+CW102/103 are covered by the rules-engine structural codes CW262/263,
 and CW241 by CW262-265.
 
 ## Suppressing a diagnostic
@@ -80,6 +80,7 @@ and `CWTOOLS_NO_VAR_CHECKS`, are described under
 | ID | Severity | Message | Meaning | Status |
 |---|---|---|---|---|
 | <a id="cw100"></a>CW100 | Warning | Localisation key {} is not defined for {} | A referenced localisation key has no entry for the named language. Also covers the `## required` keys a type declares, both the name-derived form (`name = "$_desc"`) and the explicit-field form, where the key is the value of a child field (`title = title`). An instance that omits the explicit field is not flagged; the missing field is the rules' cardinality complaint. | Emitted |
+| <a id="cw101"></a>CW101 | Error | Constant {} is not defined in this file | HOI4: a script uses an `@name` constant that its file does not define. The game reads a constant only in the file that defines it. Quoted text, such as the flag icon `"@GER"`, is not checked, nor is a file with a syntax error. | Emitted |
 | <a id="cw104"></a>CW104 | Error | {} trigger used in incorrect scope. In {} but expected {} | A trigger is used in a scope it doesn't accept. | Emitted (escape hatch `CWTOOLS_NO_SCOPE_CHECKS=1`). Scope tracking handles links/iterators/data-refs/root-scope; a DLC-scope long tail may still surface false positives |
 | <a id="cw105"></a>CW105 | Error | {} effect used in incorrect scope. In {} but expected {} | An effect is used in the wrong scope. | Emitted (escape hatch `CWTOOLS_NO_SCOPE_CHECKS=1`) |
 | <a id="cw106"></a>CW106 | Error | {} scope command used in incorrect scope. In {} but expected {} | A scope command is used outside its valid scope. | Emitted (escape hatch `CWTOOLS_NO_SCOPE_CHECKS=1`) |

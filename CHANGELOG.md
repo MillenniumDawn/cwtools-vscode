@@ -1,5 +1,7 @@
 ### Unreleased
 
+* HOI4: a constant that its file does not define is reported (CW101), such as a misspelled `cost = @focus_cst`, with the closest name as a quick fix. The game reads an `@` constant only in the file that defines it. (#1931)
+
 ### 4.2.2
 
 * Versions 4.2.0 and older stay on the Hearts of Iron IV rules from before idea pictures were checked. Those rules need 4.2.1, and on 4.2.0 they reported every idea `picture` as unknown, about 10,000 false errors on Millennium Dawn with a base game. Update to 4.2.1 or later for newer HOI4 rules.

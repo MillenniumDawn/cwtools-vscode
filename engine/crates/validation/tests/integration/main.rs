@@ -6,6 +6,7 @@ mod common;
 
 mod alias_recursion_budget;
 mod alias_value_set_case;
+mod at_constants;
 mod basics;
 mod cardinality_keys;
 mod cardinality_position;

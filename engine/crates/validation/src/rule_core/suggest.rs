@@ -38,7 +38,7 @@ fn bounded_distance(
     Some(prev[m]).filter(|&d| d <= max)
 }
 
-pub(super) fn best_suggestion<'a, I>(key: &str, candidates: I) -> Option<&'a str>
+pub(crate) fn best_suggestion<'a, I>(key: &str, candidates: I) -> Option<&'a str>
 where
     I: IntoIterator<Item = &'a str>,
 {

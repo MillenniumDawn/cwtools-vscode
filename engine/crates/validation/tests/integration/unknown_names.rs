@@ -355,7 +355,8 @@ category_or_idea = { cat_air my_idea }
 other_lists = { anything }
 tag_list = { ZZZ }
 province_list = { 999 "999" }
-listed_list = { cat_listed }"#;
+listed_list = { cat_listed }
+@category = cat_air"#;
     assert_eq!(findings(body, Game::Hoi4, &index()), Vec::<String>::new());
 }
 
