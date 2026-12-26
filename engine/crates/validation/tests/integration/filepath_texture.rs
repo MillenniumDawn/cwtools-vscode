@@ -55,6 +55,34 @@ spriteType = {
 }
 
 #[test]
+fn a_sibling_extension_resolves_with_exact_case_too() {
+    let mut idx = TypeIndex::new();
+    idx.file_index.set_case_sensitive(true);
+    idx.file_index.add_paths(["gfx/test/Button.dds"]);
+
+    let script = r#"
+spriteType = {
+    texturefile = "gfx/test/Button.tga"
+    secondfile = "gfx/test/button.tga"
+}
+"#;
+    let errs = validate(
+        TEXTURE_CWT,
+        script,
+        &Opts {
+            type_index: Some(&idx),
+            ..GFX_FILE
+        },
+    );
+    let lines: Vec<u32> = errs
+        .iter()
+        .filter(|e| e.code == Some("CW113"))
+        .map(|e| e.line)
+        .collect();
+    assert_eq!(lines, [4], "only the lowercase name differs from the file");
+}
+
+#[test]
 fn case_mismatched_file_reference_relates_the_on_disk_spelling() {
     // On a case-sensitive run the file is there, just under another spelling.
     // CW113 says which one, so the reader doesn't go hunting for the file.
