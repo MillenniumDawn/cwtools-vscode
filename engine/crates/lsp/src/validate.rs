@@ -731,7 +731,7 @@ pub fn collect_doc_tokens(
     table: &cwtools_string_table::string_table::StringTable,
     required_instances: &[(Option<String>, RequiredInstance)],
 ) -> HashSet<u64> {
-    use cwtools_parser::ast::Value;
+    use cwtools_parser::ast::{Child, Value};
     let arena = &ast.arena;
     let mut ids: HashSet<StringId> = arena.leaves.iter().map(|leaf| leaf.key.lower).collect();
     let mut numbers = HashSet::new();
@@ -782,8 +782,18 @@ pub fn collect_doc_tokens(
         };
         let key = table.intern(key).lower;
         for leaf in arena.leaves.iter().filter(|leaf| leaf.key.lower == key) {
-            if let Value::String(t) | Value::QString(t) = &leaf.value {
-                tokens.extend(built(t.lower, required));
+            let entries = match &leaf.value {
+                Value::Clause(children) => children.as_slice(),
+                _ => &[],
+            };
+            let entries = entries.iter().filter_map(|child| match child {
+                Child::LeafValue(idx) => Some(&arena.leaf_values[*idx as usize].value),
+                _ => None,
+            });
+            for value in std::iter::once(&leaf.value).chain(entries) {
+                if let Value::String(t) | Value::QString(t) = value {
+                    tokens.extend(built(t.lower, required));
+                }
             }
         }
     }

@@ -6,11 +6,11 @@ use cwtools_parser::{
     unquote,
 };
 use cwtools_rules::rules_types::*;
-use cwtools_string_table::string_table::StringTable;
+use cwtools_string_table::string_table::{StringId, StringTable};
 
 use crate::common::*;
 use crate::ctx::ValidationCtx;
-use crate::loc_field::validate_localisation_field;
+use crate::loc_field::{loc_key_exists, validate_localisation_field};
 use crate::scope::{ScopeData, scope_target_error};
 use cwtools_error_codes as error_codes;
 
@@ -738,43 +738,46 @@ pub(super) fn field_scope_error(
     })
 }
 
-/// Report the instances the rule's `## required_instances` and `## required_any_instance`
+/// Report the names the rule's `## required_instances` and `## required_any_instance`
 /// ask for that nothing defines. This is on
 /// top of the value check: a second overload that accepts the value does not waive it.
+/// `key` is that of the field, or `None` for a value in a list.
 pub(super) fn check_required_instances(
     ctx: &ValidationCtx,
-    leaf: &cwtools_parser::ast::Leaf,
+    key: Option<StringId>,
+    value: &Value,
+    pos: SourceRange,
     rule_type: &RuleType,
     opts: &Options,
     errors: &mut Vec<ValidationError>,
 ) {
-    if opts.required_instances.is_empty() || matches!(leaf.value, Value::Clause(_)) {
+    if opts.required_instances.is_empty() || matches!(value, Value::Clause(_)) {
         return;
     }
-    let RuleType::LeafRule { right, .. } = rule_type else {
+    let (RuleType::LeafRule { right, .. } | RuleType::LeafValueRule { right }) = rule_type else {
         return;
     };
-    if !field_matches_value(right, &leaf.value, ctx.table, ctx.ruleset) {
+    if !field_matches_value(right, value, ctx.table, ctx.ruleset) {
         return;
     }
-    with_leaf_value_str(&leaf.value, ctx.table, |raw| {
+    with_leaf_value_str(value, ctx.table, |raw| {
         let value = raw.trim_matches('"').trim();
         for missing in missing_required_instances(ctx, value, &opts.required_instances) {
-            let key = ctx
-                .table
-                .with_string(leaf.key.normal, |s| s.to_string())
-                .unwrap_or_default();
+            let subject = match key.and_then(|key| ctx.table.get_string(key)) {
+                Some(key) => format!("Field '{key}' with value '{value}'"),
+                None => format!("'{value}'"),
+            };
             let code = &error_codes::CW500_TYPE_NOT_FOUND;
             errors.push(
                 ValidationError::from_code_with(
                     code,
                     rule_severity(opts, code.severity),
                     ctx.file_path,
-                    leaf.pos.start.line,
-                    leaf.pos.start.col,
-                    format!("Field '{key}' with value '{value}' needs {missing}"),
+                    pos.start.line,
+                    pos.start.col,
+                    format!("{subject} needs {missing}"),
                 )
-                .with_end(leaf.pos.end),
+                .with_end(pos.end),
             );
         }
     });
@@ -795,19 +798,23 @@ pub(super) fn missing_required_instances(
         return Vec::new();
     }
     let is_missing = |required: &&RequiredInstance| {
-        !idx.instances(&required.type_name).is_empty()
-            && !idx.contains(&required.type_name, &required.name_for(value))
+        let name = required.name_for(value);
+        if required.is_localisation() {
+            return loc_key_exists(ctx, &name) == Some(false);
+        }
+        !idx.instances(&required.type_name).is_empty() && !idx.contains(&required.type_name, &name)
     };
     let (any, all): (Vec<_>, Vec<_>) = required.iter().partition(|required| required.any);
     let mut missing: Vec<String> = all
         .into_iter()
         .filter(is_missing)
         .map(|required| {
-            format!(
-                "'{}', which is not a known instance of type '{}'",
-                required.name_for(value),
-                required.type_name
-            )
+            let name = required.name_for(value);
+            if required.is_localisation() {
+                return format!("the localisation key '{name}', which no file has");
+            }
+            let type_name = &required.type_name;
+            format!("'{name}', which is not a known instance of type '{type_name}'")
         })
         .collect();
     if !any.is_empty() && any.iter().all(is_missing) {

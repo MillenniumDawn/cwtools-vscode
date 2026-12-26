@@ -778,7 +778,16 @@ fn count_and_validate_children<'r>(
                         &leaf.value,
                     );
                     for (rule_type, opts) in &candidates {
-                        check_required_instances(ctx, leaf, rule_type, opts, errors);
+                        let key = Some(leaf.key.normal);
+                        check_required_instances(
+                            ctx,
+                            key,
+                            &leaf.value,
+                            leaf.pos,
+                            rule_type,
+                            opts,
+                            errors,
+                        );
                     }
                 }
             }
@@ -857,6 +866,9 @@ fn count_and_validate_children<'r>(
                         if first_match.is_none() {
                             first_match = Some(right);
                         }
+                        check_required_instances(
+                            ctx, None, &lv.value, lv.pos, rule_type, opts, errors,
+                        );
                         if ctx.game != Some(Game::Hoi4) {
                             continue;
                         }

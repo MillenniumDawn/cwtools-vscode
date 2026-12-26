@@ -93,6 +93,13 @@ pub(crate) fn validate_localisation_field(
     });
 }
 
+/// Whether a localisation file has `key`, or `None` when no localisation is loaded.
+pub(crate) fn loc_key_exists(ctx: &ValidationCtx, key: &str) -> Option<bool> {
+    let index = ctx.loc_index?;
+    let key = key.to_lowercase();
+    Some(index.exists_any(&key) || ctx.extra_loc_keys.is_some_and(|extra| extra.contains(&key)))
+}
+
 struct LocKeyOpts {
     was_quoted: bool,
     synced: bool,

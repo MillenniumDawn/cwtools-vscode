@@ -876,8 +876,9 @@ impl RuleSet {
         self.supplies_scripted_effect_params
     }
 
-    /// Every `## required_instances` and `## required_any_instance` entry in the rules, with the key of the field it is on,
-    /// or `None` for a subtype, which names them from the definition's own key.
+    /// Every `## required_instances` and `## required_any_instance` entry in the rules, with the
+    /// key of the field or list it is on, or `None` for a subtype, which names them from the
+    /// definition's own key.
     pub fn required_instances(&self) -> &[(Option<String>, RequiredInstance)] {
         self.assert_reindexed();
         &self.required_instances
@@ -2206,18 +2207,26 @@ fn build_rule_body_candidate_indexes(ruleset: &RuleSet) -> RuleBodyCandidateInde
     indexes
 }
 
-/// `alias_key` is the script key of an alias rule, whose own left side does not name it.
+/// `key` is the script key where the rule's own left side does not name it: that of an alias, or
+/// of the list a value is in.
 fn collect_required_instances(
     (rule_type, opts): &NewRule,
-    alias_key: Option<&str>,
+    key: Option<&str>,
     out: &mut Vec<(Option<String>, RequiredInstance)>,
 ) {
+    let key = key.or(match rule_type {
+        RuleType::LeafRule {
+            left: NewField::SpecificField(key),
+            ..
+        }
+        | RuleType::NodeRule {
+            left: NewField::SpecificField(key),
+            ..
+        } => Some(key),
+        _ => None,
+    });
     match rule_type {
-        RuleType::LeafRule { left, .. } => {
-            let key = alias_key.or(match left {
-                NewField::SpecificField(key) => Some(key),
-                _ => None,
-            });
+        RuleType::LeafRule { .. } | RuleType::LeafValueRule { .. } => {
             if let Some(key) = key {
                 for required in &opts.required_instances {
                     let entry = (Some(key.to_string()), required.clone());
@@ -2227,12 +2236,12 @@ fn collect_required_instances(
                 }
             }
         }
-        RuleType::LeafValueRule { .. } => {}
         RuleType::NodeRule { rules, .. }
         | RuleType::ValueClauseRule { rules }
         | RuleType::SubtypeRule { rules, .. } => {
             for rule in rules.iter() {
-                collect_required_instances(rule, None, out);
+                let is_list_value = matches!(rule.0, RuleType::LeafValueRule { .. });
+                collect_required_instances(rule, key.filter(|_| is_list_value), out);
             }
         }
     }
@@ -2422,7 +2431,7 @@ impl Default for Options {
     }
 }
 
-/// An instance the game looks up by a name it builds from the field's value, such as
+/// An instance or localisation key the game looks up by a name it builds from the value, such as
 /// `GFX_unit_<sprite>_icon_medium_black`. `## required_instances` lists the ones it needs,
 /// `## required_any_instance` the ones of which it needs any.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2437,6 +2446,11 @@ pub struct RequiredInstance {
 impl RequiredInstance {
     pub fn name_for(&self, value: &str) -> String {
         format!("{}{value}{}", self.prefix, self.suffix)
+    }
+
+    /// Whether the name is a localisation key, which no type lists.
+    pub fn is_localisation(&self) -> bool {
+        self.type_name == "localisation"
     }
 }
 

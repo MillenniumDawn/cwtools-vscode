@@ -20,7 +20,7 @@ mytype = {
 }
 "#;
 
-fn loc_index(files: &[(&str, &str)]) -> LocIndex {
+pub(super) fn loc_index(files: &[(&str, &str)]) -> LocIndex {
     let svc = LocService::from_files(
         files
             .iter()
