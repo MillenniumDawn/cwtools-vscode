@@ -73,7 +73,9 @@ fn a_misspelled_field_of_the_long_form_is_reported() {
     for (block, wrong, lacks) in cases {
         let mut expected = vec![format!("Unexpected field '{wrong}'")];
         expected.extend(lacks.map(missing));
-        assert_eq!(messages(&format!("set_variable = {{ {block} }}")), expected);
+        let effect = format!("set_variable = {{ {block} }}");
+        assert_eq!(messages(&effect), expected);
+        assert!(findings(&effect, Game::Hoi4)[0].fix.is_some(), "{block}");
     }
 }
 
