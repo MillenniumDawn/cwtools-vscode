@@ -51,6 +51,7 @@ pub(crate) fn run_game_validators(ctx: &ValidationCtx, game: Game) -> Vec<Valida
             hoi4::provinces::check(ctx, &mut errors);
             hoi4::scripted_gui::check(ctx, &mut errors);
             hoi4::map_rows::check(ctx, &mut errors);
+            hoi4::events::check(ctx, &mut errors);
         }
         _ => {}
     }

@@ -561,6 +561,13 @@ pub const CW296_FLAG_NEVER_SET: ErrorCode = ErrorCode {
     message_template: "Flag {} is never set",
 };
 
+/// A HOI4 event whose ID uses a namespace that no loaded event file declares. Rust-only.
+pub const CW297_UNDECLARED_NAMESPACE: ErrorCode = ErrorCode {
+    id: "CW297",
+    severity: ErrorSeverity::Error,
+    message_template: "Event namespace {} is not declared with add_namespace",
+};
+
 // ── Tier B — Stellaris-specific if/else + set_name (per_game::stellaris) ────
 
 /// Nested `if`/`else` in effects, deprecated with Stellaris 2.1. F# `DeprecatedElse`.
@@ -943,6 +950,7 @@ catalog![
     CW294_SHORT_RAILWAY,
     CW295_UNKNOWN_ROW_PROVINCE,
     CW296_FLAG_NEVER_SET,
+    CW297_UNDECLARED_NAMESPACE,
     CW500_TYPE_NOT_FOUND,
     CW600_RULES_FILE_UNREADABLE,
     CW601_RULES_UNDEFINED_REFERENCE,

@@ -21,6 +21,7 @@
 * HOI4: tooltip blocks such as `custom_effect_tooltip = { localization_key = my_text NAME = "..." }` are checked. A misspelled `localization_key` and a text that does not exist are now reported, and the parameters no longer get errors in places like a building's `missing_tech_loc`. (#1918)
 * HOI4: a misspelled block name in a `.gfx`, `.gui` or event file is reported, with a fix for the spelling, as in `spritTypes = { ... }`, `containerWindwType = { ... }` or `contry_event = { ... }`. The whole block used to be skipped without a word.
 * Mistakes inside a flag block, such as `set_country_flag = { flg = my_flag value = 1 }`, are reported. The plain `set_country_flag = my_flag` form used to accept any block.
+* HOI4: an event whose ID uses a namespace that no event file declares with `add_namespace` is reported (CW297), once per file. This needs the base game loaded, and takes effect with the next Hearts of Iron IV rules update.
 
 ### 4.2.2
 

@@ -17,6 +17,7 @@ mod dispatch_resolution;
 mod duplicate_type_defs;
 mod enum_scope_keys;
 mod error_if_only_match;
+mod event_namespaces;
 mod file_paths;
 mod filepath_texture;
 mod gfx_gui_sprites;
