@@ -281,6 +281,8 @@ impl<'a> Scopes<'a, '_> {
 }
 
 fn scope_item(label: &str, rank: &str, opens_block: bool) -> CompletionItem {
+    // `queue^`, `opinion@` and `sabotaged_` are only the start of a name.
+    let opens_block = opens_block && !label.ends_with(['^', '@', '_']);
     CompletionItem {
         label: label.to_string(),
         insert_text: opens_block.then(|| format!("{label} = {{\n\t$0\n}}")),
@@ -576,8 +578,10 @@ mod tests {
         for entry in entries {
             let typed = &entry[..entry.len() - 2];
             assert_eq!(labels(&hoi4.as_value("amount", typed)), [entry]);
-            let typed = format!("var:{typed}");
-            assert_eq!(labels(&hoi4.in_block(&typed)), [format!("var:{entry}")]);
+            let items = hoi4.in_block(&format!("var:{typed}"));
+            assert_eq!(labels(&items), [format!("var:{entry}")]);
+            // The index comes before the block.
+            assert_eq!(items[0].insert_text, None);
         }
 
         let words = ["FROM", "PREV", "ROOT", "THIS", "capital_scope"];
