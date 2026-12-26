@@ -2012,6 +2012,30 @@ fn a_name_in_a_list_or_behind_a_prefix_is_renamed_from_everywhere() {
     }
 }
 
+/// `token:"new name"` is no reference, so a name used behind a prefix cannot get quotes.
+#[test]
+fn a_quoted_name_is_refused_where_a_use_is_part_of_a_longer_word() {
+    let files = listed_and_linked_files();
+    let files: Vec<(&str, &str)> = files.iter().map(|(path, text)| (*path, &**text)).collect();
+    let ideas = files[0].0;
+    let builder = feature_builder(LISTED_AND_LINKED_RULES, &files, json!({}));
+    let mut server = feature_start(builder, &files, &[ideas]);
+    let uri = server.uri(ideas);
+    let [my_idea, other_idea] = [0, 1].map(|line| {
+        server.call(
+            "textDocument/rename",
+            json!({
+                "textDocument": { "uri": uri },
+                "position": { "line": line, "character": 2 },
+                "newName": "\"new name\"",
+            }),
+        )
+    });
+    server.stop();
+    assert_eq!(my_idea["error"]["code"], -32803, "{my_idea}");
+    assert!(other_idea["result"]["changes"].is_object(), "{other_idea}");
+}
+
 #[test]
 fn references_and_goto_cover_names_in_lists_and_behind_prefixes() {
     let open = "common/scripted_effects/open.txt";
