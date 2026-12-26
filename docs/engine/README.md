@@ -171,6 +171,18 @@ the sprite `GFX_idea_egy_corrupt_army_idea`, and a rename keeps the prefix. An
 older engine ignores the option and then finds no instance under the short
 name, so rules that use it report every value as unknown there.
 
+A field inside a `subtype[...]` block is required only when its rule has its own
+`## cardinality`, such as `1..1`. Without one it is optional there, although the
+same rule outside the block would be required. 4.2.2 and older never require a
+field of a subtype.
+
+```
+subtype[!has_include] = {
+	## cardinality = 1..1
+	initial_trait = { ... }
+}
+```
+
 ## CLI JSON reports
 
 `--report-type json` keeps the original flat array. For source positions and

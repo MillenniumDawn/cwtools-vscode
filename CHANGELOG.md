@@ -1,5 +1,7 @@
 ### Unreleased
 
+* A rule can now require a field for one kind of definition only, with `## cardinality = 1..1` inside a `subtype[...]` block. The cardinality of such a field used to be ignored, so a missing one was never reported. (#1938)
+
 ### 4.2.2
 
 * Versions 4.2.0 and older stay on the Hearts of Iron IV rules from before idea pictures were checked. Those rules need 4.2.1, and on 4.2.0 they reported every idea `picture` as unknown, about 10,000 false errors on Millennium Dawn with a base game. Update to 4.2.1 or later for newer HOI4 rules.
