@@ -40,6 +40,11 @@ types = {
         subtype[news] = { }
         subtype[hidden] = { hidden = yes }
     }
+    type[equipment] = {
+        path = "game/common/units/equipment"
+        skip_root_key = equipments
+        skip_root_key = duplicate_archetypes
+    }
     type[idea] = {
         path = "game/common/ideas"
         ## type_key_filter = special
@@ -106,6 +111,19 @@ fn a_misspelled_wrapper_is_reported() {
     assert_eq!(
         findings("interface/a.gui", "guTypes = { }"),
         ["1 CW262 -> Did you mean 'guiTypes'?"]
+    );
+}
+
+#[test]
+fn each_wrapper_of_a_type_is_known() {
+    let script = "equipments = { }\nduplicate_archetypes = { }\nequpments = { }\n\
+                  duplicate_archetype = { }\nother = { }";
+    assert_eq!(
+        findings("common/units/equipment/a.txt", script),
+        [
+            "3 CW262 -> Did you mean 'equipments'?",
+            "4 CW262 -> Did you mean 'duplicate_archetypes'?"
+        ]
     );
 }
 
