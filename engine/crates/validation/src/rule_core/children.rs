@@ -466,20 +466,22 @@ fn local_cards(rules: &[(RuleType, Options)]) -> SmallVec<[KeyCard<'_>; 8]> {
 
 const MODIFIER_ALIAS: &str = "modifier";
 
+/// Whether the rule is `alias_name[modifier] = ...`, which takes modifiers.
+fn is_modifier_alias(rule: &RuleType) -> bool {
+    matches!(
+        rule,
+        RuleType::LeafRule {
+            left: NewField::AliasField(category),
+            ..
+        } | RuleType::NodeRule {
+            left: NewField::AliasField(category),
+            ..
+        } if category == MODIFIER_ALIAS
+    )
+}
+
 fn candidates_are_modifier_alias_only(candidates: &[&(RuleType, Options)]) -> bool {
-    !candidates.is_empty()
-        && candidates.iter().all(|(rule_type, _)| {
-            matches!(
-                rule_type,
-                RuleType::LeafRule {
-                    left: NewField::AliasField(category),
-                    ..
-                } | RuleType::NodeRule {
-                    left: NewField::AliasField(category),
-                    ..
-                } if category == MODIFIER_ALIAS
-            )
-        })
+    !candidates.is_empty() && candidates.iter().all(|(rule, _)| is_modifier_alias(rule))
 }
 
 fn push_zero_modifier(
@@ -633,6 +635,11 @@ fn count_and_validate_children<'r>(
         })
     };
 
+    // The rules list most modifiers by name, and no rule in the block matches those.
+    let takes_modifiers = LazyCell::new(|| {
+        ctx.game != Some(Game::Hoi4) || rules.iter().any(|(rule, _)| is_modifier_alias(rule))
+    });
+
     let any_keyed = !block.counts.is_empty();
     let any_leafvalue = block.leafvalue;
     let any_valueclause = block.valueclause;
@@ -696,7 +703,7 @@ fn count_and_validate_children<'r>(
                     }
                     _ => true,
                 });
-                let is_modifier = LazyCell::new(|| key_is_modifier(key));
+                let is_modifier = LazyCell::new(|| *takes_modifiers && key_is_modifier(key));
                 // A block rule cannot take a scalar, so a known modifier with a
                 // scalar value is a modifier even where a lenient `<type> = { }`
                 // or `enum[...] = { }` rule also matched its key. A block rule

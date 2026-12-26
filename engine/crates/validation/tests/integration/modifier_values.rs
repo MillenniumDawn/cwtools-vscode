@@ -44,6 +44,10 @@ const WRONG: &str = "CW240 Field 'stability_factor' has value 'high', expected F
 /// `code message` of every finding for an idea with `body`. `complete` says
 /// whether the base game is loaded.
 fn findings(body: &str, game: Game, complete: bool) -> Vec<String> {
+    findings_with(RULES, body, game, complete)
+}
+
+fn findings_with(rules: &str, body: &str, game: Game, complete: bool) -> Vec<String> {
     let mut idx = TypeIndex::new();
     idx.complex_enum_values.merge_file(
         "file://units.txt",
@@ -63,7 +67,7 @@ fn findings(body: &str, game: Game, complete: bool) -> Vec<String> {
         ..Opts::DEFAULT
     };
     let script = format!("@my_const = 1\nsample_idea = {{\n{body}\n}}\n");
-    validate(RULES, &script, &opts)
+    validate(rules, &script, &opts)
         .iter()
         .map(|e| format!("{} {}", e.code.unwrap_or("-"), e.message))
         .collect()
@@ -145,10 +149,26 @@ fn a_loop_variable_passes() {
 /// The word may be a base-game variable.
 #[test]
 fn an_unmatched_word_passes_without_the_base_game() {
+    let rules = RULES.replace("modifier:enum[sub_unit_modifiers]", "modifier:soft_attack");
+    let body = "modifier = { stability_factor = high }";
     assert_eq!(
-        findings("stability_factor = high", Game::Hoi4, false),
+        findings_with(&rules, body, Game::Hoi4, false),
         Vec::<String>::new()
     );
+}
+
+/// There the game does not read it.
+#[test]
+fn a_modifier_outside_of_its_block_is_reported() {
+    let unexpected = ["CW263 Unexpected field 'stability_factor'"];
+    for value in ["0.1", "0", "high", "my_var"] {
+        let modifier = format!("stability_factor = {value}");
+        assert_eq!(findings(&modifier, Game::Hoi4, true), unexpected);
+        let in_effects = format!("on_add = {{ {modifier} }}");
+        assert_eq!(findings(&in_effects, Game::Hoi4, false), unexpected);
+    }
+    let other_game = findings("stability_factor = 0.1", Game::Stellaris, true);
+    assert_eq!(other_game, Vec::<String>::new());
 }
 
 /// Some HOI4 modifiers are switches, and the rules do not say which.
