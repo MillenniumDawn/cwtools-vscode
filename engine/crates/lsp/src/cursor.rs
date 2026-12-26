@@ -115,22 +115,30 @@ fn affixed_hint(prefix: &str, type_name: &str, suffix: &str, value: &str) -> Ref
 }
 
 /// The value sets that `rules` take a name from on the cursor's side of the leaf: `country_flag`
-/// in `has_country_flag = x`, and `variable` wherever they take a number, a scope or any text.
-/// None for a key that they spell out.
+/// in `has_country_flag = x`, and `variable` wherever they take a number or a scope. None for a
+/// key that they spell out, and for the text behind it: `name = scalar` is a name of its own.
 pub(crate) fn value_sets_at(rules: &[NewRule], on_value: bool) -> Vec<String> {
     let mut sets: Vec<String> = Vec::new();
     for (rule, _) in rules {
-        let field = match rule {
-            RuleType::LeafRule { right, .. } | RuleType::LeafValueRule { right } if on_value => {
-                right
+        let (field, key) = match rule {
+            RuleType::LeafRule { left, right } if on_value => (right, Some(left)),
+            RuleType::LeafValueRule { right } if on_value => (right, None),
+            RuleType::LeafRule { left, .. } | RuleType::NodeRule { left, .. } if !on_value => {
+                (left, None)
             }
-            RuleType::LeafRule { left, .. } | RuleType::NodeRule { left, .. } if !on_value => left,
             _ => continue,
         };
         let set = match field {
             NewField::SpecificField(_) if !on_value => return Vec::new(),
             NewField::VariableGetField(set) | NewField::VariableSetField(set) => set,
+            NewField::ScalarField if matches!(key, Some(NewField::SpecificField(_))) => continue,
             NewField::ScalarField
+            | NewField::ValueField(
+                ValueType::Float { .. }
+                | ValueType::Int { .. }
+                | ValueType::Percent
+                | ValueType::MathExpr,
+            )
             | NewField::ScopeField(_)
             | NewField::VariableField { .. }
             | NewField::ValueScopeField { .. }

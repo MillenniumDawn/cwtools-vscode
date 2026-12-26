@@ -14,6 +14,9 @@ use crate::{Backend, RuleCursorInfo};
 use super::helpers::{TokenCase, code_token_cols_in_line};
 use super::locations_at;
 
+mod rename;
+mod uses;
+
 /// The word under the cursor and the names it can be part of.
 #[derive(Debug, PartialEq)]
 pub(super) struct NameAtCursor {
@@ -24,6 +27,30 @@ pub(super) struct NameAtCursor {
     /// Each name with the value set it would be in: `variable`, `country_flag`
     /// and so on. Constants count as variables and keep their `@`.
     names: Vec<(String, String)>,
+}
+
+/// What can stand in front of a name.
+struct Links<'a> {
+    /// The prefixes in the rules, such as `var:`.
+    inputs: &'a [LinkInput],
+    /// Knows the script constants.
+    index: &'a cwtools_info::TypeIndex,
+}
+
+impl Links<'_> {
+    /// The value sets that a name after `prefix` is in, or None for an unknown prefix.
+    fn sets(&self, prefix: &str) -> Option<Vec<&str>> {
+        let is_named = |link: &&LinkInput| link.prefix.as_deref() == Some(prefix);
+        let mut links = self.inputs.iter().filter(is_named).peekable();
+        if links.peek().is_none() {
+            // The rules of Stellaris and EU4 do not describe it.
+            let is_target = prefix.eq_ignore_ascii_case("event_target:");
+            return is_target.then(|| vec!["event_target", "global_event_target"]);
+        }
+        let sources = links.flat_map(|link| &link.data_source);
+        let sets = sources.filter_map(|source| source.strip_prefix("value[")?.strip_suffix(']'));
+        Some(sets.collect())
+    }
 }
 
 impl Backend {
@@ -38,7 +65,12 @@ impl Backend {
         let line = text.lines().nth(pos.line as usize)?;
         let at = crate::paths::position_byte_index(line, pos.character, &self.position_encoding());
         let ruleset = self.state.rules.read().ruleset.clone()?;
-        name_at(line, at, &ruleset.link_inputs, info)
+        let index = std::sync::Arc::clone(&self.state.info_service.read().type_index);
+        let links = Links {
+            inputs: &ruleset.link_inputs,
+            index: &index,
+        };
+        name_at(line, at, &links, info)
     }
 
     /// Where script sets the name under the cursor.
@@ -136,12 +168,12 @@ impl Backend {
 }
 
 /// The word around byte `at` of `line`. What it can name follows from the text
-/// next to it, as in `ROOT.x`, `var:x`, `event_target:x`, `[?x]` and `@x`, or
-/// from the rules for a key or value of its own.
+/// next to it, as in `ROOT.x`, `var:x`, `event_target:x`, `[?x]`, `[x.GetName]`
+/// and `@x`, or from the rules for a key or value of its own.
 fn name_at(
     line: &str,
     at: usize,
-    links: &[LinkInput],
+    links: &Links,
     info: Option<&RuleCursorInfo>,
 ) -> Option<NameAtCursor> {
     let in_word = |c: char| c.is_alphanumeric() || c == '_';
@@ -149,6 +181,10 @@ fn name_at(
     let at = at + usize::from(line[at..].starts_with('@'));
     let start = line[..at].trim_end_matches(in_word).len();
     let end = line.len() - line[at..].trim_start_matches(in_word).len();
+    if line[..start].ends_with(']') || line[end..].starts_with('[') {
+        // One half of `my_[TYPE]_flag`.
+        return None;
+    }
     let word = &line[start..end];
     // The index in `x^2` and the `global` in `global.x` belong to the name next to them.
     if word.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -162,18 +198,22 @@ fn name_at(
     }
     let token_start = line[..start].trim_end_matches(in_token).len();
     let after = line[end..].trim_start_matches(|c| in_token(c) || matches!(c, '?' | '-'));
-    let token_end = line.len() - after.len();
-    let token = &line[token_start..token_end];
     let before = &line[token_start..start];
     let command = line[..token_start]
         .rfind(['[', ']'])
         .map(|open| &line[open..token_start])
         .filter(|command| command.starts_with('['));
 
-    let alone = info.is_some_and(|info| match &info.element {
-        PositionElement::Leaf { key, value } => key == token || unquote(value) == token,
-        PositionElement::LeafValue { value } => unquote(value) == token,
-    });
+    // A meta effect fills in the `[NAME]`s of `x^[SLOT]` and `[TAG].x`.
+    let in_filled = |c: char| in_token(c) || matches!(c, '[' | ']');
+    let from = line[..token_start].trim_end_matches(in_filled).len();
+    let to = line.len() - after.trim_start_matches(in_filled).len();
+    let token = &line[from..to];
+    let alone = command.is_none()
+        && info.is_some_and(|info| match &info.element {
+            PositionElement::Leaf { key, value } => key == token || unquote(value) == token,
+            PositionElement::LeafValue { value } => unquote(value) == token,
+        });
     if !alone && command.is_none() {
         return None;
     }
@@ -184,21 +224,48 @@ fn name_at(
     });
     let variable = &line[start..if entry > 0 { end + 1 + entry } else { end }];
 
+    // The dots of an ID, the key of a text or a script constant lead to no variable.
+    let takes_chains = command.is_some()
+        || info.is_some_and(|info| {
+            matches!(&info.element, PositionElement::Leaf { key, .. } if key == token)
+                || (info.value_sets.iter()).any(|set| matches!(set.as_str(), "variable" | "array"))
+        });
+    let head = before.split(['.', ':']).next().unwrap_or(before);
+    let is_constant =
+        head.eq_ignore_ascii_case("constant") || links.index.contains("script_constant", head);
+
     let mut names: Vec<(String, String)> = Vec::new();
-    let mut add = |set: &str, name: &str| names.push((set.to_string(), name.to_string()));
+    let mut add = |set: &str, name: &str| {
+        // Only the game knows what `seen.1[TYPE]` becomes.
+        if !name.contains('[') {
+            names.push((set.to_string(), name.to_string()));
+        }
+    };
     match before.chars().next_back() {
+        // How long ago script set a flag: `[?my_flag:days]` or `[?ROOT.my_flag:days_left]`.
+        None | Some('.') if command == Some("[?") && line[end..].starts_with(":days") => {
+            add("country_flag", word);
+            add("state_flag", word);
+        }
+        Some('.' | ':') if is_constant => {}
+        Some('.') if !takes_chains => {}
         Some('.' | '^') => add("variable", variable),
         Some('@') if before == "@" => add("variable", &line[token_start..end]),
         Some(':') => {
-            let prefix = before.rsplit(['.', '^', '@']).next();
-            links
-                .iter()
-                .filter(|link| link.prefix.as_deref() == prefix)
-                .flat_map(|link| &link.data_source)
-                .filter_map(|source| source.strip_prefix("value[")?.strip_suffix(']'))
-                .for_each(|set| add(set, variable));
+            let prefix = before.rsplit(['.', '^', '@']).next().unwrap_or(before);
+            if let Some(sets) = links.sets(prefix) {
+                sets.iter().for_each(|set| add(set, variable));
+            } else if takes_chains && links.sets("var:").is_some() {
+                // `my_country:x`, where the variable `my_country` holds a scope.
+                add("variable", variable);
+            }
         }
         None if command == Some("[?") => add("variable", variable),
+        // `[my_target.GetName]` needs no `event_target:`.
+        None if command == Some("[") => {
+            let sets = links.sets("event_target:").unwrap_or_default();
+            sets.iter().for_each(|set| add(set, word));
+        }
         _ => {}
     }
     if alone && let Some(info) = info {

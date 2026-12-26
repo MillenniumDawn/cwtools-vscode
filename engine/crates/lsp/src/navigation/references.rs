@@ -392,7 +392,7 @@ impl Backend {
 
     /// Filter only the closed half of this snapshot. A second document lookup
     /// could otherwise cache an unsaved buffer under a disk stamp (#1432).
-    async fn scan_workspace_filtered<T, F>(
+    pub(super) async fn scan_workspace_filtered<T, F>(
         &self,
         uris: Vec<String>,
         keys: Option<Arc<[String]>>,
@@ -596,6 +596,15 @@ impl Backend {
         let ws_prefix = self.state.config.read().workspace_prefix.clone();
         let logical_path = logical_path_from_uri(&uri, &ws_prefix);
 
+        let mut set_name = self.set_name_target(&uri, pos, &logical_path).await;
+        if let Some((name, _)) = set_name.take_if(|(_, first)| *first) {
+            let fallback = &params.text_document_position.text_document.uri;
+            let uses = self.set_name_uses(name, fallback).await?;
+            if !uses.is_empty() {
+                return Ok(Some(uses));
+            }
+        }
+
         if let Some(key_lower) = self.loc_key_at_cursor(&uri, pos, &logical_path).await {
             let include_declaration = params.context.include_declaration;
             let fallback = &params.text_document_position.text_document.uri;
@@ -646,7 +655,11 @@ impl Backend {
             }
         }
 
-        Ok(None)
+        let Some((name, _)) = set_name else {
+            return Ok(None);
+        };
+        let uses = self.set_name_uses(name, fallback).await?;
+        Ok((!uses.is_empty()).then_some(uses))
     }
 
     /// `sites` as ranges over `name`, converted with each file's current text.
