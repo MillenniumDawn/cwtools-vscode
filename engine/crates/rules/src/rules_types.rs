@@ -1109,9 +1109,7 @@ impl RuleSet {
         let mut fields: rustc_hash::FxHashMap<String, Vec<(String, String)>> =
             rustc_hash::FxHashMap::default();
         for (name, (rule, _)) in &self.aliases {
-            if let Some((cat, key)) = name.split_once(':')
-                && (cat == "effect" || cat == "trigger")
-            {
+            if let Some((_, key)) = name.split_once(':') {
                 if let Some(ns) = first_value_set_ns(rule) {
                     effects
                         .entry(key.to_ascii_lowercase())
@@ -1163,7 +1161,7 @@ impl RuleSet {
     fn value_set_effect_block_definitions(&self) -> rustc_hash::FxHashMap<String, ValueSetBlock> {
         let mut by_key = rustc_hash::FxHashMap::<String, ValueSetBlock>::default();
         for (name, (rule, _)) in &self.aliases {
-            if let Some(("effect" | "trigger", key)) = name.split_once(':')
+            if let Some((_, key)) = name.split_once(':')
                 && let RuleType::NodeRule { rules, .. } = rule
             {
                 by_key

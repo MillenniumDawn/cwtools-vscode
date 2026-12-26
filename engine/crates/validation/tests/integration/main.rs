@@ -31,6 +31,7 @@ mod position_resolver;
 mod required_instances;
 mod rules_engine_codes;
 mod scripted_effect_params;
+mod scripted_gui_names;
 mod seg_codes;
 mod stellaris_config;
 mod structural_codes;

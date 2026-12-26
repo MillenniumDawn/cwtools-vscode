@@ -459,18 +459,10 @@ pub(crate) fn value_set_leaf(
                     let (Value::String(t) | Value::QString(t)) = &cl.value else {
                         continue;
                     };
-                    let field_ns = table
-                        .with_string(cl.key.normal, |s| {
-                            bindings
-                                .iter()
-                                .find(|(fk, _)| s.eq_ignore_ascii_case(fk))
-                                .map(|(_, n)| n.clone())
-                        })
-                        .flatten();
-                    if let Some(field_ns) = field_ns
-                        && field_ns != "variable"
-                    {
-                        table.with_string(t.normal, |v| push_member(out, field_ns, v));
+                    for (field, field_ns) in &bindings {
+                        if field_ns != "variable" && key_matches(table, cl.key.normal, field) {
+                            table.with_string(t.normal, |v| push_member(out, field_ns.clone(), v));
+                        }
                     }
                 }
             } else {
@@ -750,6 +742,33 @@ alias[effect:set_country_flag] = {
         assert!(vals.contains(&"simple_flag".to_string()), "got {:?}", vals);
         assert!(vals.contains(&"stamped_flag".to_string()));
         assert!(vals.contains(&"block_flag".to_string()));
+    }
+
+    #[test]
+    fn a_name_goes_into_every_set_its_field_fills() {
+        let table = StringTable::new();
+        let rs = ruleset_from(
+            r#"
+alias[gui:iconType] = {
+    name = value_set[icon_name]
+    name = value_set[gui_element_name]
+}
+"#,
+            &table,
+        );
+        let file = parse_string(
+            "guiTypes = { containerWindowType = { name = w iconType = { name = \"my_icon\" } } }\n",
+            &table,
+        );
+        let got = crate::collect_variables_and_value_sets(&file, &rs, &table, None).value_sets;
+        let icon = vec!["my_icon".to_string()];
+        assert_eq!(
+            got,
+            HashMap::from([
+                ("icon_name".to_string(), icon.clone()),
+                ("gui_element_name".to_string(), icon),
+            ])
+        );
     }
 
     #[test]

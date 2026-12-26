@@ -14,6 +14,7 @@ pub(crate) use matching::{
 pub(crate) use subtype_merge::{
     flattened_subtype_rules, merged_rules_for_type, validate_with_type,
 };
+pub(crate) use suggest::best_suggestion;
 
 #[cfg(test)]
 mod tests {

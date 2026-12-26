@@ -1,6 +1,7 @@
 ### Unreleased
 
 * HOI4: report operators the game does not have, such as `num_of_factories >= 10` or `tag == GER`, and say what to write instead (CW278). Only `=`, `<` and `>` exist in Hearts of Iron IV scripts, and cwtools accepted the others without a word.
+* HOI4: warn about names in a scripted GUI that no button, icon or other interface element has, such as a misspelled `my_buton_click` (CW279). The game ignores such a name, so the button does nothing. The quick fix puts in the closest name. The base game is read again once after this update.
 
 ### 4.2.2
 
