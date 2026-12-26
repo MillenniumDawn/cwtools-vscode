@@ -711,8 +711,7 @@ def run_guard(config: Config) -> int:
             die(failure)
 
         raw = raw_path.read_text(encoding="utf-8", errors="surrogateescape")
-        rule_root = rules if config.preset == "stellaris" else None
-        rows = normalize_rows(raw, corpus, rule_root)
+        rows = normalize_rows(raw, corpus, rules)
         current = compose_current(
             rows, config, corpus_rev, rules_rev, vanilla_rev, fingerprint=fingerprint
         )
@@ -736,7 +735,7 @@ def run_guard(config: Config) -> int:
             comparison_raw = comparison_raw_path.read_text(
                 encoding="utf-8", errors="surrogateescape"
             )
-            comparison_rows = normalize_rows(comparison_raw, corpus, rule_root)
+            comparison_rows = normalize_rows(comparison_raw, corpus, rules)
             comparison = compose_current(
                 comparison_rows, config, corpus_rev, rules_rev, vanilla_rev
             )
