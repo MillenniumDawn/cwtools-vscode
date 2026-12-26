@@ -44,6 +44,13 @@ fn rule_left_is_ignore(rule_type: &RuleType) -> bool {
     )
 }
 
+/// Whether a failed overload knows the name in it, only with another subtype. That says more
+/// than an overload that does not know the name at all.
+fn wrong_subtype(errors: &[ValidationError]) -> bool {
+    let id = error_codes::CW503_WRONG_SUBTYPE.id;
+    !errors.is_empty() && errors.iter().all(|error| error.code == Some(id))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn validate_leaf_against_rule<'a>(
     ctx: &ValidationCtx<'a>,
@@ -273,10 +280,10 @@ fn pick_best_candidate<F, G>(
                 unknown_name = Some(temp.clone());
             }
             let shape_mismatch = named_block && !matches!(rule, RuleType::NodeRule { .. });
-            if best
-                .as_ref()
-                .is_none_or(|(prev, rows)| (shape_mismatch, temp.len()) < (*prev, rows.len()))
-            {
+            if best.as_ref().is_none_or(|(prev, rows)| {
+                (shape_mismatch, temp.len(), !wrong_subtype(&temp))
+                    < (*prev, rows.len(), !wrong_subtype(rows))
+            }) {
                 best = Some((shape_mismatch, std::mem::take(&mut temp)));
             }
         }
@@ -863,7 +870,11 @@ fn count_and_validate_children<'r>(
                         };
                         known |=
                             error.is_none() && !field_accepts_unknown_name(ctx, right, &lv.value);
-                        missing = missing.or(error);
+                        missing = if wrong_subtype(error.as_slice()) {
+                            error
+                        } else {
+                            missing.or(error)
+                        };
                     }
                     if !known {
                         errors.extend(missing);

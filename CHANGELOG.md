@@ -1,5 +1,6 @@
 ### Unreleased
 
+* Hearts of Iron IV: warn about a name of the wrong kind (CW503), such as `activate_mission` with a decision that is no mission, `activate_decision` or `has_decision` with a targeted decision, or `has_design_based_on` with a variant instead of its archetype. Any decision or equipment that exists used to pass there, and the suggestions for `activate_decision` listed the targeted ones too. This needs the base game, which is read again once after the update. (#1922)
 * Hearts of Iron IV: completion suggests the tank and plane variants that `duplicate_archetypes` copies, such as `medium_tank_flame_chassis_2`, and variants that are a plane or a ship only through their archetype. Go to Definition on a copied name opens the variant it was copied from and the `duplicate_archetypes` entry. (#1889)
 * Hearts of Iron IV: renaming such a copied name is refused, and the message names the `duplicate_archetypes` entry it comes from. It used to change every use of the name, 94 places for `medium_tank_flame_chassis_2` in Millennium Dawn, and leave them all without a definition. (#1889)
 

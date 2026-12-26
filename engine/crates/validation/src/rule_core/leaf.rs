@@ -462,8 +462,9 @@ fn type_field_name(type_type: &TypeType) -> &str {
     }
 }
 
-/// The name `value` looks up, when no loaded file defines an instance of the type by it.
-/// `None` also when that cannot be known: no base game, or a name built at run time.
+/// The name `value` looks up, when no loaded file defines an instance of the type and its
+/// subtype by it. `None` also when that cannot be known: no base game, or a name built at run
+/// time.
 pub(super) fn missing_instance<'v>(
     ctx: &ValidationCtx,
     type_type: &TypeType,
@@ -477,23 +478,28 @@ pub(super) fn missing_instance<'v>(
     {
         return None;
     }
-    // `<event.country_event>` is checked against every `event`: the
-    // subtype may be undecidable, but an unknown name is still wrong.
-    let base_type = cwtools_index::base_type_name(type_field_name(type_type));
+    let full_type = type_field_name(type_type);
+    let base_type = cwtools_index::base_type_name(full_type);
     let idx = ctx
         .type_index
         .filter(|idx| idx.complete && !idx.instances(base_type).is_empty())?;
+    // Either effect fires a country or a news event. A subtype without a single instance may
+    // be one the index cannot decide.
+    let by_subtype = ctx.game == Some(Game::Hoi4)
+        && base_type != "event"
+        && !idx.instances(full_type).is_empty();
+    let wanted = if by_subtype { full_type } else { base_type };
     let mut lookup = value;
     // `GFX_idea_army` names the `idea_picture` `army` as well as `army` does.
     let unprefixed = ctx.ruleset.unprefixed_name(base_type, value);
-    let mut resolved = idx.contains(base_type, value)
-        || (unprefixed.len() != value.len() && idx.contains(base_type, unprefixed));
+    let mut resolved = idx.contains(wanted, value)
+        || (unprefixed.len() != value.len() && idx.contains(wanted, unprefixed));
     if let TypeType::Complex { prefix, suffix, .. } = type_type {
         lookup = lookup.strip_prefix(prefix.as_str()).unwrap_or(lookup);
         lookup = lookup.strip_suffix(suffix.as_str()).unwrap_or(lookup);
         resolved = resolved
-            || idx.contains(base_type, lookup)
-            || idx.contains(base_type, &format!("{prefix}{value}{suffix}"));
+            || idx.contains(wanted, lookup)
+            || idx.contains(wanted, &format!("{prefix}{value}{suffix}"));
     }
     (!resolved).then_some(lookup)
 }
@@ -508,9 +514,16 @@ pub(super) fn missing_instance_error(
     pos: SourceRange,
 ) -> ValidationError {
     let type_name = type_field_name(type_type);
-    let (code, message) = if cwtools_index::base_type_name(type_name) == "event" {
+    let base_type = cwtools_index::base_type_name(type_name);
+    let (code, message) = if base_type == "event" {
         let code = &error_codes::CW222_UNDEFINED_EVENT;
         (code, code.format(&[name]))
+    } else if ctx
+        .type_index
+        .is_some_and(|idx| idx.contains(base_type, name))
+    {
+        let code = &error_codes::CW503_WRONG_SUBTYPE;
+        (code, code.format(&[subject, name, base_type, type_name]))
     } else {
         (
             &error_codes::CW500_TYPE_NOT_FOUND,
@@ -530,13 +543,15 @@ pub(super) fn missing_instance_error(
     .with_end(pos.end)
 }
 
-/// Whether every error in a failed overload says that a name is not defined.
+/// Whether every error in a failed overload says that a name is not defined, or that it has
+/// another subtype.
 pub(super) fn only_unknown_names(errors: &[ValidationError]) -> bool {
     errors.iter().all(|error| {
         [
             error_codes::CW222_UNDEFINED_EVENT.id,
             error_codes::CW292_UNKNOWN_COUNTRY_TAG.id,
             error_codes::CW500_TYPE_NOT_FOUND.id,
+            error_codes::CW503_WRONG_SUBTYPE.id,
         ]
         .iter()
         .any(|id| error.code == Some(*id))

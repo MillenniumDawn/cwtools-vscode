@@ -299,7 +299,15 @@ impl FileCollector {
                 .wrapping_add(mix_export_symbol(&["g", &name.to_ascii_lowercase()]));
         }
 
-        info.export_instances_hash = hash_instance_exports(&instances);
+        // A name that only changes its subtypes gets other warnings in other files too.
+        info.export_instances_hash = hash_instance_exports(&instances)
+            .wrapping_add(hash_instance_exports(&subtype_instances));
+        for member in &derived.inherited {
+            let parts = ["i", &member.subtype, &member.name, &member.via_name];
+            info.export_instances_hash = info
+                .export_instances_hash
+                .wrapping_add(mix_export_symbol(&parts));
+        }
         info.export_instance_names = instances
             .values()
             .flat_map(|v| v.iter())
