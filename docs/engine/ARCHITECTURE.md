@@ -319,8 +319,13 @@ The largest areas are directory modules, each a thin `mod`/`lib` over focused fi
   hover, goto, rename).
 - `info/src/`: `position` (element-at-cursor), `references` (reverse type-ref
   index), `lib` (InfoService + FileInfo).
+- `driver/src/`: `lib` (`Session`, discovery and the parse cache), `base_game` (the base
+  game's part of a session), `parent_discovery` and `parent_mods` (parent mods),
+  `province_map`, `diagnostic_hash`.
 - `index/src/`: `type_index`, `path_match`, `collect`, `variables`, `dynamic_values`,
   `vanilla_cache`, behind a thin `lib.rs` that re-exports the public surface.
+  `file_symbols` is what one file adds to the index: the driver, the base-game index and
+  `InfoService` all collect and merge through it.
 
 ## Localisation subsystem
 

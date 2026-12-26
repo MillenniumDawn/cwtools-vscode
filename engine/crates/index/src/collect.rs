@@ -6,8 +6,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::dynamic_values;
 use crate::{
-    DefinedVariable, DerivedNames, DuplicateArchetype, NormalizedPath, SourceLocation, TypeIndex,
-    TypeInstance, check_path_dir_norm, get_string_or_empty, leaf_value_string,
+    DefinedVariable, DerivedNames, DuplicateArchetype, FileSymbols, NormalizedPath, SourceLocation,
+    TypeIndex, TypeInstance, check_path_dir_norm, get_string_or_empty, leaf_value_string,
 };
 
 pub fn skip_root_key_matches(srk: &SkipRootKey, key: &str) -> bool {
@@ -657,24 +657,13 @@ pub fn index_discovered_files(
 
     let files: Vec<cwtools_file_manager::file_manager::ParsedFile> = files.into_iter().collect();
 
-    type PerFileData = (
-        String,                             // path
-        HashMap<String, Vec<TypeInstance>>, // base type instances
-        HashMap<String, Vec<TypeInstance>>, // subtype membership
-        DerivedNames,                       // names derived from other definitions
-        Vec<String>,                        // variable names
-        HashMap<String, Vec<String>>,       // complex enum values
-        HashMap<String, Vec<String>>,       // value set members
-        Vec<String>,                        // scripted-localisation names
-        Vec<String>,                        // scripted-GUI callback names
-    );
-    let per_file: Vec<PerFileData> = files
+    let per_file: Vec<(String, FileSymbols)> = files
         .into_par_iter()
         .map(|file| {
             let path = cwtools_file_manager::path_identity(&file.path).into_owned();
             // Workspace-scan files, always parsed on the base table.
             let pf = ParsedFile::new(file.arena, file.root_children, vec![]);
-            let collected = match subtype_collector {
+            let types = match subtype_collector {
                 Some(hook) => collect_type_instances_with_subtypes(
                     ruleset,
                     &pf,
@@ -687,59 +676,15 @@ pub fn index_discovered_files(
                     ..CollectedTypeInstances::default()
                 },
             };
-            let CollectedVariablesAndValueSets {
-                variables,
-                mut value_sets,
-            } = collect_variables_and_value_sets(&pf, ruleset, table, var_effects);
-            collect_type_value_sets(ruleset, &pf, &file.logical_path, table, &mut value_sets);
-            let var_names = variables.into_iter().map(|d| d.name).collect();
-            let complex = dynamic_values::collect_complex_enum_values(
-                ruleset,
-                &pf,
-                &file.logical_path,
-                table,
-            );
-            let scripted_locs = collect_scripted_loc_names(&pf, &file.logical_path, table);
-            let scripted_guis = collect_scripted_gui_callback_names(&pf, &file.logical_path, table);
-            (
-                path,
-                collected.instances,
-                collected.subtype_instances,
-                collected.derived,
-                var_names,
-                complex,
-                value_sets,
-                scripted_locs,
-                scripted_guis,
-            )
+            let symbols =
+                FileSymbols::collect(ruleset, &pf, &file.logical_path, table, var_effects, types);
+            (path, symbols)
         })
         .collect();
 
     let mut index = TypeIndex::new();
-    for (
-        path,
-        instances,
-        subtype_instances,
-        derived,
-        var_names,
-        complex,
-        value_sets,
-        scripted_locs,
-        scripted_guis,
-    ) in per_file
-    {
-        index.merge(&path, instances);
-        if !subtype_instances.is_empty() {
-            index.merge(&path, subtype_instances);
-        }
-        index.merge_derived(&path, derived);
-        for n in &var_names {
-            index.var_index.add_name(n);
-        }
-        index.complex_enum_values.merge_file(&path, complex);
-        index.value_set_values.merge_file(&path, value_sets);
-        index.scripted_loc_index.merge_file(&path, scripted_locs);
-        index.scripted_gui_index.merge_file(&path, scripted_guis);
+    for (path, symbols) in per_file {
+        index.merge_file_symbols(&path, symbols, false);
     }
     index.materialize_derived();
     index

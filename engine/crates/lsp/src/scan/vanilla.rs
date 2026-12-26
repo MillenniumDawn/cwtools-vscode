@@ -165,10 +165,10 @@ pub(crate) fn vanilla_fingerprint(
 impl VanillaLoc {
     pub(crate) fn build(
         service: &cwtools_localization::LocService,
+        index: cwtools_localization::LocIndex,
         primary_lang: Lang,
         hover_all: bool,
     ) -> Self {
-        let index = cwtools_localization::LocIndex::build_scoped(service, None);
         let mut text = LocText::default();
         let mut locations = LocLocations::default();
         collect_loc_display(
