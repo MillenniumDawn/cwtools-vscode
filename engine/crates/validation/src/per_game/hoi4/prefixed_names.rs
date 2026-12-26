@@ -103,6 +103,9 @@ fn unknown_names(
         .filter_map(|link| split_prefix(link).or_else(|| Some((bare?, link))))
         .filter(|(kind, name)| !may_exist(ctx, index, *kind, name))
         .map(|(kind, name)| unknown_name_error(ctx, kind, name, chain, place))
+        .chain(crate::rule_core::unset_variables(ctx, chain, || {
+            subject_and_range(ctx, chain, place).1
+        }))
         .collect()
 }
 
@@ -130,14 +133,9 @@ fn may_exist(ctx: &ValidationCtx, index: &TypeIndex, kind: Kind, name: &str) -> 
     }
 }
 
-fn unknown_name_error(
-    ctx: &ValidationCtx,
-    kind: Kind,
-    name: &str,
-    chain: &str,
-    place: Place,
-) -> ValidationError {
-    let (subject, range) = match place {
+/// What an error calls the place of `chain`, and the part of the file it marks.
+fn subject_and_range(ctx: &ValidationCtx, chain: &str, place: Place) -> (String, SourceRange) {
+    match place {
         Place::Key(leaf) => {
             let start = leaf.pos.start;
             let end = key_token_end(leaf, chain, ctx.table);
@@ -148,7 +146,17 @@ fn unknown_name_error(
             (format!("Field '{key}'"), leaf.pos)
         }
         Place::List(range) => ("Bare value".to_string(), range),
-    };
+    }
+}
+
+fn unknown_name_error(
+    ctx: &ValidationCtx,
+    kind: Kind,
+    name: &str,
+    chain: &str,
+    place: Place,
+) -> ValidationError {
+    let (subject, range) = subject_and_range(ctx, chain, place);
     match kind {
         Kind::InstanceOf(type_name) => {
             let of_type = TypeType::Simple(type_name.to_string());

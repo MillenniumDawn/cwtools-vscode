@@ -481,16 +481,18 @@ pub(crate) fn named_variable(name: String, pos: SourceRange) -> Option<DefinedVa
 /// Nonrecursive core for one effect body: collect explicit `var`/`variable`
 /// forms (and `array`) or shorthand assignments. `outputs` pairs each field the
 /// rules give the effect with the value set it fills, so
-/// `find_highest_in_array = { value = top }` defines `top`. The caller walks
-/// nested clauses to find effect blocks.
+/// `find_highest_in_array = { value = top }` defines `top`. A loop such as
+/// `for_loop_effect` `holds_effects`, so its other keys name nothing. The caller
+/// walks nested clauses to find effect blocks.
 pub(crate) fn extract_set_variable_defs_block(
     children: &[Child],
     arena: &Arena,
     table: &StringTable,
     outputs: &[(String, String)],
+    holds_effects: bool,
     out: &mut Vec<DefinedVariable>,
 ) {
-    let mut explicit = false;
+    let mut explicit = holds_effects;
     let sibling_value = sibling_value_in_children(children, arena, table);
     for child in children {
         if let Child::Leaf(li) = child {

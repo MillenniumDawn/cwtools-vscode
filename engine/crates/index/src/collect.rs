@@ -618,14 +618,20 @@ fn walk_variables_and_value_sets(
                             .value_set_effect_fields()
                             .get(key)
                             .map_or(&[][..], Vec::as_slice);
-                        (outputs, VariableWrite::of_effect(key, outputs))
+                        let write = VariableWrite::of_effect(key, outputs);
+                        (outputs, write, ruleset.effect_holds_effects(key))
                     })
                 })
                 .flatten();
-            if let Some((outputs, write)) = effect {
+            if let Some((outputs, write, holds_effects)) = effect {
                 let mut found = Vec::new();
                 crate::variables::extract_set_variable_defs_block(
-                    ch, arena, table, outputs, &mut found,
+                    ch,
+                    arena,
+                    table,
+                    outputs,
+                    holds_effects,
+                    &mut found,
                 );
                 // `create_entity = { id = 5 }` names an entity, not a variable.
                 found.retain(|variable| {
@@ -1074,6 +1080,7 @@ unrelated_root = {
                     arena,
                     table,
                     outputs.map_or(&[], Vec::as_slice),
+                    ruleset.effect_holds_effects(&key),
                     out,
                 );
             }
@@ -1142,6 +1149,11 @@ alias[effect:for_each_loop] = {
     value = value_set[variable]
     alias_name[effect] = alias_match_left[effect]
 }
+alias[effect:for_loop_effect] = {
+    start = int
+    value = value_set[variable]
+    alias_name[effect] = alias_match_left[effect]
+}
 alias[trigger:find_highest_in_array] = {
     array = scalar
     value = value_set[variable]
@@ -1176,6 +1188,8 @@ second = {
 }
 third = {
     for_each_loop = { array = members value = member set_country_flag = loop_flag }
+    for_loop_effect = { start = 1 value = counter var:member = { set_country_flag = in_block } }
+    for_loop_effect = { start = 1 set_variable = { var = in_loop } }
     find_highest_in_array = { array = scores value = top_score index = i }
     add_to_array = { array = ROOT.long_form value = 1 }
     add_to_array = { global.short_form = 1 }
@@ -1239,12 +1253,14 @@ third = {
                 "deep_var",
                 "in_flag_block",
                 "member",
+                "counter",
+                "in_loop",
                 "top_score",
                 "ROOT.long_form",
                 "global.short_form",
                 "in_unkeyed_block"
             ],
-            "the loop and the search read their array"
+            "the loops and the search only name their outputs"
         );
         assert_eq!(both.value_sets["array"], ["long_form", "global.short_form"]);
         assert_eq!(
@@ -1255,6 +1271,7 @@ third = {
                 "nested_flag",
                 "flagged",
                 "loop_flag",
+                "in_block",
                 "unkeyed_flag"
             ],
             "hidden_flag sits inside a variable-namespace block"

@@ -29,7 +29,7 @@ pub(crate) fn is_builtin_variable(ruleset: &RuleSet, token: &str) -> bool {
     ruleset.is_builtin_variable_base(name)
 }
 
-fn without_var_prefix(name: &str) -> &str {
+pub(super) fn without_var_prefix(name: &str) -> &str {
     if starts_with_ci(name, "var:") {
         &name["var:".len()..]
     } else {
@@ -653,7 +653,7 @@ fn is_runtime_name(name: &str) -> bool {
     name.contains(['@', '[', '$', ':', '?', '^', '.'])
 }
 
-fn is_known_variable(ctx: &ValidationCtx, name: &str) -> bool {
+pub(super) fn is_known_variable(ctx: &ValidationCtx, name: &str) -> bool {
     ctx.type_index
         .is_some_and(|index| index.var_index.contains(name))
         || is_builtin_variable(ctx.ruleset, name)

@@ -108,7 +108,7 @@ fn variables_pass() {
 stability_factor = $VALUE$
 stability_factor = [?not_set]
 stability_factor = \"[?not_set]\"
-stability_factor = var:not_set
+stability_factor = var:my_var
 stability_factor = ROOT.not_set
 stability_factor = global.not_set
 stability_factor = not_set?5
