@@ -1486,6 +1486,32 @@ fn export_tokens_equal_the_tokens_a_document_stores_for_the_name() {
     }
 }
 
+/// `my_flag@ROOT` sets what other scripts read as `my_flag@FROM` or `my_flagGER`.
+#[test]
+fn a_document_stores_the_token_of_each_scoped_flag_it_reads() {
+    let table = cwtools_string_table::string_table::StringTable::new();
+    for (in_document, flag) in [
+        ("my_flag@FROM", "my_flag@"),
+        ("my_event.1_seen@FROM", "my_event.1_seen@"),
+        ("My_FlagGER", "my_flag@"),
+        ("my_flag_GER", "my_flag_@"),
+    ] {
+        let mut info = cwtools_info::InfoService::new();
+        let flags = [("country_flag".to_string(), vec![flag.to_string()])];
+        std::sync::Arc::make_mut(&mut info.type_index)
+            .value_set_values
+            .merge_file("f.txt", flags.into());
+        let parsed = parse_string(&format!("key = {{ ref = {in_document} }}"), &table);
+        let document = collect_doc_tokens(&parsed, &table, &[]);
+        let exported = export_name_tokens(&info, "f.txt");
+        assert_eq!(exported.len(), 1);
+        assert!(
+            exported.iter().all(|token| document.contains(token)),
+            "{flag} must be found in a document that spells it {in_document}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn reindexing_a_file_changes_exactly_the_names_that_were_edited() {
     let backend = idea_backend();

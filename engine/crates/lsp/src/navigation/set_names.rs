@@ -1,6 +1,7 @@
 //! Go to Definition for the names that script sets while it runs: variables,
 //! `@` constants, flags, event targets and the members of other value sets.
 
+use cwtools_info::dynamic_values::member_name;
 use cwtools_info::{PositionElement, VariableDef};
 use cwtools_parser::ast::{Child, ParsedFile, SourceRange, Value};
 use cwtools_parser::unquote;
@@ -206,8 +207,14 @@ fn name_at(
             match set.as_str() {
                 "variable" | "array" if before.is_empty() => add(set, variable),
                 "variable" | "array" => {}
-                // A flag keeps its dots: `my_event.1_seen@ROOT`.
-                _ => add(set, token.split('@').next().unwrap_or(token)),
+                _ => {
+                    // A flag keeps its dots: `my_event.1_seen@ROOT`.
+                    let name = token.split('@').next().unwrap_or(token);
+                    add(set, member_name(set, token));
+                    // Else `my_flag@ROOT` or `my_flag` may be the flag that is meant.
+                    add(set, &format!("{name}@"));
+                    add(set, name);
+                }
             }
         }
     }
@@ -290,12 +297,14 @@ fn places_that_add(
 ) -> Vec<(u32, u32)> {
     let file = cwtools_parser::parser::parse_string(text, table);
     let lines: Vec<&str> = text.lines().collect();
+    // `my_flag@` goes on in the text.
+    let word = name.split('@').next().unwrap_or(name);
     cwtools_info::dynamic_values::value_set_sites(&file, ruleset, table, set, name)
         .into_iter()
         .filter_map(|site| {
             (site.start.line..=site.end.line).find_map(|line| {
                 let text = lines.get(line as usize - 1)?;
-                code_token_cols_in_line(text, name, TokenCase::AsciiInsensitive)
+                code_token_cols_in_line(text, word, TokenCase::AsciiInsensitive)
                     .into_iter()
                     .find(|col| line > site.start.line || *col >= u32::from(site.start.col))
                     .map(|col| (line - 1, col))
