@@ -1053,7 +1053,12 @@ impl RuleSet {
                 let patterns = values.filter(|value| value.contains('<'));
                 targets.extend(patterns.map(|pattern| field_from_string(pattern)));
             }
-            targets.push(target);
+            // `modifier@enum[idea_slot]_cost_factor` is a pattern and no name.
+            let is_pattern =
+                matches!(&target, NewField::SpecificField(name) if name.contains(['[', '<']));
+            if !is_pattern {
+                targets.push(target);
+            }
         }
         targets
     }
@@ -1624,6 +1629,29 @@ mod tests {
         assert!(ruleset.is_builtin_variable_base("FACTION_LEADER"));
         assert!(!ruleset.is_builtin_variable_base("party_popularity@social_democrat"));
         assert!(!ruleset.is_builtin_variable_base("unrelated_var"));
+    }
+
+    #[test]
+    fn variable_targets_leave_out_patterns() {
+        let mut ruleset = RuleSet::new();
+        let members = [
+            "modifier@enum[modifier]",
+            "modifier@enum[idea_slot]_cost_factor",
+            "modifier@fixed",
+            "resource_produced@<resource>",
+        ];
+        ruleset
+            .values
+            .insert("variable".to_string(), members.map(String::from).to_vec());
+        ruleset.reindex();
+
+        assert_eq!(
+            ruleset.variable_targets("Modifier"),
+            [
+                NewField::ValueField(ValueType::Enum("modifier".to_string())),
+                NewField::SpecificField("fixed".to_string()),
+            ]
+        );
     }
 
     #[test]
