@@ -154,6 +154,10 @@ fn name_at(
     let at = at + usize::from(line[at..].starts_with('@'));
     let start = line[..at].trim_end_matches(in_word).len();
     let end = line.len() - line[at..].trim_start_matches(in_word).len();
+    if line[..start].ends_with(']') || line[end..].starts_with('[') {
+        // One half of `my_[TYPE]_flag`.
+        return None;
+    }
     let word = &line[start..end];
     // The index in `x^2` and the `global` in `global.x` belong to the name next to them.
     if word.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -167,18 +171,22 @@ fn name_at(
     }
     let token_start = line[..start].trim_end_matches(in_token).len();
     let after = line[end..].trim_start_matches(|c| in_token(c) || matches!(c, '?' | '-'));
-    let token_end = line.len() - after.len();
-    let token = &line[token_start..token_end];
     let before = &line[token_start..start];
     let command = line[..token_start]
         .rfind(['[', ']'])
         .map(|open| &line[open..token_start])
         .filter(|command| command.starts_with('['));
 
-    let alone = info.is_some_and(|info| match &info.element {
-        PositionElement::Leaf { key, value } => key == token || unquote(value) == token,
-        PositionElement::LeafValue { value } => unquote(value) == token,
-    });
+    // A meta effect fills in the `[NAME]`s of `x^[SLOT]` and `[TAG].x`.
+    let in_filled = |c: char| in_token(c) || matches!(c, '[' | ']');
+    let from = line[..token_start].trim_end_matches(in_filled).len();
+    let to = line.len() - after.trim_start_matches(in_filled).len();
+    let token = &line[from..to];
+    let alone = command.is_none()
+        && info.is_some_and(|info| match &info.element {
+            PositionElement::Leaf { key, value } => key == token || unquote(value) == token,
+            PositionElement::LeafValue { value } => unquote(value) == token,
+        });
     if !alone && command.is_none() {
         return None;
     }
@@ -234,7 +242,12 @@ fn name_at(
                 "variable" | "array" if before.is_empty() => add(set, variable),
                 "variable" | "array" => {}
                 // A flag keeps its dots: `my_event.1_seen@ROOT`.
-                _ => add(set, token.split('@').next().unwrap_or(token)),
+                _ => {
+                    let flag = token.split('@').next().unwrap_or(token);
+                    if !flag.contains('[') {
+                        add(set, flag);
+                    }
+                }
             }
         }
     }

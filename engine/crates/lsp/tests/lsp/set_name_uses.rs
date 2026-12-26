@@ -76,6 +76,7 @@ const FILES: &[(&str, &str)] = &[
 	set_country_flag = ‹my_flag› # my_flag
 	set_country_flag = ‹My_Flag› # My_Flag
 	set_country_flag = my_flag_2
+	if = { limit = { has_country_flag = seen.1[TYPE] } }
 	set_global_flag = ‹world.1_flag›
 	set_state_flag = ‹dug›
 	set_variable = { ‹budget› = 1 }
@@ -103,8 +104,12 @@ const FILES: &[(&str, &str)] = &[
 			has_global_flag = ‹world.1_flag›
 			check_variable = { GER.‹budget› > ‹budget› }
 			is_in_array = { array = GER.‹members› value = var:‹members›^0 }
+			is_in_array = { array = \"[members.GetName]\" value = 1 }
 		}
 		add_political_power = ‹members›^‹a›
+		add_political_power = [TAG].‹members›^[SLOT]
+		add_political_power = members[SLOT]
+		add_political_power = [TAG]members
 		add_manpower = ‹budget›
 		add_political_power = ‹pace›.‹a›
 		add_political_power = constant:tempo.a.budget
@@ -368,7 +373,13 @@ fn a_rename_starts_from_the_name_alone() {
     ] {
         assert_eq!(range(place).as_deref(), Some(name), "{place}");
     }
-    for place in ["set_|country_flag = my_flag", "# My|_Flag", "= GE|R }"] {
+    for place in [
+        "set_|country_flag = my_flag",
+        "# My|_Flag",
+        "= GE|R }",
+        "se|en.1[TYPE]",
+        "seen.|1[TYPE]",
+    ] {
         assert_eq!(range(place), None, "{place}");
     }
 }
@@ -397,6 +408,9 @@ const REFUSED_FILES: &[(&str, &str)] = &[
 	raw_effect = { text = { set_variable = { in_raw = 2 } } }
 	set_variable = { in_unknown = 1 }
 	some_new_effect = { in_unknown = 2 }
+	set_variable = { filled_in = 1 }
+	raw_effect = { text = { set_variable = { filled_in^[SLOT] = 2 } } }
+	set_country_flag = met_by@[TAG]
 	set_variable = { free = 1 }
 	set_country_flag = free_flag
 	set_country_flag = with_text
@@ -487,6 +501,16 @@ fn a_rename_that_would_miss_a_use_or_change_something_else_is_refused() {
             "in_unknown",
             "'in_unknown' is in line 18 of common/scripted_effects/refused.txt too, and no rule \
              says what it is there",
+        ),
+        (
+            "filled_in",
+            "'filled_in' is in line 20 of common/scripted_effects/refused.txt too, and no rule \
+             says what it is there",
+        ),
+        (
+            "met_by",
+            "the game completes 'met_by' with what follows its '@', and that name may be used \
+             elsewhere",
         ),
     ] {
         assert_eq!(refusal(name, "renamed"), expected);
