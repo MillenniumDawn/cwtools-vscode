@@ -10,41 +10,41 @@
 file,line,severity,code,message
 common/common_economic_templates.cwt,280,Warning,CW603,malformed `cardinality` bound `0.inf`
 prescripted_countries/ui_civbe_africa.txt,2,Error,CW263,Unexpected field 'key'
-prescripted_countries/ui_civbe_africa.txt,76,Error,CW240,"Field 'leader_class' has value '""governor""', expected Enum(""leader_classes"")"
+prescripted_countries/ui_civbe_africa.txt,76,Error,CW240,"Field 'leader_class' has value '""governor""', expected one of official, commander, scientist, envoy"
 prescripted_countries/ui_civbe_brasilia.txt,2,Error,CW263,Unexpected field 'key'
-prescripted_countries/ui_civbe_brasilia.txt,79,Error,CW240,"Field 'leader_class' has value '""general""', expected Enum(""leader_classes"")"
+prescripted_countries/ui_civbe_brasilia.txt,79,Error,CW240,"Field 'leader_class' has value '""general""', expected one of official, commander, scientist, envoy"
 prescripted_countries/ui_civbe_franco-iberia.txt,2,Error,CW263,Unexpected field 'key'
-prescripted_countries/ui_civbe_franco-iberia.txt,99,Error,CW240,"Field 'leader_class' has value '""governor""', expected Enum(""leader_classes"")"
+prescripted_countries/ui_civbe_franco-iberia.txt,99,Error,CW240,"Field 'leader_class' has value '""governor""', expected one of official, commander, scientist, envoy"
 prescripted_countries/ui_civbe_integr.txt,2,Error,CW263,Unexpected field 'key'
-prescripted_countries/ui_civbe_kavithan-protectorate.txt,100,Error,CW240,"Field 'leader_class' has value '""governor""', expected Enum(""leader_classes"")"
+prescripted_countries/ui_civbe_kavithan-protectorate.txt,100,Error,CW240,"Field 'leader_class' has value '""governor""', expected one of official, commander, scientist, envoy"
 prescripted_countries/ui_civbe_kavithan-protectorate.txt,2,Error,CW263,Unexpected field 'key'
 prescripted_countries/ui_civbe_panasian-cooperative.txt,2,Error,CW263,Unexpected field 'key'
 prescripted_countries/ui_civbe_polystralia.txt,2,Error,CW263,Unexpected field 'key'
-prescripted_countries/ui_civbe_polystralia.txt,99,Error,CW240,"Field 'leader_class' has value '""governor""', expected Enum(""leader_classes"")"
+prescripted_countries/ui_civbe_polystralia.txt,99,Error,CW240,"Field 'leader_class' has value '""governor""', expected one of official, commander, scientist, envoy"
 prescripted_countries/ui_civbe_slavic_federation.txt,2,Error,CW263,Unexpected field 'key'
-prescripted_countries/ui_civbe_slavic_federation.txt,90,Error,CW240,"Field 'leader_class' has value '""admiral""', expected Enum(""leader_classes"")"
-prescripted_countries/ui_elderscrolls_aldmeri.txt,100,Error,CW240,"Field 'leader_class' has value '""governor""', expected Enum(""leader_classes"")"
+prescripted_countries/ui_civbe_slavic_federation.txt,90,Error,CW240,"Field 'leader_class' has value '""admiral""', expected one of official, commander, scientist, envoy"
+prescripted_countries/ui_elderscrolls_aldmeri.txt,100,Error,CW240,"Field 'leader_class' has value '""governor""', expected one of official, commander, scientist, envoy"
 prescripted_countries/ui_elderscrolls_aldmeri.txt,2,Error,CW263,Unexpected field 'key'
 prescripted_countries/ui_elderscrolls_argonia.txt,2,Error,CW263,Unexpected field 'key'
-prescripted_countries/ui_elderscrolls_argonia.txt,81,Error,CW240,"Field 'leader_class' has value '""governor""', expected Enum(""leader_classes"")"
+prescripted_countries/ui_elderscrolls_argonia.txt,81,Error,CW240,"Field 'leader_class' has value '""governor""', expected one of official, commander, scientist, envoy"
 prescripted_countries/ui_extra_human_arabian.txt,2,Error,CW263,Unexpected field 'key'
-prescripted_countries/ui_extra_human_arabian.txt,85,Error,CW240,"Field 'leader_class' has value '""governor""', expected Enum(""leader_classes"")"
+prescripted_countries/ui_extra_human_arabian.txt,85,Error,CW240,"Field 'leader_class' has value '""governor""', expected one of official, commander, scientist, envoy"
 prescripted_countries/ui_extra_human_celtic.txt,2,Error,CW263,Unexpected field 'key'
-prescripted_countries/ui_extra_human_celtic.txt,83,Error,CW240,"Field 'leader_class' has value '""governor""', expected Enum(""leader_classes"")"
+prescripted_countries/ui_extra_human_celtic.txt,83,Error,CW240,"Field 'leader_class' has value '""governor""', expected one of official, commander, scientist, envoy"
 prescripted_countries/ui_extra_human_french.txt,2,Error,CW263,Unexpected field 'key'
-prescripted_countries/ui_extra_human_french.txt,83,Error,CW240,"Field 'leader_class' has value '""governor""', expected Enum(""leader_classes"")"
+prescripted_countries/ui_extra_human_french.txt,83,Error,CW240,"Field 'leader_class' has value '""governor""', expected one of official, commander, scientist, envoy"
 prescripted_countries/ui_extra_human_hellenic.txt,2,Error,CW263,Unexpected field 'key'
-prescripted_countries/ui_extra_human_hellenic.txt,83,Error,CW240,"Field 'leader_class' has value '""governor""', expected Enum(""leader_classes"")"
+prescripted_countries/ui_extra_human_hellenic.txt,83,Error,CW240,"Field 'leader_class' has value '""governor""', expected one of official, commander, scientist, envoy"
 prescripted_countries/ui_extra_human_italian.txt,2,Error,CW263,Unexpected field 'key'
-prescripted_countries/ui_extra_human_italian.txt,83,Error,CW240,"Field 'leader_class' has value '""admiral""', expected Enum(""leader_classes"")"
+prescripted_countries/ui_extra_human_italian.txt,83,Error,CW240,"Field 'leader_class' has value '""admiral""', expected one of official, commander, scientist, envoy"
 prescripted_countries/ui_extra_human_japanese.txt,2,Error,CW263,Unexpected field 'key'
-prescripted_countries/ui_extra_human_japanese.txt,75,Error,CW240,"Field 'leader_class' has value '""admiral""', expected Enum(""leader_classes"")"
+prescripted_countries/ui_extra_human_japanese.txt,75,Error,CW240,"Field 'leader_class' has value '""admiral""', expected one of official, commander, scientist, envoy"
 prescripted_countries/ui_extra_human_norse.txt,2,Error,CW263,Unexpected field 'key'
-prescripted_countries/ui_extra_human_norse.txt,75,Error,CW240,"Field 'leader_class' has value '""admiral""', expected Enum(""leader_classes"")"
+prescripted_countries/ui_extra_human_norse.txt,75,Error,CW240,"Field 'leader_class' has value '""admiral""', expected one of official, commander, scientist, envoy"
 prescripted_countries/ui_extra_human_ottoman.txt,2,Error,CW263,Unexpected field 'key'
-prescripted_countries/ui_extra_human_ottoman.txt,85,Error,CW240,"Field 'leader_class' has value '""general""', expected Enum(""leader_classes"")"
+prescripted_countries/ui_extra_human_ottoman.txt,85,Error,CW240,"Field 'leader_class' has value '""general""', expected one of official, commander, scientist, envoy"
 prescripted_countries/ui_extra_human_roman.txt,2,Error,CW263,Unexpected field 'key'
-prescripted_countries/ui_extra_human_roman.txt,75,Error,CW240,"Field 'leader_class' has value '""general""', expected Enum(""leader_classes"")"
+prescripted_countries/ui_extra_human_roman.txt,75,Error,CW240,"Field 'leader_class' has value '""general""', expected one of official, commander, scientist, envoy"
 prescripted_countries/ui_galciv_altarian.txt,2,Error,CW263,Unexpected field 'key'
 prescripted_countries/ui_galciv_altarian.txt,24,Warning,CW242,"Field 'adjective' appears 0 time(s), expected at least 1"
 prescripted_countries/ui_galciv_altarian.txt,24,Warning,CW242,"Field 'name' appears 0 time(s), expected at least 1"
@@ -52,16 +52,16 @@ prescripted_countries/ui_galciv_altarian.txt,24,Warning,CW242,"Field 'plural' ap
 prescripted_countries/ui_galciv_altarian.txt,27,Error,CW262,Unexpected block 'species_name'
 prescripted_countries/ui_galciv_altarian.txt,30,Error,CW262,Unexpected block 'species_plural'
 prescripted_countries/ui_galciv_altarian.txt,33,Error,CW262,Unexpected block 'species_adjective'
-prescripted_countries/ui_galciv_altarian.txt,98,Error,CW240,"Field 'leader_class' has value '""governor""', expected Enum(""leader_classes"")"
+prescripted_countries/ui_galciv_altarian.txt,98,Error,CW240,"Field 'leader_class' has value '""governor""', expected one of official, commander, scientist, envoy"
 prescripted_countries/ui_galciv_drengin.txt,2,Error,CW263,Unexpected field 'key'
-prescripted_countries/ui_galciv_drengin.txt,87,Error,CW240,"Field 'leader_class' has value '""general""', expected Enum(""leader_classes"")"
+prescripted_countries/ui_galciv_drengin.txt,87,Error,CW240,"Field 'leader_class' has value '""general""', expected one of official, commander, scientist, envoy"
 prescripted_countries/ui_galciv_krynn.txt,2,Error,CW263,Unexpected field 'key'
-prescripted_countries/ui_galciv_krynn.txt,77,Error,CW240,"Field 'leader_class' has value '""governor""', expected Enum(""leader_classes"")"
+prescripted_countries/ui_galciv_krynn.txt,77,Error,CW240,"Field 'leader_class' has value '""governor""', expected one of official, commander, scientist, envoy"
 prescripted_countries/ui_galciv_torian.txt,2,Error,CW263,Unexpected field 'key'
-prescripted_countries/ui_galciv_torian.txt,79,Error,CW240,"Field 'leader_class' has value '""governor""', expected Enum(""leader_classes"")"
+prescripted_countries/ui_galciv_torian.txt,79,Error,CW240,"Field 'leader_class' has value '""governor""', expected one of official, commander, scientist, envoy"
 prescripted_countries/ui_galciv_yor.txt,2,Error,CW263,Unexpected field 'key'
-prescripted_countries/ui_galciv_yor.txt,78,Error,CW240,"Field 'leader_class' has value '""governor""', expected Enum(""leader_classes"")"
+prescripted_countries/ui_galciv_yor.txt,78,Error,CW240,"Field 'leader_class' has value '""governor""', expected one of official, commander, scientist, envoy"
 prescripted_countries/ui_starcraft_protoss.txt,2,Error,CW263,Unexpected field 'key'
-prescripted_countries/ui_starcraft_protoss.txt,74,Error,CW240,"Field 'leader_class' has value '""admiral""', expected Enum(""leader_classes"")"
+prescripted_countries/ui_starcraft_protoss.txt,74,Error,CW240,"Field 'leader_class' has value '""admiral""', expected one of official, commander, scientist, envoy"
 prescripted_countries/ui_starcraft_terran.txt,2,Error,CW263,Unexpected field 'key'
-prescripted_countries/ui_starcraft_terran.txt,70,Error,CW240,"Field 'leader_class' has value '""admiral""', expected Enum(""leader_classes"")"
+prescripted_countries/ui_starcraft_terran.txt,70,Error,CW240,"Field 'leader_class' has value '""admiral""', expected one of official, commander, scientist, envoy"

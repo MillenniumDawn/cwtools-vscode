@@ -280,7 +280,7 @@ foo = {
         .expect("CW242 emitted");
     assert_eq!(
         err.message,
-        "ValueClause appears 1 time(s), expected at least 2"
+        "Bare block appears 1 time(s), expected at least 2"
     );
 }
 
@@ -306,7 +306,7 @@ foo = {
         .expect("CW242 emitted");
     assert_eq!(
         err.message,
-        "ValueClause appears 3 time(s), expected at most 2"
+        "Bare block appears 3 time(s), expected at most 2"
     );
 }
 

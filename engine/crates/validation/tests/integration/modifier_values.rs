@@ -38,8 +38,7 @@ alias[effect:for_loop_effect] = {
 alias[modifier:enum[sub_unit_modifiers]] = float
 "#;
 
-const WRONG: &str = "CW240 Field 'stability_factor' has value 'high', expected Float \
-                     { min: -1000000000000.0, max: 1000000000000.0 }";
+const WRONG: &str = "CW240 Field 'stability_factor' has value 'high', expected a number";
 
 /// `code message` of every finding for an idea with `body`. `complete` says
 /// whether the base game is loaded.
@@ -163,19 +162,21 @@ stability_factor = \"no\"";
 }
 
 #[test]
-fn a_block_is_left_alone() {
+fn a_block_is_reported_with_and_without_the_base_game() {
+    let block = ["CW240 Field 'stability_factor' has value '{...}', expected a number"];
+    assert_eq!(modifier("stability_factor = { 0.1 }"), block);
     assert_eq!(
-        modifier("stability_factor = { x = 1 }"),
-        Vec::<String>::new()
+        modifier_without_base_game("stability_factor = { 0.1 }"),
+        block
     );
 }
 
 #[test]
 fn other_games_are_left_alone() {
     for game in [Game::Stellaris, Game::Eu4] {
-        assert_eq!(
-            findings("modifier = { stability_factor = high }", game, true),
-            Vec::<String>::new()
-        );
+        for value in ["high", "{ 0.1 }"] {
+            let body = format!("modifier = {{ stability_factor = {value} }}");
+            assert_eq!(findings(&body, game, true), Vec::<String>::new());
+        }
     }
 }

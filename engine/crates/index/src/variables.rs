@@ -535,7 +535,7 @@ pub(crate) fn extract_set_variable_defs_block(
             }
             _ => continue,
         };
-        const SKIP_KEYS: &[&str] = &["value", "tooltip", "var", "variable", "amount", "which"];
+        const SKIP_KEYS: &[&str] = &["value", "tooltip", "var", "variable", "which"];
         if !SKIP_KEYS.iter().any(|k| key.eq_ignore_ascii_case(k)) {
             out.push(variable_def(key, value, pos));
         }
@@ -916,6 +916,29 @@ mod tests {
             .map(|definition| (definition.name.as_str(), definition.value.as_deref()))
             .collect();
         assert_eq!(rows, [("yes", Some("no")), ("enabled", Some("yes"))]);
+    }
+
+    #[test]
+    fn a_variable_may_be_called_amount() {
+        let table = StringTable::new();
+        let parsed = parse_string(
+            "set_variable = { amount = 5 tooltip = some_text }\n",
+            &table,
+        );
+        let effects = HashSet::from(["set_variable".to_string()]);
+
+        let collected = crate::collect_variables_and_value_sets(
+            &parsed,
+            &RuleSet::new(),
+            &table,
+            Some(&effects),
+        );
+        let names: Vec<_> = collected
+            .variables
+            .iter()
+            .map(|v| v.name.as_str())
+            .collect();
+        assert_eq!(names, ["amount"]);
     }
 
     #[test]

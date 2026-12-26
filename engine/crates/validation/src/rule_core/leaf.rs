@@ -16,6 +16,7 @@ use cwtools_error_codes as error_codes;
 
 use super::children::validate_math_clause;
 use super::definitions::{is_defined, undefined_name_error};
+use super::expected::{enum_names, expected};
 use super::matching::is_uncollected_enum_value;
 use super::suggest::best_suggestion;
 
@@ -101,6 +102,58 @@ pub(super) fn value_quote_error(ctx: &ValidationCtx, pos: SourceRange) -> Valida
     .with_end(pos.end)
 }
 
+/// Whether `block` is a formula, such as `{ value = num_units multiply = 2 }`.
+pub(super) fn is_formula(ctx: &ValidationCtx, block: &[cwtools_parser::ast::Child]) -> bool {
+    has_key(ctx, block, "value")
+}
+
+fn has_key(ctx: &ValidationCtx, block: &[cwtools_parser::ast::Child], key: &str) -> bool {
+    block
+        .iter()
+        .any(|child| child_key_matches(child, ctx.ast, ctx.table, key))
+}
+
+/// Checks a block that `field` takes in place of a number or a text, or reports one that it
+/// does not. Returns false for a field that has its own say about blocks.
+fn validate_block_value(
+    ctx: &ValidationCtx,
+    leaf: &cwtools_parser::ast::Leaf,
+    block: &[cwtools_parser::ast::Child],
+    field: &NewField,
+    opts: &Options,
+    scope_context: &mut Option<ScopeContext>,
+    errors: &mut Vec<ValidationError>,
+) -> bool {
+    let is_formula = match field {
+        NewField::ValueField(ValueType::MathExpr) => true,
+        _ if ctx.game != Some(Game::Hoi4) => return false,
+        NewField::VariableField { .. } => is_formula(ctx, block),
+        // `{ localization_key = my_text NAME = other_text }`
+        NewField::LocalisationField { .. } if has_key(ctx, block, "localization_key") => {
+            return true;
+        }
+        NewField::ScalarField
+        | NewField::SpecificField(_)
+        | NewField::TypeField(_)
+        | NewField::LocalisationField { .. }
+        | NewField::FilepathField { .. }
+        | NewField::VariableGetField(_)
+        | NewField::VariableSetField(_) => false,
+        _ => return false,
+    };
+    if is_formula {
+        let pos = (leaf.pos.start.line, leaf.pos.start.col);
+        let saved = scope_context.as_ref().map(|sc| sc.save());
+        validate_math_clause(ctx, block, scope_context, pos, errors);
+        if let (Some(sc), Some(saved)) = (scope_context.as_mut(), saved) {
+            sc.restore(saved);
+        }
+    } else {
+        report_unexpected_value(ctx, leaf, field, opts, errors);
+    }
+    true
+}
+
 #[tracing::instrument(level = "trace", skip_all)]
 pub(super) fn validate_leaf(
     ctx: &ValidationCtx,
@@ -118,15 +171,9 @@ pub(super) fn validate_leaf(
             errors.push(value_quote_error(ctx, leaf.value_pos));
             return;
         }
-        if let NewField::ValueField(ValueType::MathExpr) = right {
-            if let Value::Clause(math_children) = &leaf.value {
-                let pos = (leaf.pos.start.line, leaf.pos.start.col);
-                let saved = scope_context.as_ref().map(|sc| sc.save());
-                validate_math_clause(ctx, math_children, scope_context, pos, errors);
-                if let (Some(sc), Some(saved)) = (scope_context.as_mut(), saved) {
-                    sc.restore(saved);
-                }
-            }
+        if let Value::Clause(children) = &leaf.value
+            && validate_block_value(ctx, leaf, children, right, opts, scope_context, errors)
+        {
             return;
         }
         if let NewField::LocalisationField { synced, is_inline } = right {
@@ -218,10 +265,15 @@ pub(super) fn validate_leaf(
             return;
         }
 
-        if let NewField::VariableField {
-            is_int, is_32bit, ..
-        } = right
-        {
+        let number = match right {
+            NewField::VariableField {
+                is_int, is_32bit, ..
+            } => Some((*is_int, *is_32bit)),
+            // The base value of a formula.
+            NewField::ValueField(ValueType::MathExpr) => Some((false, false)),
+            _ => None,
+        };
+        if let Some((is_int, is_32bit)) = number {
             // Integer AST values can be neither a variable name nor
             // over-precise; only the bounds check below applies to them.
             if !matches!(leaf.value, Value::Int(_)) {
@@ -238,7 +290,7 @@ pub(super) fn validate_leaf(
                     if !bypass {
                         let core = v.split(['?', '^']).next().unwrap_or(v).trim();
                         if let Ok(f) = core.parse::<f64>() {
-                            if *is_int && f.fract() != 0.0 {
+                            if is_int && f.fract() != 0.0 {
                                 let code = &error_codes::CW271_VARIABLE_INT_ONLY;
                                 errors.push(
                                     ValidationError::from_code(
@@ -250,7 +302,7 @@ pub(super) fn validate_leaf(
                                     )
                                     .with_end(leaf.pos.end),
                                 );
-                            } else if *is_32bit && decimal_places(core) > 3 {
+                            } else if is_32bit && decimal_places(core) > 3 {
                                 let code = &error_codes::CW270_VARIABLE_TOO_SMALL;
                                 errors.push(
                                     ValidationError::from_code(
@@ -854,19 +906,30 @@ pub(super) fn is_modifier_switch_or_variable(ctx: &ValidationCtx, value: &Value)
             }))
 }
 
-/// Reports a word on a HOI4 modifier that no rule matched, unless it may name a variable.
+/// Reports a block on a HOI4 modifier that no rule matched, or a word unless it may name a
+/// variable.
 pub(super) fn check_modifier_value(
     ctx: &ValidationCtx,
     leaf: &cwtools_parser::ast::Leaf,
     errors: &mut Vec<ValidationError>,
 ) {
     let value = &leaf.value;
-    // Without the base game its variables are unknown.
-    if !is_switch(ctx, value)
-        && ctx.type_index.is_some_and(|index| index.complete)
-        && !field_matches_value(&MODIFIER_VALUE, value, ctx.table, ctx.ruleset)
-        && field_accepts_unknown_name(ctx, &NewField::VariableGetField("variable".into()), value)
-    {
+    let is_wrong = match value {
+        Value::Clause(_) => ctx.game == Some(Game::Hoi4),
+        // Without the base game its variables are unknown.
+        Value::String(_) | Value::QString(_) => {
+            !is_switch(ctx, value)
+                && ctx.type_index.is_some_and(|index| index.complete)
+                && !field_matches_value(&MODIFIER_VALUE, value, ctx.table, ctx.ruleset)
+                && field_accepts_unknown_name(
+                    ctx,
+                    &NewField::VariableGetField("variable".into()),
+                    value,
+                )
+        }
+        _ => false,
+    };
+    if is_wrong {
         report_unexpected_value(ctx, leaf, &MODIFIER_VALUE, &Options::default(), errors);
     }
 }
@@ -881,8 +944,8 @@ fn report_unexpected_value(
     errors: &mut Vec<ValidationError>,
 ) {
     let table = ctx.table;
-    let expected = field_to_description(right);
     let actual = leaf_value_to_string(&leaf.value, table);
+    let expected = expected(ctx, right, &actual);
     let key = table
         .with_string(leaf.key.normal, |s| s.to_string())
         .unwrap_or_default();
@@ -912,14 +975,7 @@ fn report_unexpected_value(
     .with_end(span.end);
     err.severity = rule_severity(opts, err.severity);
     if let NewField::ValueField(ValueType::Enum(enum_name)) = right
-        && let Some(&idx) = ctx.ruleset.enum_by_name().get(enum_name)
-        && let Some(cand) = best_suggestion(
-            actual
-                .strip_prefix('"')
-                .and_then(|value| value.strip_suffix('"'))
-                .unwrap_or(&actual),
-            ctx.ruleset.enums[idx].values.iter().map(String::as_str),
-        )
+        && let Some(cand) = best_suggestion(unquote(&actual), enum_names(ctx, enum_name))
     {
         let replacement = format!("\"{}\"", cand.replace('\\', "\\\\").replace('"', "\\\""));
         err = err.with_fix(cwtools_parser::fix::SuggestedFix::replace(
@@ -1145,22 +1201,6 @@ pub(crate) fn field_matches_value(
             | NewField::SingleAliasField(_),
             _,
         ) => false,
-    }
-}
-
-fn field_to_description(field: &NewField) -> String {
-    match field {
-        NewField::ValueField(vt) => format!("{:?}", vt),
-        NewField::ScalarField => "any value".to_string(),
-        NewField::SpecificField(s) => format!("'{}'", s),
-        NewField::TypeField(tt) => format!("{:?}", tt),
-        NewField::VariableField { min, max, .. } => {
-            format!("a number between {} and {}", min, max)
-        }
-        NewField::ScopeField(scopes) => format!("scope {:?}", scopes),
-        NewField::ScopeGroupField(name) => format!("scope group `{name}`"),
-        NewField::LocalisationField { synced, .. } => format!("localisation (synced={})", synced),
-        _ => "unknown field type".to_string(),
     }
 }
 
