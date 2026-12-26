@@ -102,6 +102,46 @@ fn a_block_with_many_rules_is_checked_in_the_same_way() {
     assert_eq!(findings(&wide, &things, Game::Hoi4), ["2 CW240", "3 CW100"]);
 }
 
+/// The `ai_weights` of a scripted GUI have a block for each kind of context. A GUI with
+/// `dynamic_lists` matches none of these kinds, but may have weights as well.
+#[test]
+fn a_block_without_a_rule_that_applies_takes_the_rules_of_all_subtypes() {
+    let cwt = r#"
+types = {
+    type[gui] = {
+        path = "game/common/things"
+        subtype[any] = { lists = { } }
+        ## only_if_not = { any }
+        subtype[state] = { context = state }
+        ## only_if_not = { any state }
+        subtype[player] = { }
+    }
+}
+gui = {
+    ## cardinality = 0..1
+    lists = { }
+    ## cardinality = 0..1
+    context = scalar
+    ## cardinality = 0..inf
+    weights = {
+        subtype[player] = { player_weight = int }
+        subtype[state] = { state_weight = int }
+    }
+}
+"#;
+    let body = "with_lists = {
+lists = { }
+weights = { player_weight = 1 state_weight = 1 }
+weights = { player_wieght = 1 player_weight = 1 state_weight = 1 }
+}
+of_state = {
+context = state
+weights = { state_weight = 1 }
+weights = { player_weight = 1 state_weight = 1 }
+}";
+    assert_eq!(findings(cwt, body, Game::Hoi4), ["4 CW263", "9 CW263"]);
+}
+
 #[test]
 fn a_subtype_counts_at_any_depth() {
     let things = "shown = {

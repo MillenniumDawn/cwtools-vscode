@@ -375,6 +375,10 @@ impl NestedSubtypes<'_> {
             if self.ctx.ruleset.has_subtype_rules(body) {
                 let mut resolved = Vec::with_capacity(body.len());
                 self.extend(&mut resolved, body);
+                // No rule at all would report everything in the block.
+                if resolved.is_empty() {
+                    continue;
+                }
                 self.resolve(&mut resolved);
                 *body = resolved.into();
                 index_built_body(self.ctx, body);
