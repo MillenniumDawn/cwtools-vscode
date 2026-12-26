@@ -10,6 +10,7 @@
 * A warning about a missing name goes away in every open file once you add the name in another one, and comes back when you remove it. For flags, country tags, states, names in quotes and names inside a longer value, such as `mio:my_org` or `my_flag@ROOT`, it used to stay until you edited the file with the warning. (#1916)
 * Open files are checked again when a file they depend on changes on disk, such as after `git pull` or a branch switch. Only edits in the editor did that before. (#1916)
 * HOI4: a constant that its file does not define is reported (CW101), such as a misspelled `cost = @focus_cst`, with the closest name as a quick fix. The game reads an `@` constant only in the file that defines it. (#1931)
+* `FROM.FROM` is checked as the `FROM` behind the first one, as the game reads it, and the same goes for `FROM.FROM.FROM`. It used to count as the first `FROM` again. In the Hearts of Iron IV on_action `on_operative_detected_during_operation`, where `FROM.FROM` is the state, `FROM.FROM = { add_resistance = 5 }` was reported and a country effect in its place was not. (#1929)
 
 ### 4.2.2
 
