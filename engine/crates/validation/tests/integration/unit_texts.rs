@@ -121,6 +121,16 @@ fn a_right_text_passes() {
 }
 
 #[test]
+fn a_text_with_a_backslash_gets_no_fix() {
+    let text = r#"name = \"1st \\ 2nd\" division_template = \"Armored Brigad\""#;
+    let found = errors(RULES, &in_create_unit(text));
+    assert!(
+        matches!(found.as_slice(), [error] if error.code == Some("CW504") && error.fix.is_none()),
+        "{found:?}"
+    );
+}
+
+#[test]
 fn the_fix_fits_into_the_text() {
     let script = in_create_unit(r#"name = \"1st\" division_template = \"Armored Brigad\""#);
     let found = errors(RULES, &script);
