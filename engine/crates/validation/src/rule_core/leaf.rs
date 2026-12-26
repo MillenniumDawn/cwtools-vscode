@@ -634,7 +634,7 @@ pub(super) fn accepts_unknown_name(ctx: &ValidationCtx, rule: &RuleType, value: 
 }
 
 /// Whether `name` is scoped, indexed or substituted, so only the game can resolve it.
-pub(super) fn is_runtime_name(name: &str) -> bool {
+fn is_runtime_name(name: &str) -> bool {
     name.contains(['@', '[', '$', ':', '?', '^', '.'])
 }
 

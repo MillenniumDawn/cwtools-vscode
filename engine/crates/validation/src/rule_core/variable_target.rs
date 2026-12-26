@@ -6,8 +6,8 @@ use cwtools_rules::rules_types::{Options, ParsedAliasPattern, PatternKind, RuleS
 
 use super::alias::alias_overloads;
 use super::leaf::{
-    is_builtin_variable, is_known_variable, is_runtime_name, missing_instance,
-    missing_instance_error, unknown_country_tag, unknown_country_tag_error,
+    is_builtin_variable, is_known_variable, missing_instance, missing_instance_error,
+    unknown_country_tag, unknown_country_tag_error,
 };
 use super::matching::{PatternMatch, classify_pattern_match, is_named_scope};
 use crate::ValidationError;
@@ -23,8 +23,9 @@ pub(crate) fn unknown_target(
     let (variable, target) = text.split_once('@')?;
     let variable = variable.rsplit(['.', ':']).next()?;
     let target = target.split(['?', '^']).next()?;
-    let names_itself = !target.contains(' ')
-        && !is_runtime_name(target)
+    // Anything else ends the name or completes it at run time, as `[?num_equipment@convoy|0]` does.
+    let is_name = |b: u8| b.is_ascii_alphanumeric() || b"_-".contains(&b) || !b.is_ascii();
+    let names_itself = target.bytes().all(is_name)
         && !is_named_scope(target, ctx.ruleset)
         // `party_popularity@my_variable` reads the name from a variable.
         && !is_known_variable(ctx, target);
