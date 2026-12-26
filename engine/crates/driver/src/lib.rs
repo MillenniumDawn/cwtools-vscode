@@ -1512,6 +1512,8 @@ pub enum VanillaFiles<'a> {
     /// Owned moves into the index; borrowed spares a retaining caller a copy (#1154).
     Cached(Game, Cow<'a, [String]>),
     Install(Game, &'a Path),
+    /// No base game is loaded: the index completes paths but cannot tell that one is missing.
+    Missing,
 }
 
 /// Build the index a `filepath` reference (CW113) resolves against. Both front ends build it
@@ -1573,6 +1575,10 @@ fn add_vanilla_file_paths(
     shadow: Option<&LayerShadow>,
 ) -> Result<(), FileError> {
     let (game, paths) = match vanilla {
+        VanillaFiles::Missing => {
+            index.set_lacks_base_game();
+            return Ok(());
+        }
         VanillaFiles::Cached(game, paths) => (game, paths),
         VanillaFiles::Install(game, dir) => (
             game,
@@ -1749,8 +1755,6 @@ fn vanilla_cache_aux(
 ) -> cwtools_index::vanilla_cache::VanillaCacheAux {
     let loc_keys = cwtools_localization::loc_index::per_language_keys(loc);
     let mut file_index = cwtools_index::FileIndex::new();
-    // Preserve disk spelling so a case-sensitive run can check vanilla references.
-    file_index.set_case_sensitive(true);
     let file_paths = report
         .files
         .iter()
@@ -1759,7 +1763,7 @@ fn vanilla_cache_aux(
     file_index.add_paths(file_paths);
     cwtools_index::vanilla_cache::VanillaCacheAux {
         loc_keys,
-        file_paths: file_index.paths_exact().cloned().collect(),
+        file_paths: file_index.paths().map(str::to_string).collect(),
         var_names: index.var_index.names().cloned().collect(),
         complex_enum_values: index.complex_enum_values.export(),
         value_set_values: index.value_set_values.export(),

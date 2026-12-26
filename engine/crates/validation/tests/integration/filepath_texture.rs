@@ -114,6 +114,24 @@ spriteType = {
     );
 }
 
+/// The editor lists the mod's own files without a base game, to complete paths. Any path may
+/// name a file of the base game then.
+#[test]
+fn without_the_base_game_no_file_counts_as_missing() {
+    let mut idx = TypeIndex::new();
+    idx.file_index.add_paths(["gfx/test/button.dds"]);
+    idx.file_index.set_lacks_base_game();
+    let errs = validate(
+        TEXTURE_CWT,
+        "spriteType = { texturefile = \"gfx/test/ghost.tga\" }",
+        &Opts {
+            type_index: Some(&idx),
+            ..GFX_FILE
+        },
+    );
+    assert!(errs.iter().all(|e| e.code != Some("CW113")), "{errs:?}");
+}
+
 #[test]
 fn sound_asset_file_resolves_beside_the_asset() {
     // A sound `.asset` `file =` resolves relative to the .asset's own directory,

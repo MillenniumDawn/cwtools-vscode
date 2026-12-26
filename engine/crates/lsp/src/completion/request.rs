@@ -986,7 +986,7 @@ mod tests {
                 "file:///e.txt",
                 HashMap::from([("event_id".into(), events)]),
             );
-            let pictures = names(["gfx/flags/big one.dds", "gfx/flags/bigger.dds", "gfx/x.dds"]);
+            let pictures = names(["gfx/Flags/big one.dds", "gfx/Flags/Bigger.dds", "gfx/x.dds"]);
             index.file_index.add_paths(pictures);
             let variables = names(["ROOT.treasury", "global.treasury", "GER_two-plus-four"]);
             info.variable_counts = variables.into_iter().map(|name| (name, 1)).collect();
@@ -1008,8 +1008,12 @@ mod tests {
             ("amount = global.tr|", &["amount = global.treasury"]),
             ("amount = GER_two-pl|", &["amount = GER_two-plus-four"]),
             (
-                "picture = \"gfx/flags/big o|\"",
-                &["picture = \"gfx/flags/big one.dds\""],
+                "picture = \"gfx/Flags/big o|\"",
+                &["picture = \"gfx/Flags/big one.dds\""],
+            ),
+            (
+                "picture = \"GFX/flags/bigg|\"",
+                &["picture = \"gfx/Flags/Bigger.dds\""],
             ),
             (
                 "check = { FRA.trea| > 5 }",

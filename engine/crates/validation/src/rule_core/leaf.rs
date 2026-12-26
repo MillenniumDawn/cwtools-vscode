@@ -165,7 +165,7 @@ pub(super) fn validate_leaf(
         }
         if let NewField::FilepathField { prefix, extension } = right {
             if let Some(idx) = type_index
-                && !idx.file_index.is_empty()
+                && idx.file_index.is_exhaustive()
             {
                 with_leaf_value_str(&leaf.value, table, |raw| {
                     let value = raw.trim_matches('"').trim();
