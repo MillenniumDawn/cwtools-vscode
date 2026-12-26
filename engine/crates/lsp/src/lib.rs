@@ -24,6 +24,7 @@ mod color;
 mod command_progress;
 mod completion;
 mod config;
+mod constants;
 mod cursor;
 mod documentlink;
 mod format;

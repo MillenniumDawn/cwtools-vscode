@@ -79,6 +79,7 @@ impl Backend {
                     _ => None,
                 };
                 self.append_hover_localisation(&mut md, &uri, pos, &element, type_ref);
+                self.append_constant_value(&mut md, &uri, &element);
                 let documented = match (&element, category.as_deref()) {
                     (PositionElement::Leaf { key, .. }, Some("effect" | "trigger")) => {
                         self.scripted_definition(key)
@@ -106,6 +107,7 @@ impl Backend {
                     String::new()
                 };
                 self.append_hover_localisation(&mut contents, &uri, pos, &element, None);
+                self.append_constant_value(&mut contents, &uri, &element);
                 if !contents.trim().is_empty() {
                     return Ok(Some((contents, None)));
                 }
@@ -264,6 +266,25 @@ impl Backend {
             _ => false,
         };
         append_localisation(md, element, &loc_text, titled);
+    }
+
+    /// Adds the value of the `@` constant that `element` uses.
+    fn append_constant_value(&self, md: &mut String, uri: &str, element: &PositionElement) {
+        let (PositionElement::Leaf { value, .. } | PositionElement::LeafValue { value }) = element;
+        if !value.starts_with('@') {
+            return;
+        }
+        let Some(ast) = self.ast_for(uri) else {
+            return;
+        };
+        let language = self.state.config.read().language.clone();
+        let info = self.state.info_service.read();
+        let table = &self.state.string_table;
+        let constant = crate::constants::usable_constants(&ast, table, &info, &language)
+            .find(|(name, _)| name.eq_ignore_ascii_case(value));
+        if let Some((name, Some(value))) = constant {
+            md.push_str(&format!("\n\n`{name}` = `{value}`"));
+        }
     }
 
     /// The type and name of the definition whose `key` is under the cursor.

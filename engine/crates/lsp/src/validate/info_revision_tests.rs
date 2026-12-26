@@ -1132,12 +1132,12 @@ async fn defined_variables_and_event_targets_bump_the_revision() {
     assert_ne!(revision(&backend), settled, "an @-var is an export");
     assert!(!fallback_cache_hits(&backend));
     assert!(
-        backend
+        !backend
             .state
             .info_service
             .read()
-            .variable_counts
-            .contains_key("@my_var")
+            .find_variable_definitions("@my_var")
+            .is_empty()
     );
 
     let settled = revision(&backend);

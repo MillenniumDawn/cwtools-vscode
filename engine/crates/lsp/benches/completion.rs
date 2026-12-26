@@ -295,6 +295,7 @@ fn bench_completion_synthetic(c: &mut Criterion) {
                     modifier_keys: &modifier_keys,
                     modifier_scopes: &modifier_scopes,
                     loc_keys: &HashSet::new(),
+                    constants: &[],
                 },
                 Some(country),
                 "28",
@@ -331,6 +332,7 @@ fn bench_completion_value_set(c: &mut Criterion) {
         modifier_keys: &modifier_keys,
         modifier_scopes: &modifier_scopes,
         loc_keys: &loc_keys,
+        constants: &[],
     };
 
     let mut group = c.benchmark_group("completion_value_set");
@@ -488,6 +490,7 @@ fn bench_completion_candidate_filtering(c: &mut Criterion) {
         modifier_keys: &modifier_keys,
         modifier_scopes: &modifier_scopes,
         loc_keys: &loc_keys,
+        constants: &[],
     };
     let mut group = c.benchmark_group("completion_candidate_filtering");
     group.sample_size(30);
