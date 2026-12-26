@@ -46,6 +46,7 @@ mod tests {
                 prefix: None,
                 from_data: false,
                 data_source: Vec::new(),
+                is_value: false,
             },
             LinkInput {
                 name: "capital".to_string(),
@@ -54,6 +55,7 @@ mod tests {
                 prefix: None,
                 from_data: false,
                 data_source: Vec::new(),
+                is_value: false,
             },
         ];
         Arc::new(ScopeRegistry::from_config(&scopes, &links, Game::Eu4))
@@ -587,6 +589,7 @@ mod tests {
             prefix: None,
             from_data: false,
             data_source: Vec::new(),
+            is_value: false,
         }];
         let reg = Arc::new(ScopeRegistry::from_config(&scopes, &links, Game::Stellaris));
         let planet = reg.id_of("planet").expect("planet resolves");
