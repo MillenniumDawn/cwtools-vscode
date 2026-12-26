@@ -185,7 +185,7 @@ fn check_loc_key(
         push_missing(errors, "any language");
     }
 
-    if exists && let Some(entry) = idx.entry(key_lower) {
+    if exists && let Some(value) = idx.commands(key_lower) {
         let initial = scope_context
             .map(|c| c.current())
             .unwrap_or(cwtools_game::scope_engine::SCOPE_ANY);
@@ -218,7 +218,7 @@ fn check_loc_key(
             scripted_guis: has_scripted_gui.then_some(gui_lookup),
             ..Default::default()
         };
-        for diag in cwtools_localization::validate_loc_commands(entry, initial, &data) {
+        for diag in cwtools_localization::validate_loc_commands(value, initial, &data) {
             push_loc_command_diagnostic(
                 &diag,
                 key_raw,

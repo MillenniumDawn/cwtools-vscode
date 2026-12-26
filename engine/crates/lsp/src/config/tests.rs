@@ -30,7 +30,7 @@ async fn final_root_cleanup_removes_every_shadowing_loc_file_but_keeps_fallbacks
             Lang::English,
             "second".into(),
         );
-        text.insert_fallback(&key, Lang::English, "base");
+        text.insert_fallback(&key, Lang::English, "base".into());
     }
     {
         let mut locations = backend.state.loc_locations.write();

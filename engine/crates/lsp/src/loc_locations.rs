@@ -18,6 +18,7 @@
 use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
 
 /// Sweep when the dead sites exceed this share of all recorded sites; until
 /// then they cost eight bytes each and one branch per lookup.
@@ -46,12 +47,18 @@ pub(crate) struct LocLocations {
     retired: Vec<u32>,
     /// IDs with no remaining sites; safe to assign to any URI.
     free: Vec<u32>,
-    by_key: FxHashMap<Arc<str>, Vec<Site>>,
+    /// Two sites fit in the map itself, without an allocation for the key.
+    by_key: FxHashMap<Arc<str>, SmallVec<[Site; 2]>>,
     total_sites: u32,
     dead_sites: u32,
 }
 
 impl LocLocations {
+    /// Makes room for this many keys, so that a scan does not grow the map step by step.
+    pub(crate) fn reserve(&mut self, keys: usize) {
+        self.by_key.reserve(keys);
+    }
+
     fn file_id(&mut self, uri: &Arc<str>, vanilla: bool) -> u32 {
         if let Some(&id) = self.file_ids.get(uri) {
             return id;

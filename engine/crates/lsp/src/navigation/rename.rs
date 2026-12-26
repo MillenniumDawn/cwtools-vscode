@@ -702,10 +702,10 @@ impl Backend {
                     }
                     continue;
                 };
-                let line0 = (entry.position.line.saturating_sub(1)) as u32;
+                let line0 = entry.line.saturating_sub(1);
                 let line_text = lines.line(line0);
                 let col = line_text
-                    .find(&entry.key)
+                    .find(entry.key.as_str())
                     .map(|b| line_text[..b].chars().count() as u32)
                     .unwrap_or(0);
                 edits.push(TextEdit {

@@ -180,7 +180,7 @@ impl<'t> TargetText<'t> {
             for entry in &parsed.entries {
                 lines
                     .entry(entry.key.to_ascii_lowercase())
-                    .or_insert(entry.position.line.saturating_sub(1) as u32);
+                    .or_insert(entry.line.saturating_sub(1));
             }
             Some(lines)
         });

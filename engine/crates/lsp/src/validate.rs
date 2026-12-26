@@ -262,7 +262,11 @@ fn loc_keys_from(files: &[cwtools_localization::LocFile]) -> HashSet<String> {
 type LocOverlay = parking_lot::RwLock<std::collections::HashMap<String, HashSet<String>>>;
 
 /// One hover translation: the key, its language, and the display text.
-type LocTextEntry = (Arc<str>, cwtools_localization::Lang, String);
+type LocTextEntry = (
+    Arc<str>,
+    cwtools_localization::Lang,
+    cwtools_localization::TextSlice,
+);
 
 /// One definition site: the key, its zero-based line, and whether it is in the primary language.
 type LocSite = (Arc<str>, u32, bool);
@@ -297,7 +301,7 @@ fn loc_cache(
     let references: HashSet<String> = files
         .iter()
         .flat_map(|file| &file.entries)
-        .flat_map(|entry| &entry.refs)
+        .flat_map(|entry| &entry.elements().refs)
         .map(|reference| reference.to_lowercase())
         .collect();
     let reference_bytes = references.iter().fold(
@@ -1985,7 +1989,7 @@ impl Backend {
                         .as_deref()
                         .and_then(|index| index.key(&entry.key))
                         .unwrap_or_else(|| Arc::from(entry.key.to_lowercase()));
-                    entries.push((key, lang, display.into_owned()));
+                    entries.push((key, lang, display));
                 }
             }
         }
@@ -2040,11 +2044,7 @@ impl Backend {
                     .as_deref()
                     .and_then(|index| index.key(&entry.key))
                     .unwrap_or_else(|| Arc::from(entry.key.to_lowercase()));
-                (
-                    key,
-                    (entry.position.line.saturating_sub(1)) as u32,
-                    lang == primary_lang,
-                )
+                (key, entry.line.saturating_sub(1), lang == primary_lang)
             }));
         }
         sites

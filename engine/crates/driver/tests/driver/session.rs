@@ -190,11 +190,11 @@ fn parent_mods_are_ordered_reference_layers_but_not_validation_targets() {
         ("first-parent/gfx/parent_asset.dds", ""),
         (
             "mod/localisation/main_l_english.yml",
-            "l_english:\n shared_key:0 \"Workspace [GetName]\"\n",
+            "l_english:\n shared_key:0 \"Workspace [GetWorkspace]\"\n",
         ),
         (
             "first-parent/localisation/parent_l_english.yml",
-            "l_english:\n shared_key:0 \"Parent [GetName]\"\n parent_key:0 \"Parent text\"\n parent_priority:0 \"First [GetName]\"\n",
+            "l_english:\n shared_key:0 \"Parent [GetParent]\"\n parent_key:0 \"Parent text\"\n parent_priority:0 \"First [GetFirst]\"\n",
         ),
         // This parent localisation file is malformed. It must not be returned as
         // a project diagnostic even though a valid parent file contributes keys.
@@ -204,7 +204,7 @@ fn parent_mods_are_ordered_reference_layers_but_not_validation_targets() {
         ),
         (
             "second-parent/localisation/second_l_english.yml",
-            "l_english:\n second_parent_key:0 \"Second parent\"\n parent_priority:0 \"Second [GetName]\"\n",
+            "l_english:\n second_parent_key:0 \"Second parent\"\n parent_priority:0 \"Second [GetSecond]\"\n",
         ),
         (
             "vanilla/localisation/vanilla_l_english.yml",
@@ -270,8 +270,8 @@ fn parent_mods_are_ordered_reference_layers_but_not_validation_targets() {
 
     let loc_index = session.loc_index();
     assert_eq!(
-        loc_index.entry("shared_key").unwrap().desc,
-        "\"Workspace [GetName]\""
+        loc_index.commands("shared_key").unwrap().commands,
+        ["GetWorkspace"]
     );
     assert!(
         loc_index.exists_any("parent_key"),
@@ -281,8 +281,8 @@ fn parent_mods_are_ordered_reference_layers_but_not_validation_targets() {
     assert!(loc_index.exists_any("second_parent_key"));
     assert!(loc_index.exists_any("vanilla_key"));
     assert_eq!(
-        loc_index.entry("parent_priority").unwrap().desc,
-        "\"Second [GetName]\"",
+        loc_index.commands("parent_priority").unwrap().commands,
+        ["GetSecond"],
         "later-loaded parent wins over earlier parents and vanilla"
     );
     assert!(

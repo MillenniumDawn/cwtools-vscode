@@ -1,5 +1,7 @@
-use crate::commands::{Lang, LocEntry, LocFile, LocParseError, Position, key_to_language};
-use crate::loc_string::parse_loc_elements;
+use crate::commands::{Lang, LocElements, LocEntry, LocFile, LocParseError, key_to_language};
+use crate::loc_string::{LocElement, parse_loc_elements};
+use crate::shared_text::SharedText;
+use std::num::NonZeroU32;
 use std::sync::Arc;
 
 pub const MAX_LOC_VALUE_BYTES: usize = 64 * 1024;
@@ -139,12 +141,18 @@ impl std::fmt::Display for LocFileParseError {
 impl std::error::Error for LocFileParseError {}
 
 pub fn parse_loc_text(text: &str, name: &str) -> Result<LocFile, LocFileParseError> {
-    let stream_name: Arc<str> = Arc::from(name);
+    parse_shared_loc_text(&SharedText::from(text), name)
+}
+
+pub(crate) fn parse_shared_loc_text(
+    shared: &SharedText,
+    name: &str,
+) -> Result<LocFile, LocFileParseError> {
     // Strip leading UTF-8 BOM(s). Loc files are required to be UTF-8-with-BOM
     // (see CW254) and the disk reader keeps the BOM in the string, so without
     // Some real files in the wild carry a doubled BOM (`\u{FEFF}\u{FEFF}`);
     // F# tolerates it via a substring match, so strip every leading BOM.
-    let text = text.trim_start_matches('\u{feff}');
+    let text = shared.trim_start_matches('\u{feff}');
     let mut lines = text.lines().enumerate();
 
     let header_line = loop {
@@ -173,12 +181,13 @@ pub fn parse_loc_text(text: &str, name: &str) -> Result<LocFile, LocFileParseErr
     let mut parse_errors: Vec<LocParseError> = Vec::new();
 
     for (i, line) in lines {
-        match parse_entry(line, i, &stream_name) {
+        match parse_entry(line, i, shared) {
             Ok(Some(entry)) => entries.push(entry),
             Ok(None) => continue, // blank / comment line
             Err(pe) => parse_errors.push(pe),
         }
     }
+    entries.shrink_to_fit();
 
     Ok(LocFile {
         path: name.to_string(),
@@ -191,13 +200,13 @@ pub fn parse_loc_text(text: &str, name: &str) -> Result<LocFile, LocFileParseErr
     })
 }
 
-/// Parse one entry line into a `LocEntry`; `line_idx` is the 0-based stream index. Returns
-/// `Ok(None)` for a blank or comment line, and `Err` for a malformed line (no `:`), which
-/// the caller records as CW001 and keeps recovering (lenient parser).
+/// Parse one entry `line` of `text` into a `LocEntry`; `line_idx` is the 0-based stream
+/// index. Returns `Ok(None)` for a blank or comment line, and `Err` for a malformed line
+/// (no `:`), which the caller records as CW001 and keeps recovering (lenient parser).
 fn parse_entry(
     line: &str,
     line_idx: usize,
-    stream_name: &Arc<str>,
+    text: &SharedText,
 ) -> Result<Option<LocEntry>, LocParseError> {
     let trimmed = line.trim_start();
 
@@ -215,65 +224,56 @@ fn parse_entry(
     };
     let key = trimmed[..colon_pos].trim_end();
 
-    let mut remainder = &trimmed[colon_pos + 1..];
-
-    let version = if !remainder.is_empty() && remainder.starts_with(|c: char| c.is_ascii_digit()) {
-        let digit_len = remainder.bytes().take_while(|b| b.is_ascii_digit()).count();
-        let v = remainder[..digit_len].parse::<u32>().ok();
-        remainder = &remainder[digit_len..];
-        v
-    } else {
-        None
-    };
+    // The digits are a version number that nothing here needs.
+    let remainder = trimmed[colon_pos + 1..].trim_start_matches(|c: char| c.is_ascii_digit());
 
     // Strip one leading space (the convention after `:`) but keep everything else,
     // including `#` comments, because in F# `#` is a valid `isLocValueChar`.
     let desc = remainder.strip_prefix(' ').unwrap_or(remainder);
 
-    let position = Position::new(Arc::clone(stream_name), line_idx + 1, 1); // 1-based line numbers
-
     let leading_ws = line.len() - trimmed.len();
-    let desc_col_offset = leading_ws + (trimmed.len() - desc.len());
+    let desc_column = leading_ws + (trimmed.len() - desc.len());
 
-    let error_range = find_invalid_loc_char(desc).map(|byte_off| {
-        let col = desc_col_offset + desc[..byte_off].chars().count() + 1;
-        Position::new(Arc::clone(stream_name), line_idx + 1, col)
+    let invalid_char_column = find_invalid_loc_char(desc).and_then(|byte_off| {
+        let column = desc_column + desc[..byte_off].chars().count() + 1;
+        NonZeroU32::new(column as u32)
     });
 
-    let mut refs: Vec<String> = Vec::new();
-    let mut commands: Vec<String> = Vec::new();
-    let mut jomini_commands: Vec<Vec<crate::loc_string::JominiCommand>> = Vec::new();
-    if desc.len() > MAX_LOC_VALUE_BYTES {
+    let elements = if desc.len() > MAX_LOC_VALUE_BYTES {
         tracing::warn!(
             key,
             bytes = desc.len(),
             cap = MAX_LOC_VALUE_BYTES,
             "localisation value past the length cap; its refs and commands are not read"
         );
+        None
     } else {
-        for e in &parse_loc_elements(value_without_trailing_comment(desc)) {
-            match e {
-                crate::loc_string::LocElement::Ref(s) => refs.push(s.to_string()),
-                crate::loc_string::LocElement::Command(s) => commands.push(s.to_string()),
-                crate::loc_string::LocElement::JominiCommand(cmds) => {
-                    jomini_commands.push(cmds.clone())
-                }
-                crate::loc_string::LocElement::Chars(_) => {}
-            }
-        }
-    }
+        elements_of(value_without_trailing_comment(desc))
+    };
 
     Ok(Some(LocEntry {
-        key: key.to_string(),
-        value: version,
-        desc: desc.to_string(),
-        position,
-        desc_column: desc_col_offset,
-        error_range, // set by isLocValueChar check above
-        refs,
-        commands,
-        jomini_commands,
+        key: text.slice(key),
+        desc: text.slice(desc),
+        line: line_idx as u32 + 1,
+        desc_column: desc_column as u32,
+        invalid_char_column,
+        elements,
     }))
+}
+
+fn elements_of(value: &str) -> Option<Arc<LocElements>> {
+    let mut refs = Vec::new();
+    let mut commands = Vec::new();
+    let mut jomini_commands = Vec::new();
+    for element in parse_loc_elements(value) {
+        match element {
+            LocElement::Ref(name) => refs.push(name.to_string()),
+            LocElement::Command(name) => commands.push(name.to_string()),
+            LocElement::JominiCommand(chain) => jomini_commands.push(chain),
+            LocElement::Chars(_) => {}
+        }
+    }
+    LocElements::new(refs, commands, jomini_commands)
 }
 
 /// Match the existing last-quote convention for embedded quotes. An unclosed
@@ -567,9 +567,12 @@ mod tests {
     fn error_column_counts_chars_before_the_invalid_one() {
         let text = "l_english:\n key: \"жа\tb\"\n";
         let file = parse_loc_text(text, "test.yml").unwrap();
-        let error = file.entries[0].error_range.as_ref().unwrap();
+        let entry = &file.entries[0];
         // One leading space, `key: ` (5), then `"жа` (3 chars, 5 bytes) before the tab.
-        assert_eq!((error.line, error.column), (2, 10));
+        assert_eq!(
+            (entry.line, entry.invalid_char_column),
+            (2, NonZeroU32::new(10))
+        );
     }
 
     #[test]
@@ -696,10 +699,29 @@ mod tests {
     }
 
     #[test]
+    fn entries_point_into_one_copy_of_the_text() {
+        let text = "\u{feff}l_english:\n first:0 \"one\"\n second:0 \"two [GetName]\"\n";
+        let file = parse_loc_text(text, "test.yml").unwrap();
+        let [first, second] = &file.entries[..] else {
+            panic!("two entries expected");
+        };
+        let offset = |piece: &str| piece.as_ptr() as usize - first.key.as_ptr() as usize;
+        for piece in [&first.desc, &second.key, &second.desc] {
+            let expected = text.find(&**piece).unwrap() - text.find("first").unwrap();
+            assert_eq!(offset(piece), expected, "{piece}");
+        }
+        assert_eq!(
+            first.elements().commands.len() + first.elements().refs.len(),
+            0
+        );
+        assert!(first.elements.is_none() && second.elements.is_some());
+    }
+
+    #[test]
     fn test_version_number() {
         let text = "l_english:\n key:0 \"desc\" \n";
         let file = parse_loc_text(text, "test.yml").unwrap();
-        assert_eq!(file.entries[0].value, Some(0));
+        assert_eq!(file.entries[0].key, "key");
         assert_eq!(file.entries[0].desc, "\"desc\" ");
     }
 
@@ -714,23 +736,23 @@ mod tests {
     fn trailing_comments_do_not_produce_value_elements() {
         let text = "l_english:\n outside:0 \"Okay\" # $missing$ [GetName]\n inside:0 \"# $inside$ [GetName]\" # $ignored$\n escaped:0 \"say \\\"hello\\\" # $kept$\" # $ignored$\n malformed line\n after:0 \"$after$\"\n";
         let file = parse_loc_text(text, "test.yml").unwrap();
-        assert!(file.entries[0].refs.is_empty());
-        assert!(file.entries[0].commands.is_empty());
-        assert_eq!(file.entries[1].refs, ["inside"]);
-        assert_eq!(file.entries[1].commands, ["GetName"]);
-        assert_eq!(file.entries[2].refs, ["kept"]);
-        assert_eq!(file.entries[3].refs, ["after"]);
+        assert!(file.entries[0].elements().refs.is_empty());
+        assert!(file.entries[0].elements().commands.is_empty());
+        assert_eq!(file.entries[1].elements().refs, ["inside"]);
+        assert_eq!(file.entries[1].elements().commands, ["GetName"]);
+        assert_eq!(file.entries[2].elements().refs, ["kept"]);
+        assert_eq!(file.entries[3].elements().refs, ["after"]);
         assert_eq!(file.parse_errors.len(), 1);
     }
 
     #[test]
     fn comments_keep_existing_last_quote_and_unclosed_value_rules() {
         let file = parse_loc_text("l_english:\n embedded:0 \"a\" # $still_value$ \"b\"\n unclosed:0 \"a # $still_value$\n", "test.yml").unwrap();
-        assert_eq!(file.entries[0].refs, ["still_value"]);
-        assert_eq!(file.entries[1].refs, ["still_value"]);
+        assert_eq!(file.entries[0].elements().refs, ["still_value"]);
+        assert_eq!(file.entries[1].elements().refs, ["still_value"]);
         let file = parse_loc_text("l_english:\n escaped_comment:0 \"ok\" # \\\" $ignored$\n unquoted:0 value # \"$ignored$\"\n", "test.yml").unwrap();
-        assert!(file.entries[0].refs.is_empty());
-        assert!(file.entries[1].refs.is_empty());
+        assert!(file.entries[0].elements().refs.is_empty());
+        assert!(file.entries[1].elements().refs.is_empty());
     }
 
     #[test]
@@ -868,15 +890,18 @@ mod tests {
         let file = parse_loc_text(text, "test.yml").unwrap();
         let entry = &file.entries[0];
         assert_eq!(entry.desc, "\"Hello $TITLE$ [GetName]\"");
-        assert_eq!(entry.refs, vec!["TITLE"]);
-        assert_eq!(entry.commands, vec!["GetName"]);
+        assert_eq!(entry.elements().refs, vec!["TITLE"]);
+        assert_eq!(entry.elements().commands, vec!["GetName"]);
     }
 
     #[test]
     fn test_event_target_command() {
         let text = "l_english:\n key: \"[event_target:foo]\"\n";
         let file = parse_loc_text(text, "test.yml").unwrap();
-        assert_eq!(file.entries[0].commands, vec!["event_target:foo"]);
+        assert_eq!(
+            file.entries[0].elements().commands,
+            vec!["event_target:foo"]
+        );
     }
 
     #[test]
@@ -904,7 +929,7 @@ mod tests {
     fn test_question_variable() {
         let text = "l_english:\n key: \"[?my_var]\"\n";
         let file = parse_loc_text(text, "test.yml").unwrap();
-        assert_eq!(file.entries[0].commands, vec!["?my_var"]);
+        assert_eq!(file.entries[0].elements().commands, vec!["?my_var"]);
     }
 
     #[test]
@@ -917,7 +942,7 @@ mod tests {
         assert_eq!(file.entries.len(), 1);
         assert_eq!(file.entries[0].key, "KEY_LONG");
         assert!(file.entries[0].desc.len() > MAX_LOC_VALUE_BYTES);
-        assert!(file.entries[0].commands.is_empty());
+        assert!(file.entries[0].elements().commands.is_empty());
         assert!(
             file.parse_errors.is_empty(),
             "the cap is not a parse error: {:?}",
@@ -930,6 +955,6 @@ mod tests {
         let filler = "x".repeat(MAX_LOC_VALUE_BYTES - 32);
         let text = format!("l_english:\n KEY_BIG: \"{filler}[GetName]\"\n");
         let file = parse_loc_text(&text, "test_l_english.yml").unwrap();
-        assert_eq!(file.entries[0].commands, vec!["GetName"]);
+        assert_eq!(file.entries[0].elements().commands, vec!["GetName"]);
     }
 }

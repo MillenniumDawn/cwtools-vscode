@@ -528,16 +528,16 @@ pub(crate) fn loc_display_text(desc: &str) -> &str {
     strip_loc_comment(desc).trim_end()
 }
 
-pub(crate) fn loc_entry_display<'a>(
+pub(crate) fn loc_entry_display(
     file: &cwtools_localization::LocFile,
-    entry: &'a cwtools_localization::LocEntry,
-) -> Cow<'a, str> {
-    match file.csv_dialect {
+    entry: &cwtools_localization::LocEntry,
+) -> cwtools_localization::TextSlice {
+    entry.desc.with(match file.csv_dialect {
         Some(dialect) if dialect != cwtools_localization::CsvDialect::Plain => {
             dialect.value(&entry.desc)
         }
         _ => Cow::Borrowed(loc_display_text(&entry.desc)),
-    }
+    })
 }
 
 pub(crate) fn lang_display_name(lang: cwtools_localization::Lang) -> &'static str {

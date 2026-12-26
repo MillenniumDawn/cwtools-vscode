@@ -1,6 +1,7 @@
 use crate::commands::{Lang, LocFile};
 use crate::csv_parser::{CsvDialect, parse_csv_loc_per_lang};
-use crate::yaml_parser::{LocFileParseError, parse_loc_text};
+use crate::shared_text::SharedText;
+use crate::yaml_parser::{LocFileParseError, parse_loc_text, parse_shared_loc_text};
 use cwtools_file_manager::{FileEncoding, ScanBudget, ScanBytes, read_text_capped_with_encoding};
 use cwtools_game::constants::Game;
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
@@ -211,7 +212,8 @@ fn parse_loc_file_entry(
     encoding: Option<FileEncoding>,
     dialect: CsvDialect,
 ) -> Result<Vec<LocFile>, (String, String)> {
-    parse_loc_files_with_dialect(&path, &text, encoding, dialect).map_err(|e| (path, e.to_string()))
+    parse_loc_files_with_dialect(&path, &text.into(), encoding, dialect)
+        .map_err(|e| (path, e.to_string()))
 }
 
 pub fn parse_loc_files(
@@ -228,12 +230,12 @@ pub fn parse_loc_files_for_game(
     encoding: Option<FileEncoding>,
     game: Option<Game>,
 ) -> Result<Vec<LocFile>, LocFileParseError> {
-    parse_loc_files_with_dialect(path, text, encoding, CsvDialect::for_game(game))
+    parse_loc_files_with_dialect(path, &text.into(), encoding, CsvDialect::for_game(game))
 }
 
 fn parse_loc_files_with_dialect(
     path: &str,
-    text: &str,
+    text: &SharedText,
     encoding: Option<FileEncoding>,
     dialect: CsvDialect,
 ) -> Result<Vec<LocFile>, LocFileParseError> {
@@ -241,7 +243,7 @@ fn parse_loc_files_with_dialect(
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("csv"));
     if is_csv {
-        let entries_by_lang = parse_csv_loc_per_lang(text, path, None, dialect);
+        let entries_by_lang = parse_csv_loc_per_lang(text, None, dialect);
         // A Vec keeps the column order, so every run lists the languages alike.
         let mut by_lang: Vec<(Lang, Vec<crate::commands::LocEntry>)> = Vec::new();
         for (_key, lang, entry) in entries_by_lang {
@@ -264,7 +266,7 @@ fn parse_loc_files_with_dialect(
             .collect();
         Ok(loc_files)
     } else {
-        match parse_loc_text(text, path) {
+        match parse_shared_loc_text(text, path) {
             Ok(mut file) => {
                 file.encoding = encoding;
                 Ok(vec![file])
