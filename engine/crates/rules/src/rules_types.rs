@@ -272,6 +272,8 @@ struct RuleBodyCandidateIndexCache {
     /// Each ruleset body that nests a `SubtypeRule`, flattened once, keyed by
     /// the original body's identity (#1669).
     flattened: rustc_hash::FxHashMap<(usize, usize), (RuleBody, RuleBody)>,
+    /// Each ruleset body with a `SubtypeRule` at any depth, keyed the same way.
+    with_subtypes: rustc_hash::FxHashMap<(usize, usize), RuleBody>,
 }
 
 impl PartialEq for RuleBodyCandidateIndexCache {
@@ -1080,6 +1082,14 @@ impl RuleSet {
             .map(|(_, flat)| flat)
     }
 
+    /// Whether `body` is a ruleset body with a `SubtypeRule` in it or in one of its blocks.
+    /// Bodies built during validation miss.
+    pub fn has_subtype_rules(&self, body: &[NewRule]) -> bool {
+        self.rule_body_candidate_indexes
+            .with_subtypes
+            .contains_key(&(body.as_ptr() as usize, body.len()))
+    }
+
     pub fn type_by_name(&self) -> &rustc_hash::FxHashMap<String, usize> {
         self.assert_reindexed();
         &self.type_by_name
@@ -1801,6 +1811,38 @@ mod tests {
     }
 
     #[test]
+    fn subtype_rules_are_found_at_any_depth() {
+        let table = cwtools_string_table::string_table::StringTable::new();
+        let parsed = cwtools_parser::parser::parse_string(
+            r#"
+            types = {
+                type[plain] = { path = "common/plain" }
+                type[direct] = { path = "common/direct" subtype[small] = { small = yes } }
+                type[nested] = { path = "common/nested" subtype[small] = { small = yes } }
+                type[shared] = { path = "common/shared" subtype[small] = { small = yes } }
+            }
+            single_alias[entry] = { scalar = { subtype[!small] = { b = int } } }
+            plain = { list = { scalar = { a = int } } }
+            direct = { a = int subtype[small] = { b = int } }
+            nested = { a = int list = single_alias_right[entry] }
+            shared = { list = single_alias_right[entry] }
+        "#,
+            &table,
+        );
+        let mut ruleset = crate::rules_converter::ast_to_ruleset(&parsed, &table);
+        crate::post_process::post_process(&mut ruleset);
+        ruleset.reindex();
+        let found = |name: &str| match &ruleset.root_rules[ruleset.type_rules_idx()[name]] {
+            RootRule::TypeRule(_, (RuleType::NodeRule { rules, .. }, _)) => {
+                ruleset.has_subtype_rules(rules)
+            }
+            other => panic!("expected the rules of a type, found {other:?}"),
+        };
+        assert!(!found("plain"));
+        assert!(["direct", "nested", "shared"].into_iter().all(found));
+    }
+
+    #[test]
     fn reference_rules_include_aliases_that_are_a_bare_type() {
         let table = cwtools_string_table::string_table::StringTable::new();
         let parsed = cwtools_parser::parser::parse_string(
@@ -2145,19 +2187,20 @@ fn build_rule_body_candidate_indexes(ruleset: &RuleSet) -> RuleBodyCandidateInde
         }
     }
 
+    /// Whether `body` has a `SubtypeRule` at any depth.
     fn add_body(
         body: &RuleBody,
         cache: &mut RuleBodyCandidateIndexCache,
         visited: &mut rustc_hash::FxHashSet<(usize, usize)>,
-    ) {
+    ) -> bool {
         if !visited.insert(identity(body)) {
-            return;
+            return cache.with_subtypes.contains_key(&identity(body));
         }
         index_body(body, cache);
-        if body
+        let mut with_subtypes = body
             .iter()
-            .any(|(rule, _)| matches!(rule, RuleType::SubtypeRule { .. }))
-        {
+            .any(|(rule, _)| matches!(rule, RuleType::SubtypeRule { .. }));
+        if with_subtypes {
             let flat: RuleBody = flatten_nested_subtype_rules(body).into();
             index_body(&flat, cache);
             cache
@@ -2165,20 +2208,26 @@ fn build_rule_body_candidate_indexes(ruleset: &RuleSet) -> RuleBodyCandidateInde
                 .insert(identity(body), (std::sync::Arc::clone(body), flat));
         }
         for (rule_type, _) in body.iter() {
-            add_rule(rule_type, cache, visited);
+            with_subtypes |= add_rule(rule_type, cache, visited);
         }
+        if with_subtypes {
+            cache
+                .with_subtypes
+                .insert(identity(body), std::sync::Arc::clone(body));
+        }
+        with_subtypes
     }
 
     fn add_rule(
         rule_type: &RuleType,
         cache: &mut RuleBodyCandidateIndexCache,
         visited: &mut rustc_hash::FxHashSet<(usize, usize)>,
-    ) {
+    ) -> bool {
         match rule_type {
             RuleType::NodeRule { rules, .. }
             | RuleType::ValueClauseRule { rules }
             | RuleType::SubtypeRule { rules, .. } => add_body(rules, cache, visited),
-            RuleType::LeafRule { .. } | RuleType::LeafValueRule { .. } => {}
+            RuleType::LeafRule { .. } | RuleType::LeafValueRule { .. } => false,
         }
     }
 
@@ -2199,7 +2248,7 @@ fn build_rule_body_candidate_indexes(ruleset: &RuleSet) -> RuleBodyCandidateInde
             RootRule::AliasRule(_, (rule_type, _))
             | RootRule::SingleAliasRule(_, (rule_type, _))
             | RootRule::TypeRule(_, (rule_type, _)) => {
-                add_rule(rule_type, &mut indexes, &mut visited)
+                add_rule(rule_type, &mut indexes, &mut visited);
             }
         }
     }

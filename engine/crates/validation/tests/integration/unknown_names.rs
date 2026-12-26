@@ -550,7 +550,7 @@ fn a_value_set_of_an_undeclared_subtype_still_defines_names() {
 }
 
 #[test]
-fn other_games_keep_nested_value_sets() {
+fn names_in_such_a_list_are_not_checked_in_other_games() {
     let body = "plain = { enable_equipments = { missing_equipment } }";
     assert!(tech_findings(body, Game::Eu4).is_empty());
 }

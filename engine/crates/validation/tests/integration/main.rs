@@ -30,6 +30,7 @@ mod log_modifiers;
 mod mathexpr_codes;
 mod misspelled_blocks;
 mod modifier_values;
+mod nested_subtypes;
 mod objecttypes_disambiguation;
 mod outer_names;
 mod position_resolver;

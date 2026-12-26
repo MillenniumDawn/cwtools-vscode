@@ -1,5 +1,4 @@
 use cwtools_error_codes as error_codes;
-use cwtools_game::constants::Game;
 use cwtools_game::scope_engine::ScopeContext;
 use cwtools_parser::ast::{Child, SourcePos};
 use cwtools_rules::rules_types::*;
@@ -220,9 +219,10 @@ pub(crate) fn merged_rules_for_type<'a>(
         .iter()
         .any(|(rt, _)| matches!(rt, RuleType::SubtypeRule { .. }));
     let active_subtype_names: FxHashSet<&str> = matched_subtype_names.iter().copied().collect();
-    // Flattening loses a nested subtype's condition, so an inactive value_set would take any name.
-    let inactive = |rule: &RuleType| {
-        ctx.game == Some(Game::Hoi4) && is_inactive_value_set(rule, type_def, &active_subtype_names)
+    let nested = NestedSubtypes {
+        ctx,
+        type_def,
+        active: &active_subtype_names,
     };
 
     let merged = if inner_has_subtype_rules {
@@ -247,9 +247,10 @@ pub(crate) fn merged_rules_for_type<'a>(
                                 merged.extend(subtype_rules.iter().map(zero_min));
                             }
                         }
-                        _ => merged.push(without_nested(rule, inactive)),
+                        _ => merged.push(rule.clone()),
                     }
                 }
+                nested.resolve(&mut merged);
                 merged
             },
         );
@@ -258,7 +259,7 @@ pub(crate) fn merged_rules_for_type<'a>(
         let extra_rules_needed = matched_subtype_indices
             .iter()
             .any(|&index| !type_def.subtypes[index].rules.is_empty())
-            || inner_rules.iter().any(|(rule, _)| nests(rule, inactive));
+            || ctx.ruleset.has_subtype_rules(inner_rules);
         if extra_rules_needed {
             let merged = memoized_merge(
                 ctx,
@@ -267,13 +268,11 @@ pub(crate) fn merged_rules_for_type<'a>(
                 &matched_subtype_indices,
                 false,
                 || {
-                    let mut merged: Vec<_> = inner_rules
-                        .iter()
-                        .map(|rule| without_nested(rule, inactive))
-                        .collect();
+                    let mut merged = inner_rules.to_vec();
                     for &index in &matched_subtype_indices {
                         merged.extend(type_def.subtypes[index].rules.iter().map(zero_min));
                     }
+                    nested.resolve(&mut merged);
                     merged
                 },
             );
@@ -306,13 +305,8 @@ fn memoized_merge(
     }
 
     let merged: Arc<[(RuleType, Options)]> = Arc::from(build());
+    index_built_body(ctx, &merged);
     let mut memo = ctx.subtype_merge_memo.borrow_mut();
-    if merged.len() > RULE_BODY_INDEX_MIN_RULES {
-        memo.indexes.insert(
-            (merged.as_ptr() as usize, merged.len()),
-            Arc::new(RuleBodyCandidateIndex::from_rules(&merged)),
-        );
-    }
     memo.entries.insert(key, Arc::clone(&merged));
     merged
 }
@@ -361,52 +355,59 @@ fn all_subtype_rules_union(
     v
 }
 
-/// Whether `rule` is a nested `subtype[...]` list of `value_set[...]` names that does not apply:
-/// `type_def` declares the subtype and `active` says the instance is not it.
-fn is_inactive_value_set(
-    rule: &RuleType,
-    type_def: &TypeDefinition,
-    active: &FxHashSet<&str>,
-) -> bool {
-    let RuleType::SubtypeRule {
-        name,
-        positive,
-        rules,
-    } = rule
-    else {
-        return false;
-    };
-    *positive != active.contains(name.as_str())
-        && type_def.subtypes.iter().any(|s| s.name == *name)
-        && rules.iter().all(|(rule, _)| {
-            matches!(
-                rule,
-                RuleType::LeafValueRule {
-                    right: NewField::VariableSetField(_)
+/// The `subtype[...]` rules inside the blocks of a type, such as the `option` of an HOI4 event, for
+/// an instance with the `active` subtypes.
+struct NestedSubtypes<'a> {
+    ctx: &'a ValidationCtx<'a>,
+    type_def: &'a TypeDefinition,
+    active: &'a FxHashSet<&'a str>,
+}
+
+impl NestedSubtypes<'_> {
+    /// Keeps only the nested rules that apply. `subtype[...]` rules of another type stay.
+    fn resolve(&self, rules: &mut [NewRule]) {
+        for (rule, _) in rules {
+            let (RuleType::NodeRule { rules: body, .. }
+            | RuleType::ValueClauseRule { rules: body }) = rule
+            else {
+                continue;
+            };
+            if self.ctx.ruleset.has_subtype_rules(body) {
+                let mut resolved = Vec::with_capacity(body.len());
+                self.extend(&mut resolved, body);
+                self.resolve(&mut resolved);
+                *body = resolved.into();
+                index_built_body(self.ctx, body);
+            }
+        }
+    }
+
+    fn extend(&self, resolved: &mut Vec<NewRule>, body: &[NewRule]) {
+        for rule in body {
+            match &rule.0 {
+                RuleType::SubtypeRule {
+                    name,
+                    positive,
+                    rules,
+                } if self.type_def.subtypes.iter().any(|s| s.name == *name) => {
+                    if *positive == self.active.contains(name.as_str()) {
+                        self.extend(resolved, rules);
+                    }
                 }
-            )
-        })
+                _ => resolved.push(rule.clone()),
+            }
+        }
+    }
 }
 
-/// Whether `rule` is a block with a direct child `pick` chooses.
-fn nests(rule: &RuleType, pick: impl Fn(&RuleType) -> bool) -> bool {
-    matches!(rule, RuleType::NodeRule { rules, .. } if rules.iter().any(|(rule, _)| pick(rule)))
-}
-
-/// `rule` without the direct children `pick` chooses.
-fn without_nested((rule, opts): &NewRule, pick: impl Fn(&RuleType) -> bool) -> NewRule {
-    let rule = match rule {
-        RuleType::NodeRule { left, rules } if nests(rule, &pick) => RuleType::NodeRule {
-            left: left.clone(),
-            rules: rules
-                .iter()
-                .filter(|(rule, _)| !pick(rule))
-                .cloned()
-                .collect(),
-        },
-        _ => rule.clone(),
-    };
-    (rule, opts.clone())
+/// Stores the candidate index of a wide body that a memo entry holds.
+fn index_built_body(ctx: &ValidationCtx, body: &RuleBody) {
+    if body.len() > RULE_BODY_INDEX_MIN_RULES {
+        let index = Arc::new(RuleBodyCandidateIndex::from_rules(body));
+        let identity = (body.as_ptr() as usize, body.len());
+        let mut memo = ctx.subtype_merge_memo.borrow_mut();
+        memo.indexes.insert(identity, index);
+    }
 }
 
 fn zero_min((rt, opts): &(RuleType, Options)) -> (RuleType, Options) {
