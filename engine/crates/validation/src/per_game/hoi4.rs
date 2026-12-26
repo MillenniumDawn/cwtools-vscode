@@ -7,6 +7,7 @@ pub(super) mod outer_names;
 pub(super) mod prefixed_names;
 pub(super) mod provinces;
 pub(super) mod scripted_gui;
+pub(super) mod unit_texts;
 mod unknown_operators;
 
 pub use provinces::{check_province_coverage, collect_province_list};
