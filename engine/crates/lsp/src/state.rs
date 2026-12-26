@@ -149,6 +149,8 @@ pub(crate) struct Config {
     pub(crate) ignore_dir_patterns: Vec<String>,
     pub(crate) ignored_error_codes: Vec<String>,
     pub(crate) rules_dir: Option<std::path::PathBuf>,
+    /// The client downloaded `rules_dir`, so the user cannot correct a mistake in it.
+    pub(crate) rules_managed: bool,
     pub(crate) defer_initial_scan: bool,
     pub(crate) scope_checks: bool,
     pub(crate) var_checks: bool,
@@ -178,6 +180,7 @@ impl Config {
             ignore_dir_patterns: Vec::new(),
             ignored_error_codes: Vec::new(),
             rules_dir: None,
+            rules_managed: false,
             defer_initial_scan: false,
             scope_checks,
             var_checks,

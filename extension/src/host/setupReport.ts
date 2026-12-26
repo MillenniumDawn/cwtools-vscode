@@ -1,5 +1,4 @@
 import { existsSync } from "fs";
-import * as path from "path";
 import * as vscode from "vscode";
 import { commands, env, l10n, window, workspace } from "vscode";
 import type { ExtensionContext, WorkspaceFolder } from "vscode";
@@ -7,7 +6,7 @@ import type { LanguageClient } from "vscode-languageclient/node";
 import { serverCommand } from "../common/serverCommandContract";
 import type { GameDetection } from "./detectGame";
 import { runGit } from "./engine";
-import { readRulesFolderSetting } from "./rulesSetup";
+import { managedRulesDir, readRulesFolderSetting } from "./rulesSetup";
 import {
 	renderNotStartedReport,
 	renderSetupReport,
@@ -71,7 +70,7 @@ async function clientFacts(
 	context: ExtensionContext,
 	setup: SetupReportContext,
 ): Promise<ClientFacts> {
-	const managedDir = path.join(setup.cacheDir, setup.language);
+	const managedDir = managedRulesDir(setup.cacheDir, setup.language);
 	const { setting, resolved, dir } = readRulesFolderSetting(
 		setup.workspaceFolder.uri.fsPath,
 		managedDir,
