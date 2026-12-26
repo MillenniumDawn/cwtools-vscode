@@ -1161,12 +1161,13 @@ foo = {
     assert!(!codes.contains(&"CW235".to_string()), "got: {:?}", codes);
 }
 
-/// A `foo` type whose body takes no fixed fields, so a modifier key falls through
-/// to the dynamic-modifier accept path.
+/// A `foo` type that takes modifiers, but none that a rule names, so a modifier key
+/// falls through to the dynamic-modifier accept path.
 const CONTENT_FREE_RULES: &str = r#"
 types = { type[foo] = { path = "game/common/foo" } }
 foo = {
     dummy = scalar
+    alias_name[modifier] = alias_match_left[modifier]
 }
 "#;
 
@@ -1244,7 +1245,9 @@ foo = {
     <unit> = {
         dummy = scalar
     }
+    alias_name[modifier] = alias_match_left[modifier]
 }
+alias[modifier:defense_factor] = float
 "#;
 
 #[test]
