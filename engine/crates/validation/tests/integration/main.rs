@@ -43,6 +43,7 @@ mod scoped_flags;
 mod scripted_effect_params;
 mod scripted_gui_names;
 mod seg_codes;
+mod short_forms;
 mod stellaris_config;
 mod structural_codes;
 mod subtype_cardinality;
