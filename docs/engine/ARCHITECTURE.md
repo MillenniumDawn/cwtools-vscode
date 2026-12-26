@@ -169,9 +169,11 @@ added to the cache is then a compile error on the side that ignores it, rather
 than a check that quietly answers differently in the editor: CW113 was dead in
 the LSP for as long as it was because the load dropped `file_paths` (#283), and
 `var_names` is still deliberately unrouted there (#306). The file index CW113
-resolves against is built on both sides by `driver::build_file_index`, over the
-workspace root and the base game together, and only when base-game data is
-present. Half an index would flag every reference into vanilla content.
+resolves against is built on both sides by
+`driver::build_file_index_with_vanilla_shadow`, over the workspace root and the
+base game together. Without base-game data the editor fills it with the mod's
+files alone, which is enough to complete a path. CW113 stays off then, since half
+an index would flag every reference into vanilla content.
 
 Both front ends validate an `inline_script` call site against the mod's
 `common/inline_scripts` bodies (CW274 and the body's own diagnostics). `Session`

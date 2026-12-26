@@ -169,7 +169,7 @@ async fn watched_batch_ignored_not_inserted_into_file_index() {
         let mut info = backend.state.info_service.write();
         Arc::make_mut(&mut info.type_index)
             .file_index
-            .insert("dummy.txt");
+            .add_paths(["dummy.txt"]);
     }
     let mut changes = std::collections::HashSet::new();
     changes.insert(ignored_uri.clone());
@@ -220,7 +220,7 @@ async fn watched_batch_province_map_stays_out_of_the_file_index() {
         let mut info = backend.state.info_service.write();
         Arc::make_mut(&mut info.type_index)
             .file_index
-            .insert("dummy.txt");
+            .add_paths(["dummy.txt"]);
     }
 
     backend
@@ -251,7 +251,7 @@ async fn watched_batch_resources_update_only_the_file_index() {
         let mut info = backend.state.info_service.write();
         Arc::make_mut(&mut info.type_index)
             .file_index
-            .insert("dummy.txt");
+            .add_paths(["dummy.txt"]);
     }
     let revision = || backend.state.info_revision.load(Ordering::Relaxed);
     let indexed = || {
@@ -461,7 +461,7 @@ async fn watched_resource_resave_keeps_the_index_snapshot() {
         let mut info = backend.state.info_service.write();
         Arc::make_mut(&mut info.type_index)
             .file_index
-            .insert("dummy.txt");
+            .add_paths(["dummy.txt"]);
     }
     let revision = || backend.state.info_revision.load(Ordering::Relaxed);
     let created = std::collections::HashSet::from([uri.clone()]);
@@ -508,9 +508,9 @@ async fn watched_lower_only_resource_create_claims_ownership() {
 
     {
         let index = &backend.state.info_service.read().type_index.file_index;
-        assert!(index.contains("gfx/base.dds"));
+        assert_eq!(index.paths().collect::<Vec<_>>(), ["gfx/Base.dds"]);
         assert!(
-            index.is_workspace_claimed("gfx/base.dds"),
+            index.is_workspace_claimed("gfx/Base.dds"),
             "the create must claim the lower-only path, not just leave the key"
         );
     }
@@ -521,11 +521,12 @@ async fn watched_lower_only_resource_create_claims_ownership() {
         .process_watched_batch(Default::default(), vec![uri])
         .await;
     let index = &backend.state.info_service.read().type_index.file_index;
-    assert!(
-        index.contains("gfx/base.dds"),
+    assert_eq!(
+        index.paths().collect::<Vec<_>>(),
+        ["gfx/base.dds"],
         "the base game keeps the path visible"
     );
-    assert!(!index.is_workspace_claimed("gfx/base.dds"));
+    assert!(!index.is_workspace_owned("gfx/base.dds"));
 }
 
 /// The file index ignores case, so a rename that only changes case reaches the batch
@@ -872,7 +873,7 @@ async fn watched_batch_skips_resources_under_the_excluded_root_folder() {
         let mut info = backend.state.info_service.write();
         Arc::make_mut(&mut info.type_index)
             .file_index
-            .insert("dummy.txt");
+            .add_paths(["dummy.txt"]);
     }
 
     let changes = [&skipped, &nested]
@@ -909,7 +910,7 @@ async fn watched_batch_ignored_dir_not_inserted_into_file_index() {
         let mut info = backend.state.info_service.write();
         Arc::make_mut(&mut info.type_index)
             .file_index
-            .insert("dummy.txt");
+            .add_paths(["dummy.txt"]);
     }
     let mut changes = std::collections::HashSet::new();
     changes.insert(ignored_uri.clone());

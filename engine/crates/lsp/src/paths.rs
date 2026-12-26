@@ -358,15 +358,19 @@ pub(crate) fn is_scripted_loc_file(uri: &str) -> bool {
         .any(|dir| cwtools_info::path_contains_segment(&path, dir))
 }
 
+/// The extension of the file `uri` names, as [`std::path::Path::extension`] gives it, but cheap
+/// enough to ask for every file of the game. Path completion does.
+fn extension(uri: &str) -> Option<&str> {
+    let (stem, extension) = uri.rsplit('/').next()?.rsplit_once('.')?;
+    (!stem.is_empty()).then_some(extension)
+}
+
 pub(crate) fn has_loc_ext(uri: &str) -> bool {
-    std::path::Path::new(uri)
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(cwtools_file_manager::is_loc_ext)
+    extension(uri).is_some_and(cwtools_file_manager::is_loc_ext)
 }
 
 pub(crate) fn is_cwt_file(uri: &str) -> bool {
-    uri.to_ascii_lowercase().ends_with(".cwt")
+    extension(uri).is_some_and(|extension| extension.eq_ignore_ascii_case("cwt"))
 }
 
 /// A file discovery indexes by path only. `.cwt` classifies as a resource too, but the rules lint owns it.
@@ -387,14 +391,11 @@ pub(crate) fn is_stray_loc_file(uri: &str) -> bool {
 }
 
 pub(crate) fn is_script_file(uri: &str) -> bool {
-    std::path::Path::new(uri)
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|ext| {
-            cwtools_file_manager::SCRIPT_EXTENSIONS
-                .iter()
-                .any(|script_ext| ext.eq_ignore_ascii_case(script_ext))
-        })
+    extension(uri).is_some_and(|extension| {
+        cwtools_file_manager::SCRIPT_EXTENSIONS
+            .iter()
+            .any(|script| extension.eq_ignore_ascii_case(script))
+    })
 }
 
 /// Locate the `$KEY$` loc-reference token under the cursor in a loc line, as the key plus its
@@ -689,6 +690,8 @@ mod tests {
             "file:///mod/localisation/test.yml",
             "file:///rules/test.cwt",
             "file:///mod/readme.md",
+            "file:///mod/.txt",
+            "file:///mod/notes.txt/LICENSE",
         ] {
             assert!(!is_script_file(uri), "{uri}");
         }

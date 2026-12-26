@@ -95,7 +95,7 @@ fn file_index_over_budget(
     _: &[std::path::PathBuf],
     _: &[String],
     _: &[String],
-    _: &[String],
+    _: Option<&[String]>,
     _: Option<&cwtools_file_manager::file_manager::LayerShadow>,
 ) -> std::result::Result<cwtools_info::FileIndex, cwtools_file_manager::file_manager::FileError> {
     Err(cwtools_file_manager::file_manager::FileError::FileCountBudget("budget-exceeded".into()))

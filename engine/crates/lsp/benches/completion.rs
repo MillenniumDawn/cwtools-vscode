@@ -478,7 +478,7 @@ fn bench_completion_candidate_filtering(c: &mut Criterion) {
     let rule = |right| vec![(RuleType::LeafValueRule { right }, Options::default())];
     let file_rules = rule(NewField::FilepathField {
         prefix: Some("common/ships/".to_string()),
-        extension: Some("txt".to_string()),
+        extension: Some(".txt".to_string()),
     });
     let icon_rules = rule(NewField::IconField("gfx/interface/icons".to_string()));
     let enum_rules = rule(NewField::ValueField(ValueType::Enum(

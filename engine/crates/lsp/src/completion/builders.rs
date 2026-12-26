@@ -1403,90 +1403,49 @@ pub(crate) fn enum_member_detail(
     (in_static || in_dynamic).then(|| format!("enum {}", id))
 }
 
-fn normalized_path_part(value: &str) -> String {
-    value
-        .replace('\\', "/")
-        .trim_start_matches('/')
-        .to_ascii_lowercase()
+/// What stands in `path` between the `prefix` and the `extension` that a rule adds to a value.
+fn path_value<'a>(path: &'a str, prefix: &str, extension: &str) -> Option<&'a str> {
+    let rest = cwtools_info::strip_prefix_ignore_case(path, prefix)?;
+    let (value, end) = rest.split_at_checked(rest.len().checked_sub(extension.len())?)?;
+    (!value.is_empty() && end.eq_ignore_ascii_case(extension)).then_some(value)
 }
 
+/// The values that name a file where a rule adds `prefix` and `extension` to them. A rule that
+/// adds neither wants a texture, a sound or the like, so script, localisation and the files
+/// that stand in no folder are left out.
 fn filepath_values<'a>(
     index: &'a cwtools_info::FileIndex,
     prefix: Option<&str>,
     extension: Option<&str>,
     flt: &mut BuildFilter,
 ) -> Vec<&'a str> {
-    let prefix = prefix
-        .map(normalized_path_part)
-        .unwrap_or_default()
-        .trim_end_matches('/')
-        .to_string();
-    let extension = extension
-        .filter(|extension| !extension.is_empty())
-        .map(|extension| {
-            format!(
-                ".{}",
-                extension.trim_start_matches('.').to_ascii_lowercase()
-            )
-        })
-        .unwrap_or_default();
-    let mut values: Vec<&str> = index
+    let prefix = prefix.unwrap_or_default();
+    let extension = extension.unwrap_or_default();
+    let is_asset = prefix.is_empty() && extension.is_empty();
+    index
         .paths()
-        .filter_map(|path| {
-            let mut value = path.as_str();
-            if !prefix.is_empty() {
-                value = value.strip_prefix(&prefix)?;
-                if !value.starts_with('/') {
-                    return None;
-                }
-            }
-            if !extension.is_empty() {
-                value = value.strip_suffix(&extension)?;
-            }
-            let value = value.trim_start_matches('/');
-            if value.is_empty() || !flt.admit(value) {
-                return None;
-            }
-            Some(value)
-        })
-        .collect();
-    values.sort_unstable();
-    values.dedup();
-    values
+        .filter_map(|path| path_value(path, prefix, extension))
+        .filter(|value| flt.admit(value))
+        .filter(|value| !is_asset || (value.contains('/') && crate::paths::is_resource_file(value)))
+        .collect()
 }
 
+/// The values that name an image below `folder`.
 fn icon_values<'a>(
     index: &'a cwtools_info::FileIndex,
     folder: &str,
     flt: &mut BuildFilter,
 ) -> Vec<&'a str> {
-    let prefix = normalized_path_part(folder)
-        .trim_end_matches('/')
-        .to_string();
-    let mut values: Vec<&str> = index
+    let prefix = format!("{}/", folder.replace('\\', "/").trim_matches('/'));
+    index
         .paths()
         .filter_map(|path| {
-            let mut value = path.as_str();
-            if !prefix.is_empty() {
-                value = value.strip_prefix(&prefix)?;
-                if !value.starts_with('/') {
-                    return None;
-                }
-                value = value.trim_start_matches('/');
-            }
-            let extension = [".dds", ".tga", ".png"]
+            [".dds", ".tga", ".png"]
                 .into_iter()
-                .find(|extension| value.ends_with(extension))?;
-            let value = value.strip_suffix(extension)?;
-            if value.is_empty() || !flt.admit(value) {
-                return None;
-            }
-            Some(value)
+                .find_map(|extension| path_value(path, &prefix, extension))
         })
-        .collect();
-    values.sort_unstable();
-    values.dedup();
-    values
+        .filter(|value| flt.admit(value))
+        .collect()
 }
 
 static NO_LOC_KEYS: LazyLock<HashSet<String>> = LazyLock::new(HashSet::new);
@@ -2276,8 +2235,8 @@ mod resolve_data_tests {
         let mut filepath_filter = BuildFilter::new("no_such_candidate");
         let paths = filepath_values(
             &index,
-            Some("common/ships"),
-            Some("txt"),
+            Some("common/ships/"),
+            Some(".txt"),
             &mut filepath_filter,
         );
         assert!(paths.is_empty());
@@ -2533,7 +2492,7 @@ mod resolve_data_tests {
 
     #[test]
     fn filepath_value_completion_quotes_and_filters_paths() {
-        let (_root, info) = file_completion_info(&[
+        let info = file_completion_info(&[
             "common/ships/alpha.txt",
             "common/ships/with space.TXT",
             "common/shipyard/wrong.txt",
@@ -2567,7 +2526,7 @@ mod resolve_data_tests {
 
     #[test]
     fn icon_value_completion_deduplicates_stems_and_quotes_spaces() {
-        let (_root, info) = file_completion_info(&[
+        let info = file_completion_info(&[
             "gfx/interface/icons/alpha.dds",
             "gfx/interface/icons/alpha.png",
             "gfx/interface/icons/with space.tga",
@@ -3000,57 +2959,85 @@ mod resolve_data_tests {
         assert_eq!(actual, expected);
     }
 
-    fn file_completion_info(paths: &[&str]) -> (tempfile::TempDir, InfoService) {
-        let root = tempfile::tempdir().unwrap();
-        for path in paths {
-            let path = root.path().join(path);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, "").unwrap();
-        }
+    fn file_completion_info(paths: &[&str]) -> InfoService {
         let mut info = InfoService::new();
         Arc::make_mut(&mut info.type_index)
             .file_index
-            .add_root(root.path());
-        (root, info)
+            .add_paths(paths.iter().copied());
+        info
     }
 
     #[test]
     fn filepath_and_icon_values_follow_validation_shapes() {
-        let root = tempfile::tempdir().unwrap();
-        for path in [
-            "common/ships/alpha.txt",
-            "common/ships/nested/beta.TXT",
-            "common/ships/with space.txt",
-            "common/shipyard/not-a-ship.txt",
-            "gfx/interface/icons/alpha.dds",
-            "gfx/interface/icons/alpha.png",
-            "gfx/interface/icons/nested/beta.tga",
-            "gfx/interface/iconography/wrong.dds",
-        ] {
-            let path = root.path().join(path);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, "").unwrap();
-        }
         let mut index = cwtools_info::FileIndex::new();
-        index.add_root(root.path());
-        let mut file_filter = BuildFilter::new("");
+        index.add_paths([
+            "common/ships/Alpha.txt",
+            "Common/ships/nested/Beta.TXT",
+            "common/ships/with space.txt",
+            "common/ships/.txt",
+            "common/shipyard/not-a-ship.txt",
+            "gfx/interface/icons/Alpha.dds",
+            "gfx/interface/icons/Alpha.png",
+            "gfx/interface/Icons/nested/Beta.tga",
+            "gfx/interface/icons/job_Farmer.dds",
+            "gfx/interface/icons/notes.txt",
+            "gfx/interface/iconography/wrong.dds",
+        ]);
+        let mut flt = BuildFilter::new("");
+        let mut paths = |prefix: &str, extension: Option<&str>| {
+            let mut values = filepath_values(&index, Some(prefix), extension, &mut flt);
+            values.sort_unstable();
+            values
+        };
+        assert_eq!(
+            paths("common/ships/", Some(".txt")),
+            ["Alpha", "nested/Beta", "with space"]
+        );
+        assert_eq!(
+            paths("common/", None),
+            [
+                "ships/.txt",
+                "ships/Alpha.txt",
+                "ships/nested/Beta.TXT",
+                "ships/with space.txt",
+                "shipyard/not-a-ship.txt",
+            ],
+            "a folder may ask for script"
+        );
+        assert_eq!(
+            paths("gfx/interface/icons/job_", Some(".dds")),
+            ["Farmer"],
+            "the prefix can be the start of the file's name"
+        );
+        let mut icons = icon_values(&index, "gfx\\interface\\icons\\", &mut flt);
+        icons.sort_unstable();
+        assert_eq!(icons, ["Alpha", "Alpha", "job_Farmer", "nested/Beta"]);
+        assert_eq!(flt.dropped(), 0);
+    }
 
-        assert_eq!(
-            filepath_values(
-                &index,
-                Some("common/ships/"),
-                Some(".txt"),
-                &mut file_filter,
-            ),
-            vec!["alpha", "nested/beta", "with space"]
-        );
-        assert_eq!(file_filter.dropped(), 0);
-        let mut icon_filter = BuildFilter::new("");
-        assert_eq!(
-            icon_values(&index, "gfx\\interface\\icons\\", &mut icon_filter),
-            vec!["alpha", "nested/beta"]
-        );
-        assert_eq!(icon_filter.dropped(), 0);
+    #[test]
+    fn a_path_without_folder_or_extension_names_an_asset() {
+        let mut index = cwtools_info::FileIndex::new();
+        let assets = [
+            "gfx/FX/button.lua",
+            "gfx/Flags/GER.tga",
+            "gfx/models/tank.mesh",
+            "sound/Shot.wav",
+        ];
+        index.add_paths(assets);
+        index.add_paths([
+            "README.md",
+            "common/ideas/GER.txt",
+            "gfx/models/tank.asset",
+            "interface/goals.GFX",
+            "localisation/english/ideas_l_english.yml",
+            "map/definition.csv",
+            "thumbnail.png",
+            "tools/rules.cwt",
+        ]);
+        let mut values = filepath_values(&index, None, None, &mut BuildFilter::new(""));
+        values.sort_unstable();
+        assert_eq!(values, assets);
     }
 
     #[test]

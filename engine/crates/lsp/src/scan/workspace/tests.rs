@@ -434,7 +434,7 @@ async fn file_index_budget_failure_retries_quiet_scan_after_resources_removed() 
         parents: &[std::path::PathBuf],
         ignore_files: &[String],
         ignore_dirs: &[String],
-        vanilla_paths: &[String],
+        vanilla_paths: Option<&[String]>,
         shadow: Option<&cwtools_file_manager::file_manager::LayerShadow>,
     ) -> Result<cwtools_info::FileIndex, FileError> {
         let config = FileManagerConfig {
@@ -462,7 +462,7 @@ async fn file_index_budget_failure_retries_quiet_scan_after_resources_removed() 
             ignore_dirs,
             cwtools_driver::VanillaFiles::Cached(
                 cwtools_game::constants::Game::Hoi4,
-                Cow::Borrowed(vanilla_paths),
+                Cow::Borrowed(vanilla_paths.unwrap()),
             ),
             false,
             shadow,
@@ -624,7 +624,7 @@ async fn test_pass2_snapshot_preserves_concurrent_info_service_mutation() {
         let mut info = state.info_service.write();
         Arc::make_mut(&mut info.type_index)
             .file_index
-            .insert("concurrent.txt");
+            .add_paths(["concurrent.txt"]);
     })
     .await;
 

@@ -194,10 +194,7 @@ fn owned_cached_spellings_move_without_copying() {
         None,
     )
     .unwrap();
-    let after: HashSet<usize> = index
-        .paths_exact()
-        .map(|path| path.as_ptr() as usize)
-        .collect();
+    let after: HashSet<usize> = index.paths().map(|path| path.as_ptr() as usize).collect();
     assert_eq!(
         before, after,
         "owned cached spellings must move into the exact-case index, not be copied"

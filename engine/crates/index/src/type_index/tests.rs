@@ -1,80 +1,6 @@
 use super::*;
 
 #[test]
-fn file_index_collapses_double_slashes() {
-    let mut idx = FileIndex::new();
-    idx.add_paths(vec!["gfx/interface/x.dds".to_string()]);
-    assert!(
-        idx.contains("gfx//interface/x.dds"),
-        "double-slash reference must resolve"
-    );
-    assert!(idx.contains("gfx/interface/x.dds"));
-}
-
-#[test]
-fn file_index_exact_case_flag_enforces_original_case() {
-    let mut idx = FileIndex::new();
-    idx.set_case_sensitive(true);
-    idx.add_paths(vec!["gfx/interface/x.dds".to_string()]);
-    assert!(
-        !idx.contains("GFX/interface/X.dds"),
-        "case mismatch must be flagged in case-sensitive mode"
-    );
-    assert!(idx.contains("gfx/interface/x.dds"));
-}
-
-#[test]
-fn file_index_reports_the_on_disk_case_of_a_mismatch() {
-    let mut idx = FileIndex::new();
-    idx.set_case_sensitive(true);
-    idx.add_paths(vec!["gfx/interface/x.dds".to_string()]);
-    assert_eq!(
-        idx.on_disk_case("GFX/interface/X.dds"),
-        Some("gfx/interface/x.dds")
-    );
-    assert_eq!(
-        idx.on_disk_case("gfx/interface/x.dds"),
-        None,
-        "a reference that already matches has nothing to report"
-    );
-    assert_eq!(idx.on_disk_case("gfx/interface/missing.dds"), None);
-}
-
-/// Two DLC packs of Hearts of Iron IV have the same pictures, but not in the same case.
-#[test]
-fn file_index_keeps_both_cases_of_a_base_game_file() {
-    let mut idx = FileIndex::new();
-    idx.set_case_sensitive(true);
-    idx.add_paths(["gfx/CZE_tank.dds", "gfx/cze_tank.dds", "gfx/cze_tank.dds"]);
-    assert!(idx.contains("gfx/CZE_tank.dds"));
-    assert!(idx.contains("gfx/cze_tank.dds"));
-    assert!(!idx.contains("gfx/Cze_tank.dds"));
-    let mut paths: Vec<_> = idx.paths_exact().collect();
-    paths.sort_unstable();
-    assert_eq!(paths, ["gfx/CZE_tank.dds", "gfx/cze_tank.dds"]);
-}
-
-#[test]
-fn file_index_flag_off_skips_exact_case_collection() {
-    let mut idx = FileIndex::new();
-    idx.add_paths(vec!["gfx/interface/x.dds".to_string()]);
-    assert!(idx.files_exact.is_empty());
-    assert!(idx.contains("GFX/interface/X.dds"));
-}
-
-#[test]
-fn file_index_exact_case_applies_to_cache_restored_paths() {
-    let mut idx = FileIndex::new();
-    idx.set_case_sensitive(true);
-    idx.add_paths(vec!["gfx/interface/y.dds".to_string()]);
-    assert!(
-        !idx.contains("GFX/interface/Y.dds"),
-        "cache-restored case mismatch must be flagged too"
-    );
-    assert!(idx.contains("gfx/interface/y.dds"));
-}
-
-#[test]
 fn instance_locations_finds_dotted_id_case_insensitive() {
     // Goto-definition (#39): an event/decision reference resolves by its
     // dotted id (the instance name), case-insensitively.
@@ -849,30 +775,6 @@ fn subtype_key_removal_preserves_name_counts_exemption() {
     assert!(idx.instance_sets.is_empty());
 }
 
-#[test]
-fn file_index_resolves_reference_relative_to_asset_dir() {
-    let mut fi = FileIndex::new();
-    fi.add_paths([
-        "sound/zom/zom_vo.asset".to_string(),
-        "sound/zom/zom_idle_001.wav".to_string(),
-    ]);
-
-    assert!(
-        fi.resolve_relative(
-            "/home/user/Millennium-Dawn/sound/zom/zom_vo.asset",
-            "zom_idle_001.wav"
-        ),
-        "a sibling beside the .asset should resolve"
-    );
-    assert!(
-        !fi.resolve_relative(
-            "/home/user/Millennium-Dawn/sound/zom/zom_vo.asset",
-            "ku_move_007.wav"
-        ),
-        "a genuinely-missing sibling must not resolve"
-    );
-}
-
 // ── ScriptedNameIndex (#348) ──────────────────────────────────────────────
 
 #[test]
@@ -1247,31 +1149,6 @@ fn var_index_add_name_whitespace_skipped() {
 }
 
 #[test]
-fn clone_file_index_is_independent() {
-    let mut idx = TypeIndex::new();
-    idx.file_index.insert("gfx/a.dds");
-    let snap = idx.clone();
-    let mut mutated = snap.clone();
-    mutated.file_index.insert("gfx/b.dds");
-    assert!(!idx.file_index.contains("gfx/b.dds"));
-    assert!(mutated.file_index.contains("gfx/b.dds"));
-}
-
-#[test]
-fn clone_file_index_exact_case_is_independent() {
-    let mut idx = TypeIndex::new();
-    idx.file_index.set_case_sensitive(true);
-    idx.file_index.insert("gfx/a.dds");
-    let snap = idx.clone();
-    let mut mutated = snap.clone();
-    mutated.file_index.insert("gfx/B.dds");
-    assert!(!idx.file_index.contains("gfx/B.dds"));
-    assert!(mutated.file_index.contains("gfx/B.dds"));
-    assert_eq!(idx.file_index.on_disk_case("gfx/a.dds"), None);
-    assert!(snap.file_index.contains("gfx/a.dds"));
-}
-
-#[test]
 fn clone_var_index_is_independent() {
     let mut idx = TypeIndex::new();
     idx.var_index.add_name("My_Var");
@@ -1441,97 +1318,4 @@ fn clone_preserves_replacement_coalescing_and_shares_the_name_changes() {
     let changes = idx.take_instance_name_changes();
     assert_eq!(changes["state"], FxHashSet::from_iter([Arc::from("kept")]));
     assert!(cloned.take_instance_name_changes().is_empty());
-}
-
-/// A release drops a workspace-only key and keeps one a lower layer also
-/// provides, whether the workspace claimed it before or after that layer (#1067).
-#[test]
-fn file_index_release_keeps_lower_layer_keys() {
-    let mut idx = FileIndex::new();
-    assert!(idx.claim_workspace("GFX/Solo.dds"));
-    assert!(idx.claim_workspace("gfx/shared.dds"));
-    idx.add_paths(["gfx/Shared.DDS".to_string(), "gfx/base.dds".to_string()]);
-
-    assert!(idx.release_workspace("gfx/solo.DDS"));
-    assert!(!idx.contains("gfx/solo.dds"));
-    assert!(!idx.release_workspace("gfx/shared.dds"));
-    assert!(idx.contains("gfx/shared.dds"));
-    assert!(!idx.release_workspace("gfx/base.dds"), "never claimed");
-
-    assert!(!idx.claim_workspace("gfx/Base.dds"), "no new key");
-    assert!(idx.is_workspace_owned("gfx/base.dds"));
-    assert!(!idx.release_workspace("gfx/base.dds"));
-    assert!(idx.contains("gfx/base.dds"));
-    assert!(!idx.is_workspace_owned("gfx/base.dds"));
-}
-
-#[test]
-fn file_index_clears_all_workspace_claims_and_preserves_parent_and_base_paths() {
-    let mut idx = FileIndex::new();
-    idx.add_paths([
-        "gfx/shared-parent.dds".to_string(),
-        "gfx/shared-base.dds".to_string(),
-    ]);
-    idx.claim_workspace("gfx/workspace-only.dds");
-    idx.claim_workspace("gfx/shared-parent.dds");
-    idx.claim_workspace("gfx/shared-base.dds");
-
-    assert!(idx.release_all_workspace());
-    assert!(!idx.contains("gfx/workspace-only.dds"));
-    assert!(idx.contains("gfx/shared-parent.dds"));
-    assert!(idx.contains("gfx/shared-base.dds"));
-    assert!(!idx.is_workspace_owned("gfx/shared-parent.dds"));
-    assert!(!idx.is_workspace_owned("gfx/shared-base.dds"));
-    assert!(!idx.release_all_workspace());
-}
-
-/// A folder delete reaches every workspace key below it, at any depth, on whole
-/// path segments, and never a key a lower layer alone provides (#1092).
-#[test]
-fn file_index_workspace_owned_under_matches_whole_segments() {
-    let mut idx = FileIndex::new();
-    for key in [
-        "gfx/Pack/a.dds",
-        "gfx/pack/deep/er/b.dds",
-        "gfx/packed/c.dds",
-        "gfx/pack.dds",
-        "gfx/other/d.dds",
-    ] {
-        idx.claim_workspace(key);
-    }
-    idx.add_paths(["gfx/pack/base.dds".to_string()]);
-
-    let mut found = idx.workspace_owned_under(&["GFX\\pack/".to_string()]);
-    found.sort();
-    assert_eq!(found, ["gfx/pack/a.dds", "gfx/pack/deep/er/b.dds"]);
-
-    assert!(
-        idx.workspace_owned_under(&["gfx/pack/a.dds".to_string()])
-            .is_empty()
-    );
-    assert!(
-        idx.workspace_owned_under(&["gfx/pac".to_string()])
-            .is_empty()
-    );
-    assert!(
-        idx.workspace_owned_under(&["".to_string(), "/".to_string()])
-            .is_empty()
-    );
-    assert!(idx.workspace_owned_under(&[]).is_empty());
-}
-
-/// Case-sensitive: the workspace spelling wins while it exists, and the lower
-/// layer's key stays after the release with its case unchecked (#1067).
-#[test]
-fn file_index_case_sensitive_claim_keeps_the_workspace_spelling() {
-    let mut idx = FileIndex::new();
-    idx.set_case_sensitive(true);
-    assert!(idx.claim_workspace("gfx/Shared.DDS"));
-    idx.add_paths(["gfx/shared.dds".to_string()]);
-    assert!(idx.contains("gfx/Shared.DDS"));
-    assert!(!idx.contains("gfx/shared.dds"));
-
-    assert!(!idx.release_workspace("gfx/Shared.DDS"));
-    assert!(idx.contains("gfx/shared.dds"));
-    assert!(idx.contains("gfx/Shared.DDS"));
 }

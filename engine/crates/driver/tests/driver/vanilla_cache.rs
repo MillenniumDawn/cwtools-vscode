@@ -158,14 +158,23 @@ fn integrated_dlc_filepaths_resolve_live_and_from_cache() {
 fn vanilla_cache_aux_preserves_original_case_file_paths() {
     // The cache must store on-disk case so a later case-sensitive run can enforce
     // it against base-game files too.
-    let tmp = write_tree(&[("gfx/test/Icon.DDS", "")]);
+    let tmp = write_tree(&[
+        ("gfx/test/Icon.DDS", ""),
+        // Two packs may bring the same picture in another case.
+        ("dlc/dlc001/dlc001.dlc", "path = dlc/dlc001/"),
+        ("dlc/dlc001/gfx/CZE_tank.dds", ""),
+        ("dlc/dlc002/dlc002.dlc", "path = dlc/dlc002/"),
+        ("dlc/dlc002/gfx/cze_tank.dds", ""),
+    ]);
     let aux = build_vanilla_cache_aux(tmp.path(), &cwtools_index::TypeIndex::default(), None, None)
         .unwrap();
-    assert!(
-        aux.file_paths.contains(&"gfx/test/Icon.DDS".to_string()),
-        "cache must store original on-disk case, got: {:?}",
-        aux.file_paths
-    );
+    for path in ["gfx/test/Icon.DDS", "gfx/CZE_tank.dds", "gfx/cze_tank.dds"] {
+        assert!(
+            aux.file_paths.iter().any(|known| known == path),
+            "cache must store original on-disk case, got: {:?}",
+            aux.file_paths
+        );
+    }
 }
 
 // ── auto-managed vanilla cache ───────────────────────────────────────────────
