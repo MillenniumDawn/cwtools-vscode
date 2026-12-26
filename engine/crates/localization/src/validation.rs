@@ -367,7 +367,7 @@ mod tests {
 
         assert!(
             file.entries[0].invalid_char_column.is_some(),
-            "parser should have set error_range for out-of-range char"
+            "the parser should note the column of an out-of-range char"
         );
 
         let keys = LocKeySet::default();
@@ -391,7 +391,7 @@ mod tests {
 
         assert!(
             file.entries[0].invalid_char_column.is_none(),
-            "valid chars should not set error_range"
+            "valid chars should note no column"
         );
 
         let keys = LocKeySet::default();
