@@ -506,24 +506,30 @@ fn can_be_one_name(index: &TypeIndex, namespace: &str, known: &str, name: &str) 
     if let Some((start, _)) = known.split_once('[') {
         return starts_with_ci(name, start);
     }
-    // `my_flag@ROOT`, indexed as `my_flag@`, can be `my_flagGER`. Other names have lost their `@`.
-    let covers = |scoped: &str, text: &str| {
-        let stem = if namespace.ends_with("_flag") {
-            scoped.strip_suffix('@')
-        } else {
-            Some(scoped)
-        };
-        stem.filter(|stem| starts_with_ci(text, stem))
-            .is_some_and(|stem| is_tag_or_id(index, &text[stem.len()..]))
+    if name.eq_ignore_ascii_case(known) {
+        return true;
+    }
+    // What `text` has behind `stem`.
+    let rest = |stem: &str, text: &str| {
+        starts_with_ci(text, stem).then(|| text[stem.len()..].to_ascii_uppercase())
     };
-    name.eq_ignore_ascii_case(known) || covers(known, name) || covers(name, known)
-}
-
-/// Whether `text` is what the game puts in place of a scope after an `@`: a country tag or an ID.
-fn is_tag_or_id(index: &TypeIndex, text: &str) -> bool {
-    let tags = &index.complex_enum_values;
-    tags.contains(COUNTRY_TAGS, &text.to_ascii_uppercase())
-        || (!text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()))
+    let is_tag = |text: String| index.complex_enum_values.contains(COUNTRY_TAGS, &text);
+    if !namespace.ends_with("_flag") {
+        // These have lost their `@`, so `members_@ROOT` is `members_`, but `members2` is no
+        // `members`.
+        let goes_on = |stem: &str, text: &str| stem.ends_with('_') && starts_with_ci(text, stem);
+        return goes_on(known, name)
+            || goes_on(name, known)
+            || rest(known, name).is_some_and(is_tag);
+    }
+    // `my_flag@ROOT`, indexed as `my_flag@`, can be `my_flagGER` or `my_flag12`.
+    let covers = |scoped: &str, text: &str| {
+        let rest = scoped.strip_suffix('@').and_then(|stem| rest(stem, text));
+        rest.is_some_and(|rest| {
+            (!rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit())) || is_tag(rest)
+        })
+    };
+    covers(known, name) || covers(name, known)
 }
 
 fn without_global(array: &str) -> &str {

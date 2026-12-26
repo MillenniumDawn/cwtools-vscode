@@ -20,6 +20,8 @@ enums = {
 }
 alias[effect:set_country_flag] = value_set[country_flag]
 alias[effect:clr_country_flag] = value[country_flag]
+alias[effect:add_to_array] = { value_set[array] = scalar }
+alias[effect:clear_array] = value[array]
 scripted_effect = { alias_name[effect] = alias_match_left[effect] }
 "#;
 
@@ -29,9 +31,14 @@ fn reads(flag: &str) -> String {
 
 /// The findings for a script that reads the flag `read`, where another script sets only `set`.
 fn errors(set: &str, read: &str) -> Vec<ValidationError> {
+    errors_of(&format!("e = {{ set_country_flag = {set} }}"), &reads(read))
+}
+
+/// The findings for the script `reader`, where only `setter` sets anything.
+fn errors_of(setter: &str, reader: &str) -> Vec<ValidationError> {
     let (table, mut rules) = ruleset(RULES);
     rules.reindex();
-    let setter = parse_string(&format!("e = {{ set_country_flag = {set} }}"), &table);
+    let setter = parse_string(setter, &table);
     let flags = collect_variables_and_value_sets(&setter, &rules, &table, None).value_sets;
     let tags = HashMap::from([("country_tags".to_string(), vec!["GER".to_string()])]);
     let mut index = TypeIndex::new();
@@ -46,7 +53,35 @@ fn errors(set: &str, read: &str) -> Vec<ValidationError> {
         type_index: Some(&index),
         ..Opts::DEFAULT
     };
-    validate_with(&table, &rules, &reads(read), &opts)
+    validate_with(&table, &rules, reader, &opts)
+}
+
+/// An array does not keep the `@` of its name, so a number behind it makes another array.
+#[test]
+fn an_array_with_a_number_is_another_one() {
+    let errors = |set: &str, read: &str| {
+        errors_of(
+            &format!("e = {{ add_to_array = {{ {set} = THIS }} }}"),
+            &format!("e = {{ clear_array = {read} }}"),
+        )
+    };
+    for (set, read) in [
+        ("members", "members"),
+        ("members@ROOT", "membersGER"),
+        ("members_@ROOT", "members_GER"),
+        ("members_@THIS", "members_12"),
+        ("members_GER", "members_@ROOT"),
+    ] {
+        let found = errors(set, read);
+        assert!(found.is_empty(), "{set} fills {read}: {found:?}");
+    }
+    for (set, read) in [("members", "members2"), ("members2", "members")] {
+        let found = errors(set, read);
+        let [error] = found.as_slice() else {
+            panic!("{set} does not fill {read}: {found:?}");
+        };
+        assert_eq!(error.code, Some("CW298"));
+    }
 }
 
 #[test]
