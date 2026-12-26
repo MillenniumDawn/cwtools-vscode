@@ -154,6 +154,56 @@ fn a_subtype_needs_names_built_from_the_definition_key() {
     assert!(run("techs = { lost = { folder = a show_equipment = yes } }").is_empty());
 }
 
+const ANY_RULES: &str = r#"
+types = {
+    type[sprite] = { path = "game/interface" }
+    type[model] = { path = "game/gfx" }
+    type[module] = {
+        path = "game/common/units"
+        ## severity = warning
+        ## required_any_instance = { sprite = GFX_EMI_$ sprite = GFX_SMI_$ }
+        subtype[icon] = { }
+    }
+}
+module = {
+    ## cardinality = 0..1
+    ## required_instances = { sprite = GFX_$ }
+    ## required_any_instance = { sprite = GFX_$_big model = $_big }
+    icon = scalar
+}
+"#;
+
+#[test]
+fn one_of_several_names_is_enough() {
+    let index = index(&["GFX_EMI_gun", "GFX_SMI_hull", "GFX_a", "GFX_a_big", "GFX_b"]);
+    let run = |script: &str| -> Vec<String> {
+        let opts = Opts {
+            path: "game/common/units/a.txt",
+            type_index: Some(&index),
+            ..Opts::DEFAULT
+        };
+        validate(ANY_RULES, script, &opts)
+            .into_iter()
+            .map(|e| format!("{:?} {}", e.severity, e.message))
+            .collect()
+    };
+    assert_eq!(run("gun = { } hull = { icon = a }"), Vec::<String>::new());
+    assert_eq!(
+        run("wing = { }"),
+        [
+            "Warning The module 'wing' needs sprite 'GFX_EMI_wing' or sprite 'GFX_SMI_wing', and none is defined"
+        ]
+    );
+    // No model is known, so one of that name may exist.
+    assert_eq!(run("gun = { icon = b }"), Vec::<String>::new());
+    assert_eq!(
+        run("gun = { icon = c }"),
+        [
+            "Error Field 'icon' with value 'c' needs 'GFX_c', which is not a known instance of type 'sprite'"
+        ]
+    );
+}
+
 #[test]
 fn nothing_is_reported_without_a_complete_index() {
     let mut partial = index(&["GFX_other"]);

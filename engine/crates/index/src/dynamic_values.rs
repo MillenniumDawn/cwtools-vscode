@@ -11,7 +11,7 @@ use cwtools_rules::rules_types::{
 };
 use cwtools_string_table::string_table::{StringId, StringTable};
 
-use crate::{path_contains_segment, path_matcher};
+use crate::{leaf_value_string, path_contains_segment, path_matcher};
 
 type NameValuePair = (Arc<str>, Arc<str>);
 
@@ -81,19 +81,28 @@ impl NamedValueIndex {
             .is_some_and(|m| m.contains_key(value))
     }
 
-    /// The files whose content gave `name` the value `value`, sorted.
+    /// The files whose content gave `name` the value `value`, in any case, sorted.
     pub fn files_with(&self, name: &str, value: &str) -> Vec<&str> {
         let mut files: Vec<&str> = self
             .per_file
             .iter()
             .filter(|(_, flat)| {
                 flat.iter()
-                    .any(|(n, v)| n.as_ref() == name && v.as_ref() == value)
+                    .any(|(n, v)| n.as_ref() == name && v.eq_ignore_ascii_case(value))
             })
             .map(|(file, _)| file.as_str())
             .collect();
         files.sort_unstable();
         files
+    }
+
+    /// Each name and value that `file_uri` adds, with repeats.
+    pub fn values_in_file<'a>(
+        &'a self,
+        file_uri: &str,
+    ) -> impl Iterator<Item = (&'a str, &'a str)> + use<'a> {
+        let values = self.per_file.get(file_uri).into_iter().flatten();
+        values.map(|(name, value)| (name.as_ref(), value.as_ref()))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -111,6 +120,51 @@ impl NamedValueIndex {
             })
             .collect()
     }
+}
+
+/// The leaves of `file` that add `name` to the value set `set`, in file order: each
+/// `set_country_flag = my_flag`, or `name = my_option` where a type's `name` fills the set.
+pub fn value_set_sites(
+    file: &ParsedFile,
+    ruleset: &RuleSet,
+    table: &StringTable,
+    set: &str,
+    name: &str,
+) -> Vec<SourceRange> {
+    fn fields_for<'a>(block: &'a ValueSetBlock, set: &str, out: &mut Vec<&'a str>) {
+        let fields = block.fields.iter().filter(|(_, ns)| ns == set);
+        out.extend(fields.map(|(field, _)| field.as_str()));
+        for (_, nested) in &block.blocks {
+            fields_for(nested, set, out);
+        }
+    }
+    let mut type_fields = Vec::new();
+    for block in ruleset.type_value_set_fields().values() {
+        fields_for(block, set, &mut type_fields);
+    }
+    let mut added = HashMap::new();
+    let mut sites: Vec<SourceRange> = file
+        .arena
+        .leaves
+        .iter()
+        .filter(|leaf| {
+            added.clear();
+            value_set_leaf(leaf, file, ruleset, table, &mut added);
+            if type_fields
+                .iter()
+                .any(|field| key_matches(table, leaf.key.normal, field))
+            {
+                let value = leaf_value_string(&leaf.value, table);
+                push_member(&mut added, set.to_string(), &value);
+            }
+            added
+                .get(set)
+                .is_some_and(|names| names.iter().any(|n: &String| n.eq_ignore_ascii_case(name)))
+        })
+        .map(|leaf| leaf.pos)
+        .collect();
+    sites.sort_unstable_by_key(|site| (site.start.line, site.start.col));
+    sites
 }
 
 pub fn collect_complex_enum_values(
@@ -444,18 +498,8 @@ pub(crate) fn value_set_leaf(
     table: &StringTable,
     out: &mut HashMap<String, Vec<String>>,
 ) -> Option<String> {
-    thread_local! {
-        static LOWER_BUF: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
-    }
     let effect = table
-        .with_string(leaf.key.normal, |s| {
-            LOWER_BUF.with(|buf| {
-                let mut key = buf.borrow_mut();
-                key.clear();
-                key.extend(s.chars().map(|c| c.to_ascii_lowercase()));
-                ruleset.value_set_effects().get(key.as_str())
-            })
-        })
+        .with_string(leaf.key.lower, |key| ruleset.value_set_effects().get(key))
         .flatten();
     let ns = effect.map(|effect| effect.set.clone());
     match (&leaf.value, ns.as_deref()) {
@@ -469,10 +513,8 @@ pub(crate) fn value_set_leaf(
         }
         (Value::Clause(sub), Some(n)) => {
             let nested = table
-                .with_string(leaf.key.normal, |s| {
-                    ruleset
-                        .value_set_effect_blocks()
-                        .get(&s.to_ascii_lowercase())
+                .with_string(leaf.key.lower, |key| {
+                    ruleset.value_set_effect_blocks().get(key)
                 })
                 .flatten();
             if let Some(block) = nested {
@@ -486,13 +528,8 @@ pub(crate) fn value_set_leaf(
             // Block form: the member is the value of the child bound to
             // `value_set[ns]` in the rules (e.g. `flag`, `token_base`, `id`).
             let bindings = table
-                .with_string(leaf.key.normal, |s| {
-                    LOWER_BUF.with(|buf| {
-                        let mut key = buf.borrow_mut();
-                        key.clear();
-                        key.extend(s.chars().map(|c| c.to_ascii_lowercase()));
-                        ruleset.value_set_effect_fields().get(key.as_str()).cloned()
-                    })
+                .with_string(leaf.key.lower, |key| {
+                    ruleset.value_set_effect_fields().get(key).cloned()
                 })
                 .flatten();
             if let Some(bindings) = bindings.filter(|b| !b.is_empty()) {
@@ -504,18 +541,10 @@ pub(crate) fn value_set_leaf(
                     let (Value::String(t) | Value::QString(t)) = &cl.value else {
                         continue;
                     };
-                    let field_ns = table
-                        .with_string(cl.key.normal, |s| {
-                            bindings
-                                .iter()
-                                .find(|(fk, _)| s.eq_ignore_ascii_case(fk))
-                                .map(|(_, n)| n.clone())
-                        })
-                        .flatten();
-                    if let Some(field_ns) = field_ns
-                        && field_ns != "variable"
-                    {
-                        table.with_string(t.normal, |v| push_member(out, field_ns, v));
+                    for (field, field_ns) in &bindings {
+                        if field_ns != "variable" && key_matches(table, cl.key.normal, field) {
+                            table.with_string(t.normal, |v| push_member(out, field_ns.clone(), v));
+                        }
                     }
                 }
             } else {
@@ -546,9 +575,7 @@ pub(crate) fn value_set_leaf(
     ns.filter(|n| {
         n != "variable"
             || !table
-                .with_string(leaf.key.normal, |s| {
-                    ruleset.effect_holds_effects(&s.to_ascii_lowercase())
-                })
+                .with_string(leaf.key.lower, |key| ruleset.effect_holds_effects(key))
                 .unwrap_or(false)
     })
 }
@@ -795,6 +822,47 @@ alias[effect:set_country_flag] = {
         assert!(vals.contains(&"simple_flag".to_string()), "got {:?}", vals);
         assert!(vals.contains(&"stamped_flag".to_string()));
         assert!(vals.contains(&"block_flag".to_string()));
+    }
+
+    #[test]
+    fn a_name_goes_into_every_set_its_field_fills() {
+        let table = StringTable::new();
+        let rs = ruleset_from(
+            r#"
+alias[gui:iconType] = {
+    name = value_set[icon_name]
+    name = value_set[gui_element_name]
+}
+"#,
+            &table,
+        );
+        let file = parse_string(
+            "guiTypes = { containerWindowType = { name = w iconType = { name = \"my_icon\" } } }\n",
+            &table,
+        );
+        let got = crate::collect_variables_and_value_sets(&file, &rs, &table, None).value_sets;
+        let icon = vec!["my_icon".to_string()];
+        assert_eq!(
+            got,
+            HashMap::from([
+                ("icon_name".to_string(), icon.clone()),
+                ("gui_element_name".to_string(), icon),
+            ])
+        );
+    }
+
+    /// Stellaris gives a planet its flags in `planet = { flags = { ... } }`, but `planet = prev`
+    /// elsewhere names no flag.
+    #[test]
+    fn a_block_outside_effects_does_not_make_its_key_fill_a_set() {
+        let table = StringTable::new();
+        let rs = ruleset_from(
+            "alias[planet_initializer:planet] = { flags = { value_set[planet_flag] } }\n",
+            &table,
+        );
+        let file = parse_string("e = { planet = prev }\n", &table);
+        let got = crate::collect_variables_and_value_sets(&file, &rs, &table, None).value_sets;
+        assert_eq!(got, HashMap::new());
     }
 
     #[test]

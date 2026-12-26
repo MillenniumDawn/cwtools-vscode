@@ -1,3 +1,6 @@
+//! Completion items built from the rules that apply at the cursor: keys, enum values, type
+//! instances, scopes, modifiers and file paths.
+
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -8,16 +11,21 @@ use tower_lsp::lsp_types::*;
 
 use cwtools_game::scope_engine::{SCOPE_ANY, ScopeId};
 use cwtools_game::scope_registry::ScopeRegistry;
-use cwtools_info::InfoService;
+use cwtools_info::{InfoService, skip_root_key_matches};
+use cwtools_parser::ast::{Child, ParsedFile, SourcePos, Value as AstValue};
 use cwtools_rules::rules_types::{
-    NewField, PatternKind, RootRule, RuleSet, RuleType, SubTypeDefinition, TypeType, ValueType,
+    MatchKind, NewField, PatternKind, RootRule, RuleSet, RuleType, SkipRootKey, SubTypeDefinition,
+    TypeDefinition, TypeType, ValueType,
 };
+use cwtools_string_table::string_table::StringTable;
 use cwtools_validation::scope_matches_required;
 
-use super::filter::{item_rank_key, kind_prefix, rank_key};
+use super::filter::{after_scope, is_global, item_rank_key, kind_prefix, rank_key};
 use super::generate_node_snippet;
 use super::scope_names::scope_completion_names;
-use super::snippets::{alias_completion_snippet, leaf_right_placeholder, quote_if_needed};
+use super::snippets::{
+    alias_completion_snippet, generate_named_snippet, leaf_right_placeholder, quote_if_needed,
+};
 use super::sort_for_kind;
 use crate::state::{Modifier, ModifierScopes};
 
@@ -48,7 +56,8 @@ impl ScopeRank {
 }
 
 pub(crate) struct BuildFilter<'a> {
-    token: &'a str,
+    /// The name typed so far, with its scope: `global.EU_mem`.
+    typed: &'a str,
     dropped: usize,
     /// The most items the request returns, so one ranked past it need not be built.
     keep: usize,
@@ -70,9 +79,9 @@ impl<'a> BuildFilter<'a> {
     /// labels among them cannot leave the list short.
     const THINNED: usize = 4 * super::CONTEXT_CAP;
 
-    pub(crate) fn new(token: &'a str) -> Self {
+    pub(crate) fn new(typed: &'a str) -> Self {
         Self {
-            token,
+            typed,
             dropped: 0,
             keep: super::CONTEXT_CAP,
             pruned: FxHashSet::default(),
@@ -81,10 +90,10 @@ impl<'a> BuildFilter<'a> {
 
     /// For a caller that returns every item it gets, with no cap behind it. It gets the best
     /// [`Self::THINNED`].
-    pub(crate) fn uncapped(token: &'a str) -> Self {
+    pub(crate) fn uncapped(typed: &'a str) -> Self {
         Self {
             keep: Self::THINNED,
-            ..Self::new(token)
+            ..Self::new(typed)
         }
     }
 
@@ -110,7 +119,7 @@ impl<'a> BuildFilter<'a> {
             let mut keys: Vec<_> = candidates
                 .iter()
                 .enumerate()
-                .map(|(i, candidate)| (rank_key(candidate.prefix, &candidate.label, self.token), i))
+                .map(|(i, candidate)| (rank_key(candidate.prefix, &candidate.label, self.typed), i))
                 .collect();
             // Selecting costs far less than the hashing below, so thin out a huge source first.
             if keys.len() > Self::THINNED {
@@ -126,7 +135,7 @@ impl<'a> BuildFilter<'a> {
             for item in items {
                 if !self.pruned.contains(item.label.as_str())
                     && taken.insert(&item.label)
-                    && let Some(key) = item_rank_key(item, self.token)
+                    && let Some(key) = item_rank_key(item, self.typed)
                 {
                     // Built already, so no candidate index.
                     ranked.push((key, usize::MAX));
@@ -162,16 +171,17 @@ impl<'a> BuildFilter<'a> {
     fn admit_best(
         &mut self,
         kind: CompletionItemKind,
-        names: impl IntoIterator<Item = &'a str>,
+        names: impl IntoIterator<Item: Into<Cow<'a, str>>>,
         items: &[CompletionItem],
     ) -> Vec<Cow<'a, str>> {
         let prefix = kind_prefix(kind);
         let mut candidates: Vec<_> = names
             .into_iter()
+            .map(Into::into)
             .filter(|name| self.admit(name))
-            .map(|name| Candidate {
+            .map(|label| Candidate {
                 prefix,
-                label: name.into(),
+                label,
                 source: (),
             })
             .collect();
@@ -187,13 +197,14 @@ impl<'a> BuildFilter<'a> {
         &mut self,
         kind: CompletionItemKind,
         prefix: &str,
-        names: impl IntoIterator<Item = &'a str>,
+        names: impl IntoIterator<Item: Into<Cow<'a, str>>>,
         suffix: &str,
         items: &[CompletionItem],
     ) -> Vec<Cow<'a, str>> {
         let mut candidates: Vec<_> = names
             .into_iter()
-            .filter(|name| self.admit_parts(&[prefix, name, suffix]))
+            .map(Into::into)
+            .filter(|name: &Cow<'a, str>| self.admit_parts(&[prefix, name, suffix]))
             .map(|name| Candidate {
                 prefix: kind_prefix(kind),
                 label: format!("{prefix}{name}{suffix}").into(),
@@ -207,7 +218,7 @@ impl<'a> BuildFilter<'a> {
             .collect()
     }
 
-    /// Whether `label` matches the typed token. A miss counts as dropped, so the caller still
+    /// Whether `label` matches the typed name. A miss counts as dropped, so the caller still
     /// marks the list incomplete.
     fn admit(&mut self, label: &str) -> bool {
         let ok = self.matches(label);
@@ -223,14 +234,18 @@ impl<'a> BuildFilter<'a> {
     }
 
     fn matches(&self, label: &str) -> bool {
-        self.token.is_empty() || super::subsequence_match(label, self.token)
+        let part = after_scope(self.typed, |separator| label.contains(separator));
+        super::subsequence_match(label, part)
     }
 
     fn matches_parts(&self, parts: &[&str]) -> bool {
-        if self.token.is_empty() {
+        let typed = after_scope(self.typed, |separator| {
+            parts.iter().any(|part| part.contains(separator))
+        });
+        if typed.is_empty() {
             return true;
         }
-        let mut needle = self.token.chars().flat_map(char::to_lowercase).peekable();
+        let mut needle = typed.chars().flat_map(char::to_lowercase).peekable();
         for ch in parts
             .iter()
             .flat_map(|part| part.chars())
@@ -317,6 +332,97 @@ pub(crate) fn apply_label_details(items: &mut [CompletionItem]) {
     }
 }
 
+/// The names of the variables that the files set. One written as `ROOT.treasury` is `treasury` in
+/// any scope, while `global.treasury` is a variable of its own.
+pub(crate) fn variable_names(info: &InfoService) -> impl Iterator<Item = &str> {
+    let names = info.variable_counts.keys().map(|written| unscoped(written));
+    names.filter(|name| !name.is_empty())
+}
+
+/// [`variable_names`], and those the game sets itself. One with a placeholder ends where that
+/// starts: `opinion@` for `opinion@enum[country_tags]`.
+fn readable_variables<'a>(
+    ruleset: &'a RuleSet,
+    info: &'a InfoService,
+) -> impl Iterator<Item = &'a str> {
+    let built_in = ruleset.values.get("variable").into_iter().flatten();
+    variable_names(info).chain(built_in.map(|name| {
+        let placeholder = ["<", "enum[", "scope[", "value["]
+            .into_iter()
+            .filter_map(|open| name.find(open))
+            .min();
+        &name[..placeholder.unwrap_or(name.len())]
+    }))
+}
+
+/// The `@` constants that the script `ast` can use, with their values.
+pub(crate) fn constant_items(
+    ast: &cwtools_parser::ast::ParsedFile,
+    table: &StringTable,
+    info: &InfoService,
+    language: &str,
+) -> Vec<CompletionItem> {
+    let mut seen = HashSet::new();
+    crate::constants::usable_constants(ast, table, info, language)
+        .filter(|(name, _)| seen.insert(name.clone()))
+        .map(|(name, value)| CompletionItem {
+            // Few and close at hand, so ahead of the names of the whole mod.
+            sort_text: Some(format!("0_{name}")),
+            // VS Code matches from the start of a word only, and `@` does not count as one.
+            filter_text: Some(format!("{name} {}", &name[1..])),
+            label: name,
+            kind: Some(CompletionItemKind::CONSTANT),
+            detail: value,
+            ..Default::default()
+        })
+        .collect()
+}
+
+/// Whether a number can stand in `field`, and so a constant.
+fn takes_a_number(field: &NewField) -> bool {
+    matches!(
+        field,
+        NewField::ValueField(
+            ValueType::Float { .. }
+                | ValueType::Int { .. }
+                | ValueType::Percent
+                | ValueType::MathExpr
+        ) | NewField::VariableField { .. }
+            | NewField::ValueScopeField { .. }
+            | NewField::ValueScopeMarkerField { .. }
+    )
+}
+
+/// The names that a `value[namespace]` field takes, or a `value_set[namespace]` one if `sets`.
+fn value_set_names<'n, 'a: 'n>(
+    ruleset: &'a RuleSet,
+    info: &'a InfoService,
+    namespace: &'n str,
+    sets: bool,
+) -> Box<dyn Iterator<Item = &'a str> + 'n> {
+    match namespace {
+        "event_target" => Box::new(info.event_target_counts.keys().map(String::as_str)),
+        "variable" if sets => Box::new(variable_names(info)),
+        "variable" => Box::new(readable_variables(ruleset, info)),
+        other => {
+            let listed = ruleset.values.get(other).into_iter().flatten();
+            let collected = info.type_index.value_set_values.values(other);
+            Box::new(listed.map(String::as_str).chain(collected))
+        }
+    }
+}
+
+fn unscoped(written: &str) -> &str {
+    if !written.contains('.') {
+        return written;
+    }
+    let name = written.split(['@', '^', '?', '[']).next().unwrap_or("");
+    match name.rsplit_once('.') {
+        Some((scope, _)) if !is_global(scope) => &written[scope.len() + 1..],
+        _ => written,
+    }
+}
+
 #[tracing::instrument(skip_all, fields(rules = rules.len()))]
 #[allow(clippy::too_many_arguments)]
 pub fn completions_from_rules(
@@ -328,7 +434,7 @@ pub fn completions_from_rules(
     modifier_scopes: &ModifierScopes,
     registry: Option<&cwtools_game::scope_registry::ScopeRegistry>,
     current_scope: Option<ScopeId>,
-    token: &str,
+    typed: &str,
 ) -> (Vec<CompletionItem>, usize) {
     completions_from_rules_with(
         rules,
@@ -339,7 +445,7 @@ pub fn completions_from_rules(
         modifier_scopes,
         registry,
         current_scope,
-        BuildFilter::new(token),
+        BuildFilter::new(typed),
     )
 }
 
@@ -373,6 +479,7 @@ pub(crate) fn completions_from_rules_with<'a>(
     // Overloads repeat a type or enum, and a repeat has no label left to offer.
     let mut seen_types: HashSet<&str> = HashSet::new();
     let mut seen_enums: HashSet<&str> = HashSet::new();
+    let mut seen_value_sets: HashSet<&str> = HashSet::new();
 
     for (rule_type, opts) in rules {
         let start = items.len();
@@ -431,6 +538,26 @@ pub(crate) fn completions_from_rules_with<'a>(
                 };
                 if seen_types.insert(t) {
                     push_type_instances(&mut items, info, t, style, &mut flt);
+                }
+            }
+            RuleType::LeafRule {
+                left: left @ (NewField::VariableGetField(ns) | NewField::VariableSetField(ns)),
+                ..
+            }
+            | RuleType::NodeRule {
+                left: left @ (NewField::VariableGetField(ns) | NewField::VariableSetField(ns)),
+                ..
+            } => {
+                if seen_value_sets.insert(ns) {
+                    let sets = matches!(left, NewField::VariableSetField(_));
+                    let opens_block = matches!(rule_type, RuleType::NodeRule { .. });
+                    push_value_set_keys(&mut items, ruleset, info, ns, sets, opens_block, &mut flt);
+                    // The scope of the name can come first: `ROOT.treasury`.
+                    if matches!(ns.as_str(), "variable" | "array") {
+                        let names = scope_names
+                            .get_or_insert_with(|| scope_completion_names(language, registry));
+                        push_scope_names(&mut items, names.iter());
+                    }
                 }
             }
             RuleType::LeafValueRule {
@@ -650,6 +777,33 @@ fn push_enum_leaf_values<'a>(
     }
 }
 
+/// The names of a value set as keys, such as `treasury` in `check_variable = { treasury > 1 }`.
+/// No operator follows the name, since `<` and `>` can be as right as `=`.
+fn push_value_set_keys<'a>(
+    items: &mut Vec<CompletionItem>,
+    ruleset: &'a RuleSet,
+    info: &'a InfoService,
+    namespace: &str,
+    sets: bool,
+    opens_block: bool,
+    flt: &mut BuildFilter<'a>,
+) {
+    let kind = CompletionItemKind::CONSTANT;
+    let names = value_set_names(ruleset, info, namespace, sets);
+    for name in flt.admit_best(kind, names, items) {
+        let insert_text = opens_block.then(|| format!("{name} = {{\n\t$0\n}}"));
+        items.push(CompletionItem {
+            kind: Some(kind),
+            detail: Some(format!("value[{namespace}]")),
+            insert_text_format: insert_text.as_ref().map(|_| InsertTextFormat::SNIPPET),
+            insert_text,
+            sort_text: sort_for_kind(Some(kind), &name),
+            label: name.into_owned(),
+            ..Default::default()
+        });
+    }
+}
+
 enum TypeInstanceStyle {
     NodeKey,
     LeafKey { quoted: bool },
@@ -660,6 +814,15 @@ fn find_subtype<'a>(ruleset: &'a RuleSet, t: &str) -> Option<&'a SubTypeDefiniti
     let (base, sub) = t.split_once('.')?;
     let &i = ruleset.type_by_name().get(base)?;
     ruleset.types[i].subtypes.iter().find(|st| st.name == sub)
+}
+
+/// The names of `t`'s instances: the declared ones, then the ones the game derives.
+fn instance_names<'a>(info: &'a InfoService, t: &str) -> impl Iterator<Item = Cow<'a, str>> {
+    let declared = info.type_index.instances(t).iter();
+    let derived = info.type_index.derived_members(t).into_iter();
+    declared
+        .map(|(_, inst)| Cow::Borrowed(inst.name.as_str()))
+        .chain(derived.map(|member| Cow::Owned(member.name)))
 }
 
 #[tracing::instrument(skip_all, fields(type_name = %t))]
@@ -676,9 +839,7 @@ fn push_type_instances<'a>(
         }
         TypeInstanceStyle::Reference => CompletionItemKind::REFERENCE,
     };
-    let names = info.type_index.instances(t).iter();
-    let names = names.map(|(_, inst)| inst.name.as_str());
-    for name in flt.admit_best(kind, names, items) {
+    for name in flt.admit_best(kind, instance_names(info, t), items) {
         let insert_text = match style {
             TypeInstanceStyle::NodeKey => Some(format!("{name} = {{\n\t$0\n}}")),
             TypeInstanceStyle::LeafKey { quoted: true } => Some(format!("{name} = \"${{1}}\"")),
@@ -703,22 +864,18 @@ pub(crate) fn type_instance_detail(
     t: &str,
     name: &str,
 ) -> Option<String> {
-    info.type_index
-        .instances(t)
-        .iter()
-        .any(|(_, inst)| inst.name == name)
-        .then(|| {
-            let display_name = ruleset
-                .and_then(|rs| find_subtype(rs, t))
-                .and_then(|st| st.display_name.as_deref());
-            match display_name {
-                Some(d) => {
-                    let base = t.split_once('.').map_or(t, |(base, _)| base);
-                    format!("{}.{} instance", base, d)
-                }
-                None => format!("{} instance", t),
+    info.type_index.contains(t, name).then(|| {
+        let display_name = ruleset
+            .and_then(|rs| find_subtype(rs, t))
+            .and_then(|st| st.display_name.as_deref());
+        match display_name {
+            Some(d) => {
+                let base = t.split_once('.').map_or(t, |(base, _)| base);
+                format!("{}.{} instance", base, d)
             }
-        })
+            None => format!("{} instance", t),
+        }
+    })
 }
 
 /// Expand type-pattern aliases like `alias[effect:<scripted_effect>] = yes` into one KEYWORD
@@ -847,6 +1004,7 @@ fn push_alias_keys<'a>(
                         .copied(),
                 ),
                 PatternKind::Value => Box::new(info.type_index.value_set_values.values(name)),
+                PatternKind::Any => continue,
             };
             for v in values {
                 let label: Cow<'a, str> = if affixed {
@@ -1270,6 +1428,8 @@ pub struct ValueCompletionSets<'a> {
     pub modifier_keys: &'a HashSet<String>,
     pub modifier_scopes: &'a ModifierScopes,
     pub loc_keys: &'a HashSet<String>,
+    /// The `@` constants of the open file, for a field that takes a number.
+    pub constants: &'a [CompletionItem],
 }
 
 pub(crate) fn value_rules_need_loc_keys(
@@ -1308,7 +1468,7 @@ pub fn value_completions(
     language: &str,
     sets: ValueCompletionSets<'_>,
     current_scope: Option<ScopeId>,
-    token: &str,
+    typed: &str,
 ) -> (Vec<CompletionItem>, usize) {
     value_completions_with(
         value_rules,
@@ -1318,7 +1478,7 @@ pub fn value_completions(
         language,
         sets,
         current_scope,
-        BuildFilter::new(token),
+        BuildFilter::new(typed),
     )
 }
 
@@ -1394,8 +1554,7 @@ fn value_completions_with<'a>(
                 );
             }
             NewField::TypeField(TypeType::Simple(t)) => {
-                let names = info.type_index.instances(t).iter();
-                let names = names.map(|(_, inst)| inst.name.as_str());
+                let names = instance_names(info, t);
                 for name in flt.admit_best(CompletionItemKind::REFERENCE, names, &items) {
                     push(
                         name.into_owned(),
@@ -1413,8 +1572,7 @@ fn value_completions_with<'a>(
                 suffix,
             }) => {
                 let kind = CompletionItemKind::REFERENCE;
-                let names = info.type_index.instances(name).iter();
-                let names = names.map(|(_, inst)| inst.name.as_str());
+                let names = instance_names(info, name);
                 for label in flt.admit_best_affixed(kind, prefix, names, suffix, &items) {
                     push(
                         label.into_owned(),
@@ -1525,20 +1683,9 @@ fn value_completions_with<'a>(
                 }
             }
             NewField::VariableGetField(ns) | NewField::VariableSetField(ns) => {
-                let member_iter: Box<dyn Iterator<Item = &str>> = match ns.as_str() {
-                    "event_target" => Box::new(info.event_target_counts.keys().map(String::as_str)),
-                    "variable" => Box::new(info.variable_counts.keys().map(String::as_str)),
-                    other => Box::new(
-                        ruleset
-                            .values
-                            .get(other)
-                            .into_iter()
-                            .flatten()
-                            .map(String::as_str)
-                            .chain(info.type_index.value_set_values.values(other)),
-                    ),
-                };
-                for v in flt.admit_best(CompletionItemKind::CONSTANT, member_iter, &items) {
+                let sets = matches!(right, NewField::VariableSetField(_));
+                let names = value_set_names(ruleset, info, ns, sets);
+                for v in flt.admit_best(CompletionItemKind::CONSTANT, names, &items) {
                     push(
                         v.into_owned(),
                         CompletionItemKind::CONSTANT,
@@ -1576,7 +1723,7 @@ fn value_completions_with<'a>(
                 }
             }
             NewField::VariableField { .. } => {
-                let names = info.variable_counts.keys().map(String::as_str);
+                let names = readable_variables(ruleset, info);
                 for v in flt.admit_best(CompletionItemKind::CONSTANT, names, &items) {
                     push(
                         v.into_owned(),
@@ -1589,7 +1736,7 @@ fn value_completions_with<'a>(
                 }
             }
             NewField::ValueField(ValueType::MathExpr) => {
-                let names = info.variable_counts.keys().map(String::as_str);
+                let names = readable_variables(ruleset, info);
                 for v in flt.admit_best(CompletionItemKind::CONSTANT, names, &items) {
                     push(
                         v.into_owned(),
@@ -1629,7 +1776,7 @@ fn value_completions_with<'a>(
                     language,
                     sets,
                     current_scope,
-                    BuildFilter::uncapped(flt.token),
+                    BuildFilter::uncapped(flt.typed),
                 );
                 flt.dropped += nested_dropped;
                 items.extend(nested);
@@ -1653,6 +1800,9 @@ fn value_completions_with<'a>(
         if opts.value_required_quotes {
             quote_values(&mut items[start..]);
         }
+        if takes_a_number(right) {
+            items.extend_from_slice(sets.constants);
+        }
     }
 
     let mut final_seen = HashSet::new();
@@ -1662,61 +1812,146 @@ fn value_completions_with<'a>(
     (items, flt.dropped())
 }
 
-#[tracing::instrument(skip_all, fields(logical_path = %logical_path))]
-pub(crate) fn root_type_snippets(ruleset: &RuleSet, logical_path: &str) -> Vec<CompletionItem> {
-    let mut items = Vec::new();
-
-    let matches_path = cwtools_info::path_matcher(logical_path);
-    for td in &ruleset.types {
-        if !matches_path(&td.path_options) {
-            continue;
+/// The keys of the blocks around `cursor`, outermost first. `None` where a value is due, so
+/// that no block can start.
+fn keys_around(file: &ParsedFile, table: &StringTable, cursor: (u32, u16)) -> Option<Vec<String>> {
+    let at = |pos: SourcePos| (pos.line, pos.col);
+    let mut keys = Vec::new();
+    let mut children = &file.root_children[..];
+    while let Some((leaf, key)) = children.iter().rev().find_map(|child| {
+        let Child::Leaf(idx) = child else { return None };
+        let leaf = &file.arena.leaves[*idx as usize];
+        let (line, col) = at(leaf.pos.start);
+        if cursor <= (line, col) || at(leaf.value_pos.end) < cursor {
+            return None;
         }
-
-        let mut openers: Vec<String> = match &td.type_key_filter {
-            Some((keys, false)) if !keys.is_empty() => keys.clone(),
-            _ => vec![td.name.clone()],
-        };
-
-        for st in &td.subtypes {
-            if let Some(tkf) = &st.type_key_field
-                && !openers.contains(tkf)
-            {
-                openers.push(tkf.clone());
+        let key = table.get_string(leaf.key.normal)?;
+        let past_key = (line, col + key.chars().count() as u16) < cursor;
+        past_key.then_some((leaf, key))
+    }) {
+        match &leaf.value {
+            AstValue::Clause(nested) if at(leaf.value_pos.start) < cursor => {
+                keys.push(key);
+                children = nested;
             }
-        }
-
-        let child_rules: Option<&[(RuleType, cwtools_rules::rules_types::Options)]> =
-            ruleset.root_rules.iter().find_map(|r| {
-                if let RootRule::TypeRule(name, (RuleType::NodeRule { rules, .. }, _)) = r {
-                    if name == &td.name {
-                        Some(rules.as_ref())
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }
-            });
-
-        for opener in openers {
-            let snippet = if let Some(cr) = child_rules {
-                generate_node_snippet(&opener, cr, ruleset)
-            } else {
-                format!("{} = {{\n\t$0\n}}", opener)
-            };
-            items.push(CompletionItem {
-                label: opener.clone(),
-                kind: Some(CompletionItemKind::STRUCT),
-                detail: Some(format!("type {} instance", td.name)),
-                insert_text: Some(snippet),
-                insert_text_format: Some(InsertTextFormat::SNIPPET),
-                sort_text: Some(format!("0_{}", opener)),
-                ..Default::default()
-            });
+            _ => return None,
         }
     }
+    Some(keys)
+}
 
-    items
+/// What can open a block at `cursor`, going by the types of the file. That is for where no rule
+/// applies: at the outermost level, and in a word that only wraps the blocks of a type, such as
+/// `characters = { ... }`. `None` when no type covers the file.
+#[tracing::instrument(skip_all, fields(logical_path = %logical_path))]
+pub(crate) fn root_type_snippets(
+    ruleset: &RuleSet,
+    info: &InfoService,
+    table: &StringTable,
+    file: &ParsedFile,
+    logical_path: &str,
+    cursor: (u32, u16),
+    token: &str,
+) -> Option<(Vec<CompletionItem>, usize)> {
+    let matches_path = cwtools_info::path_matcher(logical_path);
+    let mut types = ruleset
+        .types
+        .iter()
+        .filter(|td| matches_path(&td.path_options))
+        .peekable();
+    types.peek()?;
+    let Some(around) = keys_around(file, table, cursor) else {
+        return Some((Vec::new(), 0));
+    };
+
+    let mut items = Vec::new();
+    let mut wrappers: Vec<&String> = Vec::new();
+    let mut flt = BuildFilter::new(token);
+    for td in types {
+        let Some((passed, left)) = td.skip_root_key.split_at_checked(around.len()) else {
+            continue;
+        };
+        if !passed
+            .iter()
+            .zip(&around)
+            .all(|(skip, key)| skip_root_key_matches(skip, key))
+        {
+            continue;
+        }
+        match left.first() {
+            None => push_type_openers(&mut items, ruleset, td),
+            Some(SkipRootKey::SpecificKey(word)) => wrappers.push(word),
+            Some(SkipRootKey::MultipleKeys(words, MatchKind::Equals)) => wrappers.extend(words),
+            // The block around decisions has the name of their category.
+            Some(SkipRootKey::AnyKey) if td.name == "decision" => {
+                let style = TypeInstanceStyle::NodeKey;
+                push_type_instances(&mut items, info, "decision_category", style, &mut flt);
+            }
+            Some(SkipRootKey::AnyKey | SkipRootKey::MultipleKeys(..)) => {}
+        }
+    }
+    for word in wrappers {
+        items.push(opener_item(word, format!("{word} = {{\n\t$0\n}}"), None));
+    }
+
+    let mut seen = HashSet::new();
+    items.retain(|item| seen.insert(item.label.clone()));
+    Some((items, flt.dropped()))
+}
+
+/// The words that open a block of `td`, each with the fields such a block needs.
+fn push_type_openers(items: &mut Vec<CompletionItem>, ruleset: &RuleSet, td: &TypeDefinition) {
+    // A whole file is one instance, or the type only picks blocks of another type.
+    if td.type_per_file || td.name_prefix.is_some() {
+        return;
+    }
+    let rules = ruleset
+        .root_rules
+        .iter()
+        .find_map(|root| match root {
+            RootRule::TypeRule(name, (RuleType::NodeRule { rules, .. }, _)) if *name == td.name => {
+                Some(&rules[..])
+            }
+            _ => None,
+        })
+        .unwrap_or_default();
+    let detail = || Some(format!("type {} instance", td.name));
+
+    let words = match &td.type_key_filter {
+        Some((keys, false)) => keys.clone(),
+        _ => td
+            .subtypes
+            .iter()
+            .flat_map(|subtype| subtype.type_key_filter.iter().cloned())
+            .collect(),
+    };
+    for word in &words {
+        let snippet = generate_node_snippet(word, rules, ruleset);
+        items.push(opener_item(word, snippet, detail()));
+    }
+    if matches!(td.type_key_filter, Some((_, false))) {
+        return;
+    }
+    if td.name_field.is_none() {
+        // The key is the name of the new instance.
+        let snippet = generate_named_snippet(&td.name, rules, ruleset);
+        items.push(opener_item(&td.name, snippet, detail()));
+    } else if words.is_empty() {
+        let snippet = generate_node_snippet(&td.name, rules, ruleset);
+        items.push(opener_item(&td.name, snippet, detail()));
+    }
+}
+
+fn opener_item(word: &str, snippet: String, detail: Option<String>) -> CompletionItem {
+    CompletionItem {
+        label: word.to_string(),
+        kind: Some(CompletionItemKind::STRUCT),
+        detail,
+        insert_text: Some(snippet),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        sort_text: Some(format!("0_{word}")),
+        ..Default::default()
+    }
 }
 
 #[cfg(test)]
@@ -1945,7 +2180,6 @@ mod resolve_data_tests {
             dropped,
             "focus",
             true,
-            true,
             super::super::CONTEXT_COMPLETE_THRESHOLD,
             super::super::CONTEXT_CAP,
         );
@@ -2059,6 +2293,7 @@ mod resolve_data_tests {
                     modifier_keys: &HashSet::new(),
                     modifier_scopes: &Default::default(),
                     loc_keys: &HashSet::new(),
+                    constants: &[],
                 },
                 None,
                 "",
@@ -2097,6 +2332,7 @@ mod resolve_data_tests {
                 modifier_keys: &HashSet::new(),
                 modifier_scopes: &Default::default(),
                 loc_keys: &loc_keys,
+                constants: &[],
             },
             None,
             "",
@@ -2128,6 +2364,7 @@ mod resolve_data_tests {
                 modifier_keys: &HashSet::new(),
                 modifier_scopes: &Default::default(),
                 loc_keys: &loc_keys,
+                constants: &[],
             },
             None,
             "focus",
@@ -2144,7 +2381,6 @@ mod resolve_data_tests {
             items,
             dropped,
             "focus",
-            true,
             true,
             super::super::CONTEXT_COMPLETE_THRESHOLD,
             super::super::CONTEXT_CAP,
@@ -2192,6 +2428,49 @@ mod resolve_data_tests {
         let (items, dropped) = field_value_items(field, &RuleSet::new(), &info, "missing");
         assert!(items.is_empty());
         assert_eq!(dropped, 1);
+    }
+
+    #[test]
+    fn copied_equipment_names_are_completed_like_declared_ones() {
+        let mut info = InfoService::new();
+        merge_one_instance(&mut info, "equipment", "tank_chassis_1");
+        let copy = cwtools_info::DuplicateArchetype {
+            type_name: "equipment".into(),
+            name: "flame_tank_chassis".into(),
+            source: "tank_chassis".into(),
+            location: cwtools_info::SourceLocation {
+                line: 1,
+                col: 0,
+                end: (1, 0),
+            },
+        };
+        let derived = cwtools_info::DerivedNames {
+            duplicates: vec![copy],
+            ..Default::default()
+        };
+        Arc::make_mut(&mut info.type_index).merge_derived("file:///copies.txt", derived);
+        let rules = RuleSet::new();
+        let kind = CompletionItemKind::REFERENCE;
+
+        let simple = NewField::TypeField(TypeType::Simple("equipment".into()));
+        let (items, _) = field_value_items(simple, &rules, &info, "flame");
+        assert_completion_items(&items, &[("flame_tank_chassis_1", kind, None)]);
+
+        let complex = NewField::TypeField(TypeType::Complex {
+            prefix: "GFX_".into(),
+            name: "equipment".into(),
+            suffix: "_medium".into(),
+        });
+        let (items, _) = field_value_items(complex, &rules, &info, "GFX_flame");
+        assert_completion_items(&items, &[("GFX_flame_tank_chassis_1_medium", kind, None)]);
+
+        let mut keys = Vec::new();
+        let style = TypeInstanceStyle::Reference;
+        let mut filter = BuildFilter::new("flame");
+        push_type_instances(&mut keys, &info, "equipment", style, &mut filter);
+        assert_completion_items(&keys, &[("flame_tank_chassis_1", kind, None)]);
+        let detail = type_instance_detail(None, &info, "equipment", "flame_tank_chassis_1");
+        assert_eq!(detail.as_deref(), Some("equipment instance"));
     }
 
     #[test]
@@ -2336,6 +2615,65 @@ mod resolve_data_tests {
     }
 
     #[test]
+    fn the_games_own_variables_are_offered_where_one_is_read() {
+        let mut info = InfoService::new();
+        info.variable_counts.insert("score".into(), 1);
+        let mut ruleset = RuleSet::new();
+        let built_in = ["political_power", "opinion@enum[tags]", "sabotaged_<oil>"];
+        ruleset
+            .values
+            .insert("variable".into(), built_in.map(String::from).to_vec());
+        let variable = |set: bool| match set {
+            true => NewField::VariableSetField("variable".into()),
+            false => NewField::VariableGetField("variable".into()),
+        };
+        let own = |label| (label, CompletionItemKind::CONSTANT, None);
+        let (items, _) = field_value_items(variable(false), &ruleset, &info, "");
+        assert_completion_items(
+            &items,
+            &["score", "political_power", "opinion@", "sabotaged_"].map(own),
+        );
+        let (items, _) = field_value_items(variable(true), &ruleset, &info, "");
+        assert_completion_items(&items, &[own("score")]);
+    }
+
+    #[test]
+    fn the_names_of_a_value_set_are_offered_as_keys() {
+        let mut info = InfoService::new();
+        info.variable_counts.insert("ROOT.score".into(), 1);
+        let mut ruleset = RuleSet::new();
+        ruleset.values.insert("flag".into(), vec!["a_flag".into()]);
+        let keys = |rule| rule_key_items(rule, &ruleset, &info, "").0;
+        let (constant, value) = (CompletionItemKind::CONSTANT, CompletionItemKind::VALUE);
+        let scopes = ["THIS", "ROOT", "PREV", "FROM"].map(|scope| (scope, value, None));
+
+        for left in [
+            NewField::VariableGetField("variable".into()),
+            NewField::VariableSetField("variable".into()),
+        ] {
+            let items = keys(RuleType::LeafRule {
+                left,
+                right: NewField::ScalarField,
+            });
+            let mut expected = scopes.to_vec();
+            expected.push(("score", constant, None));
+            assert_completion_items(&items, &expected);
+        }
+        let items = keys(RuleType::NodeRule {
+            left: NewField::VariableGetField("variable".into()),
+            rules: Arc::default(),
+        });
+        let mut expected = scopes.to_vec();
+        expected.push(("score", constant, Some("score = {\n\t$0\n}")));
+        assert_completion_items(&items, &expected);
+        let items = keys(RuleType::LeafRule {
+            left: NewField::VariableGetField("flag".into()),
+            right: NewField::ScalarField,
+        });
+        assert_completion_items(&items, &[("a_flag", constant, None)]);
+    }
+
+    #[test]
     fn math_value_completion_includes_prefixed_event_targets() {
         let mut info = InfoService::new();
         info.variable_counts.insert("score".into(), 1);
@@ -2392,7 +2730,7 @@ mod resolve_data_tests {
             left: NewField::ValueField(ValueType::Enum("unit".into())),
             rules: Vec::new().into(),
         };
-        let (items, dropped) = rule_key_items(rule, &ruleset, "army");
+        let (items, dropped) = rule_key_items(rule, &ruleset, &InfoService::new(), "army");
         assert_completion_items(
             &items,
             &[(
@@ -2411,7 +2749,7 @@ mod resolve_data_tests {
         let rule = RuleType::LeafValueRule {
             right: NewField::ScopeField(vec!["country".into()]),
         };
-        let (items, dropped) = rule_key_items(rule, &RuleSet::new(), "");
+        let (items, dropped) = rule_key_items(rule, &RuleSet::new(), &InfoService::new(), "");
         assert_completion_items(
             &items,
             &[
@@ -2434,7 +2772,7 @@ mod resolve_data_tests {
         let rule = RuleType::LeafValueRule {
             right: NewField::ValueField(ValueType::Bool),
         };
-        let (items, dropped) = rule_key_items(rule, &RuleSet::new(), "");
+        let (items, dropped) = rule_key_items(rule, &RuleSet::new(), &InfoService::new(), "");
         assert_completion_items(
             &items,
             &[
@@ -2493,6 +2831,7 @@ mod resolve_data_tests {
                     modifier_keys: &HashSet::new(),
                     modifier_scopes: &HashMap::new(),
                     loc_keys: &HashSet::new(),
+                    constants: &[],
                 },
                 None,
                 "",
@@ -2549,6 +2888,7 @@ mod resolve_data_tests {
                 modifier_keys: &HashSet::new(),
                 modifier_scopes: &HashMap::new(),
                 loc_keys: &HashSet::new(),
+                constants: &[],
             },
             None,
             token,
@@ -2558,12 +2898,13 @@ mod resolve_data_tests {
     fn rule_key_items(
         rule: RuleType,
         ruleset: &RuleSet,
+        info: &InfoService,
         token: &str,
     ) -> (Vec<CompletionItem>, usize) {
         completions_from_rules(
             &[(rule, Options::default())],
             ruleset,
-            &InfoService::new(),
+            info,
             "hoi4",
             &HashSet::new(),
             &HashMap::new(),
@@ -2689,6 +3030,33 @@ mod resolve_data_tests {
         );
     }
 
+    #[test]
+    fn a_variable_is_offered_without_the_scope_it_was_written_in() {
+        for (written, offered) in [
+            ("treasury", "treasury"),
+            ("ROOT.treasury", "treasury"),
+            ("event_target:home.treasury", "treasury"),
+            ("CZE.fund^0", "fund^0"),
+            ("global.EU_member", "global.EU_member"),
+            ("Global.EU_member^0", "Global.EU_member^0"),
+            ("popular_@ROOT.party", "popular_@ROOT.party"),
+            ("slot^THIS.index", "slot^THIS.index"),
+            ("[ROOT.GetTag]_opinion", "[ROOT.GetTag]_opinion"),
+        ] {
+            assert_eq!(unscoped(written), offered);
+        }
+    }
+
+    /// `var = ROOT.` is indexed while its name is not typed yet.
+    #[test]
+    fn a_scope_without_a_name_is_not_offered() {
+        let mut info = InfoService::new();
+        for written in ["ROOT.", "ROOT.treasury"] {
+            info.variable_counts.insert(written.to_string(), 1);
+        }
+        assert_eq!(variable_names(&info).collect::<Vec<_>>(), ["treasury"]);
+    }
+
     fn merge_one_instance(info: &mut InfoService, key: &str, name: &str) {
         let mut per_type: HashMap<String, Vec<cwtools_info::TypeInstance>> = HashMap::new();
         per_type.insert(
@@ -2792,7 +3160,6 @@ mod cap_tests {
             dropped,
             token,
             true,
-            true,
             CONTEXT_COMPLETE_THRESHOLD,
             CONTEXT_CAP,
         );
@@ -2859,6 +3226,7 @@ mod cap_tests {
             modifier_keys: &modifier_keys,
             modifier_scopes: &modifier_scopes,
             loc_keys: &loc_keys,
+            constants: &[],
         };
         assert_same_answer(
             value_completions(rules, ruleset, info, None, "hoi4", sets, None, token),
@@ -2899,6 +3267,21 @@ mod cap_tests {
         "zzz_none",
         "eff_",
     ];
+
+    #[test]
+    fn a_constant_shows_its_value() {
+        let table = StringTable::new();
+        let text = "@cap = 5\nidea = {\n\t@inner = 0.25\n}\n";
+        let ast = cwtools_parser::parser::parse_string(text, &table);
+        let items = constant_items(&ast, &table, &InfoService::new(), "hoi4");
+        let values: Vec<_> = items
+            .iter()
+            .map(|item| (item.label.as_str(), item.detail.as_deref()))
+            .collect();
+        assert_eq!(values, [("@cap", Some("5")), ("@inner", Some("0.25"))]);
+        // VS Code only matches from the start of a word, and `@` starts none.
+        assert_eq!(items[0].filter_text.as_deref(), Some("@cap cap"));
+    }
 
     #[test]
     fn value_set_answers_match_around_and_past_the_cap() {
@@ -2965,6 +3348,7 @@ mod cap_tests {
             modifier_keys: &cwtools_validation::build_modifier_keys(&ruleset, &info.type_index),
             modifier_scopes: &expanded_modifier_scopes(&ruleset, &info.type_index),
             loc_keys: &HashSet::new(),
+            constants: &[],
         };
 
         let values = |field| {
@@ -3033,6 +3417,7 @@ mod cap_tests {
             modifier_keys: &HashSet::new(),
             modifier_scopes: &Default::default(),
             loc_keys: &HashSet::new(),
+            constants: &[],
         };
         let built = value_completions(&rules, &RuleSet::new(), &info, None, "hoi4", sets, None, "");
         let (offered, _) = respond(built, "");
@@ -3052,6 +3437,7 @@ mod cap_tests {
                 modifier_keys: &HashSet::new(),
                 modifier_scopes: &Default::default(),
                 loc_keys: &HashSet::new(),
+                constants: &[],
             };
             value_completions(rules, &RuleSet::new(), &info, None, "hoi4", sets, None, "").1
         };

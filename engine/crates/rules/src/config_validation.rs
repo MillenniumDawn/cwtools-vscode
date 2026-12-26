@@ -6,7 +6,9 @@ use cwtools_parser::ast::{Child, ParsedFile, Value};
 use cwtools_string_table::string_table::StringTable;
 
 use crate::rules_converter::field_parser::field_from_string;
-use crate::rules_converter::{find_directive, parse_required_instances, value_to_string};
+use crate::rules_converter::{
+    REQUIRED_INSTANCE_DIRECTIVES, find_directive, parse_required_instances, value_to_string,
+};
 use crate::rules_types::{CwtDefKind, CwtDefPosition, NewField, RuleSet, ValueType};
 use crate::ruleset_loader::RuleParseError;
 
@@ -31,10 +33,12 @@ pub fn collect_reference_candidates(
         let Some(text) = ast.arena.comment_text(comment) else {
             continue;
         };
-        let required = find_directive(&[text.trim().to_string()], "required_instances")
-            .and_then(parse_required_instances)
-            .unwrap_or_default();
-        out.extend(required.into_iter().map(|required| RefCandidate {
+        let text = [text.trim().to_string()];
+        let required = REQUIRED_INSTANCE_DIRECTIVES
+            .iter()
+            .filter_map(|name| parse_required_instances(name, find_directive(&text, name)?))
+            .flatten();
+        out.extend(required.map(|required| RefCandidate {
             file: path.to_path_buf(),
             line: comment.pos.start.line,
             col: comment.pos.start.col,

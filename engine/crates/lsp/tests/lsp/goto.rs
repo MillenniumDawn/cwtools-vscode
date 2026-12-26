@@ -2,6 +2,7 @@ use serde_json::json;
 
 use crate::common::{
     GOTO_RULES, TestServer, bom, definition_locations, feature_request, feature_request_once,
+    locations,
 };
 
 /// Spawn a server with `rules`, write the loc `.yml` files under `localisation/`
@@ -670,4 +671,52 @@ decision = {
         "{result}"
     );
     assert_eq!(locs[0]["range"]["start"]["line"], 2, "{result}");
+}
+
+#[test]
+fn test_goto_on_an_unresolved_value_does_not_list_every_block_named_like_its_key() {
+    let rules = r#"
+types = {
+    type[state] = { path = "game/history/states" name_field = id }
+    type[decision] = { path = "game/common/decisions" }
+}
+state = { id = int }
+decision = { state = <state> }
+"#;
+    let files = [
+        (
+            "history/states/1-Home.txt",
+            "state = { id = 1 }\nstate = { id = 2 }\n",
+        ),
+        (
+            "common/decisions/d.txt",
+            "my_dec = {\n\tstate = var:target_state\n}\nother = {\n\tstate = 2\n}\n",
+        ),
+    ];
+    let ask = |method: &str, line: u32, character: u32| {
+        feature_request_once(
+            rules,
+            &files,
+            &[files[1].0],
+            json!({}),
+            files[1].0,
+            method,
+            json!({
+                "position": { "line": line, "character": character },
+                "context": { "includeDeclaration": true },
+            }),
+        )
+    };
+    for method in ["textDocument/definition", "textDocument/references"] {
+        // On the value and on the key.
+        for character in [12, 2] {
+            let result = ask(method, 1, character);
+            assert!(
+                !result.to_string().contains("1-Home.txt"),
+                "{method} at {character}: {result}"
+            );
+        }
+    }
+    let state = ask("textDocument/definition", 4, 9);
+    assert_eq!(locations(&state).len(), 1, "{state}");
 }

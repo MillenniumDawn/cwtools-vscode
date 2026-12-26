@@ -11,7 +11,7 @@ use cwtools_string_table::string_table::StringTable;
 use crate::common::*;
 use crate::ctx::ValidationCtx;
 use crate::loc_field::validate_localisation_field;
-use crate::scope::scope_target_error;
+use crate::scope::{ScopeData, scope_target_error};
 use cwtools_error_codes as error_codes;
 
 use super::children::validate_math_clause;
@@ -453,7 +453,7 @@ fn names_a_country(field: &NewField) -> bool {
 /// `text` when it has the shape of a HOI4 country tag that nothing defines, give or take a
 /// letter: rules take any two to four capitals for a scope.
 /// Without the base game its tags are unknown, so nothing is.
-pub(super) fn unknown_country_tag(ctx: &ValidationCtx, text: &str) -> Option<String> {
+pub(crate) fn unknown_country_tag(ctx: &ValidationCtx, text: &str) -> Option<String> {
     let [first, rest @ ..] = text.as_bytes() else {
         return None;
     };
@@ -496,7 +496,7 @@ fn unknown_country_name(ctx: &ValidationCtx, field: &NewField, text: &str) -> Op
     (!known).then(|| text.to_string())
 }
 
-pub(super) fn unknown_country_tag_error(
+pub(crate) fn unknown_country_tag_error(
     ctx: &ValidationCtx,
     tag: &str,
     pos: SourceRange,
@@ -517,8 +517,9 @@ fn type_field_name(type_type: &TypeType) -> &str {
     }
 }
 
-/// The name `value` looks up, when no loaded file defines an instance of the type by it.
-/// `None` also when that cannot be known: no base game, or a name built at run time.
+/// The name `value` looks up, when no loaded file defines an instance of the type and its
+/// subtype by it. `None` also when that cannot be known: no base game, or a name built at run
+/// time.
 pub(super) fn missing_instance<'v>(
     ctx: &ValidationCtx,
     type_type: &TypeType,
@@ -532,23 +533,28 @@ pub(super) fn missing_instance<'v>(
     {
         return None;
     }
-    // `<event.country_event>` is checked against every `event`: the
-    // subtype may be undecidable, but an unknown name is still wrong.
-    let base_type = cwtools_index::base_type_name(type_field_name(type_type));
+    let full_type = type_field_name(type_type);
+    let base_type = cwtools_index::base_type_name(full_type);
     let idx = ctx
         .type_index
         .filter(|idx| idx.complete && !idx.instances(base_type).is_empty())?;
+    // Either effect fires a country or a news event. A subtype without a single instance may
+    // be one the index cannot decide.
+    let by_subtype = ctx.game == Some(Game::Hoi4)
+        && base_type != "event"
+        && !idx.instances(full_type).is_empty();
+    let wanted = if by_subtype { full_type } else { base_type };
     let mut lookup = value;
     // `GFX_idea_army` names the `idea_picture` `army` as well as `army` does.
     let unprefixed = ctx.ruleset.unprefixed_name(base_type, value);
-    let mut resolved = idx.contains(base_type, value)
-        || (unprefixed.len() != value.len() && idx.contains(base_type, unprefixed));
+    let mut resolved = idx.contains(wanted, value)
+        || (unprefixed.len() != value.len() && idx.contains(wanted, unprefixed));
     if let TypeType::Complex { prefix, suffix, .. } = type_type {
         lookup = lookup.strip_prefix(prefix.as_str()).unwrap_or(lookup);
         lookup = lookup.strip_suffix(suffix.as_str()).unwrap_or(lookup);
         resolved = resolved
-            || idx.contains(base_type, lookup)
-            || idx.contains(base_type, &format!("{prefix}{value}{suffix}"));
+            || idx.contains(wanted, lookup)
+            || idx.contains(wanted, &format!("{prefix}{value}{suffix}"));
     }
     (!resolved).then_some(lookup)
 }
@@ -563,9 +569,16 @@ pub(crate) fn missing_instance_error(
     pos: SourceRange,
 ) -> ValidationError {
     let type_name = type_field_name(type_type);
-    let (code, message) = if cwtools_index::base_type_name(type_name) == "event" {
+    let base_type = cwtools_index::base_type_name(type_name);
+    let (code, message) = if base_type == "event" {
         let code = &error_codes::CW222_UNDEFINED_EVENT;
         (code, code.format(&[name]))
+    } else if ctx
+        .type_index
+        .is_some_and(|idx| idx.contains(base_type, name))
+    {
+        let code = &error_codes::CW503_WRONG_SUBTYPE;
+        (code, code.format(&[subject, name, base_type, type_name]))
     } else {
         (
             &error_codes::CW500_TYPE_NOT_FOUND,
@@ -585,13 +598,17 @@ pub(crate) fn missing_instance_error(
     .with_end(pos.end)
 }
 
-/// Whether every error in a failed overload says that a name is not defined.
+/// Whether every error in a failed overload says that a name is not defined, that it has
+/// another subtype or that it is another scope.
 pub(super) fn only_unknown_names(errors: &[ValidationError]) -> bool {
     errors.iter().all(|error| {
         [
             error_codes::CW222_UNDEFINED_EVENT.id,
+            error_codes::CW243_TARGET_WRONG_SCOPE.id,
+            error_codes::CW245_ERROR_IN_TARGET.id,
             error_codes::CW292_UNKNOWN_COUNTRY_TAG.id,
             error_codes::CW500_TYPE_NOT_FOUND.id,
+            error_codes::CW503_WRONG_SUBTYPE.id,
             error_codes::CW504_NAME_NOT_DEFINED.id,
         ]
         .iter()
@@ -599,9 +616,19 @@ pub(super) fn only_unknown_names(errors: &[ValidationError]) -> bool {
     })
 }
 
-/// Whether `rule` takes `value` without knowing it: a `value[...]` name that
-/// nothing sets, or a bare number where a scope can go. Such a match must not
-/// hide a `<type>` or country tag overload that looked the name up in vain.
+/// Whether a failed overload says that the value is another scope. That tells more than that
+/// no `<state>` is called `THIS`.
+pub(super) fn is_wrong_scope(errors: &[ValidationError]) -> bool {
+    errors.iter().all(|error| {
+        error.code == Some(error_codes::CW243_TARGET_WRONG_SCOPE.id)
+            || error.code == Some(error_codes::CW245_ERROR_IN_TARGET.id)
+    })
+}
+
+/// Whether `rule` takes `value` without knowing it: a `value[...]` name that nothing
+/// sets, a number that is no state where a scope can go, or anything but a tag where a tag
+/// goes. Such a match must not hide a `<type>`, scope or country tag overload that looked the
+/// name up in vain.
 pub(super) fn accepts_unknown_name(ctx: &ValidationCtx, rule: &RuleType, value: &Value) -> bool {
     matches!(rule, RuleType::LeafRule { right, .. } if field_accepts_unknown_name(ctx, right, value))
 }
@@ -630,7 +657,17 @@ pub(super) fn field_accepts_unknown_name(
         return false;
     }
     match (field, value) {
-        (NewField::ScopeField(_), Value::Int(_)) => true,
+        (NewField::ScopeField(_), Value::Int(id)) => {
+            !index.instances("state").is_empty() && !index.contains("state", &id.to_string())
+        }
+        (NewField::ValueField(ValueType::Enum(name)), _) if name == COUNTRY_TAGS => {
+            with_leaf_value_str(value, ctx.table, |raw| {
+                !index
+                    .complex_enum_values
+                    .contains(name, &unquote(raw).to_ascii_uppercase())
+            })
+        }
+        (NewField::VariableGetField(namespace), Value::Int(_)) => namespace == "variable",
         (NewField::VariableGetField(namespace), Value::String(_) | Value::QString(_)) => {
             with_leaf_value_str(value, ctx.table, |raw| {
                 let name = unquote(raw);
@@ -693,11 +730,16 @@ pub(super) fn field_scope_error(
                     .type_index
                     .is_some_and(|idx| idx.var_index.contains(name))
         };
-        scope_target_error(sc, target, expected, is_variable, pos, ctx.file_path)
+        let data = ScopeData {
+            game: ctx.game,
+            type_index: ctx.type_index,
+        };
+        scope_target_error(sc, target, expected, data, is_variable, pos, ctx.file_path)
     })
 }
 
-/// Report the instances `## required_instances` asks for that nothing defines. This is on
+/// Report the instances the rule's `## required_instances` and `## required_any_instance`
+/// ask for that nothing defines. This is on
 /// top of the value check: a second overload that accepts the value does not waive it.
 pub(super) fn check_required_instances(
     ctx: &ValidationCtx,
@@ -717,7 +759,7 @@ pub(super) fn check_required_instances(
     }
     with_leaf_value_str(&leaf.value, ctx.table, |raw| {
         let value = raw.trim_matches('"').trim();
-        for (name, required) in missing_required_instances(ctx, value, &opts.required_instances) {
+        for missing in missing_required_instances(ctx, value, &opts.required_instances) {
             let key = ctx
                 .table
                 .with_string(leaf.key.normal, |s| s.to_string())
@@ -730,10 +772,7 @@ pub(super) fn check_required_instances(
                     ctx.file_path,
                     leaf.pos.start.line,
                     leaf.pos.start.col,
-                    format!(
-                        "Field '{key}' with value '{value}' needs '{name}', which is not a known instance of type '{}'",
-                        required.type_name
-                    ),
+                    format!("Field '{key}' with value '{value}' needs {missing}"),
                 )
                 .with_end(leaf.pos.end),
             );
@@ -741,13 +780,13 @@ pub(super) fn check_required_instances(
     });
 }
 
-/// The names built from `value` that nothing defines. Empty without a complete index, and
-/// for a value only known at run time.
-pub(super) fn missing_required_instances<'r>(
+/// What `value` needs that nothing defines, as the end of a "needs ..." message. Empty
+/// without a complete index, and for a value only known at run time.
+pub(super) fn missing_required_instances(
     ctx: &ValidationCtx,
     value: &str,
-    required: &'r [RequiredInstance],
-) -> Vec<(String, &'r RequiredInstance)> {
+    required: &[RequiredInstance],
+) -> Vec<String> {
     let dynamic = value.starts_with(['@', '[']) || value.contains('$');
     let Some(idx) = ctx.type_index.filter(|idx| idx.complete) else {
         return Vec::new();
@@ -755,14 +794,30 @@ pub(super) fn missing_required_instances<'r>(
     if value.is_empty() || dynamic || starts_with_ci(value, "var:") {
         return Vec::new();
     }
-    required
-        .iter()
-        .map(|required| (required.name_for(value), required))
-        .filter(|(name, required)| {
-            !idx.instances(&required.type_name).is_empty()
-                && !idx.contains(&required.type_name, name)
+    let is_missing = |required: &&RequiredInstance| {
+        !idx.instances(&required.type_name).is_empty()
+            && !idx.contains(&required.type_name, &required.name_for(value))
+    };
+    let (any, all): (Vec<_>, Vec<_>) = required.iter().partition(|required| required.any);
+    let mut missing: Vec<String> = all
+        .into_iter()
+        .filter(is_missing)
+        .map(|required| {
+            format!(
+                "'{}', which is not a known instance of type '{}'",
+                required.name_for(value),
+                required.type_name
+            )
         })
-        .collect()
+        .collect();
+    if !any.is_empty() && any.iter().all(is_missing) {
+        let names: Vec<_> = any
+            .iter()
+            .map(|required| format!("{} '{}'", required.type_name, required.name_for(value)))
+            .collect();
+        missing.push(format!("{}, and none is defined", names.join(" or ")));
+    }
+    missing
 }
 
 /// The severity of a value its rule rejects: the rule's `## severity`, or

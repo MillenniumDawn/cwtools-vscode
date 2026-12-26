@@ -673,7 +673,7 @@ fn keyed_variable_field_accepts_references_and_dynamic_values() {
     ] {
         let c = codes(
             BOUNDS_RULES,
-            &format!("foo = {{ key = {value} }}"),
+            &format!("@my_const = 1 foo = {{ key = {value} }}"),
             &with_index(&vars(&["my_var"])),
         );
         assert!(c.is_empty(), "dynamic {value}: {c:?}");

@@ -8,9 +8,10 @@ mod suggest;
 pub(crate) mod variable_target;
 
 pub(crate) use alias::{alias_overloads, alias_overloads_with_confidence};
-pub(crate) use children::{math_clause_rules, rule_right_is_math_expr};
+pub(crate) use children::{math_clause_rules, rule_right_is_math_expr, unexpected_property};
 pub(crate) use leaf::{
     field_matches_value, is_builtin_variable, may_be_set, missing_instance_error,
+    unknown_country_tag, unknown_country_tag_error,
 };
 pub(crate) use matching::{
     MatchingCandidatesIndex, matching_candidates, matching_candidates_from_refs,
@@ -18,6 +19,7 @@ pub(crate) use matching::{
 pub(crate) use subtype_merge::{
     flattened_subtype_rules, merged_rules_for_type, validate_with_type,
 };
+pub(crate) use suggest::best_suggestion;
 
 #[cfg(test)]
 mod tests {

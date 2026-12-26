@@ -7,8 +7,9 @@ use std::collections::{HashMap, HashSet};
 use crate::dynamic_values;
 use crate::variables::named_variable;
 use crate::{
-    DefinedVariable, DerivedNames, DuplicateArchetype, NormalizedPath, SourceLocation, TypeIndex,
-    TypeInstance, check_path_dir_norm, get_string_or_empty, leaf_value_string,
+    DefinedVariable, DerivedNames, DuplicateArchetype, FileSymbols, NormalizedPath, SourceLocation,
+    TypeIndex, TypeInstance, VariableWrite, check_path_dir_norm, get_string_or_empty,
+    leaf_value_string,
 };
 
 pub fn skip_root_key_matches(srk: &SkipRootKey, key: &str) -> bool {
@@ -221,7 +222,8 @@ pub fn mix_export_symbol(parts: &[&str]) -> u64 {
     h.finish()
 }
 
-/// [`InfoService::export_fingerprint`].
+/// The type-instance half of a file's export fingerprint. The sum does not depend on the
+/// map's order.
 pub fn hash_instance_exports(per_type: &HashMap<String, Vec<TypeInstance>>) -> u64 {
     let mut acc: u64 = 0;
     for (ty, instances) in per_type {
@@ -609,24 +611,33 @@ fn walk_variables_and_value_sets(
         if let Some(effects) = var_effects
             && let Value::Clause(ch) = &leaf.value
         {
-            let outputs = table
-                .with_string(leaf.key.normal, |k| {
-                    let key = k.to_ascii_lowercase();
-                    effects.contains(&key).then(|| {
-                        ruleset
+            let effect = table
+                .with_string(leaf.key.lower, |key| {
+                    effects.contains(key).then(|| {
+                        let outputs = ruleset
                             .value_set_effect_fields()
-                            .get(&key)
-                            .map_or(&[][..], Vec::as_slice)
+                            .get(key)
+                            .map_or(&[][..], Vec::as_slice);
+                        (outputs, VariableWrite::of_effect(key, outputs))
                     })
                 })
                 .flatten();
-            if let Some(outputs) = outputs {
+            if let Some((outputs, write)) = effect {
+                let mut found = Vec::new();
                 crate::variables::extract_set_variable_defs_block(
-                    ch,
-                    arena,
-                    table,
-                    outputs,
-                    &mut out.variables,
+                    ch, arena, table, outputs, &mut found,
+                );
+                // `create_entity = { id = 5 }` names an entity, not a variable.
+                found.retain(|variable| {
+                    !outputs.iter().any(|(field, ns)| {
+                        !matches!(ns.as_str(), "variable" | "array")
+                            && variable.name.eq_ignore_ascii_case(field)
+                    })
+                });
+                out.variables.extend(
+                    found
+                        .into_iter()
+                        .map(|variable| DefinedVariable { write, ..variable }),
                 );
             }
         }
@@ -664,24 +675,13 @@ pub fn index_discovered_files(
 
     let files: Vec<cwtools_file_manager::file_manager::ParsedFile> = files.into_iter().collect();
 
-    type PerFileData = (
-        String,                             // path
-        HashMap<String, Vec<TypeInstance>>, // base type instances
-        HashMap<String, Vec<TypeInstance>>, // subtype membership
-        DerivedNames,                       // names derived from other definitions
-        Vec<String>,                        // variable names
-        HashMap<String, Vec<String>>,       // complex enum values
-        HashMap<String, Vec<String>>,       // value set members
-        Vec<String>,                        // scripted-localisation names
-        Vec<String>,                        // scripted-GUI callback names
-    );
-    let per_file: Vec<PerFileData> = files
+    let per_file: Vec<(String, FileSymbols)> = files
         .into_par_iter()
         .map(|file| {
             let path = cwtools_file_manager::path_identity(&file.path).into_owned();
             // Workspace-scan files, always parsed on the base table.
             let pf = ParsedFile::new(file.arena, file.root_children, vec![]);
-            let collected = match subtype_collector {
+            let types = match subtype_collector {
                 Some(hook) => collect_type_instances_with_subtypes(
                     ruleset,
                     &pf,
@@ -694,60 +694,15 @@ pub fn index_discovered_files(
                     ..CollectedTypeInstances::default()
                 },
             };
-            let mut names = collect_variables_and_value_sets(&pf, ruleset, table, var_effects);
-            collect_type_value_sets(ruleset, &pf, &file.logical_path, table, &mut names);
-            let CollectedVariablesAndValueSets {
-                variables,
-                value_sets,
-            } = names;
-            let var_names = variables.into_iter().map(|d| d.name).collect();
-            let complex = dynamic_values::collect_complex_enum_values(
-                ruleset,
-                &pf,
-                &file.logical_path,
-                table,
-            );
-            let scripted_locs = collect_scripted_loc_names(&pf, &file.logical_path, table);
-            let scripted_guis = collect_scripted_gui_callback_names(&pf, &file.logical_path, table);
-            (
-                path,
-                collected.instances,
-                collected.subtype_instances,
-                collected.derived,
-                var_names,
-                complex,
-                value_sets,
-                scripted_locs,
-                scripted_guis,
-            )
+            let symbols =
+                FileSymbols::collect(ruleset, &pf, &file.logical_path, table, var_effects, types);
+            (path, symbols)
         })
         .collect();
 
     let mut index = TypeIndex::new();
-    for (
-        path,
-        instances,
-        subtype_instances,
-        derived,
-        var_names,
-        complex,
-        value_sets,
-        scripted_locs,
-        scripted_guis,
-    ) in per_file
-    {
-        index.merge(&path, instances);
-        if !subtype_instances.is_empty() {
-            index.merge(&path, subtype_instances);
-        }
-        index.merge_derived(&path, derived);
-        for n in &var_names {
-            index.var_index.add_name(n);
-        }
-        index.complex_enum_values.merge_file(&path, complex);
-        index.value_set_values.merge_file(&path, value_sets);
-        index.scripted_loc_index.merge_file(&path, scripted_locs);
-        index.scripted_gui_index.merge_file(&path, scripted_guis);
+    for (path, symbols) in per_file {
+        index.merge_file_symbols(&path, symbols, false);
     }
     index.materialize_derived();
     index
@@ -1153,20 +1108,13 @@ unrelated_root = {
         }
     }
 
-    type VariableRow = (String, Option<String>, Option<String>, u32, u16, (u32, u16));
+    type VariableRow = (String, Option<String>, u32, u16, (u32, u16));
 
     fn variable_rows(defs: &[DefinedVariable]) -> Vec<VariableRow> {
         defs.iter()
             .map(|d| {
                 let SourceLocation { line, col, end } = d.location;
-                (
-                    d.name.clone(),
-                    d.namespace.clone(),
-                    d.value.clone(),
-                    line,
-                    col,
-                    end,
-                )
+                (d.name.clone(), d.value.clone(), line, col, end)
             })
             .collect()
     }
@@ -1311,6 +1259,61 @@ third = {
             ],
             "hidden_flag sits inside a variable-namespace block"
         );
+    }
+
+    #[test]
+    fn a_definition_records_how_its_effect_writes_the_variable() {
+        const RULES: &str = r#"
+alias[effect:set_variable] = { value_set[variable] = scalar }
+alias[effect:add_to_variable] = { value_set[variable] = scalar }
+alias[effect:set_temp_variable] = { value_set[variable] = scalar }
+alias[effect:add_to_temp_variable] = { value_set[variable] = scalar }
+alias[effect:add_to_array] = { value_set[variable] = scalar }
+alias[effect:remove_from_array] = { value_set[variable] = scalar }
+alias[effect:for_each_loop] = {
+    array = scalar
+    value = value_set[variable]
+    index = value_set[variable]
+    alias_name[effect] = alias_match_left[effect]
+}
+alias[effect:create_entity] = {
+    id = value_set[entity_id]
+    var = value_set[variable]
+}
+"#;
+        const SCRIPT: &str = r#"
+my_effect = {
+    create_entity = { id = 1 }
+    set_variable = { kept = 1 }
+    ADD_TO_VARIABLE = { grown = 1 }
+    set_temp_variable = { passing = 1 }
+    add_to_temp_variable = { passing_grown = 1 }
+    add_to_array = { filled = 1 }
+    remove_from_array = { emptied = 1 }
+    for_each_loop = { array = xs value = in_loop set_variable = { kept_in_loop = 1 } }
+}
+"#;
+        let table = StringTable::new();
+        let ruleset =
+            cwtools_rules::rules_converter::ast_to_ruleset(&parse_string(RULES, &table), &table);
+        let effects = crate::variable_defining_effects(&ruleset);
+        let file = parse_string(SCRIPT, &table);
+        let found =
+            collect_variables_and_value_sets(&file, &ruleset, &table, Some(&effects)).variables;
+        for (name, changes, local) in [
+            ("kept", false, false),
+            ("grown", true, false),
+            ("passing", false, true),
+            ("passing_grown", true, true),
+            ("filled", false, false),
+            ("emptied", true, false),
+            ("in_loop", false, true),
+            ("kept_in_loop", false, false),
+        ] {
+            let definition = found.iter().find(|d| d.name == name).expect(name);
+            assert_eq!(definition.write, VariableWrite { changes, local }, "{name}");
+        }
+        assert!(found.iter().all(|d| d.name != "id"), "an entity's id");
     }
 
     #[test]

@@ -131,14 +131,16 @@ which doesn't fit `Session`'s load-once ownership. Instead the LSP holds its own
 workspace state and builds a `Prepared` from the same shared primitives per
 validation. Same sequence, different ownership.
 
-Alias-key references use a separate incremental index. `TypeIndex` records each
-distinct instance name that enters or leaves the index, and a file replacement
-that ends with the same names records nothing. `InfoService` keeps a reverse
-map from `(type, lowercased name)` to the cached key sites that can refer to it,
-so an edit reclassifies only the sites of the names that changed. That refresh
-runs under the info write lock, and its cost follows the changed names, not the
-workspace. Initial scans and rules reloads still rebuild the complete alias-key
-index once.
+The LSP finds the uses of a name through `UseIndex` in `cwtools_info`. Each file
+keeps one packed list of its uses, and the index holds only which files have a
+name. A value that the rules read as a `<type>` is stored under that type. A key
+that no rule names, such as the call of a scripted effect, can be an instance of
+several types or of none, and that changes as definitions come and go. It is
+stored as it stands and compared with the type index when someone asks for the
+uses, so neither an edit nor a scan has anything to classify again. Only open
+buffers keep settled references, for CodeLens. `TypeIndex` records the instance
+names that come and go, and those references are renewed when some key has one of
+these names.
 
 Both front ends read the same base-game cache, and both have to consume all of
 it. `vanilla_cache::load` returns the type instances plus a `VanillaCacheAux`,
@@ -310,7 +312,8 @@ The largest areas are directory modules, each a thin `mod`/`lib` over focused fi
   pass), `loc` (loc rebuild + display collection), `vanilla` (base-game indexing
   and its loc memo), `watched` (`didChangeWatchedFiles` coalescing), over a `mod`
   that keeps the shared guards, constants and stat-signature helpers.
-- `lsp/src/navigation/`: `goto`, `references`, `rename`, `symbols`, `structure`
+- `lsp/src/navigation/`: `goto`, `set_names` (goto for variables, flags and other
+  names that script sets), `references`, `rename`, `symbols`, `structure`
   (folding/selection), `use_sites` (the use-site scan) and `helpers` (the shared
   range/symbol utilities), over a thin `mod`.
 - `lsp/src/state.rs`: `Backend`, `DocumentState` and the document store — the
@@ -319,8 +322,13 @@ The largest areas are directory modules, each a thin `mod`/`lib` over focused fi
   hover, goto, rename).
 - `info/src/`: `position` (element-at-cursor), `references` (reverse type-ref
   index), `lib` (InfoService + FileInfo).
+- `driver/src/`: `lib` (`Session`, discovery and the parse cache), `base_game` (the base
+  game's part of a session), `parent_discovery` and `parent_mods` (parent mods),
+  `province_map`, `diagnostic_hash`.
 - `index/src/`: `type_index`, `path_match`, `collect`, `variables`, `dynamic_values`,
   `vanilla_cache`, behind a thin `lib.rs` that re-exports the public surface.
+  `file_symbols` is what one file adds to the index: the driver, the base-game index and
+  `InfoService` all collect and merge through it.
 
 ## Localisation subsystem
 

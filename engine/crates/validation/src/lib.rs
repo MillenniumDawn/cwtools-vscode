@@ -37,10 +37,10 @@ use common::{leaf_value_to_string, path_contains_segment};
 use ctx::{AliasBranchBudget, ValidationCtx};
 use resolve::{
     DispatchInput, PathCandidate, ResolvedType, find_rules_by_name, find_type_from_candidates,
-    grandchild_candidates_for_wrapper, path_candidates_for_file, refine_grandchild_type,
-    resolve_root_child,
+    grandchild_candidates_for_wrapper, misspelled_block_key, path_candidates_for_file,
+    refine_grandchild_type, resolve_root_child,
 };
-use rule_core::validate_with_type;
+use rule_core::{unexpected_property, validate_with_type};
 use scope::build_scope_registry;
 
 #[allow(clippy::too_many_arguments)]
@@ -114,6 +114,15 @@ fn validate_wrapper_grandchildren(
                     errors,
                 );
             }
+            continue;
+        }
+
+        if let Child::Leaf(gc_idx) = grandchild
+            && ctx.game == Some(Game::Hoi4)
+            && let Some(meant) = misspelled_block_key(candidates.iter().copied(), &gc_key, false)
+        {
+            let leaf = &ast.arena.leaves[*gc_idx as usize];
+            errors.push(unexpected_property(ctx, leaf, &gc_key, Some(meant)));
             continue;
         }
 
@@ -518,6 +527,13 @@ fn validate_prepared_inner(
             continue;
         };
         let root_key = table.get_string(leaf.key.normal).unwrap_or_default();
+        if game == Some(Game::Hoi4)
+            && let Some(meant) =
+                misspelled_block_key(path_candidates.iter().map(|c| c.type_def), &root_key, true)
+        {
+            errors.push(unexpected_property(&ctx, leaf, &root_key, Some(meant)));
+            continue;
+        }
         match resolve_root_child(&dispatch, &root_key) {
             ResolvedType::Entity {
                 type_def,

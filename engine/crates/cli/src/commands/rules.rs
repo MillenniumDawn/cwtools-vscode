@@ -37,11 +37,13 @@ pub(super) fn run(
     let mut sources = SourceLines::default();
     let diags: Vec<Diag> = errors
         .into_iter()
-        .map(|err| {
-            let line_text = sources
-                .trimmed(&err.file.to_string_lossy(), err.line)
-                .to_string();
-            rule_error_to_diag(&file, err, &line_text, false)
+        .filter_map(|err| {
+            let path = err.file.to_string_lossy().into_owned();
+            if sources.inline_suppressed(&path, err.line, err.code) {
+                return None;
+            }
+            let line_text = sources.trimmed(&path, err.line).to_string();
+            Some(rule_error_to_diag(&file, err, &line_text, false))
         })
         .collect();
 

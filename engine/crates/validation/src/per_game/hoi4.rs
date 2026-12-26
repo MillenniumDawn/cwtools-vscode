@@ -1,11 +1,16 @@
+mod at_constants;
 mod bop;
 pub(super) mod events;
 pub(super) mod map_rows;
 mod mio;
+pub(super) mod outer_names;
 pub(super) mod prefixed_names;
 pub(super) mod provinces;
+pub(super) mod scripted_gui;
+mod unknown_operators;
 
 pub use provinces::{check_province_coverage, collect_province_list};
+pub use scripted_gui::scripted_gui_elements;
 
 use super::common::{Block, as_block, child_key_eq, walk_blocks};
 use crate::{ValidationError, error_codes};
@@ -75,8 +80,10 @@ pub fn validate_hoi4(
         warn_redundant_default(block, &defaults, ast, table, file_path, &mut redundant);
     });
     errors.append(&mut redundant);
+    at_constants::check(ast, table, file_path, errors);
     bop::check(ast, table, file_path, errors);
     mio::check(ast, table, file_path, logical_path, errors);
+    unknown_operators::check(ast, table, file_path, errors);
 }
 
 fn is_designer_file(file_path: &str) -> bool {

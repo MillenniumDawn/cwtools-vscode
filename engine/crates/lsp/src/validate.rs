@@ -1,16 +1,22 @@
+//! Validation of one document, from its text to the diagnostics sent to the client. Also decides
+//! which other open documents an edit makes stale.
+
 use std::collections::HashSet;
 use std::sync::Arc;
 
 use tower_lsp::lsp_types::*;
 use tracing::Instrument;
 
+use cwtools_error_codes::CW602_RULES_UNEXPANDED_ALIAS;
 use cwtools_game::constants::Game;
 use cwtools_localization::CsvDialect;
 use cwtools_parser::ast::{ParseError, ParsedFile};
 use cwtools_parser::parser::{parse_string, parse_string_without_comments};
+use cwtools_rules::config_validation::validate_ruleset_references;
 use cwtools_rules::rules_types::{RequiredInstance, RuleSet};
-use cwtools_rules::ruleset_loader::RuleParseError;
+use cwtools_rules::ruleset_loader::{RuleParseError, validate_rules_file};
 use cwtools_string_table::string_table::StringId;
+use cwtools_validation::per_game::hoi4::scripted_gui_elements;
 use cwtools_validation::references::{UsedInstances, check_unused_instances, needs_use_tracking};
 use cwtools_validation::{
     CancelFlag, FilePaths, InlineScripts, Prepared, ValidationError, validate_prepared,
@@ -717,6 +723,9 @@ pub fn export_name_tokens(info: &cwtools_info::InfoService, uri: &str) -> NameTo
     name_tokens(info.export_names(uri)).collect()
 }
 
+/// What ends a name inside a token, as in `event_target:my_target.owner` or `my_flag@ROOT`.
+const NAME_ENDS: [char; 5] = ['.', ':', '@', '^', '?'];
+
 pub fn collect_doc_tokens(
     ast: &ParsedFile,
     table: &cwtools_string_table::string_table::StringTable,
@@ -724,25 +733,39 @@ pub fn collect_doc_tokens(
 ) -> HashSet<u64> {
     use cwtools_parser::ast::Value;
     let arena = &ast.arena;
-    let mut ids = HashSet::new();
-    for leaf in &arena.leaves {
-        ids.insert(leaf.key.lower);
-        if let Value::String(t) | Value::QString(t) = &leaf.value {
-            ids.insert(t.lower);
-        }
-    }
-    for lv in &arena.leaf_values {
-        if let Value::String(t) | Value::QString(t) = &lv.value {
-            ids.insert(t.lower);
+    let mut ids: HashSet<StringId> = arena.leaves.iter().map(|leaf| leaf.key.lower).collect();
+    let mut numbers = HashSet::new();
+    let entries = arena.leaf_values.iter().map(|entry| &entry.value);
+    for value in arena.leaves.iter().map(|leaf| &leaf.value).chain(entries) {
+        match value {
+            Value::String(t) | Value::QString(t) => {
+                ids.insert(t.lower);
+            }
+            Value::Int(number) => {
+                numbers.insert(*number);
+            }
+            _ => {}
         }
     }
     ids.remove(&StringId(0));
     // Dedupe as ids first, so this resolves once per distinct token. `with_string`
     // takes a single shard guard, not the 64 that `with_read` would.
-    let mut tokens: HashSet<u64> = ids
-        .iter()
-        .filter_map(|&id| table.with_string(id, doc_token_hash))
-        .collect();
+    let mut tokens = HashSet::with_capacity(ids.len());
+    for &id in &ids {
+        table.with_string(id, |token| {
+            let token = cwtools_parser::unquote(token);
+            tokens.insert(doc_token_hash(token));
+            for name in token.split(NAME_ENDS) {
+                tokens.insert(doc_token_hash(name));
+                // `area_GER` reads what `area_@ROOT` sets, which is exported as `area_`.
+                if let Some(last) = name.rfind('_') {
+                    tokens.insert(doc_token_hash(&name[..=last]));
+                }
+            }
+        });
+    }
+    // `transfer_state = 7` names the state 7.
+    tokens.extend(numbers.iter().map(|n| doc_token_hash(&n.to_string())));
     // A name the game builds from a value or a key is not in the text, but the file depends on it.
     let built = |id, required: &RequiredInstance| {
         table.with_string(id, |value| {
@@ -763,6 +786,12 @@ pub fn collect_doc_tokens(
                 tokens.extend(built(t.lower, required));
             }
         }
+    }
+    // An event of a scripted GUI, such as `my_button_click`, depends on the button `my_button`.
+    for &id in &ids {
+        table.with_string(id, |name| {
+            tokens.extend(scripted_gui_elements(name).map(doc_token_hash));
+        });
     }
     tokens
 }
@@ -1015,8 +1044,8 @@ impl Backend {
     }
 
     /// Swap `uri`'s index entry for whatever `index` puts back, under one
-    /// `info_service` write lock. Returns whether alias publication requires an
-    /// unlocked overlay refresh.
+    /// `info_service` write lock. Returns whether the references kept for open
+    /// buffers have to be renewed, which needs the lock released.
     pub(crate) fn replace_indexed_file(
         &self,
         uri: &str,
@@ -1061,58 +1090,24 @@ impl Backend {
         let exports_changed = info.export_fingerprint(uri) != exports_before;
         if exports_changed && let Some(mut names) = names_before {
             names.extend(export_name_tokens(&info, uri));
-            let mut pending = self.state.pending_export_sweep.lock();
-            pending.revision = pending.revision.wrapping_add(1);
-            pending.pending = true;
-            pending.full |= names.is_empty();
-            pending.names.extend(names);
+            self.state.pending_export_sweep.lock().add(names);
         }
         drop(info);
         drop(documents);
         if exports_changed {
             self.bump_info_revision();
         }
-        self.refresh_alias_key_index()
+        self.take_key_name_changes()
     }
 
-    pub(crate) fn refresh_alias_key_index(&self) -> bool {
-        if self
+    /// Whether the references kept for open buffers are out of date, because a name
+    /// that some file has as a key came or went. A scan leaves the changes for its end.
+    fn take_key_name_changes(&self) -> bool {
+        !self
             .state
             .scan_in_progress
             .load(std::sync::atomic::Ordering::SeqCst)
-        {
-            return false;
-        }
-        let Some(ruleset) = self.state.rules.read().ruleset.clone() else {
-            return false;
-        };
-        // Most edits change no instance name; skip the write lock for those.
-        if !self
-            .state
-            .info_service
-            .read()
-            .type_index
-            .has_instance_name_changes()
-        {
-            return false;
-        }
-        // A name no cached alias-key site mentions leaves every open buffer's
-        // sites as they were, so only a visit is worth an open-buffer refresh.
-        self.state
-            .info_service
-            .write()
-            .refresh_alias_key_names(&ruleset)
-            .is_some_and(|visited| visited > 0)
-    }
-
-    pub(crate) fn rebuild_alias_key_index(&self) {
-        let Some(ruleset) = self.state.rules.read().ruleset.clone() else {
-            return;
-        };
-        let mut info = self.state.info_service.write();
-        info.rebuild_alias_key_index(&ruleset);
-        drop(info);
-        self.refresh_open_reference_sites();
+            && self.state.info_service.read().take_key_name_changes()
     }
 
     /// References from open buffers can be reclassified after a workspace scan
@@ -1139,6 +1134,12 @@ impl Backend {
     }
 
     pub(crate) fn refresh_open_reference_sites(&self) {
+        // Everything is classified below, so the changes up to here are dealt with.
+        self.state
+            .info_service
+            .read()
+            .type_index
+            .take_instance_name_changes();
         let open_docs: Vec<(String, i32, Arc<ParsedFile>)> = self
             .state
             .documents
@@ -1886,17 +1887,14 @@ impl Backend {
                         {
                             let changed = self.refresh_type_uses(&uri, used);
                             if !changed.is_empty() {
-                                let mut pending = self.state.pending_export_sweep.lock();
-                                pending.revision = pending.revision.wrapping_add(1);
-                                pending.pending = true;
-                                pending.names.extend(name_tokens(&changed));
+                                let names = name_tokens(&changed).collect();
+                                self.state.pending_export_sweep.lock().add(names);
                             }
                         }
                     }
                     let inline_ignored =
                         cwtools_validation::inline_ignore::extract_inline_ignored_codes(&text);
                     drop_inline_suppressed(&mut diagnostics, &inline_ignored);
-                    truncate_diagnostics(&mut diagnostics, &lines);
                     out.push((
                         uri,
                         snapshot_version,
@@ -2541,19 +2539,24 @@ impl Backend {
         if crate::paths::is_cwt_file(uri) {
             let parsed = parse_string(text, &self.state.string_table);
             let path = std::path::PathBuf::from(uri_to_path_str(uri));
-            diagnostics.extend(parsed.errors.iter().map(|e| {
-                rule_parse_error_to_diagnostic(&RuleParseError::syntax(&path, e), &lines)
-            }));
-            let rules_guard = self.state.rules.read();
-            if let Some(ruleset) = rules_guard.ruleset.as_ref() {
+            let to_diagnostic = |err: &RuleParseError| rule_parse_error_to_diagnostic(err, &lines);
+            let table = &self.state.string_table;
+            let own = validate_rules_file(&path, &parsed, table);
+            diagnostics.extend(own.iter().map(to_diagnostic));
+            // A `single_alias` that cannot be expanded only shows in the merged rules, so the
+            // last load reports it.
+            let unexpanded = NumberOrString::String(CW602_RULES_UNEXPANDED_ALIAS.id.to_string());
+            if let Some(last) = self.state.rule_diagnostics.lock().get(uri) {
+                diagnostics.extend(
+                    last.iter()
+                        .filter(|d| d.code.as_ref() == Some(&unexpanded))
+                        .cloned(),
+                );
+            }
+            if let Some(ruleset) = self.state.rules.read().ruleset.as_ref() {
                 let files = [(path, parsed)];
-                for err in cwtools_rules::config_validation::validate_ruleset_references(
-                    &files,
-                    ruleset,
-                    &self.state.string_table,
-                ) {
-                    diagnostics.push(rule_parse_error_to_diagnostic(&err, &lines));
-                }
+                let undefined = validate_ruleset_references(&files, ruleset, table);
+                diagnostics.extend(undefined.iter().map(to_diagnostic));
             }
             drop_inline_suppressed(&mut diagnostics, &inline_ignored);
             truncate_diagnostics(&mut diagnostics, &lines);
@@ -2606,10 +2609,8 @@ impl Backend {
             let inline_change = self.refresh_inline_script_checked(uri, text, source);
             if let Some(name) = inline_change {
                 if cancel.is_some() {
-                    let mut pending = self.state.pending_export_sweep.lock();
-                    pending.revision = pending.revision.wrapping_add(1);
-                    pending.pending = true;
-                    pending.full = true;
+                    let every_file = NameTokens::default();
+                    self.state.pending_export_sweep.lock().add(every_file);
                 } else {
                     self.state
                         .pending_changed_names

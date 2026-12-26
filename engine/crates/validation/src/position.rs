@@ -1,6 +1,9 @@
+//! Which rules and scopes apply at a cursor position. Hover, completion and navigation use this
+//! instead of running validation.
+
 use cwtools_game::scope_engine::{ScopeContext, ScopeId};
 use cwtools_parser::{
-    ast::{Child, ParsedFile, SourcePos, SourceRange, Value},
+    ast::{Child, Leaf, ParsedFile, SourcePos, SourceRange, Value},
     unquote,
 };
 use cwtools_rules::rules_types::*;
@@ -17,7 +20,7 @@ use crate::rule_core::{
     flattened_subtype_rules, matching_candidates, matching_candidates_from_refs,
     merged_rules_for_type,
 };
-use crate::scope::{enter_block_scope, seed_root_scope};
+use crate::scope::{BlockKey, enter_block_scope, seed_root_scope};
 use crate::{Prepared, initial_scope_context};
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -131,7 +134,8 @@ impl<'a> RuleBodyMatcher<'a> {
 
     /// Match a semantic-token key once for both its token class and value
     /// references. Alias detection and value-rule expansion share the same
-    /// candidate list instead of repeating path/index matching.
+    /// candidate list instead of repeating path/index matching. A key that is
+    /// only free text, such as a parameter of a text, is no alias.
     pub fn semantic_rules_for_key(
         &self,
         ruleset: &'a RuleSet,
@@ -139,23 +143,28 @@ impl<'a> RuleBodyMatcher<'a> {
         key: &str,
     ) -> (Vec<&'a (RuleType, Options)>, bool) {
         let candidates = self.candidates(key, ruleset, type_index);
-        let is_alias = candidates.iter().any(|(rt, _)| {
-            matches!(
-                rt,
-                RuleType::LeafRule {
-                    left: NewField::AliasField(_),
-                    ..
-                } | RuleType::NodeRule {
-                    left: NewField::AliasField(_),
-                    ..
-                }
-            )
+        let is_alias = candidates.iter().any(|(rt, _)| match rt {
+            RuleType::LeafRule {
+                left: NewField::AliasField(category),
+                ..
+            }
+            | RuleType::NodeRule {
+                left: NewField::AliasField(category),
+                ..
+            } => {
+                let index = ruleset.alias_categories().get(category);
+                !index.is_some_and(|index| index.takes_any_key())
+            }
+            _ => false,
         });
         let values = value_rules_for_candidates(ruleset, type_index, key, candidates);
         (values, is_alias)
     }
 }
 
+/// Whether a node's range holds the position, both ends included. A leaf ends where
+/// the next token starts, so of two neighbors on one line that both hold a position,
+/// the later one is there.
 fn pos_in_range(line: u32, col: u16, range: &SourceRange) -> bool {
     let target = SourcePos { line, col };
     let (s, e) = (&range.start, &range.end);
@@ -169,6 +178,17 @@ fn pos_in_range(line: u32, col: u16, range: &SourceRange) -> bool {
         return false;
     }
     true
+}
+
+/// Whether the position is in the leaf. The range of a leaf runs on to the next token, but
+/// past its closing brace a block is over.
+fn pos_in_leaf(line: u32, col: u16, leaf: &Leaf) -> bool {
+    let end = match leaf.value {
+        Value::Clause(_) => leaf.value_pos.end,
+        _ => leaf.pos.end,
+    };
+    let start = leaf.pos.start;
+    pos_in_range(line, col, &SourceRange { start, end })
 }
 
 #[tracing::instrument(skip_all, fields(line, col))]
@@ -374,13 +394,14 @@ fn root_child_at_pos(ast: &ParsedFile, line: u32, col: u16) -> Option<&Child> {
     children[start..]
         .iter()
         .take_while(|child| child_source_range(child, &ast.arena).start.line <= line)
-        .find(|child| match child {
-            Child::Leaf(idx) => pos_in_range(line, col, &ast.arena.leaves[*idx as usize].pos),
+        .filter(|child| match child {
+            Child::Leaf(idx) => pos_in_leaf(line, col, &ast.arena.leaves[*idx as usize]),
             Child::LeafValue(idx) => {
                 pos_in_range(line, col, &ast.arena.leaf_values[*idx as usize].pos)
             }
             Child::Comment(_) | Child::ConditionalParam(_) => false,
         })
+        .last()
 }
 
 fn child_source_range(child: &Child, arena: &cwtools_parser::ast::Arena) -> SourceRange {
@@ -700,7 +721,7 @@ fn collect_scope_children(
         let key = unquote(&raw_key);
         let candidates = matcher.candidates(key, ctx.ruleset, ctx.type_index);
         let mut next = Vec::new();
-        let mut scope_options: Vec<(&Options, bool)> = Vec::new();
+        let mut scope_options: Vec<(&Options, BlockKey)> = Vec::new();
         let mut math_expression = false;
         let mut ambiguous_body = false;
         for (rule, opts) in candidates {
@@ -744,13 +765,15 @@ fn collect_scope_children(
                                 first_node_alias = Some(alias.0.clone());
                             }
                             next.extend(body.iter().cloned());
-                            scope_options.push((&alias.1, true));
+                            scope_options.push((&alias.1, BlockKey::Scope));
                         }
                     }
                 }
-                RuleType::NodeRule { rules: body, .. } => {
+                RuleType::NodeRule {
+                    left, rules: body, ..
+                } => {
                     next.extend(body.iter().cloned());
-                    scope_options.push((opts, false));
+                    scope_options.push((opts, BlockKey::of(left)));
                 }
                 rule if crate::rule_core::rule_right_is_math_expr(rule) => {
                     next.extend(crate::rule_core::math_clause_rules().iter().cloned());
@@ -780,16 +803,9 @@ fn collect_scope_children(
         let ambient = scope_context.current();
         let mut resolved_context = None;
         let mut conflict = false;
-        for (opts, numeric_state_ok) in &scope_options {
+        for (opts, role) in &scope_options {
             scope_context.restore(saved.clone());
-            enter_block_scope(
-                scope_context,
-                key,
-                opts,
-                ctx.game,
-                *numeric_state_ok,
-                ctx.type_index,
-            );
+            enter_block_scope(scope_context, key, *role, opts, ctx.game, ctx.type_index);
             // Probes never change the registry, so the saved state is the whole comparison.
             let candidate = scope_context.save();
             if let Some(previous) = &resolved_context {
@@ -849,12 +865,12 @@ fn descend_wrapper(
     for_completion: bool,
 ) -> Option<RuleContext> {
     let candidates = grandchild_candidates_for_wrapper(path_candidates, wrapper_root_key);
-    for grandchild in grandchildren {
+    for grandchild in grandchildren.iter().rev() {
         let Child::Leaf(gc_idx) = grandchild else {
             continue;
         };
         let gc_leaf = &ctx.ast.arena.leaves[*gc_idx as usize];
-        if !pos_in_range(line, col, &gc_leaf.pos) {
+        if !pos_in_leaf(line, col, gc_leaf) {
             continue;
         }
         let Value::Clause(gc_children) = &gc_leaf.value else {
@@ -941,11 +957,11 @@ fn descend(
     let rules: &[(RuleType, Options)] = &flattened;
     let matcher = RuleBodyMatcher::new(rules, ctx.ruleset);
 
-    for child in children {
+    for child in children.iter().rev() {
         match child {
             Child::Leaf(idx) => {
                 let leaf = &ctx.ast.arena.leaves[*idx as usize];
-                if !pos_in_range(line, col, &leaf.pos) {
+                if !pos_in_leaf(line, col, leaf) {
                     continue;
                 }
                 let raw_key = ctx.table.get_string(leaf.key.normal).unwrap_or_default();
@@ -965,27 +981,9 @@ fn descend(
                             false,
                         );
                     }
-                    if !clause_children.is_empty() {
-                        let max_child_end = clause_children
-                            .iter()
-                            .filter_map(|ch| match ch {
-                                Child::Leaf(i) => {
-                                    Some(ctx.ast.arena.leaves[*i as usize].pos.end.line)
-                                }
-                                Child::LeafValue(i) => {
-                                    Some(ctx.ast.arena.leaf_values[*i as usize].pos.end.line)
-                                }
-                                _ => None,
-                            })
-                            .max();
-                        if max_child_end.is_some_and(|max| line > max) {
-                            continue;
-                        }
-                    }
                     let candidates = matcher.candidates(&key, ctx.ruleset, ctx.type_index);
                     let mut next: Vec<(RuleType, Options)> = Vec::new();
-                    let mut entered: Option<&Options> = None;
-                    let mut entered_via_alias = false;
+                    let mut entered: Option<(&Options, BlockKey)> = None;
                     for (rule_type, opts) in &candidates {
                         match rule_type {
                             RuleType::NodeRule {
@@ -1001,20 +999,19 @@ fn descend(
                                 {
                                     if let RuleType::NodeRule { rules: body, .. } = ort {
                                         next.extend(body.iter().cloned());
-                                        if entered.is_none() {
-                                            entered_via_alias = true;
-                                        }
-                                        entered.get_or_insert(oopts);
+                                        entered.get_or_insert((oopts, BlockKey::Scope));
                                     }
                                 }
                             }
-                            RuleType::NodeRule { rules: body, .. } => {
+                            RuleType::NodeRule {
+                                left, rules: body, ..
+                            } => {
                                 next.extend(body.iter().cloned());
-                                entered.get_or_insert(opts);
+                                entered.get_or_insert((opts, BlockKey::of(left)));
                             }
                             rt if crate::rule_core::rule_right_is_math_expr(rt) => {
                                 next.extend(crate::rule_core::math_clause_rules().iter().cloned());
-                                entered.get_or_insert(opts);
+                                entered.get_or_insert((opts, BlockKey::Field));
                             }
                             _ => {}
                         }
@@ -1025,15 +1022,8 @@ fn descend(
                             ..Default::default()
                         };
                     }
-                    if let (Some(sc), Some(opts)) = (scope_context.as_mut(), entered) {
-                        enter_block_scope(
-                            sc,
-                            &key,
-                            opts,
-                            ctx.game,
-                            entered_via_alias,
-                            ctx.type_index,
-                        );
+                    if let (Some(sc), Some((opts, role))) = (scope_context.as_mut(), entered) {
+                        enter_block_scope(sc, &key, role, opts, ctx.game, ctx.type_index);
                     }
                     return descend(ctx, clause_children, &next, scope_context, line, col);
                 }
@@ -1104,7 +1094,7 @@ fn leaf_context(
     ctx: &ValidationCtx,
     rules: &[(RuleType, Options)],
     scope_context: &Option<ScopeContext>,
-    leaf: &cwtools_parser::ast::Leaf,
+    leaf: &Leaf,
     key: &str,
     value: String,
     in_value: bool,
@@ -1207,6 +1197,22 @@ mod tests {
         assert!(pos_in_range(1, 5, &r));
         assert!(!pos_in_range(1, 4, &r));
         assert!(!pos_in_range(1, 6, &r));
+    }
+
+    #[test]
+    fn a_free_text_key_is_no_alias_key() {
+        use cwtools_parser::parser::parse_string;
+        use cwtools_rules::rules_converter::ast_to_ruleset;
+        use cwtools_string_table::string_table::StringTable;
+
+        let table = StringTable::new();
+        let rules = "foo = { alias_name[parameter] = alias_match_left[parameter] }
+            alias[parameter:scalar] = localisation";
+        let ruleset = ast_to_ruleset(&parse_string(rules, &table), &table);
+        let matcher = RuleBodyMatcher::new(find_rules_by_name("foo", &ruleset), &ruleset);
+        let (matched, is_alias) = matcher.semantic_rules_for_key(&ruleset, None, "NAME");
+        assert_eq!(matched.len(), 1, "the value rule still applies");
+        assert!(!is_alias);
     }
 
     #[test]
@@ -1631,5 +1637,49 @@ mod tests {
             root_key.is_none(),
             "root key itself is not inside an entity"
         );
+    }
+
+    #[test]
+    fn rules_at_pos_takes_the_later_of_two_neighbors_where_they_meet() {
+        use cwtools_parser::parser::parse_string;
+        use cwtools_rules::rules_converter::ast_to_ruleset;
+        use cwtools_string_table::string_table::StringTable;
+        let table = StringTable::new();
+        for (options, text) in [
+            ("", "one = { id = a x = 1 } two = { x = 2 id = b }"),
+            (
+                "skip_root_key = all",
+                "all = { one = { id = a x = 1 } two = { x = 2 id = b } }",
+            ),
+        ] {
+            let schema = format!(
+                "types = {{ type[focus] = {{ path = \"common/focus\" {options} }} }}\n\
+                 focus = {{ id = scalar x = int }}"
+            );
+            let ruleset = ast_to_ruleset(&parse_string(&schema, &table), &table);
+            let prepared = crate::Prepared {
+                ruleset: &ruleset,
+                table: &table,
+                game: None,
+                type_index: None,
+                modifier_keys: None,
+                loc_index: None,
+                extra_loc_keys: None,
+                inline_scripts: None,
+                registry: None,
+                scope_checks: false,
+                var_checks: false,
+            };
+            let ast = parse_string(text, &table);
+            let at = |needle: &str| {
+                let col = text.find(needle).expect("needle") as u16;
+                rules_at_pos(&ast, "common/focus/a.txt", &prepared, 1, col, false)
+            };
+            let leaf = at("x = 1").expect("in the first entity").leaf.unwrap();
+            assert_eq!((&*leaf.key, leaf.in_value), ("x", false), "{text}");
+            let leaf = at("id = b").expect("in the second entity").leaf.unwrap();
+            assert_eq!((&*leaf.key, leaf.in_value), ("id", false), "{text}");
+            assert!(at("two").is_none(), "on the second entity's key: {text}");
+        }
     }
 }

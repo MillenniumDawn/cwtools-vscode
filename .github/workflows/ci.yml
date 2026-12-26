@@ -35,9 +35,11 @@ env:
 jobs:
   # Decides how much of the suite a pull request needs. The release PR only
   # carries main plus a version bump, and main's own push run already tested
-  # that code, so it gets the build and the cheap checks. A PR that touches
-  # nothing but docs skips the build and the engine jobs. Every other event
-  # runs everything.
+  # that code, so it gets the build and the cheap checks. A PR that leaves the
+  # engine alone skips the engine jobs, one that changes only the engine skips
+  # the Windows client tests, and one that touches nothing but docs skips the
+  # build too. Every other event runs everything, so main tests what a PR
+  # skipped before anything publishes.
   scope:
     name: Change scope
     runs-on: ubuntu-latest
@@ -46,7 +48,8 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      full: ${{ steps.scope.outputs.full }}
+      engine: ${{ steps.scope.outputs.engine }}
+      client: ${{ steps.scope.outputs.client }}
       build: ${{ steps.scope.outputs.build }}
     steps:
       - name: Classify the change
@@ -58,40 +61,66 @@ jobs:
           SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
           PR: ${{ github.event.pull_request.number }}
         run: |
-          full=true
+          engine=true
+          client=true
           build=true
           if [ "$EVENT" = pull_request ]; then
             if [ "$HEAD_REF" = release/version-bump ] && [ "$SAME_REPO" = true ]; then
-              full=false
+              engine=false
+              client=false
             else
               # A rename counts under both names, so moving source into docs/ still builds.
               files="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)')"
-              # The CLI embeds ERROR_CODES.md and its tests check it, so that page is source.
-              if ! grep -qvE '^(docs/|\.claude/)|^(AGENTS|CLAUDE)\.md$' <<< "$files" \
-                && ! grep -qxF 'docs/engine/ERROR_CODES.md' <<< "$files"; then
-                full=false
+              docs='docs/|\.claude/|(AGENTS|CLAUDE|CHANGELOG)\.md$'
+              # The CLI embeds ERROR_CODES.md and its tests check it, and an engine
+              # test reads extension/test/fixtures/, so both count as engine source.
+              if ! grep -qxF 'docs/engine/ERROR_CODES.md' <<< "$files" \
+                && ! grep -q '^extension/test/fixtures/' <<< "$files" \
+                && ! grep -qvE "^($docs|extension/|scripts/build/|tests/scripts/|package(-lock)?\.json$)" <<< "$files"; then
+                engine=false
+              fi
+              if ! grep -qvE "^($docs|engine/)" <<< "$files"; then
+                client=false
+              fi
+              if [ "$engine" = false ] && ! grep -qvE "^($docs)" <<< "$files"; then
                 build=false
               fi
             fi
           fi
-          echo "full=$full build=$build"
-          echo "full=$full" >> "$GITHUB_OUTPUT"
-          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "engine=$engine client=$client build=$build" | tee -a "$GITHUB_STEP_SUMMARY"
+          {
+            echo "engine=$engine"
+            echo "client=$client"
+            echo "build=$build"
+          } >> "$GITHUB_OUTPUT"
 
-  # The helpers under scripts/ are their own toolchain, so they get their own
-  # job instead of riding along in the node and Rust ones. Versions come from
+  # The checks that need no build: dependency review, the workflow files, and
+  # the helpers under scripts/, which are their own toolchain. Versions come from
   # uv.lock and the config for every tool is in pyproject.toml, so this job
   # runs what a contributor's pre-commit hooks already ran, plus the coverage
   # floors.
   python:
     if: github.event_name != 'schedule'
-    name: Python lint & tests
+    name: Python, workflows & dependencies
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Catches a vulnerable dependency before merge, not as an alert after. Reads
+      # every manifest in the diff, so this covers package-lock.json, uv.lock and
+      # the engine's Cargo.lock.
+      - name: Dependency review
+        if: github.event_name == 'pull_request'
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: moderate
+          fail-on-scopes: runtime, development
+      # Semantic workflow validation complements the behavioral regression tests.
+      - name: Run pinned actionlint
+        if: ${{ !cancelled() }}
+        run: python3 scripts/build/actionlint.py
       - name: Install virtual display test dependencies
         run: |
           sudo apt-get update
@@ -150,7 +179,7 @@ jobs:
   # Native non-UI coverage supplements the Linux check and Python jobs.
   non-ui-native:
     needs: scope
-    if: github.event_name != 'schedule' && needs.scope.outputs.full == 'true'
+    if: github.event_name != 'schedule' && needs.scope.outputs.client == 'true'
     name: Non-UI tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
@@ -182,41 +211,8 @@ jobs:
         if: runner.os == 'Windows'
         run: npm run compile
 
-  # Catches a vulnerable dependency before merge, not as an alert after. Reads
-  # every manifest in the diff, so this one job covers package-lock.json and
-  # the engine's Cargo.lock.
-  dependency-review:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      pull-requests: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
-        with:
-          fail-on-severity: moderate
-          fail-on-scopes: runtime, development
-          comment-summary-in-pr: on-failure
-
-  # Semantic workflow validation complements the behavioral regression tests.
-  actionlint:
-    if: github.event_name != 'schedule'
-    name: Workflow semantics
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Run pinned actionlint
-        run: python3 scripts/build/actionlint.py
-
   # npm's weekly advisory sweep for what a merge already shipped; the PR
-  # path stays on dependency-review. Same severity floor, dev deps included.
+  # path stays on the dependency review step. Same severity floor, dev deps included.
   # workflow_dispatch runs it too, so it can be exercised on demand.
   npm-audit:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
@@ -272,7 +268,7 @@ jobs:
       - uses: ./.github/actions/setup-rust
         with:
           # quick builds --release -p cwtools_lsp. Share the release cache
-          # with the vanilla guard so the two warm each other.
+          # with the guards job so the two warm each other.
           cache-prefix: cargo-release-target
       - name: Build engine and client
         id: build-engine
@@ -344,8 +340,8 @@ jobs:
 
   lint-rs:
     needs: scope
-    if: needs.scope.outputs.full == 'true'
-    name: Rust format / clippy / unused-deps
+    if: needs.scope.outputs.engine == 'true'
+    name: Rust lint & MSRV
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -367,6 +363,10 @@ jobs:
         run: >-
           cargo clippy --locked --workspace --all-targets --all-features --
           -D warnings
+      # Fails on a doc link whose target was renamed or removed. Most of the
+      # engine's comments are on private items, so those are read too.
+      - name: cargo doc
+        run: cargo doc --locked --workspace --no-deps --document-private-items
       - name: Install cargo-machete
         if: steps.rust-setup.outputs.cargo-tool-cache-hit != 'true'
         run: cargo install cargo-machete --locked --version 0.9.2
@@ -391,20 +391,33 @@ jobs:
       - name: workspace manifest inheritance
         working-directory: ${{ github.workspace }}
         run: python3 scripts/workspace_manifest.py
+      # A declared MSRV nobody compiles at is a comment: newer syntax and
+      # dependencies build fine on stable. Read the version from Cargo.toml, so
+      # bumping the MSRV is a one-line change. `+$MSRV` is load-bearing, because
+      # rust-toolchain.toml outranks rustup's default. The target directory is
+      # separate because a different rustc invalidates every fingerprint.
+      - name: cargo check at MSRV
+        env:
+          CARGO_TARGET_DIR: target/msrv
+        run: |
+          MSRV=$(grep -m1 -oP '^rust-version\s*=\s*"\K[^"]+' Cargo.toml)
+          if ! [[ $MSRV =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+            echo "::error::invalid rust-version in engine/Cargo.toml (got '$MSRV')"
+            exit 1
+          fi
+          rustup toolchain install "$MSRV" --profile minimal
+          cargo +"$MSRV" check --locked --workspace --all-targets
 
   # Releases ship Linux, Windows, and macOS binaries, so a platform-only
   # break must fail here or in macos.yml before it ships. publish.yml
   # separately builds the server binaries the vsix bundles.
   test-rs:
     needs: scope
-    if: github.event_name != 'schedule' && needs.scope.outputs.full == 'true'
-    name: Rust build & test (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        # macOS runs in macos.yml, as above.
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+    if: github.event_name != 'schedule' && needs.scope.outputs.engine == 'true'
+    name: Rust tests & vanilla guard (windows-latest)
+    # The rust-tests job below is the Linux run, under coverage. macOS runs in
+    # macos.yml, as above.
+    runs-on: windows-latest
     timeout-minutes: 60
     defaults:
       run:
@@ -417,160 +430,34 @@ jobs:
       # Same feature set as the test step below, or the test step recompiles
       # every crate whose features differ instead of reusing these artifacts.
       - name: cargo build (debug)
+        id: build
         run: cargo build --locked --workspace --all-targets --all-features
       - name: cargo test
         run: cargo test --locked --workspace --all-features --no-fail-fast
-
-  # A declared MSRV nobody builds at is a comment. Stable is 1.95; the floor
-  # is 1.88 (let-chains), so seven releases' worth of newer APIs compile
-  # fine on a developer machine and break the MSRV silently. This job is
-  # what makes `rust-version` in engine/Cargo.toml mean something.
-  msrv-rs:
-    needs: scope
-    if: github.event_name != 'schedule' && needs.scope.outputs.full == 'true'
-    name: Rust MSRV build
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    defaults:
-      run:
-        working-directory: engine
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # Read the version out of Cargo.toml rather than repeating it here, so
-      # bumping the MSRV is a one-line change and can't leave CI testing the
-      # old floor.
-      - name: Read MSRV from Cargo.toml
-        id: msrv
-        run: |
-          msrv=$(grep -m1 -oP '^rust-version\s*=\s*"\K[^"]+' Cargo.toml)
-          if ! [[ $msrv =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
-            echo "::error::invalid rust-version in engine/Cargo.toml" \
-              "(got '$msrv')"
-            exit 1
-          fi
-          echo "Declared MSRV: $msrv"
-          echo "version=$msrv" >> "$GITHUB_OUTPUT"
-      - uses: ./.github/actions/setup-rust
-        with:
-          toolchain: ${{ steps.msrv.outputs.version }}
-          # Keyed on the MSRV: a different rustc invalidates every
-          # fingerprint, so sharing the stable job's target cache would just
-          # force two full rebuilds per run. The prefix is `msrv-target`
-          # rather than `cargo-target-msrv` because the other jobs
-          # restore-key on `cargo-target-`, which would otherwise match this
-          # cache and hand them a target dir built by 1.88.
-          cache-prefix: msrv-target-${{ steps.msrv.outputs.version }}
-      # The `+$MSRV` is load-bearing. rust-toolchain.toml pins the channel
-      # to stable, and a directory toolchain file outranks whatever rustup
-      # default the install step set, so a bare `cargo build` here would
-      # quietly build on stable and this job would pass no matter what the
-      # MSRV is. The version is an env var, not a template splice, so a
-      # crafted rust-version cannot inject into the shell.
-      - name: cargo build at MSRV
+      # The report does not depend on the build profile, so this reads the CLI
+      # the first step built instead of compiling a release one.
+      - name: Run vanilla guard
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        working-directory: ${{ github.workspace }}
         env:
-          MSRV: ${{ steps.msrv.outputs.version }}
-        run: cargo +"$MSRV" build --locked --workspace --all-targets
+          # `validate` always enables the .cwb parse cache, so pin it to this run.
+          XDG_CACHE_HOME: ${{ runner.temp }}/cwtools-cache
+        run: >-
+          python scripts/guard.py vanilla --no-build
+          --bin engine/target/debug/cwtools.exe
 
-  # Fuzzing in CI is a smoke run, not a fuzzing campaign: -runs=0 replays
-  # the committed seed corpus once and exits. Deterministic, ~seconds of
-  # target time, and it re-checks the two crashes the seeds encode. A real
-  # campaign is nondeterministic and belongs on a machine that can run for
-  # hours, not on the PR path where a fresh find would turn every unrelated
-  # PR red.
-  fuzz-smoke:
-    needs: scope
-    if: github.event_name != 'schedule' && needs.scope.outputs.full == 'true'
-    name: Fuzz seed-corpus smoke
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: engine
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # cargo-fuzz needs nightly. Pinned to a date for the same reason every
-      # `uses:` here is pinned to a SHA: an unpinned nightly means a
-      # toolchain regression lands as a red build on an unrelated PR. Bump
-      # it deliberately when there's a reason to.
-      - uses: ./.github/actions/setup-rust
-        id: rust-setup
-        with:
-          toolchain: nightly-2026-07-24
-          cache-prefix: cargo-fuzz-target
-          cache-target-path: engine/fuzz/target
-          cargo-tool: cargo-fuzz
-          cargo-tool-version: 0.13.2
-      # Explicit +toolchain throughout: rust-toolchain.toml says stable, and
-      # letting it win would make rustup fetch a second toolchain to run
-      # cargo-fuzz on, which then can't build the nightly-only targets.
-      # Version-pinned: `fuzz run`'s positional-corpus and `-- -runs=0`
-      # handling is the whole contract this job depends on.
-      - name: Install cargo-fuzz
-        if: steps.rust-setup.outputs.cargo-tool-cache-hit != 'true'
-        run: >-
-          cargo +nightly-2026-07-24 install cargo-fuzz --version 0.13.2
-          --locked
-      # cargo-fuzz 0.13.2 has no --locked for `fuzz run`, and the `-- <args>`
-      # tail reaches libFuzzer, not cargo. `cargo metadata --locked` is the
-      # same enforcement `cargo build --locked` performs.
-      - name: fuzz lockfile matches the committed manifests
-        run: >-
-          cargo +nightly-2026-07-24 metadata --locked --format-version 1
-          --manifest-path fuzz/Cargo.toml
-      - name: Generate pinned rules seed corpus
-        run: |
-          corpus="$(mktemp -d)"
-          echo "PINNED_RULES_CORPUS=$corpus" >> "$GITHUB_ENV"
-          cargo +nightly-2026-07-24 run --locked -p cwtools_test_support --example pinned_fuzz_corpus -- "$corpus"
-      - name: parse_rules over pinned upstream configs
-        run: >-
-          cargo +nightly-2026-07-24 fuzz run parse_rules
-          "$PINNED_RULES_CORPUS" -- -runs=0
-      - name: parse_string over seed corpus
-        run: >-
-          cargo +nightly-2026-07-24 fuzz run parse_string
-          fuzz/seeds/parse_string -- -runs=0
-      - name: parse_loc_text over seed corpus
-        run: >-
-          cargo +nightly-2026-07-24 fuzz run parse_loc_text
-          fuzz/seeds/parse_loc_text -- -runs=0
-      - name: format_text over seed corpus
-        run: >-
-          cargo +nightly-2026-07-24 fuzz run format_text
-          fuzz/seeds/format_text -- -runs=0
-      - name: fix_edits over seed corpus
-        run: >-
-          cargo +nightly-2026-07-24 fuzz run fix_edits
-          fuzz/seeds/fix_edits -- -runs=0
-      - name: decode_capped over seed corpus
-        run: >-
-          cargo +nightly-2026-07-24 fuzz run decode_capped
-          fuzz/seeds/decode_capped -- -runs=0
-      - name: with_archived_file over seed corpus
-        run: >-
-          cargo +nightly-2026-07-24 fuzz run with_archived_file
-          fuzz/seeds/with_archived_file -- -runs=0
-      - name: read_errors_from_file over seed corpus
-        run: >-
-          cargo +nightly-2026-07-24 fuzz run read_errors_from_file
-          fuzz/seeds/read_errors_from_file -- -runs=0
-      - name: vanilla_cache_load over seed corpus
-        run: >-
-          cargo +nightly-2026-07-24 fuzz run vanilla_cache_load
-          fuzz/seeds/vanilla_cache_load -- -runs=0
-
+  # The Linux test run, under coverage, then the fuzz seeds. An
+  # uninstrumented run would only repeat it. Doc tests, which llvm-cov skips,
+  # run in the Windows job.
+  #
   # Coverage is a hard target: the lcov step has `--fail-under-lines`
   # attached so a Rust-side regression fails the gate, and the report step
   # renders the coverage numbers without gating. The lcov artifact is the
-  # record. The coverage-report job renders the comment.
-  coverage-rs:
+  # record. The pr-gate job renders the comment.
+  rust-tests:
     needs: scope
-    if: github.event_name != 'schedule' && needs.scope.outputs.full == 'true'
-    name: Rust coverage
+    if: github.event_name != 'schedule' && needs.scope.outputs.engine == 'true'
+    name: Rust tests, coverage & fuzz seeds
     runs-on: ubuntu-latest
     timeout-minutes: 60
     defaults:
@@ -600,8 +487,7 @@ jobs:
           COVERAGE_THRESHOLD: 94.4
         run: python3 ../scripts/coverage.py
       - name: Upload rust coverage
-        # v7.0.2
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: always()
         with:
           name: rust-coverage
@@ -609,16 +495,68 @@ jobs:
             engine/target/coverage/lcov.info
             engine/target/coverage/coverage-summary.json
           if-no-files-found: error
+      # A smoke run, not a fuzzing campaign: -runs=0 replays the committed seeds
+      # once and exits, so it is deterministic. fuzz-campaign.yml looks for new
+      # inputs off the PR path. cargo-fuzz needs nightly, pinned to a date so a
+      # toolchain regression cannot land as a red build on an unrelated PR.
+      - uses: ./.github/actions/setup-rust
+        id: fuzz-setup
+        if: ${{ !cancelled() }}
+        with:
+          toolchain: nightly-2026-07-24
+          cache-prefix: cargo-fuzz-target
+          cache-target-path: engine/fuzz/target
+          cargo-tool: cargo-fuzz
+          cargo-tool-version: 0.13.2
+      # Explicit +toolchain throughout: rust-toolchain.toml says stable, and
+      # letting it win would make rustup fetch a second toolchain to run
+      # cargo-fuzz on, which then can't build the nightly-only targets.
+      - name: Install cargo-fuzz
+        if: ${{ !cancelled() && steps.fuzz-setup.outputs.cargo-tool-cache-hit != 'true' }}
+        run: >-
+          cargo +nightly-2026-07-24 install cargo-fuzz --version 0.13.2
+          --locked
+      # cargo-fuzz 0.13.2 has no --locked for `fuzz run`, and the `-- <args>`
+      # tail reaches libFuzzer, not cargo. `cargo metadata --locked` is the
+      # same enforcement `cargo build --locked` performs.
+      - name: fuzz lockfile matches the committed manifests
+        if: ${{ !cancelled() }}
+        run: >-
+          cargo +nightly-2026-07-24 metadata --locked --format-version 1
+          --manifest-path fuzz/Cargo.toml > /dev/null
+      # parse_rules reads the pinned upstream configs; every other target has
+      # its seeds in fuzz/seeds/. A target without a seed directory fails here.
+      - name: Replay the fuzz seeds
+        if: ${{ !cancelled() }}
+        run: |
+          rules="$(mktemp -d)"
+          cargo +nightly-2026-07-24 run --locked -p cwtools_test_support --example pinned_fuzz_corpus -- "$rules"
+          targets="$(cargo +nightly-2026-07-24 fuzz list)"
+          failed=0
+          for target in $targets; do
+            seeds="fuzz/seeds/$target"
+            [ "$target" = parse_rules ] && seeds="$rules"
+            echo "::group::$target"
+            if [ ! -d "$seeds" ] || ! cargo +nightly-2026-07-24 fuzz run "$target" "$seeds" -- -runs=0; then
+              echo "::error::Fuzz target $target failed on its seeds"
+              failed=1
+            fi
+            echo "::endgroup::"
+          done
+          exit "$failed"
 
-  # Cheap guard tier. Covers CW113/CW222/CW227/CW229/CW500, families that
-  # can only answer against a mod plus a base game and so never fire in the
-  # md tier, which runs without one.
-  vanilla:
+  # The diagnostics regression gate: one release CLI, then every tier. Each tier
+  # runs even when another drifted, so one failure does not hide the next.
+  guards:
     needs: scope
-    if: github.event_name != 'schedule' && needs.scope.outputs.full == 'true'
-    name: Vanilla tier (windows-latest)
-    runs-on: windows-latest
+    if: github.event_name != 'schedule' && needs.scope.outputs.engine == 'true'
+    name: Diagnostics guards
+    runs-on: ubuntu-latest
     timeout-minutes: 60
+    # Each tier gets its own empty parse cache, so its report is a function of
+    # its inputs alone. TMPDIR puts the scratch dir where the upload finds it.
+    env:
+      INPUTS: ${{ github.workspace }}/_guard-inputs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -626,134 +564,98 @@ jobs:
       - uses: ./.github/actions/setup-rust
         with:
           cache-prefix: cargo-release-target
-      # Built here rather than by the guard's own `cargo build`, so a
-      # compile failure reads as a compile failure instead of the guard's
-      # exit 2.
-      - name: cargo build --release -p cwtools_cli
+      # Built here rather than by the guard's own `cargo build`, so a compile
+      # failure reads as a compile failure instead of the guard's exit 2.
+      - name: Build the CLI
+        id: build
         working-directory: engine
         run: cargo build --locked --release -p cwtools_cli
+      # Covers CW113/CW222/CW227/CW229/CW500, families that can only answer
+      # against a mod plus a base game and so never fire in the md tier.
       - name: Run vanilla guard
         env:
-          # `validate` always enables the .cwb parse cache and has no flag
-          # to turn it off, so it would otherwise read whatever an earlier
-          # run left under the OS cache dir. Nothing caches this path, which
-          # makes every run start cold and the report a function of the
-          # inputs alone.
-          XDG_CACHE_HOME: ${{ runner.temp }}/cwtools-cache
-        run: python scripts/guard.py vanilla --no-build
-
-  guard-cli:
-    needs: scope
-    if: github.event_name != 'schedule' && needs.scope.outputs.full == 'true'
-    name: Build guard CLI and run Linux vanilla tier
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    outputs:
-      artifact: ${{ steps.upload.outputs.artifact-id }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-rust
-        with:
-          cache-prefix: cargo-release-target
-      - working-directory: engine
-        run: cargo build --locked --release -p cwtools_cli
-      - id: upload
-        # v7.0.2
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: linux-guard-cli
-          path: engine/target/release/cwtools
-          if-no-files-found: error
-          retention-days: 5
-          overwrite: true
-      - name: Run vanilla guard
-        timeout-minutes: 10
-        env:
-          XDG_CACHE_HOME: ${{ runner.temp }}/cwtools-cache
+          XDG_CACHE_HOME: ${{ runner.temp }}/cache-vanilla
         run: python3 scripts/guard.py vanilla --no-build
-
-  # Reads the pinned revisions out of the committed baseline and resolves
-  # them to full SHAs, because git cannot fetch an abbreviated one.
-  pins:
-    needs: scope
-    if: github.event_name != 'schedule' && needs.scope.outputs.full == 'true'
-    name: Guard pins
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    outputs:
-      md_rev: ${{ steps.pins.outputs.md_rev }}
-      rules_rev: ${{ steps.pins.outputs.rules_rev }}
-      stellaris_corpus_rev: ${{ steps.pins.outputs.stellaris_corpus_rev }}
-      stellaris_rules_rev: ${{ steps.pins.outputs.stellaris_rules_rev }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
       # An empty ref is not an error to actions/checkout, it is the default
       # branch. Letting one through would validate whatever the corpus tip
       # happens to be and report the difference as drift, so resolve_pins.py
       # requires each pin to resolve to a full 40-character SHA.
       - name: Read and resolve baseline pins
         id: pins
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/resolve_pins.py
-
-  # Main corpus tier. Millennium Dawn is public, so no secret gates it and
-  # a fork's pull request gets a real mod checked rather than the fixture
-  # alone.
-  millennium-dawn:
-    # Vanilla drift must not hide results for either pinned corpus.
-    if: &corpus-ready >-
-      !cancelled() && needs.pins.result == 'success'
-      && needs.guard-cli.outputs.artifact != ''
-    name: Millennium Dawn tier
-    needs: [pins, guard-cli]
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The pins step leaves these empty when the lookup in the Stellaris
+      # repositories fails, so that failure lands here and not on the other
+      # tiers. An empty ref would check out the default branch.
+      - name: Require resolved Stellaris pins
+        id: stellaris-pins
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.pins.outcome == 'success' }}
+        env:
+          CORPUS_REV: ${{ steps.pins.outputs.stellaris_corpus_rev }}
+          RULES_REV: ${{ steps.pins.outputs.stellaris_rules_rev }}
+        run: |
+          if [ -z "$CORPUS_REV" ] || [ -z "$RULES_REV" ]; then
+            echo "::error::The Stellaris pins were not resolved; see the pins step."
+            exit 1
+          fi
+      - name: Check out the Stellaris corpus at the pinned revision
+        if: ${{ !cancelled() && steps.stellaris-pins.outcome == 'success' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          repository: hmlendea/stellaris-ui-prescripted-countries
+          ref: ${{ steps.pins.outputs.stellaris_corpus_rev }}
+          path: _guard-inputs/stellaris-ui-prescripted-countries
           persist-credentials: false
-      - &download-guard-cli
-        # v8.0.2
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+          show-progress: false
+      - name: Check out the Stellaris rules at the pinned revision
+        if: ${{ !cancelled() && steps.stellaris-pins.outcome == 'success' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          name: linux-guard-cli
-          path: engine/target/release
-      # Artifact downloads do not retain the executable bit.
-      - &chmod-guard-cli
-        run: chmod +x engine/target/release/cwtools
-      # After the build, so a compile error costs no checkout. Most of that
-      # working tree is art the guard never opens, and there is no trimming
-      # it down: the run indexes whatever is on disk, so a narrower checkout
-      # here than on a developer's machine would report the difference as
-      # drift.
+          repository: MillenniumDawn/cwtools-stellaris-config
+          ref: ${{ steps.pins.outputs.stellaris_rules_rev }}
+          path: _guard-inputs/cwtools-stellaris-config
+          persist-credentials: false
+      - name: Run Stellaris guard
+        if: ${{ !cancelled() && steps.stellaris-pins.outcome == 'success' }}
+        env:
+          XDG_CACHE_HOME: ${{ runner.temp }}/cache-stellaris
+          TMPDIR: ${{ runner.temp }}/guard-work
+        run: |
+          mkdir -p "$TMPDIR"
+          python3 scripts/guard.py stellaris --no-build \
+            --corpus "$INPUTS/stellaris-ui-prescripted-countries/ui-prescripted-countries" \
+            --rules "$INPUTS/cwtools-stellaris-config/config"
+      # Millennium Dawn is public, so a fork's pull request gets a real mod
+      # checked too. Most of that working tree is art the guard never opens, and
+      # there is no trimming it down: the run indexes whatever is on disk, so a
+      # narrower checkout here than on a developer's machine would report the
+      # difference as drift.
       - name: Check out Millennium Dawn at the pinned revision
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.pins.outcome == 'success' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: MillenniumDawn/Millennium-Dawn
-          ref: ${{ needs.pins.outputs.md_rev }}
+          ref: ${{ steps.pins.outputs.md_rev }}
           path: _guard-inputs/Millennium-Dawn
           persist-credentials: false
           show-progress: false
-      - name: Check out ruleset at the pinned revision
+      - name: Check out the HOI4 rules at the pinned revision
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.pins.outcome == 'success' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ env.RULES_REPO }}
-          ref: ${{ needs.pins.outputs.rules_rev }}
+          ref: ${{ steps.pins.outputs.rules_rev }}
           path: _guard-inputs/cwtools-hoi4-config
           persist-credentials: false
       # Both inputs as flags rather than CWTOOLS_CORPUS/CWTOOLS_RULES: the
       # md preset ignores CWTOOLS_CORPUS, and an env var would lose to a
-      # flag anyway. XDG_CACHE_HOME pins the parse cache to this run and
-      # TMPDIR puts the scratch dir where the upload step can find it.
+      # flag anyway.
       - name: Run Millennium Dawn guard
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.pins.outcome == 'success' }}
         env:
-          INPUTS: ${{ github.workspace }}/_guard-inputs
-          XDG_CACHE_HOME: ${{ runner.temp }}/cwtools-cache
+          XDG_CACHE_HOME: ${{ runner.temp }}/cache-millennium
           TMPDIR: ${{ runner.temp }}/guard-work
         run: |
           mkdir -p "$TMPDIR"
@@ -764,123 +666,87 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: md-guard-drift
+          name: guard-drift
           path: |
             ${{ runner.temp }}/guard-work/**/drift.diff
             ${{ runner.temp }}/guard-work/**/validate.log
           if-no-files-found: warn
           retention-days: 14
 
-  # Pinned real Stellaris corpus and rules, without a game installation.
-  stellaris:
-    if: *corpus-ready
-    name: Stellaris tier
-    needs: [pins, guard-cli]
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      # The pins job leaves these empty when the lookup in the Stellaris
-      # repositories fails, so that failure lands here and not on the other
-      # tiers. An empty ref would check out the default branch.
-      - name: Require resolved Stellaris pins
-        env:
-          CORPUS_REV: ${{ needs.pins.outputs.stellaris_corpus_rev }}
-          RULES_REV: ${{ needs.pins.outputs.stellaris_rules_rev }}
-        run: |
-          if [ -z "$CORPUS_REV" ] || [ -z "$RULES_REV" ]; then
-            echo "::error::The Stellaris pins were not resolved; see the Guard pins job."
-            exit 1
-          fi
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - *download-guard-cli
-      - *chmod-guard-cli
-      # Check out the exact corpus and rules revisions from the baseline.
-      - name: Check out the Stellaris corpus at the pinned revision
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: hmlendea/stellaris-ui-prescripted-countries
-          ref: ${{ needs.pins.outputs.stellaris_corpus_rev }}
-          path: _guard-inputs/stellaris-ui-prescripted-countries
-          persist-credentials: false
-          show-progress: false
-      - name: Check out ruleset at the pinned revision
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: MillenniumDawn/cwtools-stellaris-config
-          ref: ${{ needs.pins.outputs.stellaris_rules_rev }}
-          path: _guard-inputs/cwtools-stellaris-config
-          persist-credentials: false
-      # Use isolated caches and retain the drift report and validation log.
-      - name: Run Stellaris guard
-        env:
-          INPUTS: ${{ github.workspace }}/_guard-inputs
-          XDG_CACHE_HOME: ${{ runner.temp }}/cwtools-cache
-          TMPDIR: ${{ runner.temp }}/guard-work
-        run: |
-          mkdir -p "$TMPDIR"
-          python3 scripts/guard.py stellaris --no-build \
-            --corpus "$INPUTS/stellaris-ui-prescripted-countries/ui-prescripted-countries" \
-            --rules "$INPUTS/cwtools-stellaris-config/config"
-      - name: Upload drift diff
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: stellaris-guard-drift
-          path: |
-            ${{ runner.temp }}/guard-work/**/drift.diff
-            ${{ runner.temp }}/guard-work/**/validate.log
-          if-no-files-found: warn
-          retention-days: 14
-
-  # One PR comment for Rust, extension-host, Node and Python coverage.
-  coverage-report:
-    name: Coverage report
-    needs: [build, coverage-rs, python]
-    if: >-
-      always()
-      && !cancelled()
-      && github.event_name != 'schedule'
-      && (needs.build.result == 'success'
-      || needs.coverage-rs.result == 'success'
-      || needs.python.result == 'success')
+  # The one check to require on main: the verdict over every job above, and one
+  # comment for Rust, extension-host, Node and Python coverage.
+  pr-gate:
+    name: PR checks
+    if: always() && github.event_name != 'schedule'
+    needs: &ci-jobs
+      - scope
+      - python
+      - non-ui-native
+      - build
+      - lint-rs
+      - test-rs
+      - rust-tests
+      - guards
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: write
     steps:
+      # A job may skip only when the change scope ruled it out. A job that is
+      # not in the list below always has to succeed.
+      - name: Require every PR job to succeed or be scoped out
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -e '
+            .scope.outputs as $scope |
+            {
+              "build": $scope.build,
+              "non-ui-native": $scope.client,
+              "lint-rs": $scope.engine,
+              "test-rs": $scope.engine,
+              "rust-tests": $scope.engine,
+              "guards": $scope.engine
+            } as $wanted |
+            to_entries | all(.[];
+              [$wanted[.key] // "true", .value.result] |
+              . == ["true", "success"] or . == ["false", "skipped"])
+          ' <<< "$RESULTS"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ !cancelled() }}
         with:
           persist-credentials: false
       - name: Download host coverage
-        if: needs.build.result == 'success'
+        if: ${{ !cancelled() && needs.build.result == 'success' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: coverage-html
           path: coverage
       - name: Download node coverage
-        if: needs.build.result == 'success'
+        if: ${{ !cancelled() && needs.build.result == 'success' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: coverage-node
           path: coverage-node
       - name: Download rust coverage
-        if: needs.coverage-rs.result == 'success'
-        # v8.0.2
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: ${{ !cancelled() && needs.rust-tests.result == 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           name: rust-coverage
           path: engine/target/coverage
       - name: Download Python coverage
-        if: needs.python.result == 'success'
-        # v8.0.2
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: ${{ !cancelled() && needs.python.result == 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           name: coverage-python
           path: coverage-python
       - name: Coverage summary
+        id: coverage
+        if: >-
+          ${{ !cancelled() && (needs.build.result == 'success'
+          || needs.rust-tests.result == 'success'
+          || needs.python.result == 'success') }}
         env:
           PYTHON_COVERAGE_RESULT: ${{ needs.python.result }}
         shell: bash
@@ -891,42 +757,13 @@ jobs:
             python3 scripts/build/coverage_summary.py
           fi
       - name: Coverage PR comment
-        if: github.event_name == 'pull_request'
+        if: >-
+          ${{ !cancelled() && steps.coverage.outcome == 'success'
+          && github.event_name == 'pull_request' }}
         uses: marocchino/sticky-pull-request-comment@ce9fea08e4be7d9049893dc16adce10d344b6b2c # v4.0.0
         with:
           header: coverage
           path: coverage/summary.md
-
-  pr-gate:
-    name: PR checks
-    if: always() && github.event_name == 'pull_request'
-    needs: &ci-jobs
-      - scope
-      - python
-      - non-ui-native
-      - dependency-review
-      - actionlint
-      - build
-      - lint-rs
-      - test-rs
-      - msrv-rs
-      - fuzz-smoke
-      - coverage-rs
-      - vanilla
-      - guard-cli
-      - pins
-      - millennium-dawn
-      - stellaris
-      - coverage-report
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      # A job the change scope left out reports skipped. A job skipped
-      # because something it needs failed leaves that failure in the list.
-      - name: Require every PR job to succeed or be scoped out
-        env:
-          RESULTS: ${{ toJSON(needs) }}
-        run: jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$RESULTS"
 
   notify-publish:
     # Notify on failure too so a failed stable release gets its recovery PR.

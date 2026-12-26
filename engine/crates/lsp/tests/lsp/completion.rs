@@ -195,8 +195,8 @@ fn completion_items_custom_rules(
 /// (full-sync) before requesting completion, so the test exercises the
 /// backspace-into-blank case end to end. `wait_after_change` controls whether
 /// the test waits for the debounced validate to republish diagnostics before
-/// requesting completion — pass `true` to land on the post-debounce AST,
-/// `false` to land on the stale AST (the realistic mid-typing snapshot).
+/// requesting completion: pass `true` to ask after it has run, `false` to ask
+/// before, as happens while typing.
 fn completion_labels_after_change(
     rel_path: &str,
     open_text: &str,
@@ -340,31 +340,51 @@ fn test_small_context_completion_is_complete() {
 }
 
 #[test]
-fn test_completion_after_change_with_stale_ast_stays_incomplete() {
+fn completion_fits_a_block_typed_since_the_last_validation() {
+    // The new text does not parse, and the last validated tree has no `allowed`.
     let rel_path = "common/decisions/test.txt";
-    let initial_text = "my_decision = {\n    cost = 5\n    \n}\n";
-    let changed_text = "my_decision = {\n    allowed = {\n        \n";
-    let mut server = completion_server(COMPLETION_RULES, rel_path, initial_text, &[]);
-
-    server.notify(
-        "textDocument/didChange",
-        json!({
-            "textDocument": { "uri": server.uri(rel_path), "version": 2 },
-            "contentChanges": [{ "text": changed_text }]
-        }),
+    let ideas = (
+        "common/ideas/test_ideas.txt",
+        "ideas = {\n\tcountry = {\n\t\tmy_test_idea = {\n\t\t\tcost = 1\n\t\t}\n\t}\n}\n",
     );
-
-    let resp = request_completion(&mut server, rel_path, 2, 8);
+    let validated = "my_decision = {\n    cost = 5\n    \n    \n}\n";
+    let mut server = completion_server(DYNAMIC_RULES, rel_path, validated, &[ideas]);
+    for (version, before, after, wanted) in [
+        (
+            2,
+            "my_decision = {\n    allowed = {\n        ",
+            "",
+            "has_idea",
+        ),
+        (
+            3,
+            "my_decision = {\n    allowed = {\n        has_idea = ",
+            "\n    }\n    cost = 5\n}\n",
+            "my_test_idea",
+        ),
+        (
+            4,
+            "# größer\nmy_decision = { allowed = { has_idea = ",
+            " } }\nother_decision = {\n",
+            "my_test_idea",
+        ),
+    ] {
+        server.change(rel_path, version, &format!("{before}{after}"));
+        let line = before.matches('\n').count() as u32;
+        let column = before.rsplit('\n').next().map_or(0, str::len) as u32;
+        let response = request_completion(&mut server, rel_path, line, column);
+        let items = completion_items(&response);
+        assert!(
+            items.iter().any(|item| item["label"] == wanted),
+            "{before}: {response}"
+        );
+        assert!(
+            items.iter().all(|item| item["label"] != "cost"),
+            "{before}: {response}"
+        );
+        assert_eq!(response["result"]["isIncomplete"], true, "{before}");
+    }
     server.stop();
-    let is_incomplete = resp["result"]["isIncomplete"]
-        .as_bool()
-        .or_else(|| resp["result"]["is_incomplete"].as_bool());
-    assert_eq!(
-        is_incomplete,
-        Some(true),
-        "completion resolved from a stale or dirty AST must stay incomplete, got: {}",
-        resp
-    );
 }
 
 #[test]
@@ -1427,4 +1447,139 @@ fn test_completion_label_details_absent_without_support() {
         "no labelDetails without client support, got: {}",
         result
     );
+}
+
+/// Types whose blocks a file wraps, opens with fixed words, or names freely.
+const OPENER_RULES: &str = r#"
+types = {
+    type[character] = { path = "game/common/characters" skip_root_key = characters }
+    type[equipment] = {
+        path = "game/common/units/equipment"
+        skip_root_key = equipments
+        skip_root_key = duplicate_archetypes
+    }
+    type[decision_category] = { path = "game/common/decisions/categories" }
+    type[decision] = {
+        path = "game/common/decisions"
+        path_strict = yes
+        skip_root_key = any
+    }
+    type[event] = {
+        path = "game/events"
+        name_field = id
+        ## type_key_filter = country_event
+        subtype[country] = { }
+        ## type_key_filter = news_event
+        subtype[news] = { }
+    }
+    type[sprite] = {
+        path = "game/interface"
+        skip_root_key = spriteTypes
+        name_field = name
+        ## type_key_filter = spriteType
+        subtype[plain] = { }
+    }
+    type[idea_picture] = {
+        path = "game/interface"
+        skip_root_key = spriteTypes
+        name_field = name
+        name_prefix = GFX_idea_
+    }
+}
+character = {
+    ## cardinality = 1..1
+    name = scalar
+}
+event = {
+    ## cardinality = 1..1
+    id = scalar
+}
+decision = { }
+alias[effect:set_variable] = { value_set[variable] = scalar }
+"#;
+
+#[test]
+fn a_file_is_offered_the_words_that_open_its_blocks() {
+    let mut server = completion_server(
+        OPENER_RULES,
+        "common/decisions/seed.txt",
+        "economy = {\n\tseed = { set_variable = { my_saved_var = 5 } }\n}\n",
+        &[(
+            "common/decisions/categories/all.txt",
+            "economy = { }\nwar_plans = { }\n",
+        )],
+    );
+    let characters = "characters = { $0 }";
+    let character = "${1:character} = { name = ${2} }";
+    let cases: &[(&str, &str, &[&str])] = &[
+        ("common/characters", "|", &[characters]),
+        ("common/characters", "cha|", &[characters]),
+        ("common/characters", "characters = {\n\t|\n}", &[character]),
+        ("common/characters", "characters = {\n\t|", &[character]),
+        (
+            "common/characters",
+            "characters = {\n\tjoe = {\n\t\tname = joe\n\t} # done\n\t|\n\tjim = { }\n}",
+            &[character],
+        ),
+        ("common/characters", "charactres = {\n\t|\n}", &[]),
+        ("common/characters", "characters = |", &[]),
+        (
+            "common/units/equipment",
+            "|",
+            &["duplicate_archetypes = { $0 }", "equipments = { $0 }"],
+        ),
+        (
+            "common/decisions",
+            "|",
+            &["economy = { $0 }", "war_plans = { $0 }"],
+        ),
+        (
+            "common/decisions",
+            "economy = {\n\t|\n}",
+            &["${1:decision} = { $0 }"],
+        ),
+        (
+            "events",
+            "|",
+            &[
+                "country_event = { id = ${1} }",
+                "news_event = { id = ${1} }",
+            ],
+        ),
+        (
+            "events",
+            "country_event = {\n\tid = n.1\n}\n\n|\n\nnews_event = { }",
+            &[
+                "country_event = { id = ${1} }",
+                "news_event = { id = ${1} }",
+            ],
+        ),
+        ("events", "add_namespace = n|\n", &[]),
+        ("interface", "|", &["spriteTypes = { $0 }"]),
+        (
+            "interface",
+            "spriteTypes = {\n\t|\n}",
+            &["spriteType = { $0 }"],
+        ),
+        ("common/unknown", "|", &["my_saved_var"]),
+    ];
+    for (i, (folder, marked, wanted)) in cases.iter().enumerate() {
+        let (before, after) = marked.split_once('|').expect("a cursor");
+        let rel_path = format!("{folder}/case_{i}.txt");
+        server.open_and_wait(&rel_path, &format!("{before}{after}"));
+        let line = before.matches('\n').count() as u32;
+        let column = before.rsplit('\n').next().map_or(0, str::len) as u32;
+        let response = request_completion(&mut server, &rel_path, line, column);
+        let mut offered: Vec<_> = completion_items(&response)
+            .iter()
+            .map(|item| {
+                let text = item["textEdit"]["newText"].as_str().expect("a text");
+                assert!(text.contains(item["label"].as_str().expect("a label")));
+                text.split_whitespace().collect::<Vec<_>>().join(" ")
+            })
+            .collect();
+        offered.sort();
+        assert_eq!(offered, *wanted, "{folder}: {marked}");
+    }
+    server.stop();
 }

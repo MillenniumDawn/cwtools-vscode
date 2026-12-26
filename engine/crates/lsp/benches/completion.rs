@@ -251,7 +251,6 @@ fn bench_completion_synthetic(c: &mut Criterion) {
             dropped,
             token,
             true,
-            true,
             CONTEXT_COMPLETE_THRESHOLD,
             CONTEXT_CAP,
         )
@@ -296,6 +295,7 @@ fn bench_completion_synthetic(c: &mut Criterion) {
                     modifier_keys: &modifier_keys,
                     modifier_scopes: &modifier_scopes,
                     loc_keys: &HashSet::new(),
+                    constants: &[],
                 },
                 Some(country),
                 "28",
@@ -304,7 +304,6 @@ fn bench_completion_synthetic(c: &mut Criterion) {
                 items,
                 dropped,
                 "28",
-                true,
                 true,
                 CONTEXT_COMPLETE_THRESHOLD,
                 CONTEXT_CAP,
@@ -333,6 +332,7 @@ fn bench_completion_value_set(c: &mut Criterion) {
         modifier_keys: &modifier_keys,
         modifier_scopes: &modifier_scopes,
         loc_keys: &loc_keys,
+        constants: &[],
     };
 
     let mut group = c.benchmark_group("completion_value_set");
@@ -340,6 +340,7 @@ fn bench_completion_value_set(c: &mut Criterion) {
     for (name, count, token) in [
         ("13k/prefix", 13_000, "CR"),
         ("13k/no_token", 13_000, ""),
+        ("13k/scope_prefix", 13_000, "ROOT.CR"),
         ("just_past_cap", 1_050, ""),
         ("small", 100, ""),
     ] {
@@ -360,7 +361,6 @@ fn bench_completion_value_set(c: &mut Criterion) {
                 items,
                 dropped,
                 token,
-                true,
                 true,
                 CONTEXT_COMPLETE_THRESHOLD,
                 CONTEXT_CAP,
@@ -437,7 +437,6 @@ fn bench_completion_alias_keys(c: &mut Criterion) {
             dropped,
             "",
             true,
-            true,
             CONTEXT_COMPLETE_THRESHOLD,
             CONTEXT_CAP,
         )
@@ -491,6 +490,7 @@ fn bench_completion_candidate_filtering(c: &mut Criterion) {
         modifier_keys: &modifier_keys,
         modifier_scopes: &modifier_scopes,
         loc_keys: &loc_keys,
+        constants: &[],
     };
     let mut group = c.benchmark_group("completion_candidate_filtering");
     group.sample_size(30);

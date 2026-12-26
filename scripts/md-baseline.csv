@@ -342,6 +342,8 @@ common/decisions/SubjectsOfRussia.txt,3294,Information,CW272,'is_puppet' is ofte
 common/decisions/Sudan.txt,1040,Information,CW272,This can fail to carry over the control. Use 'transfer_state' unless transferring ownership w/o control.
 common/decisions/Tajikistan.txt,2355,Information,CW272,This can fail to carry over the control. Use 'transfer_state' unless transferring ownership w/o control.
 common/decisions/Turkey.txt,52,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/decisions/UnitedArabRepublic.txt,1029,Error,CW243,"Target ""THIS"" has incorrect scope. Is state but expect country"
+common/decisions/UnitedArabRepublic.txt,934,Error,CW243,"Target ""THIS"" has incorrect scope. Is state but expect country"
 common/decisions/categories/00_decision_categories.txt,204,Warning,CW100,Localisation key LAR_recruitment_europe is not defined for any language
 common/decisions/categories/00_decision_categories.txt,216,Warning,CW100,Localisation key LAR_recruitment_north_america is not defined for any language
 common/decisions/categories/00_decision_categories.txt,228,Warning,CW100,Localisation key LAR_recruitment_south_america is not defined for any language
@@ -1222,14 +1224,20 @@ common/national_focus/06_AfricanUnion_shared.txt,827,Warning,CW100,Localisation 
 common/national_focus/06_AfricanUnion_shared.txt,843,Warning,CW100,Localisation key fascism_drift_tt is not defined for any language
 common/national_focus/06_Commonwealth_Shared.txt,1154,Warning,CW100,Localisation key terrain_trait_xp_gain_factor_tt is not defined for any language
 common/national_focus/06_MERCOSUR_shared.txt,1074,Warning,CW100,Localisation key experience_gain_navy_tt is not defined for any language
+common/national_focus/06_event_horizon_generic.txt,1035,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/national_focus/06_event_horizon_generic.txt,1134,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
 common/national_focus/06_event_horizon_generic.txt,126,Warning,CW100,Localisation key acclimatization_cold_climate_gain_factor_tt is not defined for any language
+common/national_focus/06_event_horizon_generic.txt,1587,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
 common/national_focus/06_event_horizon_generic.txt,161,Warning,CW100,Localisation key acclimatization_cold_climate_gain_factor_tt is not defined for any language
+common/national_focus/06_event_horizon_generic.txt,1705,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/national_focus/06_event_horizon_generic.txt,1736,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
 common/national_focus/06_event_horizon_generic.txt,202,Warning,CW100,Localisation key acclimatization_hot_climate_gain_factor_tt is not defined for any language
 common/national_focus/06_event_horizon_generic.txt,203,Warning,CW100,Localisation key heat_attrition_factor_tt is not defined for any language
 common/national_focus/06_event_horizon_generic.txt,231,Warning,CW100,Localisation key acclimatization_hot_climate_gain_factor_tt is not defined for any language
 common/national_focus/06_event_horizon_generic.txt,232,Warning,CW100,Localisation key heat_attrition_factor_tt is not defined for any language
 common/national_focus/06_event_horizon_generic.txt,742,Warning,CW100,Localisation key military_industrial_organization_research_bonus_tt is not defined for any language
 common/national_focus/06_event_horizon_generic.txt,743,Warning,CW100,Localisation key military_industrial_organization_funds_gain_tt is not defined for any language
+common/national_focus/06_event_horizon_generic.txt,889,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
 common/national_focus/06_event_horizon_generic.txt,91,Warning,CW100,Localisation key terrain_trait_xp_gain_factor_tt is not defined for any language
 common/national_focus/06_event_horizon_generic.txt,92,Warning,CW100,Localisation key land_bunker_effectiveness_factor_tt is not defined for any language
 common/national_focus/Crimea.txt,143,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -1604,12 +1612,14 @@ common/scripted_effects/00_scripted_effects.txt,2550,Error,CW261,Key clear_sabot
 common/scripted_effects/05_CHI_scripted_effects.txt,1440,Warning,CW100,Localisation key production_speed_facility_factor_tt is not defined for any language
 common/scripted_effects/99_ARM_scripted_effects.txt,1034,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_ARM_scripted_effects.txt,701,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/scripted_effects/99_CZE_scripted_effects.txt,1140,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
 common/scripted_effects/99_CZE_scripted_effects.txt,1350,Warning,CW242,"Field 'name' appears 0 time(s), expected at least 1"
 common/scripted_effects/99_CZE_scripted_effects.txt,1392,Warning,CW100,Localisation key acclimatization_hot_climate_gain_factor_tt is not defined for any language
 common/scripted_effects/99_CZE_scripted_effects.txt,1525,Warning,CW100,Localisation key acclimatization_hot_climate_gain_factor_tt is not defined for any language
 common/scripted_effects/99_CZE_scripted_effects.txt,3121,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_CZE_scripted_effects.txt,3194,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_CZE_scripted_effects.txt,3264,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/scripted_effects/99_CZE_scripted_effects.txt,3605,Error,CW240,"Field 'days' has value 'CZE_skoda_sale_duration', expected Int { min: -2147483648, max: 2147483647 }"
 common/scripted_effects/99_IRQ_scripted_effects.txt,4458,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_IRQ_scripted_effects.txt,4476,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_IRQ_scripted_effects.txt,4494,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -5281,13 +5291,53 @@ common/scripted_effects/ZAM_political_leaders.txt,61,Information,CW272,This is a
 common/scripted_effects/ZAM_political_leaders.txt,78,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/ZAM_political_leaders.txt,8,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/ZAM_political_leaders.txt,96,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/scripted_guis/00_MD_politicsview_scripted_guis.txt,1430,Warning,CW279,No interface element is named 'revolt_button'
+common/scripted_guis/00_MD_politicsview_scripted_guis.txt,825,Warning,CW279,No interface element is named 'revolt_button'
+common/scripted_guis/00_MD_politicsview_scripted_guis.txt,859,Warning,CW279,No interface element is named 'revolt_button'
 common/scripted_guis/00_missiles_scripted_guis.txt,1144,Error,CW240,"Field 'parent_window_token' has value 'MD_countrymissilesview_production', expected Enum(""parent_window_token"")"
 common/scripted_guis/00_missiles_scripted_guis.txt,1829,Error,CW240,"Field 'parent_window_token' has value 'MD_countrymissilesview_space', expected Enum(""parent_window_token"")"
 common/scripted_guis/00_missiles_scripted_guis.txt,2290,Error,CW240,"Field 'parent_window_token' has value 'MD_countrymissilesview_satellites', expected Enum(""parent_window_token"")"
 common/scripted_guis/00_missiles_scripted_guis.txt,2447,Error,CW240,"Field 'parent_window_token' has value 'MD_countrymissilesview_space', expected Enum(""parent_window_token"")"
 common/scripted_guis/00_missiles_scripted_guis.txt,2960,Error,CW240,"Field 'parent_window_token' has value 'MD_satellite_orbit_view', expected Enum(""parent_window_token"")"
 common/scripted_guis/00_missiles_scripted_guis.txt,30,Error,CW240,"Field 'parent_window_token' has value 'topbar', expected Enum(""parent_window_token"")"
+common/scripted_guis/01_european_union_guis.txt,1657,Warning,CW279,No interface element is named 'epp-ed'
+common/scripted_guis/99_CZE_scripted_gui.txt,2451,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,2501,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,2518,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,2536,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,2649,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,2666,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,2689,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,2706,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,2814,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,2875,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,2892,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,3020,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,3038,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,3056,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,3143,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,3160,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,3238,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,3257,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,3334,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,3353,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,3448,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,3466,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,3484,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,3503,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
 common/scripted_guis/99_HEZ_scripted_guis.txt,12,Warning,CW246,The variable hez_days_remaining_loc has not been set
+common/scripted_guis/99_HEZ_scripted_guis.txt,12,Warning,CW279,No interface element is named 'mission_progressbar_container'
+common/scripted_guis/99_HEZ_scripted_guis.txt,55,Warning,CW279,No interface element is named 'hezbollah_first_special_mission_icon'
+common/scripted_guis/99_HEZ_scripted_guis.txt,58,Warning,CW279,No interface element is named 'hezbollah_second_special_mission_icon'
+common/scripted_guis/99_HEZ_scripted_guis.txt,61,Warning,CW279,No interface element is named 'hezbollah_third_special_mission_icon'
+common/scripted_guis/99_HEZ_scripted_guis.txt,64,Warning,CW279,No interface element is named 'hezbollah_fourth_special_mission_icon'
+common/scripted_guis/99_HOL_scripted_guis.txt,12,Warning,CW279,No interface element is named 'flanders_influence_lvl2_icon'
+common/scripted_guis/99_HOL_scripted_guis.txt,16,Warning,CW279,No interface element is named 'flanders_influence_lvl3_icon'
+common/scripted_guis/99_HOL_scripted_guis.txt,20,Warning,CW279,No interface element is named 'flanders_influence_lvl4_icon'
+common/scripted_guis/99_HOL_scripted_guis.txt,24,Warning,CW279,No interface element is named 'flanders_influence_lvl5_icon'
+common/scripted_guis/99_HOL_scripted_guis.txt,28,Warning,CW279,No interface element is named 'flanders_influence_lvl6_icon'
+common/scripted_guis/99_HOL_scripted_guis.txt,8,Warning,CW279,No interface element is named 'flanders_influence_lvl1_icon'
+common/scripted_guis/99_ISR_scripted_guis.txt,130,Warning,CW279,No interface element is named 'knesset_diagr'
 common/scripted_localisation/00_MD_politicsview_scripted_localisation.txt,12002,Error,CW261,Key desc_partypos_1 of type scripted_loc is defined multiple times
 common/scripted_localisation/00_MD_politicsview_scripted_localisation.txt,12079,Error,CW261,Key desc_partypos_2 of type scripted_loc is defined multiple times
 common/scripted_localisation/00_MD_politicsview_scripted_localisation.txt,12156,Error,CW261,Key desc_partypos_3 of type scripted_loc is defined multiple times
@@ -5327,13 +5377,136 @@ common/scripted_localisation/99_GRE_scripted_localisation.txt,2,Error,CW261,Key 
 common/scripted_localisation/99_ISR_scripted_localisation.txt,335,Error,CW261,Key agl_bloc_loc of type scripted_loc is defined multiple times
 common/scripted_localisation/99_ISR_scripted_localisation.txt,377,Error,CW261,Key agl_bloc_loc of type scripted_loc is defined multiple times
 common/scripted_localisation/99_ISR_scripted_localisation.txt,419,Error,CW261,Key agl_bloc_loc of type scripted_loc is defined multiple times
+common/special_projects/projects/air_projects.txt,1234,Warning,CW100,Localisation key SP_UNLOCK_TECH is not defined for any language
+common/special_projects/projects/air_projects.txt,1305,Warning,CW100,Localisation key SP_UNLOCK_TECH is not defined for any language
+common/special_projects/projects/air_projects.txt,1366,Warning,CW100,Localisation key SP_UNLOCK_TECH is not defined for any language
 common/special_projects/projects/air_projects.txt,1457,Error,CW262,Unexpected block 'has_game_rule'
+common/special_projects/projects/air_projects.txt,147,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/special_projects/projects/air_projects.txt,1486,Warning,CW100,Localisation key SP_UNLOCK_TECH is not defined for any language
+common/special_projects/projects/air_projects.txt,151,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/special_projects/projects/air_projects.txt,155,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/special_projects/projects/air_projects.txt,159,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/special_projects/projects/air_projects.txt,464,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/special_projects/projects/air_projects.txt,468,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/special_projects/projects/artillery_projects.txt,398,Warning,CW100,Localisation key SP_UNLOCK_TECH is not defined for any language
+common/special_projects/projects/civilian_projects.txt,1199,Warning,CW100,Localisation key SP_UNLOCK_TECH is not defined for any language
+common/special_projects/projects/civilian_projects.txt,398,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/special_projects/projects/civilian_projects.txt,874,Warning,CW100,Localisation key SP_UNLOCK_TECH is not defined for any language
+common/special_projects/projects/naval_projects.txt,1029,Warning,CW100,Localisation key SP_UNLOCK_TECH is not defined for any language
+common/special_projects/projects/naval_projects.txt,1417,Warning,CW100,Localisation key SP_UNLOCK_TECH is not defined for any language
+common/special_projects/projects/naval_projects.txt,311,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/special_projects/projects/naval_projects.txt,590,Warning,CW100,Localisation key SP_UNLOCK_TECH is not defined for any language
+common/special_projects/projects/naval_projects.txt,687,Warning,CW100,Localisation key SP_UNLOCK_TECH is not defined for any language
+common/special_projects/projects/naval_projects.txt,760,Warning,CW100,Localisation key SP_UNLOCK_TECH is not defined for any language
+common/special_projects/projects/naval_projects.txt,830,Warning,CW100,Localisation key SP_UNLOCK_TECH is not defined for any language
+common/special_projects/projects/naval_projects.txt,899,Warning,CW100,Localisation key SP_UNLOCK_TECH is not defined for any language
+common/special_projects/projects/tank_module_projects.txt,1114,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/special_projects/projects/tank_module_projects.txt,1527,Warning,CW100,Localisation key SP_UNLOCK_TECH is not defined for any language
+common/special_projects/projects/tank_module_projects.txt,1594,Warning,CW100,Localisation key SP_UNLOCK_TECH is not defined for any language
+common/special_projects/projects/tank_module_projects.txt,1667,Warning,CW100,Localisation key SP_UNLOCK_TECH is not defined for any language
+common/special_projects/projects/tank_module_projects.txt,347,Warning,CW100,Localisation key SP_UNLOCK_TECH is not defined for any language
+common/special_projects/projects/tank_module_projects.txt,901,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/special_projects/projects/tank_module_projects.txt,905,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/special_projects/projects/tank_module_projects.txt,909,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
 common/special_projects/projects/zz_event_horizon_special_projects.txt,115,Error,CW263,Unexpected field 'EH_scenario_enabled'
 common/special_projects/projects/zz_event_horizon_special_projects.txt,243,Error,CW263,Unexpected field 'EH_scenario_enabled'
 common/special_projects/projects/zz_event_horizon_special_projects.txt,3,Error,CW263,Unexpected field 'EH_scenario_enabled'
 common/special_projects/projects/zz_event_horizon_special_projects.txt,346,Error,CW263,Unexpected field 'EH_scenario_enabled'
 common/special_projects/projects/zz_event_horizon_special_projects.txt,640,Error,CW263,Unexpected field 'EH_scenario_enabled'
 common/special_projects/projects/zz_event_horizon_special_projects.txt,804,Error,CW263,Unexpected field 'EH_scenario_enabled'
+common/technologies/BBA_aircraft.txt,1157,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/BBA_aircraft.txt,1832,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/BBA_aircraft.txt,2481,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/BBA_aircraft.txt,2827,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/BBA_aircraft.txt,2831,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/BBA_aircraft.txt,3095,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/BBA_aircraft.txt,3306,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/BBA_aircraft.txt,3450,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/BBA_aircraft.txt,3486,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/BBA_aircraft.txt,3522,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/BBA_aircraft.txt,3558,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/BBA_aircraft.txt,3794,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/BBA_aircraft.txt,4274,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/BBA_aircraft.txt,4499,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/NSB_anti_air.txt,1142,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/NSB_anti_air.txt,1191,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/NSB_anti_air.txt,1195,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/NSB_armor.txt,1312,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/NSB_armor.txt,1476,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/NSB_armor.txt,1863,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/NSB_armor.txt,2255,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/NSB_armor.txt,3105,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/NSB_armor.txt,3295,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/NSB_armor.txt,3413,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/NSB_armor.txt,342,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/NSB_armor.txt,346,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/NSB_armor.txt,393,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/NSB_armor.txt,397,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/NSB_armor.txt,566,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/NSB_artillery.txt,1082,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/NSB_artillery.txt,165,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/anti_tank.txt,106,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/anti_tank.txt,609,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/anti_tank.txt,655,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/ballistic_missiles.txt,53,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/ballistic_missiles.txt,57,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/ballistic_missiles.txt,61,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/cruise_missiles.txt,1018,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/cruise_missiles.txt,53,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/engineering.txt,1070,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/engineering.txt,1216,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/engineering.txt,159,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/engineering.txt,1977,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/engineering.txt,4573,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/engineering.txt,483,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/fixed_wing.txt,511,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/helicopter_techs.txt,1726,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/helicopter_techs.txt,3206,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/helicopter_techs.txt,3583,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/helicopter_techs.txt,3622,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/helicopter_techs.txt,3661,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/industry.txt,1806,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/industry.txt,3373,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/industry.txt,4294,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/industry.txt,4818,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/industry.txt,5094,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/industry.txt,5152,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/industry.txt,5586,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/industry.txt,5591,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/industry.txt,5600,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/industry.txt,5722,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/industry.txt,6082,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/industry.txt,7031,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/industry.txt,7123,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/industry.txt,7228,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/industry.txt,7870,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/industry.txt,8603,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/industry.txt,8850,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/infantry.txt,1477,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/infantry.txt,1939,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/infantry.txt,1943,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/infantry.txt,1949,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/infantry.txt,197,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/infantry.txt,2030,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/infantry.txt,2523,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/infantry.txt,3261,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/infantry.txt,4144,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/infantry.txt,608,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/infantry.txt,687,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/missile_defense.txt,54,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/naval.txt,1030,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/naval.txt,1579,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/naval.txt,434,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/naval_modules.txt,2831,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/naval_modules.txt,4971,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/naval_modules.txt,5640,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/naval_modules.txt,5692,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/naval_modules.txt,61,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/naval_modules.txt,902,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/non_got_missiles.txt,322,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/non_got_missiles.txt,48,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/non_got_missiles.txt,530,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
+common/technologies/space.txt,1720,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
 common/technology_sharing/00_tech_sharing_groups.txt,4,Warning,CW100,Localisation key continuous_tech_share_group_name is not defined for any language
 common/technology_sharing/00_tech_sharing_groups.txt,5,Warning,CW100,Localisation key continuous_tech_share_group_desc is not defined for any language
 common/unit_leader/01_army_leader_traits.txt,1343,Warning,CW246,The variable num_special_forces has not been set
@@ -5815,6 +5988,7 @@ events/Iraq.txt,9774,Information,CW272,This is a deprecated command. Use add_cou
 events/Iraq.txt,9784,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Iraq.txt,9810,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Iraq.txt,9844,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Iraq.txt,9868,Warning,CW100,Localisation key available_scientist_one_line_tt is not defined for any language
 events/Israel_events.txt,13914,Warning,CW284,"Icon ""gfx/interface/technologies/USA/AIR/T1.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 events/Israel_events.txt,20782,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Israel_events.txt,23821,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.

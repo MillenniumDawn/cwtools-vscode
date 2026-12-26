@@ -5,7 +5,7 @@
 //! cycle (validation depends on localization).
 //!
 //! Every message here is the English one. The translations live in
-//! [`mod@translations`] beside it, and [`ErrorCode::message`] picks the one for
+//! `translations.rs` beside it, and [`ErrorCode::message`] picks the one for
 //! the locale the LSP was started in; nothing sets a locale in the CLI, so
 //! batch runs and the corpus baselines stay English.
 
@@ -93,6 +93,13 @@ pub const CW100_MISSING_LOCALISATION: ErrorCode = ErrorCode {
     id: "CW100",
     severity: ErrorSeverity::Warning,
     message_template: "Localisation key {} is not defined for {}",
+};
+
+/// A HOI4 `@name` that its file does not define. F# `UndefinedVariable`.
+pub const CW101_UNDEFINED_CONSTANT: ErrorCode = ErrorCode {
+    id: "CW101",
+    severity: ErrorSeverity::Error,
+    message_template: "Constant {} is not defined in this file",
 };
 
 pub const CW104_INCORRECT_TRIGGER_SCOPE: ErrorCode = ErrorCode {
@@ -356,6 +363,20 @@ pub const CW277_ALIAS_BRANCH_LIMIT: ErrorCode = ErrorCode {
     id: "CW277",
     severity: ErrorSeverity::Warning,
     message_template: "Validation stopped after reaching the alias branch limit",
+};
+
+/// An operator HOI4 script does not have, such as `>=`. Rust-only.
+pub const CW278_UNKNOWN_OPERATOR: ErrorCode = ErrorCode {
+    id: "CW278",
+    severity: ErrorSeverity::Error,
+    message_template: "Hearts of Iron IV has no '{}' operator, use {}",
+};
+
+/// A name in a HOI4 scripted GUI that no interface element has. Rust-only.
+pub const CW279_UNKNOWN_GUI_ELEMENT: ErrorCode = ErrorCode {
+    id: "CW279",
+    severity: ErrorSeverity::Warning,
+    message_template: "No interface element is named '{}'",
 };
 
 /// Event may fire every tick (performance hint). F# `EventEveryTick`.
@@ -776,6 +797,14 @@ pub const CW504_NAME_NOT_DEFINED: ErrorCode = ErrorCode {
 // CW502 (unused type) retired: converged onto F#'s CW239 (`UnusedType`) below.
 // See the reconciliation note on CW239.
 
+/// A HOI4 `<type.subtype>` reference to an instance of the type that lacks the subtype.
+/// Rust-only.
+pub const CW503_WRONG_SUBTYPE: ErrorCode = ErrorCode {
+    id: "CW503",
+    severity: ErrorSeverity::Warning,
+    message_template: "{} references '{}', which is a known '{}' but not a '{}'",
+};
+
 /// A `should_be_referenced` type instance that is never referenced anywhere.
 /// F# `UnusedType`. Reconciliation: cwtools-rs reserved the Rust-invented CW502
 /// for this; F#'s ID is CW239. Converging on CW239. Args are `(referenceName, typeName)`.
@@ -868,6 +897,7 @@ macro_rules! catalog {
 catalog![
     CW001_PARSE_ERROR,
     CW100_MISSING_LOCALISATION,
+    CW101_UNDEFINED_CONSTANT,
     CW104_INCORRECT_TRIGGER_SCOPE,
     CW105_INCORRECT_EFFECT_SCOPE,
     CW106_INCORRECT_SCOPE_SCOPE,
@@ -931,6 +961,8 @@ catalog![
     CW275_LOC_INVALID_CHARS,
     CW276_LOC_KEY_INVALID_CHARS,
     CW277_ALIAS_BRANCH_LIMIT,
+    CW278_UNKNOWN_OPERATOR,
+    CW279_UNKNOWN_GUI_ELEMENT,
     CW280_REDUNDANT_DEFAULT_FIELD,
     CW281_EMPTY_LIMIT,
     CW282_REDUNDANT_DEFAULT_BOOL,
@@ -952,6 +984,7 @@ catalog![
     CW298_ARRAY_NEVER_FILLED,
     CW299_EVENT_TARGET_NEVER_SAVED,
     CW500_TYPE_NOT_FOUND,
+    CW503_WRONG_SUBTYPE,
     CW504_NAME_NOT_DEFINED,
     CW600_RULES_FILE_UNREADABLE,
     CW601_RULES_UNDEFINED_REFERENCE,
