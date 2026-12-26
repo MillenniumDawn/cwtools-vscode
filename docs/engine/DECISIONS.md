@@ -39,6 +39,20 @@ small copies each, and sharing them would add public API to a lower crate. The t
 `index` one runs its callback under the string table's read lock. The two
 `localisation_paths` differ in how they log. Report: `ISSUE_914_HELPER_OWNERSHIP.md`.
 
+**Another format for the parse cache** (December 2026). A warm check of Millennium Dawn reads
+its 7,806 cache files twice. Unpacking them (78 MB to 389 MB) takes about 0.5 s of CPU time
+per pass, out of 13.4 s for the whole check. LZ4 takes 40% of that time but doubles the files
+to 157 MB. Faster zstd levels grow them by 60% or more for less gain. Unpacking in one call
+with a reused decoder cut CPU time by 3% and left the 4.7 s wall time unchanged within the
+noise. Reordering the fields of `CachedLeaf` drops 16 bytes of padding from each (64 to 48)
+and saved about 5% of a pass. The larger cost is the second read. It is there because the
+parsed scripts are dropped between indexing and validation to save memory.
+
+**Loading localisation while the scripts are indexed** (December 2026). Both phases already use
+every core, so running them side by side on Millennium Dawn saved about 3% of a 4.6 s check
+on four cores, close to the noise. Peak memory went from 1,460 MB to 1,840 MB, because the
+parsed scripts and the localisation are then in memory together.
+
 ## Open questions
 
 **More threads for the LSP tests** (#1025). Locally 16 test threads take 7.5 s instead of
