@@ -52,7 +52,7 @@ fn check_text(
     let text = ctx.table.get_string(text.normal).unwrap_or_default();
     let text = unquote(&text);
     let mut start = field.value_pos.start;
-    start.col += 1;
+    start.col = start.col.saturating_add(1);
     let ast = parse_string_at(text, ctx.table, start);
     let syntax_errors = ast.errors.iter();
     let mut found: Vec<_> = syntax_errors
@@ -71,9 +71,13 @@ fn check_text(
         let before = row.unwrap_or_default().chars();
         let before = before.take(col.saturating_sub(first).into());
         let quotes = before.filter(|c| *c == '"').count() as u16;
-        (line, col + quotes)
+        (line, col.saturating_add(quotes))
     };
     for mut error in found {
+        // One `\` in the text may be two in the file, so a fix could miss its place.
+        if text.contains('\\') {
+            error.fix = None;
+        }
         (error.line, error.col) = in_file((error.line, error.col));
         error.end = error.end.map(in_file);
         for edit in error.fix.iter_mut().flat_map(|fix| &mut fix.edits) {
