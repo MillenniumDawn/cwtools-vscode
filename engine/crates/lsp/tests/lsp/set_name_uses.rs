@@ -13,6 +13,7 @@ types = {
     type[scripted_effect] = { path = "game/common/scripted_effects" }
     type[script_constant] = { path = "game/common/script_constants" }
     type[idea] = { path = "game/common/ideas" }
+    type[decision] = { path = "game/common/decisions" skip_root_key = any }
     type[focus] = { path = "game/common/national_focus" name_field = id }
     type[event] = { path = "game/events" name_field = id }
     type[defined_text] = { path = "game/common/scripted_localisation" name_field = name }
@@ -46,6 +47,8 @@ alias[effect:add_manpower] = int
 alias[effect:custom_effect_tooltip] = localisation
 alias[effect:add_ideas] = <idea>
 alias[effect:raw_effect] = { text = ignore_field }
+alias[effect:for_loop] = { break = scalar alias_name[effect] = alias_match_left[effect] }
+alias[effect:log] = scalar
 alias[effect:scope_field] = { alias_name[effect] = alias_match_left[effect] }
 alias[effect:if] = {
     limit = { alias_name[trigger] = alias_match_left[trigger] }
@@ -58,6 +61,7 @@ alias[trigger:has_state_flag] = value[state_flag]
 alias[trigger:has_global_flag] = value[global_flag]
 scripted_effect = { alias_name[effect] = alias_match_left[effect] }
 idea = { cost = int }
+decision = { cost = int }
 focus = { id = localisation }
 event = { id = scalar option = { name = localisation alias_name[effect] = alias_match_left[effect] } }
 defined_text = { name = scalar text = { localization_key = scalar } }
@@ -121,6 +125,8 @@ const FILES: &[(&str, &str)] = &[
 		var:ROOT.‹holder› = { add_manpower = 1 }
 		var:‹holder›:‹pace› = { add_manpower = 1 }
 		add_ideas = budget
+		log = \"my_flag and budget are set\"
+		for_loop = { break = stops set_variable = { stops = 1 } }
 	}
 }
 ",
@@ -131,6 +137,10 @@ const FILES: &[(&str, &str)] = &[
     ),
     ("common/script_constants/tempo.txt", "tempo = { a = 1 }\n"),
     ("common/ideas/budget.txt", "budget = { cost = 1 }\n"),
+    (
+        "common/decisions/budget.txt",
+        "economy = { budget = { cost = 1 } }\n",
+    ),
     (
         "events/events.txt",
         "event = { id = my.1 option = { name = my.1.a set_variable = { ‹a› = 3 } } }\n",
@@ -303,6 +313,23 @@ fn references_are_the_same_from_every_use() {
     }
 }
 
+/// The rules take any text for `break`, but it names the variable that ends the loop.
+#[test]
+fn a_variable_in_a_field_for_any_text_has_a_definition() {
+    let mut session = Session::start(RULES);
+    let (rel, text) = FILES[1];
+    session.open(rel);
+    let text = plain(text);
+    let mut lines = text.lines().enumerate();
+    let (line0, line) = lines.find(|(_, line)| line.contains("break")).unwrap();
+    let (read, set) = (line.find("stops").unwrap(), line.rfind("stops").unwrap());
+    let from = (rel.to_string(), line0 as u32, read as u32);
+    let answer = session.ask("textDocument/definition", &from, json!({}));
+    let found = &answer["result"][0];
+    let place = session.place(found["uri"].as_str().expect("a file"), &found["range"]);
+    assert_eq!(place, (rel.to_string(), line0 as u32, set as u32));
+}
+
 /// The rules of Stellaris and EU4 describe no prefixes. Event targets have theirs all the same,
 /// and any other, such as the one in `trigger:budget`, comes before no variable.
 #[test]
@@ -415,9 +442,15 @@ const REFUSED_FILES: &[(&str, &str)] = &[
 	set_country_flag = free_flag
 	set_country_flag = with_text
 	set_cosmetic_tag = my_look
+	set_variable = { stops = 1 }
+	for_loop = { break = stops }
+	set_country_flag = seen_GER
+	if = { limit = { has_country_flag = seen_@ROOT } }
+	set_variable = { untyped = 1 }
 }
 ",
     ),
+    ("common/untyped/file.txt", "thing = { value = untyped }\n"),
     ("common/ideas/shared.txt", "shared_text = { cost = 1 }\n"),
     (
         "common/national_focus/focus.txt",
@@ -512,6 +545,17 @@ fn a_rename_that_would_miss_a_use_or_change_something_else_is_refused() {
             "the game completes 'met_by' with what follows its '@', and that name may be used \
              elsewhere",
         ),
+        (
+            "stops",
+            "'stops' is in line 27 of common/scripted_effects/refused.txt too, and no rule \
+             says what it is there",
+        ),
+        ("seen_GER", "script also reads 'seen_GER' as 'seen_@...'"),
+        (
+            "untyped",
+            "'untyped' is in line 1 of common/untyped/file.txt too, and no rule says what it \
+             is there",
+        ),
     ] {
         assert_eq!(refusal(name, "renamed"), expected);
     }
@@ -528,6 +572,10 @@ fn a_rename_that_would_miss_a_use_or_change_something_else_is_refused() {
             "'given_by_the_game' already exists",
         ),
         ("free_flag", "met_GER", "'met_GER' already exists"),
+        ("free ", "Root", "'Root' means something else in script"),
+        ("free ", "GER", "'GER' means something else in script"),
+        ("free ", "global", "'global' means something else in script"),
+        ("free_flag", "yes", "'yes' means something else in script"),
         (
             "with_text",
             "taken",

@@ -178,7 +178,6 @@ impl Backend {
             // `no` and the scope words: a mod that defines scripted effects
             // called `yes` and `from` would otherwise open them from every
             // `= yes` and `FROM = {`.
-            const NOT_NAMES: [&str; 6] = ["yes", "no", "this", "root", "prev", "from"];
             let candidates: Vec<String> = match &element {
                 PositionElement::Leaf { key, value } if on_key => {
                     vec![key.clone(), unquote(value).to_string()]
@@ -189,13 +188,7 @@ impl Backend {
                 PositionElement::LeafValue { value } => vec![unquote(value).to_string()],
             }
             .into_iter()
-            .filter(|symbol| {
-                !symbol.is_empty()
-                    && !is_plain_number(symbol)
-                    && !NOT_NAMES
-                        .iter()
-                        .any(|word| symbol.eq_ignore_ascii_case(word))
-            })
+            .filter(|symbol| !symbol.is_empty() && !is_plain_number(symbol) && !is_no_name(symbol))
             .collect();
             let response = tokio::task::block_in_place(|| {
                 candidates.iter().find_map(|symbol| {
@@ -506,6 +499,13 @@ fn is_plain_number(token: &str) -> bool {
     (!whole.is_empty() || fraction.is_some_and(|part| !part.is_empty()))
         && all_digits(whole)
         && fraction.is_none_or(all_digits)
+}
+
+/// Whether every script knows `word`, so it names nothing that a script defines.
+pub(super) fn is_no_name(word: &str) -> bool {
+    ["yes", "no", "this", "root", "prev", "from"]
+        .iter()
+        .any(|known| word.eq_ignore_ascii_case(known))
 }
 
 pub(super) fn is_localization_key_field(key: &str) -> bool {
