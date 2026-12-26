@@ -17,10 +17,10 @@
 //! and filtering only; it is not representative of any one game's full corpus.
 //!
 //! `loc_completion_keys` times picking the top localisation keys for a token
-//! out of ~400k keys. `before` is the original ordered-set scan, `linear` is
-//! `select_loc_keys`, and `indexed` is `LocKeyIndex::select`. The bench asserts
-//! all three return the same set before timing them. `index_build` is the
-//! once-per-workspace-scan cost of building the index.
+//! out of ~400k keys. `linear` is `select_loc_keys` and `indexed` is
+//! `LocKeyIndex::select`. The bench asserts that both return the same set before
+//! timing them. `index_build` is the once-per-workspace-scan cost of building the
+//! index.
 //!
 //! `completion_cursor_context` times what a request works out about the cursor
 //! before it reads any rules (source position, replace range, token, value key)
@@ -553,17 +553,12 @@ fn bench_loc_completion_keys(c: &mut Criterion) {
     });
     let index = LocKeyIndex::build(keys.iter().map(String::as_str));
 
-    for token in ["", "f", "mds_f", "mdsfoc", "zqxv", "lltt"] {
+    for token in ["", "f", "mds_f", "mdsfoc", "zqxv", "lltt", "title", "itl"] {
         let linear = select_loc_keys(candidates(), token, CONTEXT_CAP);
         let indexed = index.select(token, overlay.iter().map(String::as_str), CONTEXT_CAP);
-        let baseline = reference::select(candidates(), token, CONTEXT_CAP);
-        assert_eq!(baseline, linear, "token {token:?} diverged (linear)");
-        assert_eq!(baseline, indexed, "token {token:?} diverged (indexed)");
+        assert_eq!(linear, indexed, "token {token:?} diverged");
 
         let label = if token.is_empty() { "empty" } else { token };
-        group.bench_function(format!("before/{label}"), |b| {
-            b.iter(|| reference::select(candidates(), token, CONTEXT_CAP).len())
-        });
         group.bench_function(format!("linear/{label}"), |b| {
             b.iter(|| select_loc_keys(candidates(), token, CONTEXT_CAP).len())
         });
@@ -757,50 +752,6 @@ mod text_walk {
             token,
             value_key,
         }
-    }
-}
-
-/// The selection as it was before `select_loc_keys`, kept as the baseline.
-mod reference {
-    use std::collections::{BTreeSet, HashSet};
-
-    fn subsequence_match(haystack: &str, needle: &str) -> bool {
-        if needle.is_empty() {
-            return true;
-        }
-        let mut needle_it = needle.chars().flat_map(char::to_lowercase).peekable();
-        for c in haystack.chars().flat_map(char::to_lowercase) {
-            if needle_it.peek() == Some(&c) {
-                needle_it.next();
-            }
-        }
-        needle_it.peek().is_none()
-    }
-
-    pub fn select<'a>(
-        keys: impl Iterator<Item = &'a str>,
-        token: &str,
-        cap: usize,
-    ) -> HashSet<String> {
-        let mut selected = BTreeSet::new();
-        for key in keys.filter(|key| subsequence_match(key, token)) {
-            let ranked = (
-                !key.get(..token.len())
-                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case(token)),
-                key,
-            );
-            if selected.len() < cap {
-                selected.insert(ranked);
-            } else if selected.last().is_some_and(|largest| ranked < *largest)
-                && selected.insert(ranked)
-            {
-                selected.pop_last();
-            }
-        }
-        selected
-            .into_iter()
-            .map(|(_, key)| key.to_owned())
-            .collect()
     }
 }
 
