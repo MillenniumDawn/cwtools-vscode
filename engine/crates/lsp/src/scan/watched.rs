@@ -708,11 +708,16 @@ impl Backend {
             .filter_map(|uri| self.workspace_rel_for_deleted(uri))
             .collect();
         let removed_file_index = self.remove_deleted_rels_from_file_index(rels);
+        let mut removed_names = NameTokens::default();
         {
             let mut info = self.state.info_service.write();
             for uri in deletes {
+                removed_names.extend(export_name_tokens(&info, uri));
                 info.clear_file(uri);
             }
+        }
+        if !removed_names.is_empty() {
+            self.state.pending_export_sweep.lock().add(removed_names);
         }
         let mut removed_loc_keys = HashSet::new();
         {
