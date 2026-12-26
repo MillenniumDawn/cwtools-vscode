@@ -391,10 +391,11 @@ fn leading_prevs(chain: &str) -> (usize, &str) {
     let mut rest = chain;
     while !rest.is_empty() {
         let (first, after) = rest.split_once('.').unwrap_or((rest, ""));
-        if !first.eq_ignore_ascii_case("prev") {
+        let steps = prev_steps(first);
+        if steps == 0 {
             break;
         }
-        hops += 1;
+        hops += steps;
         rest = after;
     }
     (hops, rest)
@@ -408,4 +409,14 @@ fn steps_up_from_chain(name: &str) -> usize {
     } else {
         0
     }
+}
+
+/// 2 for `PREVPREV` and `PREV_PREV` and so on, 0 for a name that is no `PREV`.
+fn prev_steps(name: &str) -> usize {
+    name.split('_')
+        .flat_map(|part| part.as_bytes().chunks(4))
+        .try_fold(0, |steps, part| {
+            part.eq_ignore_ascii_case(b"prev").then_some(steps + 1)
+        })
+        .unwrap_or(0)
 }

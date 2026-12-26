@@ -147,6 +147,9 @@ mod tests {
             ("PREV", 204),
             ("PREV.PREV", 202),
             ("prev.prev.prev", 203),
+            ("prevprev.prev", 203),
+            ("PREV.PREVPREV", 203),
+            ("prev_prev.prev", 203),
             ("PREV.PREV.ROOT", 200),
         ] {
             let mut ctx = stl_ctx();
