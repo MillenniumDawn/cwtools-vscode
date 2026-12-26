@@ -670,7 +670,8 @@ pub(super) fn field_scope_error(
     })
 }
 
-/// Report the instances `## required_instances` asks for that nothing defines. This is on
+/// Report the instances the rule's `## required_instances` and `## required_any_instance`
+/// ask for that nothing defines. This is on
 /// top of the value check: a second overload that accepts the value does not waive it.
 pub(super) fn check_required_instances(
     ctx: &ValidationCtx,
@@ -690,7 +691,7 @@ pub(super) fn check_required_instances(
     }
     with_leaf_value_str(&leaf.value, ctx.table, |raw| {
         let value = raw.trim_matches('"').trim();
-        for (name, required) in missing_required_instances(ctx, value, &opts.required_instances) {
+        for missing in missing_required_instances(ctx, value, &opts.required_instances) {
             let key = ctx
                 .table
                 .with_string(leaf.key.normal, |s| s.to_string())
@@ -703,10 +704,7 @@ pub(super) fn check_required_instances(
                     ctx.file_path,
                     leaf.pos.start.line,
                     leaf.pos.start.col,
-                    format!(
-                        "Field '{key}' with value '{value}' needs '{name}', which is not a known instance of type '{}'",
-                        required.type_name
-                    ),
+                    format!("Field '{key}' with value '{value}' needs {missing}"),
                 )
                 .with_end(leaf.pos.end),
             );
@@ -714,13 +712,13 @@ pub(super) fn check_required_instances(
     });
 }
 
-/// The names built from `value` that nothing defines. Empty without a complete index, and
-/// for a value only known at run time.
-pub(super) fn missing_required_instances<'r>(
+/// What `value` needs that nothing defines, as the end of a "needs ..." message. Empty
+/// without a complete index, and for a value only known at run time.
+pub(super) fn missing_required_instances(
     ctx: &ValidationCtx,
     value: &str,
-    required: &'r [RequiredInstance],
-) -> Vec<(String, &'r RequiredInstance)> {
+    required: &[RequiredInstance],
+) -> Vec<String> {
     let dynamic = value.starts_with(['@', '[']) || value.contains('$');
     let Some(idx) = ctx.type_index.filter(|idx| idx.complete) else {
         return Vec::new();
@@ -728,14 +726,30 @@ pub(super) fn missing_required_instances<'r>(
     if value.is_empty() || dynamic || starts_with_ci(value, "var:") {
         return Vec::new();
     }
-    required
-        .iter()
-        .map(|required| (required.name_for(value), required))
-        .filter(|(name, required)| {
-            !idx.instances(&required.type_name).is_empty()
-                && !idx.contains(&required.type_name, name)
+    let is_missing = |required: &&RequiredInstance| {
+        !idx.instances(&required.type_name).is_empty()
+            && !idx.contains(&required.type_name, &required.name_for(value))
+    };
+    let (any, all): (Vec<_>, Vec<_>) = required.iter().partition(|required| required.any);
+    let mut missing: Vec<String> = all
+        .into_iter()
+        .filter(is_missing)
+        .map(|required| {
+            format!(
+                "'{}', which is not a known instance of type '{}'",
+                required.name_for(value),
+                required.type_name
+            )
         })
-        .collect()
+        .collect();
+    if !any.is_empty() && any.iter().all(is_missing) {
+        let names: Vec<_> = any
+            .iter()
+            .map(|required| format!("{} '{}'", required.type_name, required.name_for(value)))
+            .collect();
+        missing.push(format!("{}, and none is defined", names.join(" or ")));
+    }
+    missing
 }
 
 /// The severity of a value its rule rejects: the rule's `## severity`, or

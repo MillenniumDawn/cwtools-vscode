@@ -22,6 +22,7 @@
 * HOI4: a misspelled block name in a `.gfx`, `.gui` or event file is reported, with a fix for the spelling, as in `spritTypes = { ... }`, `containerWindwType = { ... }` or `contry_event = { ... }`. The whole block used to be skipped without a word.
 * Mistakes inside a flag block, such as `set_country_flag = { flg = my_flag value = 1 }`, are reported. The plain `set_country_flag = my_flag` form used to accept any block.
 * HOI4: an event whose ID uses a namespace that no event file declares with `add_namespace` is reported (CW297), once per file. This needs the base game loaded, and takes effect with the next Hearts of Iron IV rules update.
+* Rules can ask for one of several names the game may look up, with `## required_any_instance = { spriteType = GFX_EMI_$ spriteType = GFX_SMI_$ }`. The Hearts of Iron IV rules will use it to warn about ship, plane and tank modules with no icon.
 
 ### 4.2.2
 
