@@ -508,7 +508,7 @@ fn is_plain_number(token: &str) -> bool {
         && fraction.is_none_or(all_digits)
 }
 
-fn is_localization_key_field(key: &str) -> bool {
+pub(super) fn is_localization_key_field(key: &str) -> bool {
     key.eq_ignore_ascii_case("localization_key") || key.eq_ignore_ascii_case("localisation_key")
 }
 

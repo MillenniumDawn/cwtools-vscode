@@ -187,8 +187,17 @@ Type names must parse as one definition key and one reference value. After
 unquoting, they cannot begin with `@` or `[`, or contain `$`, because those forms
 have constant, scripted-localisation or macro-parameter meaning. Complete
 quoted type names are supported, and edits replace the whole quoted token at
-quoted targets. Invalid replacement names return `RequestFailed` (-32803)
-without a workspace edit.
+quoted targets. Names that script sets, such as variables and flags, accept
+letters, digits and underscores, and a flag also dots. Invalid replacement names
+return `RequestFailed` (-32803) without a workspace edit.
+
+### Rename of names that script sets
+
+A flag, variable, array or event target has no definition with a type, so its
+uses are found word by word: every place where Go to Definition would look for
+the same name. Rename answers `RequestFailed` when it could miss a use: the game
+sets the name too, the game or the script completes it (`my_flag_@ROOT`,
+`my_[TYPE]_flag`), or it stands in a place that no rule describes.
 
 ### Graph request readiness
 
@@ -312,8 +321,9 @@ The largest areas are directory modules, each a thin `mod`/`lib` over focused fi
   pass), `loc` (loc rebuild + display collection), `vanilla` (base-game indexing
   and its loc memo), `watched` (`didChangeWatchedFiles` coalescing), over a `mod`
   that keeps the shared guards, constants and stat-signature helpers.
-- `lsp/src/navigation/`: `goto`, `set_names` (goto for variables, flags and other
-  names that script sets), `references`, `rename`, `symbols`, `structure`
+- `lsp/src/navigation/`: `goto`, `set_names` (goto, references and rename for
+  variables, flags and other names that script sets), `references`, `rename`,
+  `symbols`, `structure`
   (folding/selection), `use_sites` (the use-site scan) and `helpers` (the shared
   range/symbol utilities), over a thin `mod`.
 - `lsp/src/state.rs`: `Backend`, `DocumentState` and the document store — the
