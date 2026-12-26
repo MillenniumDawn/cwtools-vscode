@@ -163,6 +163,7 @@ is_character_slot = theorist
 is_character_slot = var:my_slot
 is_character_slot = [SLOT]
 is_character_slot = $SLOT$
+@SLOT = political_advisor
 is_character_slot = @SLOT
 has_template = "Armored brigade"
 has_cosmetic_tag = SOV_soviet_union
