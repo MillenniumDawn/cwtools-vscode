@@ -111,6 +111,7 @@
 * In an empty list such as `search_filters = { }`, completion offers the names that belong there. It used to show 2,000 variables until you typed a letter, and in `set_popularities` it never offered the ideologies. (#1954)
 * Completion shows the entries of an array as one name, `my_array^`, no longer as one name per index, and offers variables and `num` after the `^`. (#1954)
 * Completion puts quotes around a name with a space, such as the equipment variant `T-62 M`. (#1954)
+* A field in a `.cwt` rule that cwtools cannot read is reported (CW606), such as `vale[flag]`, `enum[colors],` with a stray comma or `int[1-100]`, with the field it looks like. It used to load as plain text, so the rule only accepted that exact text and nothing said so. (#1909)
 
 ### 4.2.2
 

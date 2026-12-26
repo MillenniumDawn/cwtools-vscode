@@ -319,7 +319,7 @@ run time.
 
 ---
 
-## CW600-CW605 -- Rules config (Rust-only)
+## CW600-CW606 -- Rules config (Rust-only)
 
 Both a rules directory and a single `.cwt` file passed to `rules` or `validate --rules` use these checks. Syntax recovery keeps successfully parsed rules; a single file that cannot be read still fails discovery.
 
@@ -333,6 +333,7 @@ Problems in the `.cwt` ruleset itself rather than in the script it checks. Emitt
 | <a id="cw603"></a>CW603 | Warning | {} | A `##` directive whose value the loader can't parse (a `cardinality` that is not a `min..max` range, an unrecognised `severity`, a `required_instances` or `required_any_instance` that is not `{ type = prefix$suffix }`), or that has a value but no `=` (`cardinality 0..1`), so the option silently falls back to its default. One rule under-checks; the ruleset still loads. | Emitted |
 | <a id="cw604"></a>CW604 | Error | {} | A syntax error in a `.cwt` file, such as an unclosed clause or quote, or an extra `}`. The loader still builds a ruleset from what the parser recovered, so the rules that did parse keep working. The live lint of an open `.cwt` file reports the same error with the same code. | Emitted |
 | <a id="cw605"></a>CW605 | Error | {} | A reserved root `alias[category:name]` or `single_alias[name]` key is missing brackets, names, or an alias category separator, or has unmatched brackets or trailing text. The malformed definition is skipped while other rules continue to load. Ordinary root type names and nested fields in valid alias names remain supported. | Emitted |
+| <a id="cw606"></a>CW606 | Warning | {} | A field in a rule or an alias name that the loader can't read: a misspelled keyword (`vale[flag]`, `scalr`), a missing or extra bracket, text behind one (`enum[colors],`), two fields in one (`scope[country].value[variable]`) or a range that is not `min..max` (`int[1-100]`). It loads as literal text, or without its range, so the rule accepts something other than what it says. A keyword without brackets is only recognised as misspelled when it is a letter or two off. | Emitted |
 
 ---
 
@@ -432,7 +433,7 @@ hits and Kaiserreich 1, all genuine unset variables.
 - **CW283** — a `[!name]` localisation call whose scripted-GUI callback does not exist.
 - **CW500** — an `<type>` reference that resolves to no known instance (the event-specific case is F#'s CW222). A name of another subtype than a `<type.subtype>` reference wants passes, except in HOI4 (CW503). For HOI4, a name that only fits because the rules also allow a variable, a scope or another set there is reported too, unless something sets that name.
 - **CW503** — a HOI4 `<type.subtype>` reference to a known instance of another subtype.
-- **CW600-CW605** — problems in the `.cwt` ruleset itself, which F# only ever printed as text.
+- **CW600-CW606** — problems in the `.cwt` ruleset itself, which F# only ever printed as text.
 
 CW301 (pre-trigger at event root) was a Rust-invented ID that duplicated F#'s
 CW120 on the same leaf; it has been retired in favour of CW120.

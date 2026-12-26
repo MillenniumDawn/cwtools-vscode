@@ -261,6 +261,7 @@ fn test_single_rules_file_reports_syntax_and_directive_errors() {
     for (source, code) in [
         ("types = {\n", "CW604"),
         ("## cardinality = 0..x\nr = { a = bool }\n", "CW603"),
+        ("r = { a = vale[x] }\n", "CW606"),
     ] {
         let tmp = write_tree(&[("broken.cwt", source)]);
         let file = tmp.path().join("broken.cwt");
