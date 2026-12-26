@@ -42,6 +42,8 @@ alias[effect:create_entity] = { id = value_set[entity_id] var = value_set[variab
 alias[effect:set_country_flag] = value_set[country_flag]
 alias[effect:set_country_flag] = { flag = value_set[country_flag] days = int }
 alias[effect:save_event_target_as] = value_set[event_target]
+alias[effect:create_template] = { name = value_set[division_template] }
+alias[effect:log] = scalar
 alias[effect:add_political_power] = variable_field
 alias[effect:annex] = scope[country]
 alias[effect:scope_field] = { alias_name[effect] = alias_match_left[effect] }
@@ -52,6 +54,7 @@ alias[effect:if] = {
 alias[trigger:check_variable] = { scalar = scalar }
 alias[trigger:has_country_flag] = value[country_flag]
 alias[trigger:has_rule] = value[rule_option]
+alias[trigger:has_template] = value[division_template]
 scripted_effect = { alias_name[effect] = alias_match_left[effect] }
 game_rule = { option = { name = value_set[rule_option] } }
 defined_text = { name = scalar text = { localization_key = scalar } }
@@ -84,6 +87,7 @@ define_effect = {
 	set_variable = { actor = 16 }
 	set_temp_variable = { v = 17 }
 	set_variable = { limit = 15 }
+	create_template = { name = "1st Division (Mot.) 44" }
 }
 "#;
 
@@ -116,11 +120,14 @@ use_effect = {
 	if = { limit = { has_country_flag = dotted.1_flag has_rule = loud } }
 	event_target:my_target = { add_political_power = 1 }
 	if = { limit = { has_country_flag = Upper_Flag } annex = FROM }
+	if = { limit = { has_template = "1st Division (Mot.) 44" } log = "no Division kept" }
+	if = { limit = { has_country_flag = "division" has_country_flag = division has_rule = "" } }
 }
 "#;
 
 const LOCALISATION_TEXT: &str = "\u{FEFF}l_english:
  used:0 \"[?kept] [?ROOT.kept|0] [?list^1] [state_text] [GER.GetName] kept\"
+ division:0 \"Division\"
 ";
 
 const FILES: &[(&str, &str)] = &[
@@ -157,18 +164,24 @@ impl Session {
 
     /// The lines that Go to Definition opens from the cursor `|` in `place`, a piece of `file`.
     fn opens(&mut self, file: &str, place: &str) -> Vec<String> {
+        self.lines("textDocument/definition", file, place)
+    }
+
+    /// The lines that `method` lists for the cursor `|` in `place`, a piece of `file`.
+    fn lines(&mut self, method: &str, file: &str, place: &str) -> Vec<String> {
         let (_, text) = FILES.iter().find(|(rel, _)| *rel == file).expect(file);
         let start = text.find(&place.replace('|', "")).expect(place);
         let before = &text[..start + place.find('|').expect("a cursor")];
         let line_start = before.rfind('\n').map_or(0, |at| at + 1);
         let answer = self.0.request(
-            "textDocument/definition",
+            method,
             json!({
                 "textDocument": { "uri": self.0.uri(file) },
                 "position": {
                     "line": before.matches('\n').count(),
                     "character": before[line_start..].chars().count(),
                 },
+                "context": { "includeDeclaration": false },
             }),
         );
         locations(&answer)
@@ -289,6 +302,28 @@ fn flags_and_event_targets_open_the_effect_that_sets_them() {
             "second = { option = { name = loud } }"
         ]
     );
+}
+
+#[test]
+fn a_name_in_quotes_counts_as_a_whole() {
+    let mut session = Session::start();
+    let set = r#"create_template = { name = "1st Division (Mot.) 44" }"#;
+    for place in [
+        r#"has_template = "|1st Division (Mot.) 44""#,
+        r#"has_template = "1st Div|ision (Mot.) 44""#,
+        r#"has_template = "1st Division (Mot.|) 44""#,
+        r#"has_template = "1st Division (Mot.) 4|4""#,
+    ] {
+        assert_eq!(session.opens(USES, place), [set], "{place}");
+    }
+    assert!(session.opens(USES, "no Division ke|pt").is_empty(), "text");
+
+    // `division` is a localisation key as well, which a flag or a text can mention.
+    let mut uses = |place: &str| session.lines("textDocument/references", USES, place).len();
+    assert_eq!(uses(r#"has_template = "1st Div|ision"#), 0);
+    for place in ["= \"divi|sion\"", "= divi|sion", "no Div|ision kept"] {
+        assert_eq!(uses(place), 5, "{place}");
+    }
 }
 
 #[test]

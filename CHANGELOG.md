@@ -54,6 +54,8 @@
 * With the cursor before the first letter of a word, hover, Go to Definition and the other cursor commands use that word. They used to take the entry before it when both are on one line.
 * The language server needs half the memory on a large mod, 650 MB instead of 1,300 MB on Millennium Dawn, and loads it about a quarter faster. (#1424)
 * Renaming a decision category also renames it around its decisions in `common/decisions`. They used to keep the old name, which nothing defines any more. Find All References and the reference count now include those blocks, and both commands work from them too.
+* Go to Definition works on a name with spaces, such as the division template in `has_template = "Light Infantry Division"` or an equipment variant. It used to open nothing. (#1963)
+* Find All References on a word inside a longer name in quotes no longer lists other places with that word. On `No` in `has_dlc = "No Step Back"` it listed 41,943 places in Millennium Dawn. (#1963)
 
 ### 4.2.2
 
