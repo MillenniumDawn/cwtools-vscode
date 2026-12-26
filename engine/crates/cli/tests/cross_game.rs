@@ -4,7 +4,7 @@ use serde_json::Value;
 use tempfile::TempDir;
 
 #[test]
-fn cli_validates_ck3_eu5_and_vic3_against_pinned_profiles() {
+fn cli_validates_every_supported_game_against_its_pinned_rules() {
     for profile in cross_game_profiles() {
         assert!(profile.config.is_dir(), "{} config missing", profile.game);
         let workspace = TempDir::new().unwrap();

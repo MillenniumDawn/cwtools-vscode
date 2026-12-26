@@ -20,5 +20,5 @@ pub use fixtures::{
     capped_alias_workspace, unused_rules, unused_workspace, write_tree,
 };
 pub use paths::{abs, abs_path, checkout, projects_dir, rules_dir, testfiles};
-pub use rules::{ck3_config, eu5_config, hoi4_config, stellaris_config, vic3_config};
+pub use rules::{eu4_config, hoi4_config, stellaris_config};
 pub use scratch::scratch_home_env;
