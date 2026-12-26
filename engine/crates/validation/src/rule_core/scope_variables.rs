@@ -23,23 +23,32 @@ pub(crate) fn unset_variables(
     if !ctx.var_checks || ctx.type_index.is_none_or(is_empty) {
         return errors;
     }
+    let mut path_start = 0;
     for path in chain.split('@') {
         let mut behind_var = false;
-        let mut offset = 0;
+        let mut link_start = path_start;
         for link in path.split('.') {
             let name = link.split(['?', '^']).next().unwrap_or(link);
             behind_var |= starts_with_ci(name, "var:");
             if behind_var && !may_be_scope_or_variable(ctx, without_var_prefix(name)) {
                 let code = &error_codes::CW246_UNSET_VARIABLE;
-                let read = &path[..offset + name.len()];
+                let mut read_end = link_start + name.len();
+                // `@GER` belongs to the name, as in the error of a number field.
+                if chain[read_end..].starts_with('@') {
+                    read_end = chain[read_end..]
+                        .find(['?', '^'])
+                        .map_or(chain.len(), |at| read_end + at);
+                }
+                let read = &chain[path_start..read_end];
                 let SourceRange { start, end } = range();
                 errors.push(
                     ValidationError::from_code(code, ctx.file_path, start.line, start.col, &[read])
                         .with_end(end),
                 );
             }
-            offset += link.len() + 1;
+            link_start += link.len() + 1;
         }
+        path_start += path.len() + 1;
     }
     errors
 }

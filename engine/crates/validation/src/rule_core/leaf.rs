@@ -26,7 +26,7 @@ pub(crate) fn is_builtin_variable(ruleset: &RuleSet, token: &str) -> bool {
     let base = token.split('@').next().unwrap_or(token);
     // `GER.num_days` reads the built-in `num_days` in another scope.
     let name = base.rsplit('.').next().unwrap_or(base);
-    ruleset.is_builtin_variable_base(name)
+    ruleset.is_builtin_variable_base(name) || ruleset.value_set_lookup("array", name) == Some(true)
 }
 
 pub(super) fn without_var_prefix(name: &str) -> &str {
