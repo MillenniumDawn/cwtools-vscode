@@ -199,6 +199,20 @@ async fn a_change_on_disk_updates_the_open_files_that_use_its_names() {
         let after_edit = shown_after(&mut socket, &dependent, edit()).await;
         assert_eq!(after_change, after_edit);
     }
+
+    // The base game may still have a file of that name, so only the names tell what changed.
+    let other = crate::paths::path_to_uri(&workspace.path().join("common/things/other.txt"));
+    backend.index_parsed_file(&other, &old, None);
+    std::fs::write(&source_path, "t2 = {}").unwrap();
+    let batch = backend.process_watched_batch(HashSet::from([source.clone()]), Vec::new());
+    assert!(!is_missing(
+        &shown_after(&mut socket, &dependent, batch).await
+    ));
+    std::fs::remove_file(&source_path).unwrap();
+    let batch = backend.process_watched_batch(HashSet::new(), vec![source.clone()]);
+    assert!(is_missing(
+        &shown_after(&mut socket, &dependent, batch).await
+    ));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
