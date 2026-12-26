@@ -593,11 +593,11 @@ pub(super) fn accepts_unknown_name(ctx: &ValidationCtx, rule: &RuleType, value: 
 }
 
 /// Whether `name` is scoped, indexed or substituted, so only the game can resolve it.
-fn is_runtime_name(name: &str) -> bool {
+pub(super) fn is_runtime_name(name: &str) -> bool {
     name.contains(['@', '[', '$', ':', '?', '^', '.'])
 }
 
-fn is_known_variable(ctx: &ValidationCtx, name: &str) -> bool {
+pub(super) fn is_known_variable(ctx: &ValidationCtx, name: &str) -> bool {
     ctx.type_index
         .is_some_and(|index| index.var_index.contains(name))
         || is_builtin_variable(ctx.ruleset, name)

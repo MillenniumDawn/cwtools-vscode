@@ -1,5 +1,6 @@
-//! HOI4 names behind a prefix, such as `sp:my_project`, that nothing defines. Where a scope can
-//! go, the rules accept any text behind a prefix, so these names are looked up here.
+//! HOI4 names behind a prefix, such as `sp:my_project`, or behind the `@` of a built-in variable,
+//! that nothing defines. Where a scope or a variable can go, the rules accept any text there, so
+//! these names are looked up here.
 
 use cwtools_index::TypeIndex;
 use cwtools_parser::ast::{Leaf, SourceRange, Value};
@@ -10,7 +11,7 @@ use rustc_hash::FxHashSet;
 
 use crate::common::{key_token_end, starts_with_ci};
 use crate::ctx::ValidationCtx;
-use crate::rule_core::{may_be_set, missing_instance_error};
+use crate::rule_core::{may_be_set, missing_instance_error, unknown_target};
 use crate::{ValidationError, error_codes};
 
 #[derive(Clone, Copy)]
@@ -51,28 +52,35 @@ pub(crate) fn check(
     let Some(index) = ctx.type_index.filter(|index| index.complete) else {
         return;
     };
-    // Few texts have a prefix and most occur often, so one without a prefix is read only once.
+    // Few texts have a `:` or an `@` and most occur often, so one without is read only once.
     let mut plain = FxHashSet::default();
-    let mut has_prefix = |text: StringId| {
+    let mut has_sign = |text: StringId| {
         if plain.contains(&text) {
             return false;
         }
-        let found = ctx.table.with_string(text, |text| text.contains(':'));
+        let is_sign = |b| matches!(b, b':' | b'@');
+        let found = ctx
+            .table
+            .with_string(text, |text| text.bytes().any(is_sign));
         found == Some(true) || !plain.insert(text)
     };
     let mut check = |text: StringId, bare: Option<Kind>, place: Place| {
-        let found = unknown_names(ctx, index, text, bare, place);
-        errors.extend(found.into_iter().filter(|error| !reported.contains(error)));
+        let text = ctx.table.get_string(text).unwrap_or_default();
+        let chain = unquote(&text);
+        let target = unknown_target(ctx, chain, || subject_and_range(ctx, chain, place));
+        let names = unknown_names(ctx, index, chain, bare, place);
+        let found = names.into_iter().chain(target);
+        errors.extend(found.filter(|error| !reported.contains(error)));
     };
     let target_fields = event_target_fields(ctx.table);
     let arena = &ctx.ast.arena;
     for leaf in &arena.leaves {
-        if has_prefix(leaf.key.normal) {
+        if has_sign(leaf.key.normal) {
             check(leaf.key.normal, None, Place::Key(leaf));
         }
         if let Value::String(text) | Value::QString(text) = &leaf.value {
             let is_target = target_fields.contains(&leaf.key.lower);
-            if is_target || has_prefix(text.normal) {
+            if is_target || has_sign(text.normal) {
                 let bare = is_target.then_some(Kind::EventTarget);
                 check(text.normal, bare, Place::Field(leaf));
             }
@@ -80,7 +88,7 @@ pub(crate) fn check(
     }
     for entry in &arena.leaf_values {
         if let Value::String(text) | Value::QString(text) = &entry.value
-            && has_prefix(text.normal)
+            && has_sign(text.normal)
         {
             check(text.normal, None, Place::List(entry.pos));
         }
@@ -92,12 +100,10 @@ pub(crate) fn check(
 fn unknown_names(
     ctx: &ValidationCtx,
     index: &TypeIndex,
-    text: StringId,
+    chain: &str,
     bare: Option<Kind>,
     place: Place,
 ) -> Vec<ValidationError> {
-    let text = ctx.table.get_string(text).unwrap_or_default();
-    let chain = unquote(&text);
     chain
         .split(['.', '@'])
         .filter_map(|link| split_prefix(link).or_else(|| Some((bare?, link))))
@@ -130,14 +136,9 @@ fn may_exist(ctx: &ValidationCtx, index: &TypeIndex, kind: Kind, name: &str) -> 
     }
 }
 
-fn unknown_name_error(
-    ctx: &ValidationCtx,
-    kind: Kind,
-    name: &str,
-    chain: &str,
-    place: Place,
-) -> ValidationError {
-    let (subject, range) = match place {
+/// What an error calls the place of `chain`, and the part of the file it marks.
+fn subject_and_range(ctx: &ValidationCtx, chain: &str, place: Place) -> (String, SourceRange) {
+    match place {
         Place::Key(leaf) => {
             let start = leaf.pos.start;
             let end = key_token_end(leaf, chain, ctx.table);
@@ -148,7 +149,17 @@ fn unknown_name_error(
             (format!("Field '{key}'"), leaf.pos)
         }
         Place::List(range) => ("Bare value".to_string(), range),
-    };
+    }
+}
+
+fn unknown_name_error(
+    ctx: &ValidationCtx,
+    kind: Kind,
+    name: &str,
+    chain: &str,
+    place: Place,
+) -> ValidationError {
+    let (subject, range) = subject_and_range(ctx, chain, place);
     match kind {
         Kind::InstanceOf(type_name) => {
             let of_type = TypeType::Simple(type_name.to_string());

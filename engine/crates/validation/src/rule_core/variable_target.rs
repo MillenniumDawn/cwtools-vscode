@@ -1,0 +1,76 @@
+//! The name behind the `@` of a built-in variable, as in `building_level@dockyard`. The rules list
+//! what can stand there, such as `building_level@<building>`.
+
+use cwtools_parser::ast::SourceRange;
+use cwtools_rules::rules_types::{Options, ParsedAliasPattern, PatternKind, RuleSet, TypeType};
+
+use super::leaf::{
+    is_builtin_variable, is_known_variable, is_runtime_name, missing_instance,
+    missing_instance_error, unknown_country_tag, unknown_country_tag_error,
+};
+use super::matching::{PatternMatch, classify_pattern_match, is_named_scope};
+use crate::ValidationError;
+use crate::ctx::ValidationCtx;
+
+/// The error for `building_level@dockyrd`: the variable is always 0 when no target the rules list
+/// has that name. `place` says where `text` is written, for the message.
+pub(crate) fn unknown_target(
+    ctx: &ValidationCtx,
+    text: &str,
+    place: impl FnOnce() -> (String, SourceRange),
+) -> Option<ValidationError> {
+    let (variable, target) = text.split_once('@')?;
+    let variable = variable.rsplit(['.', ':']).next()?;
+    let target = target.split(['?', '^']).next()?;
+    let names_itself = !target.contains(' ')
+        && !is_runtime_name(target)
+        && !is_named_scope(target, ctx.ruleset)
+        // `party_popularity@my_variable` reads the name from a variable.
+        && !is_known_variable(ctx, target);
+    if !names_itself || !is_builtin_variable(ctx.ruleset, variable) {
+        return None;
+    }
+    let targets = || targets(ctx.ruleset, variable);
+    if targets().any(|pattern| takes(ctx, pattern, target)) {
+        return None;
+    }
+    let type_name = targets().find_map(|pattern| pattern.strip_prefix('<')?.strip_suffix('>'));
+    if let Some(name) = type_name {
+        let of_type = TypeType::Simple(name.to_string());
+        let (subject, range) = place();
+        let opts = Options::default();
+        let error = missing_instance_error(ctx, &subject, &of_type, target, &opts, range);
+        return Some(error);
+    }
+    let tag = unknown_country_tag(ctx, target)?;
+    Some(unknown_country_tag_error(ctx, &tag, place().1))
+}
+
+/// What the rules list behind the `@` of `variable`.
+fn targets<'r>(ruleset: &'r RuleSet, variable: &str) -> impl Iterator<Item = &'r str> {
+    let names = ruleset.values.get("variable").into_iter().flatten();
+    names.filter_map(move |name| {
+        let (name, target) = name.split_at_checked(variable.len())?;
+        let target = target.strip_prefix('@')?;
+        name.eq_ignore_ascii_case(variable).then_some(target)
+    })
+}
+
+fn takes(ctx: &ValidationCtx, pattern: &str, target: &str) -> bool {
+    let Some(parsed) = ParsedAliasPattern::parse(pattern, 0) else {
+        return pattern.eq_ignore_ascii_case(target);
+    };
+    if parsed.kind != PatternKind::Type {
+        let found = classify_pattern_match(&parsed, target, ctx.ruleset, ctx.type_index);
+        return found != PatternMatch::No;
+    }
+    // Names such as `production_speed_<building>_factor` are only in the rules' list of modifiers.
+    let is_modifier = parsed.placeholder_name == "modifier_definition"
+        && (ctx.modifier_keys).is_none_or(|names| names.contains(&target.to_ascii_lowercase()));
+    let of_type = TypeType::Complex {
+        prefix: parsed.prefix,
+        name: parsed.placeholder_name,
+        suffix: parsed.suffix,
+    };
+    is_modifier || missing_instance(ctx, &of_type, target).is_none()
+}

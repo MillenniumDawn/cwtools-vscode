@@ -1,5 +1,6 @@
 ### Unreleased
 
+* HOI4: a misspelled name after the `@` of a built-in variable is reported, such as `building_level@dockyrd` or `modifier@stabilty_factor` (CW500), and an unknown country tag there, as in `opinion@GRE` (CW292). The game reads all of these as 0. This needs the base game loaded. (#1940)
 * HOI4: a misspelled name after `sp:`, `mio:`, `collection:` or `constant:` is reported wherever it is written, such as `complete_special_project = sp:sp_missle_project` or `mio:GER_ruger_manufacturer = { ... }` (CW500). Most places used to accept any name there. This needs the base game loaded. (#1913)
 * HOI4: warn about an event target that nothing saves (CW299), such as a misspelled `event_target:influence_sendr = { ... }` or `has_event_target = my_targte`. This needs the base game loaded. (#1913)
 * HOI4: an event whose ID uses a namespace that no event file declares with `add_namespace` is reported (CW297), once per file. This needs the base game loaded, and takes effect with the next Hearts of Iron IV rules update.
