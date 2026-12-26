@@ -244,15 +244,7 @@ pub(crate) fn merged_rules_for_type<'a>(
                             let is_active = active_subtype_names.contains(name.as_str());
                             let should_include = if *positive { is_active } else { !is_active };
                             if should_include {
-                                // One form of a subtype may do without the field, as a character
-                                // with its `country_leader` in an `instance` does.
-                                let forms = type_def.subtypes.iter().filter(|s| s.name == *name);
-                                let rule = if *positive && forms.count() > 1 {
-                                    zero_min
-                                } else {
-                                    matched_subtype_rule
-                                };
-                                merged.extend(subtype_rules.iter().map(rule));
+                                merged.extend(nested.applied(name, *positive, subtype_rules));
                             }
                         }
                         _ => merged.push(rule.clone()),
@@ -383,6 +375,10 @@ impl NestedSubtypes<'_> {
             if self.ctx.ruleset.has_subtype_rules(body) {
                 let mut resolved = Vec::with_capacity(body.len());
                 self.extend(&mut resolved, body);
+                // No rule at all would report everything in the block.
+                if resolved.is_empty() {
+                    continue;
+                }
                 self.resolve(&mut resolved);
                 *body = resolved.into();
                 index_built_body(self.ctx, body);
@@ -399,12 +395,34 @@ impl NestedSubtypes<'_> {
                     rules,
                 } if self.type_def.subtypes.iter().any(|s| s.name == *name) => {
                     if *positive == self.active.contains(name.as_str()) {
-                        self.extend(resolved, rules);
+                        let rules: Vec<_> = self.applied(name, *positive, rules).collect();
+                        self.extend(resolved, &rules);
                     }
                 }
                 _ => resolved.push(rule.clone()),
             }
         }
+    }
+
+    /// The rules of a `subtype[...]` block that applies. Many of these blocks leave the cardinality
+    /// out on fields the game does not need, so only an explicit one makes a field required.
+    fn applied<'r>(
+        &self,
+        name: &str,
+        positive: bool,
+        rules: &'r [NewRule],
+    ) -> impl Iterator<Item = NewRule> + use<'r> {
+        // One form of a subtype may do without the field, as a character with its
+        // `country_leader` in an `instance` does.
+        let forms = self.type_def.subtypes.iter().filter(|s| s.name == name);
+        let may_require = !positive || forms.count() < 2;
+        rules.iter().map(move |rule| {
+            if may_require && rule.1.explicit_cardinality {
+                rule.clone()
+            } else {
+                zero_min(rule)
+            }
+        })
     }
 }
 
@@ -415,16 +433,6 @@ fn index_built_body(ctx: &ValidationCtx, body: &RuleBody) {
         let identity = (body.as_ptr() as usize, body.len());
         let mut memo = ctx.subtype_merge_memo.borrow_mut();
         memo.indexes.insert(identity, index);
-    }
-}
-
-/// A rule of a `subtype[...]` block that applies. Many of these blocks leave the cardinality out on
-/// fields the game does not need, so only an explicit one makes the field required.
-fn matched_subtype_rule(rule: &NewRule) -> NewRule {
-    if rule.1.explicit_cardinality {
-        rule.clone()
-    } else {
-        zero_min(rule)
     }
 }
 

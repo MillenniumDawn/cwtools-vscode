@@ -47,8 +47,14 @@ thing = {
         list = {
             ## cardinality = 0..inf
             {
-                subtype[visible] = { shown = int }
-                subtype[hidden] = { ignored = int }
+                subtype[visible] = {
+                    ## cardinality = 1..1
+                    shown = int
+                }
+                subtype[hidden] = {
+                    ## cardinality = 1..1
+                    ignored = int
+                }
             }
         }
     }
@@ -75,9 +81,12 @@ fn findings(cwt: &str, body: &str, game: Game) -> Vec<String> {
         .collect()
 }
 
+/// The rules do not say that an option needs a name. Some do without, such as the options that only
+/// the AI of Europa Universalis IV takes.
 const THINGS: &str = "shown = {
 option = { name = known }
 option = { name = missing }
+option = { }
 }
 not_shown = {
 hidden = yes
@@ -100,6 +109,46 @@ fn a_block_with_many_rules_is_checked_in_the_same_way() {
     let wide = CWT.replace("option = {\n", &format!("option = {{\n{fields}"));
     let things = THINGS.replace("name = known", "name = known field_1 = 1 field_11 = no");
     assert_eq!(findings(&wide, &things, Game::Hoi4), ["2 CW240", "3 CW100"]);
+}
+
+/// The `ai_weights` of a scripted GUI have a block for each kind of context. A GUI with
+/// `dynamic_lists` matches none of these kinds, but may have weights as well.
+#[test]
+fn a_block_without_a_rule_that_applies_takes_the_rules_of_all_subtypes() {
+    let cwt = r#"
+types = {
+    type[gui] = {
+        path = "game/common/things"
+        subtype[any] = { lists = { } }
+        ## only_if_not = { any }
+        subtype[state] = { context = state }
+        ## only_if_not = { any state }
+        subtype[player] = { }
+    }
+}
+gui = {
+    ## cardinality = 0..1
+    lists = { }
+    ## cardinality = 0..1
+    context = scalar
+    ## cardinality = 0..inf
+    weights = {
+        subtype[player] = { player_weight = int }
+        subtype[state] = { state_weight = int }
+    }
+}
+"#;
+    let body = "with_lists = {
+lists = { }
+weights = { player_weight = 1 state_weight = 1 }
+weights = { player_wieght = 1 player_weight = 1 state_weight = 1 }
+}
+of_state = {
+context = state
+weights = { state_weight = 1 }
+weights = { player_weight = 1 state_weight = 1 }
+}";
+    assert_eq!(findings(cwt, body, Game::Hoi4), ["4 CW263", "9 CW263"]);
 }
 
 #[test]
