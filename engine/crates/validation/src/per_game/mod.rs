@@ -18,9 +18,15 @@ pub fn seed_comparison_literals(table: &cwtools_string_table::string_table::Stri
     let _ = stellaris::Keys::new(table);
     let _ = hoi4::redundant_block_defaults(table);
     let _ = hoi4::equipment_icon_keys(table);
+    let _ = hoi4::prefixed_names::event_target_fields(table);
 }
 
-pub(crate) fn run_game_validators(ctx: &ValidationCtx, game: Game) -> Vec<ValidationError> {
+/// `reported` holds what the rules found in the same file.
+pub(crate) fn run_game_validators(
+    ctx: &ValidationCtx,
+    game: Game,
+    reported: &[ValidationError],
+) -> Vec<ValidationError> {
     let mut errors = Vec::new();
     let ast = ctx.ast;
     let ruleset = ctx.ruleset;
@@ -52,6 +58,7 @@ pub(crate) fn run_game_validators(ctx: &ValidationCtx, game: Game) -> Vec<Valida
             hoi4::scripted_gui::check(ctx, &mut errors);
             hoi4::map_rows::check(ctx, &mut errors);
             hoi4::events::check(ctx, &mut errors);
+            hoi4::prefixed_names::check(ctx, reported, &mut errors);
         }
         _ => {}
     }

@@ -385,7 +385,7 @@ fn check_never_set(
 
 /// Whether something sets a flag or fills an array that could have the name `raw`. Also true
 /// when that cannot be known: no base game, or a name built at run time.
-fn may_be_set(ctx: &ValidationCtx, namespace: &str, raw: &str) -> bool {
+pub(crate) fn may_be_set(ctx: &ValidationCtx, namespace: &str, raw: &str) -> bool {
     let Some(index) = ctx.type_index.filter(|index| index.complete) else {
         return true;
     };
@@ -541,7 +541,7 @@ pub(super) fn missing_instance<'v>(
 }
 
 /// The error for a name `missing_instance` found. `subject` says where it is written.
-pub(super) fn missing_instance_error(
+pub(crate) fn missing_instance_error(
     ctx: &ValidationCtx,
     subject: &str,
     type_type: &TypeType,

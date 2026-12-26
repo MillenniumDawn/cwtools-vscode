@@ -575,6 +575,13 @@ pub const CW298_ARRAY_NEVER_FILLED: ErrorCode = ErrorCode {
     message_template: "Array {} is never filled",
 };
 
+/// A HOI4 event target that a script uses, and that no loaded file saves. Rust-only.
+pub const CW299_EVENT_TARGET_NEVER_SAVED: ErrorCode = ErrorCode {
+    id: "CW299",
+    severity: ErrorSeverity::Warning,
+    message_template: "Event target {} is never saved",
+};
+
 // ── Tier B — Stellaris-specific if/else + set_name (per_game::stellaris) ────
 
 /// Nested `if`/`else` in effects, deprecated with Stellaris 2.1. F# `DeprecatedElse`.
@@ -959,6 +966,7 @@ catalog![
     CW296_FLAG_NEVER_SET,
     CW297_UNDECLARED_NAMESPACE,
     CW298_ARRAY_NEVER_FILLED,
+    CW299_EVENT_TARGET_NEVER_SAVED,
     CW500_TYPE_NOT_FOUND,
     CW600_RULES_FILE_UNREADABLE,
     CW601_RULES_UNDEFINED_REFERENCE,

@@ -501,7 +501,8 @@ fn validate_prepared_inner(
         if !ctx.stop_traversal()
             && let Some(g) = game
         {
-            errors.extend(per_game::run_game_validators(&ctx, g));
+            let game_errors = per_game::run_game_validators(&ctx, g, &errors);
+            errors.extend(game_errors);
         }
         append_alias_branch_budget_error(&ctx, &mut errors);
         append_inline_script_expansion_budget_error(&ctx, &mut errors);
@@ -569,7 +570,7 @@ fn validate_prepared_inner(
     if !ctx.stop_traversal()
         && let Some(g) = game
     {
-        let game_errors = per_game::run_game_validators(&ctx, g);
+        let game_errors = per_game::run_game_validators(&ctx, g, &errors);
         errors.extend(game_errors);
     }
 
