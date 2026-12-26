@@ -7,6 +7,7 @@ import type { LanguageClient } from "vscode-languageclient/node";
 import { serverCommand } from "../common/serverCommandContract";
 import { shouldNotifyFocus, pendingProcessDelayMs } from "./focusTracking";
 import { logError, logInfo } from "./logger";
+import { PACKED_SCHEME } from "./packedFiles";
 import { isTrustedPath } from "./trustedPaths";
 
 export interface EditorTracker {
@@ -63,7 +64,7 @@ export async function registerDocumentLanguage(
 	const gameScriptDirs =
 		/(?:^|[\\/])(events|common|map|map_data|gfx|interface|history|localisation|localisation_synced|localization|music|sound|portraits|prescripted_countries|tutorial|decisions|missions)[\\/]/i;
 	function looksLikeGameScript(doc: vscode.TextDocument): boolean {
-		if (doc.uri.scheme !== "file") return false;
+		if (doc.uri.scheme !== "file" && doc.uri.scheme !== PACKED_SCHEME) return false;
 		const roots = [...contentRoots, ...serverParentRoots, ...serverVanillaRoots];
 		const root = roots.find((root) =>
 			isTrustedPath(doc.uri.fsPath, [root]),

@@ -28,7 +28,7 @@ Then, roughly bottom-up:
 - `error_codes`: the shared `CW###` catalog (on `i18n`).
 - `parser`: Paradox script text to an arena AST (on `string_table`).
 - `file_manager`: file discovery + parse orchestration (which dirs/files to walk,
-  the exclude globs; on `parser`, `string_table`).
+  the exclude globs, the files of a game's DLC packs; on `parser`, `string_table`).
 - `cache`: rkyv+zstd on-disk AST cache (`.cwb`), plus the per-file workspace parse
   cache both front ends share (`workspace.rs`) (on `parser`, `string_table`).
 - `rules`: `.cwt` rule loading, giving a `RuleSet` of types/aliases/enums and
@@ -108,6 +108,25 @@ file, and sweeps the open files that define an instance whose used-status
 changed. Same staleness contract as CW100: open files update on edit, closed
 files catch up on the next scan.
 
+### DLC packs
+
+The game mounts every `dlc/<pack>/<name>.zip` of its install at the root, so `interface/a.gfx`
+in an archive is `interface/a.gfx` to every script. The same goes for the packs in
+`integrated_dlc` and in Europa Universalis IV's `builtin_dlc`. Hearts of Iron IV has most packs as
+a folder without an archive; their `.dlc` file says `path = dlc/<pack>`.
+`file_manager::discover_packed_paths` lists those files under that name, and the base game load
+adds them after the other files. From there on they are base game files like any other: type
+paths, `replace_path` and file checks see the mounted name.
+
+The path of a file in an archive is the archive's path with the name behind it,
+`<install>/dlc/dlc001/dlc001.zip/interface/a.gfx`. `read_text_capped` reads such a path from the
+archive. No editor can open it, so the LSP gives out a `cwtools-dlc:` URI for it, and the client
+asks for the text with the `getPackedText` command.
+
+An archive that cannot be read is named on stderr and left out; the rest of the base game still
+loads. The base game cache is built again when a pack is added or removed, or an archive changes
+size.
+
 ### CLI vs LSP
 
 `Session` (in `driver`) bundles the primitives into the CLI's batch model: load
@@ -150,9 +169,11 @@ added to the cache is then a compile error on the side that ignores it, rather
 than a check that quietly answers differently in the editor: CW113 was dead in
 the LSP for as long as it was because the load dropped `file_paths` (#283), and
 `var_names` is still deliberately unrouted there (#306). The file index CW113
-resolves against is built on both sides by `driver::build_file_index`, over the
-workspace root and the base game together, and only when base-game data is
-present. Half an index would flag every reference into vanilla content.
+resolves against is built on both sides by
+`driver::build_file_index_with_vanilla_shadow`, over the workspace root and the
+base game together. Without base-game data the editor fills it with the mod's
+files alone, which is enough to complete a path. CW113 stays off then, since half
+an index would flag every reference into vanilla content.
 
 Both front ends validate an `inline_script` call site against the mod's
 `common/inline_scripts` bodies (CW274 and the body's own diagnostics). `Session`
@@ -187,8 +208,17 @@ Type names must parse as one definition key and one reference value. After
 unquoting, they cannot begin with `@` or `[`, or contain `$`, because those forms
 have constant, scripted-localisation or macro-parameter meaning. Complete
 quoted type names are supported, and edits replace the whole quoted token at
-quoted targets. Invalid replacement names return `RequestFailed` (-32803)
-without a workspace edit.
+quoted targets. Names that script sets, such as variables and flags, accept
+letters, digits and underscores, and a flag also dots. Invalid replacement names
+return `RequestFailed` (-32803) without a workspace edit.
+
+### Rename of names that script sets
+
+A flag, variable, array or event target has no definition with a type, so its
+uses are found word by word: every place where Go to Definition would look for
+the same name. Rename answers `RequestFailed` when it could miss a use: the game
+sets the name too, the game or the script completes it (`my_flag_@ROOT`,
+`my_[TYPE]_flag`), or it stands in a place that no rule describes.
 
 ### Graph request readiness
 
@@ -301,10 +331,12 @@ The largest areas are directory modules, each a thin `mod`/`lib` over focused fi
 - `game/src/scope_engine/`: `engine` (`ScopeId`/`ScopeContext`/transitions)
   over `mod`.
 - `lsp/src/completion/`: `request` (the `textDocument/completion` handler),
+  `gui_entries` (the entries of a HOI4 scripted GUI),
   `builders` (item construction), `filter` (ranking and subsequence prefilter),
-  `snippets`, `scope_names`, `cwt` (completion inside the rules files
-  themselves), `loc_keys` (the prefix-searchable view of the loc-key union),
-  `resolve` (lazy `completionItem/resolve`), over `mod`.
+  `snippets`, `scopes` (scopes in a script), `scope_names` (scopes in a
+  localisation text), `cwt` (completion inside the rules files themselves),
+  `loc_keys` (the prefix-searchable view of the loc-key union), `resolve` (lazy
+  `completionItem/resolve`), over `mod`.
 - `lsp/src/code_action/`: `payload` (Diagnostic.data codec + document quickfix),
   `create_loc_key` (CW100), `fix_all` (`fixAllWorkspace`), `ignore_code` (the
   "Ignore CWxxx in this workspace" action), over `mod`.
@@ -312,14 +344,19 @@ The largest areas are directory modules, each a thin `mod`/`lib` over focused fi
   pass), `loc` (loc rebuild + display collection), `vanilla` (base-game indexing
   and its loc memo), `watched` (`didChangeWatchedFiles` coalescing), over a `mod`
   that keeps the shared guards, constants and stat-signature helpers.
-- `lsp/src/navigation/`: `goto`, `set_names` (goto for variables, flags and other
-  names that script sets), `references`, `rename`, `symbols`, `structure`
+- `lsp/src/navigation/`: `goto`, `set_names` (goto, references and rename for
+  variables, flags and other names that script sets), `references`, `rename`,
+  `symbols`, `structure`
   (folding/selection), `use_sites` (the use-site scan) and `helpers` (the shared
   range/symbol utilities), over a thin `mod`.
 - `lsp/src/state.rs`: `Backend`, `DocumentState` and the document store — the
   server-wide state `main` used to carry inline.
+- `lsp/src/meta_names.rs`: the `[NAME]`s in the text of a `meta_effect` or
+  `meta_trigger` (shared by hover, completion and navigation).
 - `lsp/src/cursor.rs`: cursor resolution types and rule→hint mapping (shared by
   hover, goto, rename).
+- `lsp/src/gui_elements.rs`: the buttons, icons and texts in the window of a HOI4 scripted
+  GUI (shared by completion and goto).
 - `info/src/`: `position` (element-at-cursor), `references` (reverse type-ref
   index), `lib` (InfoService + FileInfo).
 - `driver/src/`: `lib` (`Session`, discovery and the parse cache), `base_game` (the base
@@ -344,11 +381,12 @@ text (shown in hover tooltips) and validates that referenced keys actually exist
        v
   LocService (parses .yml -> Vec<LocFile>)
        |
-       |--> LocIndex (lowercased key sets, per-language)
+       |--> LocIndex (lowercased keys, each with its languages)
        |         - exists_any(key): does this key exist in any language?
        |         - missing_synced_languages(key): which languages lack it?
+       |         - commands(key): the [commands] in its text
        |
-       |--> loc_text map (FxHashMap<Arc<str>, Vec<(Lang, text)>>)
+       |--> loc_text map (key -> translations with their language and file)
                  - used by hover to show translations
                  - rebuilt on the workspace scan, then patched per loc edit
 ```
@@ -359,15 +397,20 @@ All loc data lives in memory:
 
 - **`LocService`**: owns every parsed `LocFile` (the full AST of every `.yml`
   file). Built from disk during the workspace scan. Dropped after the index is
-  built to free memory (~2M entries on Millennium Dawn).
-- **`LocIndex`**: lowercased key sets per language + a union set. Built from
-  `LocService`, then the service is dropped. Answers existence queries for
-  config validation.
-- **`loc_text`**: `FxHashMap<Arc<str>, Vec<(Lang, String)>>` for hover display.
-  Built from `LocService` before it's dropped. Rebuilt on the full workspace
-  scan, then patched on every loc edit. The per-edit merge is lossy when two
-  files share a key: it overwrites that key and the next scan puts the full
-  picture back.
+  built to free memory (2.5M entries on Millennium Dawn with all languages).
+  A file's text is kept once. The key and the value of a `LocEntry` are
+  `TextSlice`s, 16 bytes that point into it, and only the entries whose value
+  holds `$KEY$` references or commands carry a `LocElements`.
+- **`LocIndex`**: one map from each lowercased key to the languages that define
+  it, one bit each, plus the `LocElements` of the texts with commands, shared
+  with the entries. Built from `LocService`, then the service is dropped. Answers
+  existence queries for config validation.
+- **`loc_text`**: the `LocText` map for hover display. Built from `LocService`
+  before it's dropped. Rebuilt on the full workspace scan, then patched on every
+  loc edit: the edited file's translations go and come back at the file's old
+  place, so another file's text for the same key is kept. The texts are
+  `TextSlice`s as well, so a file's text stays in memory as long as the map holds
+  one of its translations.
 - **`loc_live_overlay`**: per-open-file key sets for incremental `$ref$`
   checks. Updated on every loc file edit so newly-added keys resolve
   immediately without a full rescan.

@@ -92,7 +92,7 @@ By default the server loads English localisation only, which is what the
 extension sends unless `cwtools.localisation.languages` is changed. Set
 `CWTOOLS_SCAN_LANGUAGES=all` to load every language the corpus ships; the
 `langs:` line in the header says which lane ran. On Millennium Dawn the
-all-languages lane adds about 2 s and 700 MiB of peak RSS, nearly all of it in
+all-languages lane adds about 2 s and 500 MiB of peak RSS, nearly all of it in
 the localisation step.
 
 The `loc_display_start` and `loc_display_done` samples surround the primary

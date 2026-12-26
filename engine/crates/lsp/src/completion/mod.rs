@@ -1,10 +1,12 @@
 mod builders;
 mod cwt;
 mod filter;
+mod gui_entries;
 mod loc_keys;
 mod request;
 mod resolve;
 mod scope_names;
+mod scopes;
 mod snippets;
 
 pub(crate) use builders::{
@@ -1321,9 +1323,10 @@ modifiers = {
         let modifier_keys = cwtools_validation::build_modifier_keys(&ruleset, &index);
         let modifier_scopes = expanded_modifier_scopes(&ruleset, &index);
         let offered = |token: &str| {
-            let right = NewField::AliasField("modifier".to_string());
+            let alias = || NewField::AliasField("modifier".to_string());
+            let (left, right) = (alias(), alias());
             let (items, _) = completions_from_rules(
-                &[(RuleType::LeafValueRule { right }, Options::default())],
+                &[(RuleType::LeafRule { left, right }, Options::default())],
                 &ruleset,
                 &cwtools_info::InfoService::new(),
                 "hoi4",

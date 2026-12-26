@@ -5,6 +5,7 @@ pub mod loc_string;
 pub mod pipeline;
 pub mod scope_validation;
 pub mod service;
+mod shared_text;
 pub mod validation;
 pub mod yaml_parser;
 
@@ -24,6 +25,7 @@ pub use scope_validation::{
     LocCommandDiagnostic, LocScopeData, ScriptedVariables, validate_loc_commands,
 };
 pub use service::*;
+pub use shared_text::TextSlice;
 pub use validation::{
     HARDCODED_LOC, LocErrorKind, LocValidationError, is_valid_loc_key_char, validate_invalid_chars,
     validate_key_chars, validate_loc_file,

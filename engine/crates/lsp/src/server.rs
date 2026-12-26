@@ -916,6 +916,12 @@ impl Backend {
             }
             return;
         }
+        self.validate_saved(uri);
+    }
+
+    /// Validates an open document after its file was written, by the editor or another program,
+    /// unless its last validation still holds.
+    pub(crate) fn validate_saved(&self, uri: String) {
         // A save isn't an edit, so don't bump the edit counter. Offload the validation like
         // did_change (#90); the entry version guard in `debounced_validate` makes a racing
         // did_change safe.
@@ -925,7 +931,7 @@ impl Backend {
         }) else {
             return;
         };
-        if validated {
+        if validated && !self.loc_encoding_changed(&uri) {
             tracing::debug!(%uri, version, "didSave already validated at this version");
             return;
         }

@@ -13,7 +13,7 @@ use cwtools_localization::Lang;
 use cwtools_rules::rules_types::RuleSet;
 
 use crate::command_progress::CommandProgress;
-use crate::paths::{default_cache_dir, discover_vanilla_dir, path_to_uri};
+use crate::paths::{base_game_uri, default_cache_dir, discover_vanilla_dir};
 use crate::{Backend, LocLocations, LocText};
 
 use super::loc::collect_loc_display;
@@ -41,7 +41,7 @@ pub(crate) type FileIndexBuilder = fn(
     &[std::path::PathBuf],
     &[String],
     &[String],
-    &[String],
+    Option<&[String]>,
     Option<&cwtools_file_manager::file_manager::LayerShadow>,
 ) -> Result<cwtools_info::FileIndex, FileError>;
 
@@ -298,12 +298,16 @@ impl Backend {
                     .read()
                     .game()
                     .unwrap_or(cwtools_game::constants::Game::Custom);
+                let vanilla = match vanilla_paths {
+                    Some(paths) => cwtools_driver::VanillaFiles::Cached(game, Cow::Borrowed(paths)),
+                    None => cwtools_driver::VanillaFiles::Missing,
+                };
                 cwtools_driver::build_file_index_with_vanilla_shadow(
                     workspace_root,
                     parent_roots,
                     ignore_files,
                     ignore_dirs,
-                    cwtools_driver::VanillaFiles::Cached(game, Cow::Borrowed(vanilla_paths)),
+                    vanilla,
                     false,
                     shadow,
                 )
@@ -322,7 +326,7 @@ impl Backend {
             &[std::path::PathBuf],
             &[String],
             &[String],
-            &[String],
+            Option<&[String]>,
             Option<&cwtools_file_manager::file_manager::LayerShadow>,
         ) -> Result<cwtools_info::FileIndex, FileError>,
     {
@@ -340,7 +344,7 @@ impl Backend {
             &[std::path::PathBuf],
             &[String],
             &[String],
-            &[String],
+            Option<&[String]>,
             Option<&cwtools_file_manager::file_manager::LayerShadow>,
         ) -> Result<cwtools_info::FileIndex, FileError>,
     {
@@ -390,53 +394,46 @@ impl Backend {
         };
         // Build the fallible auxiliary index before consuming or publishing the staged
         // payload. A failed walk must leave it available for a later scan to retry.
-        let config = workspace_roots.first().cloned().map(|workspace_root| {
-            (
+        let file_index = if let Some(workspace_root) = workspace_roots.first() {
+            match build_file_index(
                 workspace_root,
-                parent_roots.clone(),
-                ignore_files.clone(),
-                ignore_dirs.clone(),
-            )
-        });
-        let file_index =
-            if let (Some((workspace_root, parent_roots, ignore_files, ignore_dirs)), Some(paths)) =
-                (config, file_paths.as_ref())
-            {
-                match build_file_index(
-                    &workspace_root,
-                    &parent_roots,
-                    &ignore_files,
-                    &ignore_dirs,
-                    paths,
-                    replacement_shadow.as_ref(),
-                ) {
-                    Ok(index) => Some(index),
-                    Err(error) => {
-                        // A staged payload gets a fresh Arc, even if its paths are equal.
-                        // Keep this lock through invalidation so a newer stage cannot be
-                        // installed between the identity check and the state update.
-                        let vanilla = self.state.vanilla_state.lock();
-                        let same_payload = vanilla
-                            .file_paths
-                            .as_ref()
-                            .is_some_and(|current| Arc::ptr_eq(current, paths));
-                        let same_settings = self.state.settings_generation.load(Ordering::SeqCst)
-                            == settings_generation;
-                        let same_publication = vanilla.publication_revision == publication_revision;
-                        if same_payload && same_settings && same_publication {
-                            let mut vanilla = vanilla;
-                            vanilla.publication_revision =
-                                vanilla.publication_revision.wrapping_add(1);
-                            let mut info = self.state.info_service.write();
-                            Arc::make_mut(&mut info.type_index).complete = false;
-                            self.state.vanilla_merged.store(false, Ordering::SeqCst);
-                        }
-                        return Err(error);
-                    }
+                &parent_roots,
+                &ignore_files,
+                &ignore_dirs,
+                file_paths.as_deref().map(Vec::as_slice),
+                replacement_shadow.as_ref(),
+            ) {
+                Ok(index) => Some(index),
+                Err(error) if file_paths.is_none() => {
+                    // Without the base game's files the index only completes paths.
+                    tracing::warn!(error = %error, "listing the mod's files failed");
+                    None
                 }
-            } else {
-                None
-            };
+                Err(error) => {
+                    // A staged payload gets a fresh Arc, even if its paths are equal.
+                    // Keep this lock through invalidation so a newer stage cannot be
+                    // installed between the identity check and the state update.
+                    let vanilla = self.state.vanilla_state.lock();
+                    let same_payload = file_paths
+                        .as_ref()
+                        .zip(vanilla.file_paths.as_ref())
+                        .is_some_and(|(old, current)| Arc::ptr_eq(old, current));
+                    let same_settings = self.state.settings_generation.load(Ordering::SeqCst)
+                        == settings_generation;
+                    let same_publication = vanilla.publication_revision == publication_revision;
+                    if same_payload && same_settings && same_publication {
+                        let mut vanilla = vanilla;
+                        vanilla.publication_revision = vanilla.publication_revision.wrapping_add(1);
+                        let mut info = self.state.info_service.write();
+                        Arc::make_mut(&mut info.type_index).complete = false;
+                        self.state.vanilla_merged.store(false, Ordering::SeqCst);
+                    }
+                    return Err(error);
+                }
+            }
+        } else {
+            None
+        };
         // The filesystem work of the merge runs here, before any publication lock.
         // The result is only used if the revisions below still match; the staged
         // index stays in `vanilla_state` until then, so a lost race loses nothing.
@@ -479,6 +476,7 @@ impl Backend {
         // was already merged. A later successful auxiliary retry restores its
         // completeness after a failed walk, even if no install is available.
         let retry_retained = !merged_index
+            && file_paths.is_some()
             && file_index.is_some()
             && !self.state.vanilla_merged.load(Ordering::SeqCst);
         if let (Some(per_type), Some((uri_cache, filtered))) = (per_type, resolved) {
@@ -907,10 +905,13 @@ pub fn resolve_source_uris(
 
 pub fn source_uri(path: &str, root: Option<&std::path::Path>) -> Option<Arc<str>> {
     let root = root?;
-    let canonical = std::fs::canonicalize(path).ok()?;
+    let canonical = match cwtools_file_manager::split_packed_path(std::path::Path::new(path)) {
+        Some((archive, name)) => std::fs::canonicalize(archive).ok()?.join(name),
+        None => std::fs::canonicalize(path).ok()?,
+    };
     canonical
         .starts_with(root)
-        .then(|| Arc::from(path_to_uri(&canonical).as_str()))
+        .then(|| Arc::from(base_game_uri(&canonical).as_str()))
 }
 
 #[cfg(test)]

@@ -15,8 +15,9 @@
 
 use std::sync::Arc;
 
-use cwtools_localization::Lang;
+use cwtools_localization::{Lang, TextSlice};
 use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
 
 /// Sweep when the dead entries exceed this share of all recorded entries.
 const SWEEP_DEAD_SHARE: u32 = 8;
@@ -28,7 +29,7 @@ const VANILLA_URI: &str = "<vanilla>";
 struct Entry {
     file: u32,
     lang: Lang,
-    text: String,
+    text: TextSlice,
 }
 
 #[derive(Debug)]
@@ -53,12 +54,18 @@ pub(crate) struct LocText {
     free: Vec<u32>,
     /// Never cleared: a removed uri that comes back gets its old rank.
     ranks: FxHashMap<Arc<str>, u32>,
-    by_key: FxHashMap<Arc<str>, Vec<Entry>>,
+    /// Most keys have one text, which then needs no allocation of its own.
+    by_key: FxHashMap<Arc<str>, SmallVec<[Entry; 1]>>,
     total_entries: u32,
     dead_entries: u32,
 }
 
 impl LocText {
+    /// Makes room for this many keys, so that a scan does not grow the map step by step.
+    pub(crate) fn reserve(&mut self, keys: usize) {
+        self.by_key.reserve(keys);
+    }
+
     fn file_id(&mut self, uri: &str, vanilla: bool) -> u32 {
         if let Some(&id) = self.file_ids.get(uri) {
             return id;
@@ -84,7 +91,7 @@ impl LocText {
         id
     }
 
-    fn entry(&mut self, uri: &str, vanilla: bool, lang: Lang, text: String) -> Entry {
+    fn entry(&mut self, uri: &str, vanilla: bool, lang: Lang, text: TextSlice) -> Entry {
         let file = self.file_id(uri, vanilla);
         self.files[file as usize].entries += 1;
         self.total_entries += 1;
@@ -98,7 +105,7 @@ impl LocText {
     /// Records a workspace translation at its file's place among the key's
     /// entries: behind the files seen before it, ahead of the ones seen after
     /// and of any base-game one.
-    pub(crate) fn insert(&mut self, key: Arc<str>, uri: &str, lang: Lang, text: String) {
+    pub(crate) fn insert(&mut self, key: Arc<str>, uri: &str, lang: Lang, text: TextSlice) {
         let entry = self.entry(uri, false, lang, text);
         let files = &self.files;
         let rank = files[entry.file as usize].rank;
@@ -114,8 +121,8 @@ impl LocText {
     }
 
     /// A base-game translation, kept behind every workspace one of the key.
-    pub(crate) fn insert_fallback(&mut self, key: &Arc<str>, lang: Lang, text: &str) {
-        let entry = self.entry(VANILLA_URI, true, lang, text.to_string());
+    pub(crate) fn insert_fallback(&mut self, key: &Arc<str>, lang: Lang, text: TextSlice) {
+        let entry = self.entry(VANILLA_URI, true, lang, text);
         self.by_key.entry(Arc::clone(key)).or_default().push(entry);
     }
 
@@ -148,12 +155,12 @@ impl LocText {
     }
 
     /// Every live translation, in no particular order.
-    pub(crate) fn entries(&self) -> impl Iterator<Item = (&Arc<str>, Lang, &str)> {
+    pub(crate) fn entries(&self) -> impl Iterator<Item = (&Arc<str>, Lang, &TextSlice)> {
         self.by_key.iter().flat_map(|(key, entries)| {
             entries
                 .iter()
                 .filter(|e| self.live(e))
-                .map(move |e| (key, e.lang, e.text.as_str()))
+                .map(move |e| (key, e.lang, &e.text))
         })
     }
 
@@ -230,7 +237,7 @@ impl FromIterator<(Arc<str>, Vec<(Lang, String)>)> for LocText {
         let mut out = Self::default();
         for (key, translations) in iter {
             for (lang, text) in translations {
-                out.insert(Arc::clone(&key), "file:///test.yml", lang, text);
+                out.insert(Arc::clone(&key), "file:///test.yml", lang, text.into());
             }
         }
         out
@@ -275,7 +282,7 @@ mod tests {
             Lang::English,
             "second".into(),
         );
-        map.insert_fallback(&a("shared"), Lang::English, "vanilla");
+        map.insert_fallback(&a("shared"), Lang::English, "vanilla".into());
         for i in 0..1_000 {
             map.remove_file("file:///first.yml");
             assert_eq!(map.get("shared").unwrap().next().unwrap().1, "second");
@@ -283,7 +290,7 @@ mod tests {
                 a("shared"),
                 "file:///first.yml",
                 Lang::English,
-                format!("first{i}"),
+                format!("first{i}").into(),
             );
             map.insert(
                 a(&format!("old{i}")),
@@ -377,7 +384,7 @@ mod tests {
     #[test]
     fn vanilla_fallback_sits_behind_the_workspace_and_takes_over_when_it_goes() {
         let mut map = LocText::default();
-        map.insert_fallback(&a("k"), Lang::English, "Vanilla");
+        map.insert_fallback(&a("k"), Lang::English, "Vanilla".into());
         map.insert(a("k"), "file:///mod.yml", Lang::English, "Mod".into());
         assert_eq!(
             texts(&map, "k"),
@@ -417,7 +424,7 @@ mod tests {
         assert_eq!(order(&map), ["a", "b2", "c"]);
         // A file never seen before sorts after every known one, and the base
         // game after that.
-        map.insert_fallback(&a("k"), Lang::English, "vanilla");
+        map.insert_fallback(&a("k"), Lang::English, "vanilla".into());
         map.insert(a("k"), "file:///z.yml", Lang::English, "z".into());
         assert_eq!(order(&map), ["a", "b2", "c", "z", "vanilla"]);
         // The rank survives a sweep too.
@@ -437,7 +444,7 @@ mod tests {
                 a(&format!("k{i}")),
                 "file:///big.yml",
                 Lang::English,
-                i.to_string(),
+                i.to_string().into(),
             );
         }
         map.insert(a("s"), "file:///small.yml", Lang::English, "S".into());

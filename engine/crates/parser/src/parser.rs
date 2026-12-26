@@ -975,6 +975,13 @@ pub fn parse_string_without_comments(input: &str, table: &StringTable) -> Parsed
     parse_string_with_comment_mode(input, table, CommentMode::Discard)
 }
 
+/// Parse script that begins at `start` of its file, such as the text in a field.
+pub fn parse_string_at(input: &str, table: &StringTable, start: SourcePos) -> ParsedFile {
+    let mut parser = Parser::new(input, table, CommentMode::Discard, start.col);
+    parser.line = start.line;
+    parser.parse()
+}
+
 fn parse_string_with_comment_mode(
     input: &str,
     table: &StringTable,

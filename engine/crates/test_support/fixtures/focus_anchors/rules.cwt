@@ -1,6 +1,10 @@
 types = {
+    ## type_key_filter = focus_tree
     type[focus_tree] = { path = "game/common/national_focus" }
+    ## type_key_filter = { shared_focus joint_focus }
+    type[shared_focus] = { path = "game/common/national_focus" name_field = id }
 }
+shared_focus = { id = scalar relative_position_id = scalar }
 focus_tree = {
     id = scalar
     ## cardinality = 0..inf

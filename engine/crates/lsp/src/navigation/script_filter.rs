@@ -8,6 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs::Metadata;
+use std::iter::once;
 use std::time::{Duration, SystemTime};
 
 use super::helpers::is_ident_char;
@@ -42,8 +43,9 @@ impl FileStamp {
     }
 }
 
-/// A Bloom filter over the identifier-character runs of one file, folded to ASCII
-/// lowercase. It can say "maybe" for a word the file lacks, never "no" for one it holds.
+/// A Bloom filter over the identifier-character runs of one file and the words between
+/// their dots, folded to ASCII lowercase. It can say "maybe" for a word the file lacks,
+/// never "no" for one it holds.
 #[derive(Debug)]
 pub(crate) struct WordFilter {
     bits: Box<[u64]>,
@@ -54,6 +56,8 @@ impl WordFilter {
     pub(crate) fn from_text(text: &str) -> Self {
         let mut hashes: Vec<u64> = text
             .split(|c: char| !is_ident_char(c))
+            // `ROOT.my_var` holds the variable `my_var`.
+            .flat_map(|run| once(run).chain(run.split('.').filter(|_| run.contains('.'))))
             .filter(|word| !word.is_empty())
             .map(word_hash)
             .collect();
@@ -148,14 +152,16 @@ mod tests {
 
     #[test]
     fn filter_keeps_every_word_it_was_built_from() {
-        let text = "Alpha_Key = { x = \"beta.key\" } # gamma_key\nDELTA=1";
+        let text = "Alpha_Key = { x = \"beta.key\" } # gamma_key\nDELTA=ROOT.my_var^1";
         let filter = WordFilter::from_text(text);
         for word in [
             "alpha_key",
             "ALPHA_KEY",
             "beta.key",
+            "beta",
             "gamma_key",
             "delta",
+            "my_var",
             "x",
             "1",
         ] {
