@@ -9,7 +9,7 @@ use serde_json::Value;
 use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::*;
 
-use cwtools_error_codes::ErrorSeverity;
+use cwtools_error_codes::{CW600_RULES_FILE_UNREADABLE, ErrorSeverity};
 use cwtools_info::path_matcher;
 use cwtools_rules::rules_types::RuleSet;
 use cwtools_rules::ruleset_loader::{RuleParseError, load_ruleset_from_dir};
@@ -475,6 +475,7 @@ impl Backend {
                 {
                     let mut cfg = self.state.config.write();
                     cfg.rules_dir = Some(cache_path.clone());
+                    cfg.rules_managed = opts["rulesManaged"] == true;
                     cfg.defer_initial_scan = opts["deferInitialScan"] == true;
                     cfg.refresh_roots();
                 }
@@ -863,9 +864,16 @@ impl Backend {
                     crate::DeferredRulesMessage::Log(message_type(err.severity), err.to_string())
                 }));
         }
+        // Only the authors of downloaded rules can correct them, but a file that cannot be
+        // read is a problem on this computer.
+        let managed = self.state.config.read().rules_managed;
+        let shown: Vec<_> = parse_errors
+            .iter()
+            .filter(|err| !managed || err.code == CW600_RULES_FILE_UNREADABLE.id)
+            .collect();
         let mut diags_by_file: std::collections::HashMap<String, Vec<Diagnostic>> =
             std::collections::HashMap::new();
-        for err in &parse_errors {
+        for err in &shown {
             // Shared with the live per-file CWT lint (#43). No file text here to widen
             // the squiggle, so pass no line info.
             diags_by_file
@@ -908,7 +916,7 @@ impl Backend {
                 .extend(to_publish);
         }
         // Most users only load the rules, so a mere warning in them stays out of the toast.
-        let errors: Vec<_> = parse_errors
+        let errors: Vec<_> = shown
             .iter()
             .filter(|err| err.severity == ErrorSeverity::Error)
             .collect();
@@ -954,7 +962,7 @@ impl Backend {
         // incomplete read cannot represent the configured directory reliably.
         if parse_errors
             .iter()
-            .any(|error| error.code == cwtools_error_codes::CW600_RULES_FILE_UNREADABLE.id)
+            .any(|error| error.code == CW600_RULES_FILE_UNREADABLE.id)
         {
             self.client
                 .log_message(
@@ -1253,6 +1261,7 @@ impl Backend {
             }
             if let Some(rules_dir) = rules_cache.as_ref() {
                 cfg.rules_dir = Some(rules_dir.clone());
+                cfg.rules_managed = params.settings["rulesManaged"] == true;
                 cfg.refresh_roots();
             }
             if let Some(languages) = localisation_languages {

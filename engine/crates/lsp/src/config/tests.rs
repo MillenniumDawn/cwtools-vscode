@@ -438,6 +438,34 @@ async fn empty_rules_replace_previous_rules_but_io_failure_retains_them() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_downloaded_rules_file_that_cannot_be_read_is_shown() {
+    let backend = test_backend();
+    let rules = tempfile::tempdir().unwrap();
+    std::fs::write(rules.path().join("types.cwt"), "types = { }\n").unwrap();
+    {
+        let mut config = backend.state.config.write();
+        config.rules_dir = Some(rules.path().to_path_buf());
+        config.rules_managed = true;
+    }
+    let budget = cwtools_file_manager::file_manager::ScanBudget {
+        max_file_size: 1,
+        ..Default::default()
+    };
+    assert!(
+        !backend
+            .load_rules_config_with_budget(rules.path(), budget)
+            .await
+    );
+    assert_eq!(backend.state.deferred_rule_diagnostics.lock().len(), 1);
+    let messages = backend.state.deferred_rules_messages.lock();
+    assert!(
+        messages
+            .iter()
+            .any(|message| matches!(message, crate::DeferredRulesMessage::Toast(_)))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn rules_syntax_error_published_at_startup_matches_the_live_cwt_lint() {
     let backend = test_backend();
     let temp = tempfile::tempdir().unwrap();
