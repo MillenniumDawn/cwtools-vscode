@@ -169,6 +169,7 @@ has_template = "Armored brigade"
 has_cosmetic_tag = SOV_soviet_union
 has_cosmetic_tag = sov__union
 slots = { political_advisor trade_laws }
+slots = { Political_Advisor Trade_Laws }
 slot_costs = { political_advisor = 1 trade_laws = 2 }
 has_nickname = nobody"#;
     assert_eq!(messages(body, Game::Hoi4, &index()), Vec::<String>::new());
