@@ -1,7 +1,7 @@
 //! Go to Definition for the names that script sets while it runs: variables,
 //! `@` constants, flags, event targets and the members of other value sets.
 
-use cwtools_info::dynamic_values::{member_name, value_set_sites};
+use cwtools_info::dynamic_values::member_name;
 use cwtools_info::{PositionElement, VariableDef};
 use cwtools_parser::ast::{Child, ParsedFile, SourceRange, Value};
 use cwtools_parser::unquote;
@@ -305,7 +305,7 @@ fn places_that_add(
 ) -> Vec<(u32, u32)> {
     let file = cwtools_parser::parser::parse_string(text, table);
     let lines: Vec<&str> = text.lines().collect();
-    value_set_sites(&file, ruleset, table, set, name)
+    cwtools_info::dynamic_values::value_set_sites(&file, ruleset, table, set, name)
         .into_iter()
         .filter_map(|site| {
             (site.start.line..=site.end.line).find_map(|line| {
