@@ -8,16 +8,21 @@ use tower_lsp::lsp_types::*;
 
 use cwtools_game::scope_engine::{SCOPE_ANY, ScopeId};
 use cwtools_game::scope_registry::ScopeRegistry;
-use cwtools_info::InfoService;
+use cwtools_info::{InfoService, skip_root_key_matches};
+use cwtools_parser::ast::{Child, ParsedFile, SourcePos, Value as AstValue};
 use cwtools_rules::rules_types::{
-    NewField, PatternKind, RootRule, RuleSet, RuleType, SubTypeDefinition, TypeType, ValueType,
+    MatchKind, NewField, PatternKind, RootRule, RuleSet, RuleType, SkipRootKey, SubTypeDefinition,
+    TypeDefinition, TypeType, ValueType,
 };
+use cwtools_string_table::string_table::StringTable;
 use cwtools_validation::scope_matches_required;
 
 use super::filter::{item_rank_key, kind_prefix, rank_key};
 use super::generate_node_snippet;
 use super::scope_names::scope_completion_names;
-use super::snippets::{alias_completion_snippet, leaf_right_placeholder, quote_if_needed};
+use super::snippets::{
+    alias_completion_snippet, generate_named_snippet, leaf_right_placeholder, quote_if_needed,
+};
 use super::sort_for_kind;
 use crate::state::{Modifier, ModifierScopes};
 
@@ -1662,61 +1667,146 @@ fn value_completions_with<'a>(
     (items, flt.dropped())
 }
 
-#[tracing::instrument(skip_all, fields(logical_path = %logical_path))]
-pub(crate) fn root_type_snippets(ruleset: &RuleSet, logical_path: &str) -> Vec<CompletionItem> {
-    let mut items = Vec::new();
-
-    let matches_path = cwtools_info::path_matcher(logical_path);
-    for td in &ruleset.types {
-        if !matches_path(&td.path_options) {
-            continue;
+/// The keys of the blocks around `cursor`, outermost first. `None` where a value is due, so
+/// that no block can start.
+fn keys_around(file: &ParsedFile, table: &StringTable, cursor: (u32, u16)) -> Option<Vec<String>> {
+    let at = |pos: SourcePos| (pos.line, pos.col);
+    let mut keys = Vec::new();
+    let mut children = &file.root_children[..];
+    while let Some((leaf, key)) = children.iter().rev().find_map(|child| {
+        let Child::Leaf(idx) = child else { return None };
+        let leaf = &file.arena.leaves[*idx as usize];
+        let (line, col) = at(leaf.pos.start);
+        if cursor <= (line, col) || at(leaf.value_pos.end) < cursor {
+            return None;
         }
-
-        let mut openers: Vec<String> = match &td.type_key_filter {
-            Some((keys, false)) if !keys.is_empty() => keys.clone(),
-            _ => vec![td.name.clone()],
-        };
-
-        for st in &td.subtypes {
-            if let Some(tkf) = &st.type_key_field
-                && !openers.contains(tkf)
-            {
-                openers.push(tkf.clone());
+        let key = table.get_string(leaf.key.normal)?;
+        let past_key = (line, col + key.chars().count() as u16) < cursor;
+        past_key.then_some((leaf, key))
+    }) {
+        match &leaf.value {
+            AstValue::Clause(nested) if at(leaf.value_pos.start) < cursor => {
+                keys.push(key);
+                children = nested;
             }
-        }
-
-        let child_rules: Option<&[(RuleType, cwtools_rules::rules_types::Options)]> =
-            ruleset.root_rules.iter().find_map(|r| {
-                if let RootRule::TypeRule(name, (RuleType::NodeRule { rules, .. }, _)) = r {
-                    if name == &td.name {
-                        Some(rules.as_ref())
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }
-            });
-
-        for opener in openers {
-            let snippet = if let Some(cr) = child_rules {
-                generate_node_snippet(&opener, cr, ruleset)
-            } else {
-                format!("{} = {{\n\t$0\n}}", opener)
-            };
-            items.push(CompletionItem {
-                label: opener.clone(),
-                kind: Some(CompletionItemKind::STRUCT),
-                detail: Some(format!("type {} instance", td.name)),
-                insert_text: Some(snippet),
-                insert_text_format: Some(InsertTextFormat::SNIPPET),
-                sort_text: Some(format!("0_{}", opener)),
-                ..Default::default()
-            });
+            _ => return None,
         }
     }
+    Some(keys)
+}
 
-    items
+/// What can open a block at `cursor`, going by the types of the file. That is for where no rule
+/// applies: at the outermost level, and in a word that only wraps the blocks of a type, such as
+/// `characters = { ... }`. `None` when no type covers the file.
+#[tracing::instrument(skip_all, fields(logical_path = %logical_path))]
+pub(crate) fn root_type_snippets(
+    ruleset: &RuleSet,
+    info: &InfoService,
+    table: &StringTable,
+    file: &ParsedFile,
+    logical_path: &str,
+    cursor: (u32, u16),
+    token: &str,
+) -> Option<(Vec<CompletionItem>, usize)> {
+    let matches_path = cwtools_info::path_matcher(logical_path);
+    let mut types = ruleset
+        .types
+        .iter()
+        .filter(|td| matches_path(&td.path_options))
+        .peekable();
+    types.peek()?;
+    let Some(around) = keys_around(file, table, cursor) else {
+        return Some((Vec::new(), 0));
+    };
+
+    let mut items = Vec::new();
+    let mut wrappers: Vec<&String> = Vec::new();
+    let mut flt = BuildFilter::new(token);
+    for td in types {
+        let Some((passed, left)) = td.skip_root_key.split_at_checked(around.len()) else {
+            continue;
+        };
+        if !passed
+            .iter()
+            .zip(&around)
+            .all(|(skip, key)| skip_root_key_matches(skip, key))
+        {
+            continue;
+        }
+        match left.first() {
+            None => push_type_openers(&mut items, ruleset, td),
+            Some(SkipRootKey::SpecificKey(word)) => wrappers.push(word),
+            Some(SkipRootKey::MultipleKeys(words, MatchKind::Equals)) => wrappers.extend(words),
+            // The block around decisions has the name of their category.
+            Some(SkipRootKey::AnyKey) if td.name == "decision" => {
+                let style = TypeInstanceStyle::NodeKey;
+                push_type_instances(&mut items, info, "decision_category", style, &mut flt);
+            }
+            Some(SkipRootKey::AnyKey | SkipRootKey::MultipleKeys(..)) => {}
+        }
+    }
+    for word in wrappers {
+        items.push(opener_item(word, format!("{word} = {{\n\t$0\n}}"), None));
+    }
+
+    let mut seen = HashSet::new();
+    items.retain(|item| seen.insert(item.label.clone()));
+    Some((items, flt.dropped()))
+}
+
+/// The words that open a block of `td`, each with the fields such a block needs.
+fn push_type_openers(items: &mut Vec<CompletionItem>, ruleset: &RuleSet, td: &TypeDefinition) {
+    // A whole file is one instance, or the type only picks blocks of another type.
+    if td.type_per_file || td.name_prefix.is_some() {
+        return;
+    }
+    let rules = ruleset
+        .root_rules
+        .iter()
+        .find_map(|root| match root {
+            RootRule::TypeRule(name, (RuleType::NodeRule { rules, .. }, _)) if *name == td.name => {
+                Some(&rules[..])
+            }
+            _ => None,
+        })
+        .unwrap_or_default();
+    let detail = || Some(format!("type {} instance", td.name));
+
+    let words = match &td.type_key_filter {
+        Some((keys, false)) => keys.clone(),
+        _ => td
+            .subtypes
+            .iter()
+            .flat_map(|subtype| subtype.type_key_filter.iter().cloned())
+            .collect(),
+    };
+    for word in &words {
+        let snippet = generate_node_snippet(word, rules, ruleset);
+        items.push(opener_item(word, snippet, detail()));
+    }
+    if matches!(td.type_key_filter, Some((_, false))) {
+        return;
+    }
+    if td.name_field.is_none() {
+        // The key is the name of the new instance.
+        let snippet = generate_named_snippet(&td.name, rules, ruleset);
+        items.push(opener_item(&td.name, snippet, detail()));
+    } else if words.is_empty() {
+        let snippet = generate_node_snippet(&td.name, rules, ruleset);
+        items.push(opener_item(&td.name, snippet, detail()));
+    }
+}
+
+fn opener_item(word: &str, snippet: String, detail: Option<String>) -> CompletionItem {
+    CompletionItem {
+        label: word.to_string(),
+        kind: Some(CompletionItemKind::STRUCT),
+        detail,
+        insert_text: Some(snippet),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        sort_text: Some(format!("0_{word}")),
+        ..Default::default()
+    }
 }
 
 #[cfg(test)]
@@ -1945,7 +2035,6 @@ mod resolve_data_tests {
             dropped,
             "focus",
             true,
-            true,
             super::super::CONTEXT_COMPLETE_THRESHOLD,
             super::super::CONTEXT_CAP,
         );
@@ -2144,7 +2233,6 @@ mod resolve_data_tests {
             items,
             dropped,
             "focus",
-            true,
             true,
             super::super::CONTEXT_COMPLETE_THRESHOLD,
             super::super::CONTEXT_CAP,
@@ -2791,7 +2879,6 @@ mod cap_tests {
             items,
             dropped,
             token,
-            true,
             true,
             CONTEXT_COMPLETE_THRESHOLD,
             CONTEXT_CAP,

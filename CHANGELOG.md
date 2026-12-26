@@ -1,5 +1,8 @@
 ### Unreleased
 
+* Completion in an empty file, or between two blocks, lists the words the game reads there, such as `characters`, `technologies` or `country_event`, and in a decisions file the names of the categories. It used to list names from the rules, such as `decision`, or the fields of the block above.
+* Completion fits the block you are typing in, even while a brace or a quote is still open and right after `=`. It used to go by the file as it was before the last edits, so it often listed unrelated names.
+
 ### 4.2.2
 
 * Versions 4.2.0 and older stay on the Hearts of Iron IV rules from before idea pictures were checked. Those rules need 4.2.1, and on 4.2.0 they reported every idea `picture` as unknown, about 10,000 false errors on Millennium Dawn with a base game. Update to 4.2.1 or later for newer HOI4 rules.

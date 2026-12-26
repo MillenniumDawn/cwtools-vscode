@@ -167,8 +167,7 @@ async fn closing_a_document_releases_its_overlay_region() {
 
 /// Between an edit and its debounced validation the stored AST belongs to the
 /// previous text. Handlers map positions with the new text, so they must get
-/// the new tree. Completion gets it too while it parses cleanly (#1794), and the
-/// stored one, tagged stale, once it does not.
+/// the new tree (#1794), also when the text is half typed and does not parse.
 #[tokio::test(flavor = "multi_thread")]
 async fn ast_for_matches_the_current_text_before_validation_catches_up() {
     let backend = idea_backend();
@@ -189,13 +188,6 @@ async fn ast_for_matches_the_current_text_before_validation_catches_up() {
         &backend.ast_for(&uri).expect("memoized ast")
     ));
 
-    let for_completion = backend.ast_snapshot_for(&uri).expect("current ast");
-    assert!(matches!(
-        for_completion.source,
-        crate::state::AstSource::FreshParse
-    ));
-    assert!(Arc::ptr_eq(&for_completion.ast, &current));
-
     // The validation of that version takes the same parse instead of making
     // a second one.
     let (_, validated) = backend
@@ -208,16 +200,15 @@ async fn ast_for_matches_the_current_text_before_validation_catches_up() {
         .await;
     assert!(Arc::ptr_eq(&validated.expect("script").ast, &current));
 
-    // Half-typed text that does not parse falls back to the last validated tree.
     backend
         .state
         .documents
         .lock()
         .change(&uri, 4, Arc::from("inserted = { }\nidea_a = {\nhalf = {"))
         .unwrap();
-    let stale = backend.ast_snapshot_for(&uri).expect("stored ast");
-    assert!(matches!(stale.source, crate::state::AstSource::StoredStale));
-    assert_eq!(stale.ast.root_children.len(), 1);
+    let half_typed = backend.ast_for(&uri).expect("current ast");
+    assert!(!half_typed.errors.is_empty());
+    assert_eq!(half_typed.root_children.len(), 2);
 }
 
 /// A request snapshots a document, the document closes, and the request's

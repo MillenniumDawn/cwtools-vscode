@@ -1851,7 +1851,6 @@ pub(crate) fn same_text(a: &str, b: &str) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AstSource {
     StoredCurrent,
-    StoredStale,
     FreshParse,
     None,
 }
@@ -1860,14 +1859,9 @@ impl AstSource {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             AstSource::StoredCurrent => "stored_current",
-            AstSource::StoredStale => "stored_stale",
             AstSource::FreshParse => "fresh_parse",
             AstSource::None => "none",
         }
-    }
-
-    pub(crate) fn is_current(self) -> bool {
-        matches!(self, AstSource::StoredCurrent | AstSource::FreshParse)
     }
 }
 

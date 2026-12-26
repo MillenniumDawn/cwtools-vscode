@@ -1,6 +1,6 @@
 use cwtools_game::scope_engine::{ScopeContext, ScopeId};
 use cwtools_parser::{
-    ast::{Child, ParsedFile, SourcePos, SourceRange, Value},
+    ast::{Child, Leaf, ParsedFile, SourcePos, SourceRange, Value},
     unquote,
 };
 use cwtools_rules::rules_types::*;
@@ -169,6 +169,17 @@ fn pos_in_range(line: u32, col: u16, range: &SourceRange) -> bool {
         return false;
     }
     true
+}
+
+/// Whether the position is in the leaf. The range of a leaf runs on to the next token, but
+/// past its closing brace a block is over.
+fn pos_in_leaf(line: u32, col: u16, leaf: &Leaf) -> bool {
+    let end = match leaf.value {
+        Value::Clause(_) => leaf.value_pos.end,
+        _ => leaf.pos.end,
+    };
+    let start = leaf.pos.start;
+    pos_in_range(line, col, &SourceRange { start, end })
 }
 
 #[tracing::instrument(skip_all, fields(line, col))]
@@ -375,7 +386,7 @@ fn root_child_at_pos(ast: &ParsedFile, line: u32, col: u16) -> Option<&Child> {
         .iter()
         .take_while(|child| child_source_range(child, &ast.arena).start.line <= line)
         .find(|child| match child {
-            Child::Leaf(idx) => pos_in_range(line, col, &ast.arena.leaves[*idx as usize].pos),
+            Child::Leaf(idx) => pos_in_leaf(line, col, &ast.arena.leaves[*idx as usize]),
             Child::LeafValue(idx) => {
                 pos_in_range(line, col, &ast.arena.leaf_values[*idx as usize].pos)
             }
@@ -854,7 +865,7 @@ fn descend_wrapper(
             continue;
         };
         let gc_leaf = &ctx.ast.arena.leaves[*gc_idx as usize];
-        if !pos_in_range(line, col, &gc_leaf.pos) {
+        if !pos_in_leaf(line, col, gc_leaf) {
             continue;
         }
         let Value::Clause(gc_children) = &gc_leaf.value else {
@@ -945,7 +956,7 @@ fn descend(
         match child {
             Child::Leaf(idx) => {
                 let leaf = &ctx.ast.arena.leaves[*idx as usize];
-                if !pos_in_range(line, col, &leaf.pos) {
+                if !pos_in_leaf(line, col, leaf) {
                     continue;
                 }
                 let raw_key = ctx.table.get_string(leaf.key.normal).unwrap_or_default();
@@ -964,23 +975,6 @@ fn descend(
                             String::new(),
                             false,
                         );
-                    }
-                    if !clause_children.is_empty() {
-                        let max_child_end = clause_children
-                            .iter()
-                            .filter_map(|ch| match ch {
-                                Child::Leaf(i) => {
-                                    Some(ctx.ast.arena.leaves[*i as usize].pos.end.line)
-                                }
-                                Child::LeafValue(i) => {
-                                    Some(ctx.ast.arena.leaf_values[*i as usize].pos.end.line)
-                                }
-                                _ => None,
-                            })
-                            .max();
-                        if max_child_end.is_some_and(|max| line > max) {
-                            continue;
-                        }
                     }
                     let candidates = matcher.candidates(&key, ctx.ruleset, ctx.type_index);
                     let mut next: Vec<(RuleType, Options)> = Vec::new();
@@ -1104,7 +1098,7 @@ fn leaf_context(
     ctx: &ValidationCtx,
     rules: &[(RuleType, Options)],
     scope_context: &Option<ScopeContext>,
-    leaf: &cwtools_parser::ast::Leaf,
+    leaf: &Leaf,
     key: &str,
     value: String,
     in_value: bool,
