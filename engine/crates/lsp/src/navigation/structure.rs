@@ -81,6 +81,17 @@ impl Backend {
             .uri
             .to_string();
         let pos = params.text_document_position_params.position;
+        if let Some(name) = tokio::task::block_in_place(|| self.meta_name_at(&uri, pos)) {
+            let highlight = |range, kind| DocumentHighlight {
+                range,
+                kind: Some(kind),
+            };
+            let fields = name.fields.iter().map(|(range, _)| range);
+            let fields = fields.map(|range| highlight(*range, DocumentHighlightKind::WRITE));
+            let uses = name.uses.iter();
+            let uses = uses.map(|range| highlight(*range, DocumentHighlightKind::READ));
+            return Ok(Some(fields.chain(uses).collect()));
+        }
         let Some(text) = self.file_text_for(&uri).await else {
             return Ok(None);
         };
