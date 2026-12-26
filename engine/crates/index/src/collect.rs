@@ -657,8 +657,17 @@ fn walk_variables_and_value_sets(
             // descends into every clause but a `variable`-namespace block.
             let descend = var_effects.is_some() || (vs_active && !is_var_ns);
             let vs_child = vs_active && !is_var_ns;
+            let outer = (vs_child && dynamic_values::is_meta_effect(leaf, table))
+                .then(|| std::mem::take(&mut out.value_sets));
             if descend {
                 walk_variables_and_value_sets(ch, file, ruleset, table, var_effects, vs_child, out);
+            }
+            if let Some(outer) = outer {
+                let mut inner = std::mem::replace(&mut out.value_sets, outer);
+                dynamic_values::fill_parameters(ch, arena, table, &mut inner);
+                for (set, names) in inner {
+                    out.value_sets.entry(set).or_default().extend(names);
+                }
             }
         }
     }
