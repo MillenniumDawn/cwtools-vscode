@@ -4,6 +4,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use cwtools_file_manager::{FileEncoding, read_text_capped_with_encoding};
 use tower_lsp::lsp_types::Url;
 
 use crate::Backend;
@@ -474,6 +475,14 @@ pub(crate) fn read_capped_text(path: &Path, max_bytes: u64) -> Option<String> {
         FileRead::Text(text) => Some(text),
         FileRead::Missing | FileRead::Refused => None,
     }
+}
+
+/// How the file at `path` is encoded, or `None` when it can't be read through the cap.
+pub(crate) fn read_encoding(path: &Path, max_bytes: u64) -> Option<FileEncoding> {
+    #[cfg(test)]
+    RECORDED_READS.lock().push(path.to_path_buf());
+    let (_, encoding, _) = read_text_capped_with_encoding(path, max_bytes).ok()?;
+    Some(encoding)
 }
 
 /// Every path this module has actually opened, for tests that assert a code

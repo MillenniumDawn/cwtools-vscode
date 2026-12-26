@@ -1019,6 +1019,41 @@ fn test_fix_all_workspace_skips_stale_closed_file_edits() {
     );
 }
 
+/// An editor leaves the BOM out of the text it sends, so the server looks at the file (#2004).
+#[test]
+fn test_a_localisation_file_without_a_bom_gets_one() {
+    let closed_rel = "localisation/closed_l_english.yml";
+    let open_rel = "localisation/open_l_english.yml";
+    let text = "l_english:\n open_key:0 \"text\"\n";
+    let mut server = TestServer::builder()
+        .empty_rules()
+        .vanilla()
+        .file(closed_rel, "l_english:\n closed_key:0 \"text\"\n")
+        .file(open_rel, text)
+        .spawn_scanned();
+    server.open(open_rel, text);
+    let diag = server.wait_for_diag_object(open_rel, "CW254");
+
+    let actions = server.code_actions(open_rel, &diag, true);
+    let action = &actions["result"][0];
+    assert_eq!(action["title"], "Add the UTF-8 BOM", "got: {actions}");
+    let edits = action["edit"]["changes"][server.uri(open_rel)].clone();
+    let fixed = apply_line_edits(text, edits.as_array().expect("edits"));
+    assert_eq!(fixed, format!("\u{feff}{text}"));
+
+    let (resp, applied_edit) = fix_all_workspace(&mut server);
+    assert_eq!(
+        resp["result"].as_str(),
+        Some("Applied 2 fix(es) across 2 file(s)"),
+        "got: {resp}, {applied_edit:?}"
+    );
+
+    server.change(open_rel, 2, &fixed);
+    let diags = server.wait_for_diags(open_rel);
+    server.stop();
+    assert!(diags.is_empty(), "got: {diags:?}");
+}
+
 /// A workspace whose one decision file carries a fixable CW281, initialized and
 /// scanned. The scan's diagnostics for the file are asserted on the way past:
 /// they are what puts it in the `fixAllWorkspace` store, so a test that never
