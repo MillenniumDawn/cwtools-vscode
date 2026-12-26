@@ -46,6 +46,7 @@ mod subtype_membership;
 mod text_blocks;
 mod type_routing_and_inline;
 mod type_warning_only;
+mod unit_texts;
 mod unknown_names;
 mod value_quote_requirements;
 mod var_codes;

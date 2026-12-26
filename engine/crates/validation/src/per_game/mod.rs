@@ -19,6 +19,7 @@ pub fn seed_comparison_literals(table: &cwtools_string_table::string_table::Stri
     let _ = hoi4::redundant_block_defaults(table);
     let _ = hoi4::equipment_icon_keys(table);
     let _ = hoi4::prefixed_names::event_target_fields(table);
+    let _ = hoi4::unit_texts::keys(table);
 }
 
 /// `reported` holds what the rules found in the same file. What a check here says better is
@@ -70,6 +71,7 @@ pub(crate) fn run_game_validators(
             hoi4::map_rows::check(ctx, &mut errors);
             hoi4::events::check(ctx, &mut errors);
             hoi4::prefixed_names::check(ctx, reported, &mut errors);
+            hoi4::unit_texts::check(ctx, &mut errors);
         }
         _ => {}
     }

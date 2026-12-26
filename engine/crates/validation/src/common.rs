@@ -1,5 +1,5 @@
 use cwtools_game::scope_engine::ScopeContext;
-use cwtools_parser::ast::{Child, Leaf, ParsedFile, SourcePos, SourceRange, Value};
+use cwtools_parser::ast::{Child, Leaf, ParseError, ParsedFile, SourcePos, SourceRange, Value};
 use cwtools_parser::fix::SuggestedFix;
 use cwtools_parser::unquote;
 use cwtools_rules::rules_types::*;
@@ -67,6 +67,21 @@ impl ValidationError {
             col,
             file: std::sync::Arc::clone(file),
             code: Some(code.id),
+            fix: None,
+            end: None,
+            related: Vec::new(),
+        }
+    }
+
+    pub fn from_parse_error(error: &ParseError, file: &FilePath) -> Self {
+        let ParseError::Pos(line, col, message) = error;
+        ValidationError {
+            message: message.clone(),
+            severity: ErrorSeverity::Error,
+            line: *line,
+            col: *col,
+            file: std::sync::Arc::clone(file),
+            code: None,
             fix: None,
             end: None,
             related: Vec::new(),

@@ -131,6 +131,12 @@ This also works on list values: `names = { "scalar" }` requires a quoted name.
 A matching overload with no quote requirement can still accept an unquoted value.
 The rule applies to **values**, not field keys or text in comment directives.
 
+## Script inside a text
+
+HOI4's `create_unit` takes its `division` as a text with script in it. The rules
+describe this script in `single_alias[create_unit_division] = { ... }`. A release
+after 4.2.2 checks the text against it. An older engine ignores the block.
+
 ## Rule options this engine adds
 
 The [upstream `.cwt` guidance](https://github.com/cwtools/cwtools/wiki/.cwt-config-file-guidance)

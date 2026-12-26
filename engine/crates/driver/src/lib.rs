@@ -1306,17 +1306,7 @@ fn parse_errors_to_validation(
 ) -> Vec<ValidationError> {
     errors
         .iter()
-        .map(|ParseError::Pos(line, col, msg)| ValidationError {
-            message: msg.clone(),
-            severity: ErrorSeverity::Error,
-            line: *line,
-            col: *col,
-            file: std::sync::Arc::clone(file_path),
-            code: None,
-            fix: None,
-            end: None,
-            related: Vec::new(),
-        })
+        .map(|error| ValidationError::from_parse_error(error, file_path))
         .collect()
 }
 

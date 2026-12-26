@@ -766,6 +766,13 @@ pub fn collect_doc_tokens(
     }
     // `transfer_state = 7` names the state 7.
     tokens.extend(numbers.iter().map(|n| doc_token_hash(&n.to_string())));
+    // The text of `create_unit` has names in quotes of their own.
+    for &id in &ids {
+        table.with_string(id, |text| {
+            let names = cwtools_parser::unquote(text).split('"').skip(1);
+            tokens.extend(names.map(doc_token_hash));
+        });
+    }
     // A name the game builds from a value or a key is not in the text, but the file depends on it.
     let built = |id, required: &RequiredInstance| {
         table.with_string(id, |value| {
