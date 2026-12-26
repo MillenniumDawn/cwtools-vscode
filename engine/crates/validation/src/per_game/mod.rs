@@ -16,6 +16,7 @@ pub mod structural;
 pub fn seed_comparison_literals(table: &cwtools_string_table::string_table::StringTable) {
     let _ = structural::Keywords::new(table);
     let _ = stellaris::Keys::new(table);
+    let _ = hoi4::branches::Keys::new(table);
     let _ = hoi4::redundant_block_defaults(table);
     let _ = hoi4::equipment_icon_keys(table);
     let _ = hoi4::prefixed_names::event_target_fields(table);
@@ -66,6 +67,7 @@ pub(crate) fn run_game_validators(
             focus_anchors::check(ast, table, file_path, &mut errors);
             hoi4::provinces::check(ctx, &mut errors);
             hoi4::scripted_gui::check(ctx, &mut errors);
+            hoi4::branches::check(ctx, &mut errors);
             hoi4::outer_names::check(ctx, &mut errors);
             hoi4::map_rows::check(ctx, &mut errors);
             hoi4::events::check(ctx, &mut errors);

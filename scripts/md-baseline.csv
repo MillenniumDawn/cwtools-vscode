@@ -331,6 +331,7 @@ common/decisions/Iraq.txt,1191,Information,CW272,This is a deprecated command. U
 common/decisions/Iraq.txt,818,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/decisions/Israel.txt,1339,Warning,CW100,Localisation key decision_cost_CP_15 is not defined for any language
 common/decisions/Poland.txt,10767,Error,CW263,Unexpected field 'selectable_mission'
+common/decisions/Poland.txt,5838,Warning,CW303,"Together with the condition on line 5834, this is never true"
 common/decisions/Poland.txt,5894,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/decisions/Poland.txt,6336,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/decisions/Saudi Arabia.txt,5629,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -604,6 +605,7 @@ common/ideas/Korea.txt,905,Warning,CW235,Modifier max_command_power has value 0.
 common/ideas/Sahrawi.txt,35,Warning,CW100,Localisation key SHA_algerian_education is not defined for any language
 common/ideas/Serbian.txt,3225,Warning,CW100,Localisation key KOS_international_aid_income_tt is not defined for any language
 common/ideas/Subject_Russia.txt,4886,Warning,CW242,"Field 'picture' appears 2 time(s), expected at most 1"
+common/ideas/Syrian.txt,202,Warning,CW303,"Together with the condition on line 201, this is always true"
 common/ideas/czech_republic.txt,4954,Warning,CW100,Localisation key Parliamentary_republic_idea is not defined for any language
 common/ideas/saudi_arabia.txt,586,Warning,CW235,Modifier power_balance_weekly has value 0. Modifiers are additive so likely doesn't do anything
 common/ideas/subparty_policies.txt,154,Warning,CW235,Modifier political_power_factor has value 0. Modifiers are additive so likely doesn't do anything
@@ -762,6 +764,7 @@ common/national_focus/05_belarus.txt,13939,Information,CW272,This is a deprecate
 common/national_focus/05_belarus.txt,1730,Warning,CW100,Localisation key bierascie is not defined for any language
 common/national_focus/05_belarus.txt,2807,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_bosnia.txt,381,Information,CW272,"This is an deprecated command. Uadd_field_marshal_role instead when possible. The created field marshal will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
+common/national_focus/05_botswana.txt,1211,Warning,CW304,"This removes 'BOT_house_of_chiefs_empowered', but the condition asks for 'BOT_house_of_chiefs_militarised'"
 common/national_focus/05_brazil.txt,9440,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_brazil.txt,9670,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_bulgaria.txt,1601,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -848,6 +851,8 @@ common/national_focus/05_cuba.txt,9283,Information,CW272,This is a deprecated co
 common/national_focus/05_cuba.txt,9581,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_czech_republic.txt,10673,Warning,CW100,Localisation key BIS is not defined for any language
 common/national_focus/05_czech_republic.txt,10720,Warning,CW100,Localisation key UZSI is not defined for any language
+common/national_focus/05_czech_republic.txt,22483,Warning,CW302,"This branch never runs, because an earlier branch always runs"
+common/national_focus/05_czech_republic.txt,2431,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
 common/national_focus/05_czech_republic.txt,24721,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_czech_republic.txt,26934,Warning,CW242,"Field 'x' appears 0 time(s), expected at least 1"
 common/national_focus/05_czech_republic.txt,26980,Warning,CW242,"Field 'x' appears 0 time(s), expected at least 1"
@@ -855,6 +860,7 @@ common/national_focus/05_czech_republic.txt,27246,Information,CW272,This is a de
 common/national_focus/05_czech_republic.txt,28032,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_czech_republic.txt,28089,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_czech_republic.txt,28146,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/national_focus/05_czech_republic.txt,2857,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
 common/national_focus/05_czech_republic.txt,3922,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_czech_republic.txt,3940,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_denmark.txt,11681,Warning,CW100,Localisation key conversion_cost_civ_to_mil_factor_tt is not defined for any language
@@ -868,6 +874,7 @@ common/national_focus/05_egypt.txt,5831,Information,CW272,"This is an deprecated
 common/national_focus/05_egypt.txt,6282,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_ethiopia.txt,2291,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_ethiopia.txt,2870,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/national_focus/05_france.txt,3492,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
 common/national_focus/05_france.txt,3818,Warning,CW100,Localisation key fascism_drift_tt is not defined for any language
 common/national_focus/05_france.txt,4448,Warning,CW100,Localisation key fascism_drift_tt is not defined for any language
 common/national_focus/05_france.txt,4497,Warning,CW100,Localisation key fascism_drift_tt is not defined for any language
@@ -875,12 +882,14 @@ common/national_focus/05_france.txt,4513,Warning,CW100,Localisation key fascism_
 common/national_focus/05_france.txt,4750,Warning,CW100,Localisation key fascism_drift_tt is not defined for any language
 common/national_focus/05_france.txt,4918,Warning,CW100,Localisation key fascism_drift_tt is not defined for any language
 common/national_focus/05_france.txt,5147,Warning,CW100,Localisation key fascism_drift_tt is not defined for any language
+common/national_focus/05_france.txt,5722,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
 common/national_focus/05_france.txt,5771,Warning,CW100,Localisation key fascism_drift_tt is not defined for any language
 common/national_focus/05_france.txt,6882,Warning,CW100,Localisation key production_speed_synthetic_refinery_factor_tt is not defined for any language
 common/national_focus/05_france.txt,6888,Warning,CW100,Localisation key production_speed_synthetic_refinery_factor_tt is not defined for any language
 common/national_focus/05_france.txt,7082,Warning,CW100,Localisation key production_speed_synthetic_refinery_factor_tt is not defined for any language
 common/national_focus/05_france.txt,7713,Warning,CW100,Localisation key fascism_drift_tt is not defined for any language
 common/national_focus/05_france.txt,8505,Warning,CW100,Localisation key production_speed_synthetic_refinery_factor_tt is not defined for any language
+common/national_focus/05_france.txt,975,Warning,CW304,'intervention_limited_interventionism' is swapped for itself
 common/national_focus/05_france.txt,9978,Warning,CW100,Localisation key compliance_growth_on_our_occupied_states_tt is not defined for any language
 common/national_focus/05_georgia.txt,3904,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_georgia.txt,4006,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -974,6 +983,9 @@ common/national_focus/05_indonesia.txt,3756,Information,CW272,'is_puppet' is oft
 common/national_focus/05_indonesia.txt,3794,Information,CW272,'is_puppet' is often mixed up with is_subject. Verify that 'is_puppet' is the intended trigger
 common/national_focus/05_indonesia.txt,8513,Information,CW272,'is_puppet' is often mixed up with is_subject. Verify that 'is_puppet' is the intended trigger
 common/national_focus/05_indonesia.txt,8796,Information,CW272,'is_puppet' is often mixed up with is_subject. Verify that 'is_puppet' is the intended trigger
+common/national_focus/05_iran.txt,10270,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+common/national_focus/05_iran.txt,10277,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+common/national_focus/05_iran.txt,10284,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
 common/national_focus/05_iran.txt,10901,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_iran.txt,11041,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_iran.txt,12776,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -1035,6 +1047,7 @@ common/national_focus/05_kuban.txt,3400,Information,CW272,This is a deprecated c
 common/national_focus/05_kuban.txt,8606,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_libya.txt,1185,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_libya.txt,12905,Warning,CW100,Localisation key LBA_occupy_socotra_threat is not defined for any language
+common/national_focus/05_liechtenstein.txt,3497,Warning,CW304,"This removes 'LIC_idea_HRE_centralized', but the condition asks for 'LIC_idea_HRE_organized'"
 common/national_focus/05_netherlands.txt,11979,Warning,CW100,Localisation key navy_intel_to_others_tt is not defined for any language
 common/national_focus/05_netherlands.txt,124,Warning,CW100,Localisation key industry_free_repair_factor_tt is not defined for any language
 common/national_focus/05_netherlands.txt,14625,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -1052,7 +1065,13 @@ common/national_focus/05_netherlands.txt,18519,Warning,CW100,Localisation key no
 common/national_focus/05_netherlands.txt,18927,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_netherlands.txt,19369,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_netherlands.txt,20598,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/national_focus/05_netherlands.txt,22097,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+common/national_focus/05_netherlands.txt,29476,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+common/national_focus/05_netherlands.txt,29684,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
 common/national_focus/05_netherlands.txt,3389,Warning,CW100,Localisation key air_fuel_consumption_factor_tt is not defined for any language
+common/national_focus/05_netherlands.txt,3607,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+common/national_focus/05_netherlands.txt,5190,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+common/national_focus/05_netherlands.txt,5382,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
 common/national_focus/05_netherlands.txt,7175,Warning,CW284,"Icon ""gfx\interface\technologies\USA\AIR\MR4.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 common/national_focus/05_netherlands.txt,7334,Warning,CW284,"Icon ""gfx\interface\technologies\GER\AIR\MR3.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 common/national_focus/05_netherlands.txt,8149,Warning,CW100,Localisation key army_artillery_defence_factor_tt is not defined for any language
@@ -1077,6 +1096,7 @@ common/national_focus/05_russia.txt,32945,Warning,CW100,Localisation key air_chi
 common/national_focus/05_russia.txt,7515,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_russia.txt,7907,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_sahrawi.txt,494,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/national_focus/05_san_marino.txt,955,Warning,CW304,"This removes 'SMA_christian_state_2', but the condition asks for 'POL_christian_state_2'"
 common/national_focus/05_serbia.txt,1740,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_serbia.txt,855,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_singapore.txt,2066,Warning,CW100,Localisation key experience_gain_navy_tt is not defined for any language
@@ -1089,6 +1109,7 @@ common/national_focus/05_singapore.txt,2883,Warning,CW100,Localisation key agenc
 common/national_focus/05_singapore.txt,2978,Warning,CW100,Localisation key navy_intel_factor_tt is not defined for any language
 common/national_focus/05_singapore.txt,3542,Warning,CW242,"Field 'target' appears 5 time(s), expected at most 1"
 common/national_focus/05_singapore.txt,3633,Warning,CW242,"Field 'target' appears 5 time(s), expected at most 1"
+common/national_focus/05_south_korea.txt,1243,Warning,CW302,"This branch never runs, because an earlier branch has the same condition"
 common/national_focus/05_sweden.txt,13243,Warning,CW100,Localisation key land_bunker_effectiveness_factor_tt is not defined for any language
 common/national_focus/05_sweden.txt,18979,Warning,CW100,Localisation key compliance_growth_on_our_occupied_states_tt is not defined for any language
 common/national_focus/05_sweden.txt,18980,Warning,CW100,Localisation key enemy_justify_war_goal_time_tt is not defined for any language
@@ -1113,6 +1134,7 @@ common/national_focus/05_sweden.txt,6607,Warning,CW100,Localisation key mechaniz
 common/national_focus/05_sweden.txt,6856,Warning,CW100,Localisation key land_bunker_effectiveness_factor_tt is not defined for any language
 common/national_focus/05_switzerland.txt,1386,Warning,CW284,"Icon ""gfx/interface/technologies/GER/AIR/Typhoon-T1.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 common/national_focus/05_switzerland.txt,1624,Warning,CW284,"Icon ""gfx/interface/technologies/USA/AIR/C-130J.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
+common/national_focus/05_switzerland.txt,3769,Warning,CW304,"This removes 'oligarchs', but the condition asks for 'labour_unions'"
 common/national_focus/05_syria.txt,1012,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_syria.txt,1034,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_syria.txt,1056,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -1143,6 +1165,8 @@ common/national_focus/05_united_kingdom.txt,1343,Warning,CW284,"Icon ""gfx/inter
 common/national_focus/05_united_kingdom.txt,1409,Warning,CW284,"Icon ""gfx/interface/technologies/ENG/NAV/Type31.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 common/national_focus/05_united_kingdom.txt,14816,Warning,CW100,Localisation key base_fuel_gain_factor_tt is not defined for any language
 common/national_focus/05_united_kingdom.txt,1482,Warning,CW284,"Icon ""gfx/interface/technologies/ENG/NAV/Type32.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
+common/national_focus/05_united_kingdom.txt,18011,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+common/national_focus/05_united_kingdom.txt,18014,Warning,CW304,"This removes 'ENG_anne_3b_idea', but the condition says that the country lacks it"
 common/national_focus/05_united_kingdom.txt,1858,Warning,CW284,"Icon ""gfx/interface/technologies/ENG/NAV/ELIS.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 common/national_focus/05_united_kingdom.txt,1929,Warning,CW284,"Icon ""gfx/interface/technologies/ENG/NAV/ARK.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 common/national_focus/05_united_kingdom.txt,20498,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -1259,6 +1283,7 @@ common/national_focus/turkey.txt,13702,Information,CW272,This is a deprecated co
 common/national_focus/turkey.txt,16888,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/occupation_laws/occupation_laws.txt,155,Warning,CW246,The variable autonomous_occupation has not been set
 common/occupation_laws/occupation_laws.txt,261,Warning,CW235,Modifier required_garrison_factor has value 0. Modifiers are additive so likely doesn't do anything
+common/on_actions/00_on_actions.txt,1118,Warning,CW302,"This branch never runs, because an earlier branch has the same condition"
 common/on_actions/00_on_actions.txt,1174,Information,CW272,This can fail to carry over the control. Use 'transfer_state' unless transferring ownership w/o control.
 common/on_actions/00_on_actions.txt,1182,Information,CW272,This can fail to carry over the control. Use 'transfer_state' unless transferring ownership w/o control.
 common/on_actions/00_on_actions.txt,806,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -1267,6 +1292,7 @@ common/on_actions/00_on_actions.txt,834,Information,CW272,This is a deprecated c
 common/on_actions/00_on_actions.txt,887,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/on_actions/00_on_actions.txt,898,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/on_actions/01_tfv_on_actions.txt,13,Warning,CW121,This 'if' trigger contains no effects
+common/on_actions/MD_event_on_actions.txt,1113,Warning,CW303,"Together with the condition on line 1112, this is never true"
 common/operation_phases/00_operation_phases.txt,1,Warning,CW242,"Field 'picture' appears 0 time(s), expected at least 1"
 common/operation_phases/00_operation_phases.txt,11,Warning,CW242,"Field 'picture' appears 0 time(s), expected at least 1"
 common/operation_phases/00_operation_phases.txt,17,Warning,CW242,"Field 'picture' appears 0 time(s), expected at least 1"
@@ -1571,6 +1597,8 @@ common/opinion_modifiers/China.txt,319,Warning,CW242,"Field 'value' appears 2 ti
 common/peace_conference/ai_peace/00_misc.txt,192,Warning,CW242,"Field 'peace_action_type' appears 0 time(s), expected at least 1"
 common/raids/carrier_raids.txt,529,Warning,CW242,"Field 'arrow' appears 0 time(s), expected at least 1"
 common/raids/carrier_raids.txt,739,Warning,CW242,"Field 'arrow' appears 0 time(s), expected at least 1"
+common/raids/drone_strike_raids.txt,301,Warning,CW303,"'set_temp_variable' counts as true, so this OR always is"
+common/raids/naval_raids.txt,586,Warning,CW303,"'set_temp_variable' counts as true, so this OR always is"
 common/raids/special_forces_raids.txt,2148,Warning,CW242,"Field 'critical_success' appears 0 time(s), expected at least 1"
 common/raids/special_forces_raids.txt,2148,Warning,CW242,"Field 'limited_success' appears 0 time(s), expected at least 1"
 common/resistance_activity/resistance_activity.txt,120,Warning,CW100,Localisation key building_is_sabotaged is not defined for any language
@@ -1604,18 +1632,28 @@ common/scripted_diplomatic_actions/MD_missile_scripted_diplomatic_actions.txt,69
 common/scripted_diplomatic_actions/MD_missile_scripted_diplomatic_actions.txt,693,Warning,CW100,Localisation key REVOKE_MIL_GNSS_ACCESS_REJECTED_DESC is not defined for any language
 common/scripted_effects/!_global_reaction_effects.txt,250,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/00_ZOM_scripted_effects.txt,12,Warning,CW242,"Field 'name' appears 0 time(s), expected at least 1"
+common/scripted_effects/00_antarctica_effects.txt,1473,Warning,CW303,"Together with the condition on line 1472, this is never true"
 common/scripted_effects/00_currency_effects.txt,25,Error,CW261,Key clamp_currency_strength of type scripted_effect is defined multiple times
 common/scripted_effects/00_currency_effects.txt,480,Error,CW261,Key clamp_currency_strength of type scripted_effect is defined multiple times
+common/scripted_effects/00_generic_ideas_scripted_effects.txt,123,Warning,CW302,"This branch never runs, because an earlier branch always runs"
 common/scripted_effects/00_lar_effects.txt,1,Error,CW261,Key clear_sabotaged_resources_if_necesary of type scripted_effect is defined multiple times
+common/scripted_effects/00_lar_effects.txt,172,Warning,CW303,"Together with the condition on line 170, this is always true"
+common/scripted_effects/00_leader_setup_scripted_effects.txt,670,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
 common/scripted_effects/00_middle_east_scripted_effects.txt,242,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/scripted_effects/00_middle_east_scripted_effects.txt,523,Warning,CW302,"This branch never runs, because an earlier branch has the same condition"
+common/scripted_effects/00_middle_east_scripted_effects.txt,875,Warning,CW302,"This branch never runs, because an earlier branch has the same condition"
 common/scripted_effects/00_scripted_effects.txt,2550,Error,CW261,Key clear_sabotaged_resources_if_necesary of type scripted_effect is defined multiple times
+common/scripted_effects/01_international_systems_effects.txt,2241,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
 common/scripted_effects/05_CHI_scripted_effects.txt,1440,Warning,CW100,Localisation key production_speed_facility_factor_tt is not defined for any language
 common/scripted_effects/99_ARM_scripted_effects.txt,1034,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_ARM_scripted_effects.txt,701,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/scripted_effects/99_BRA_scripted_effects.txt,42,Warning,CW302,"This branch never runs, because an earlier branch has the same condition"
 common/scripted_effects/99_CZE_scripted_effects.txt,1140,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
 common/scripted_effects/99_CZE_scripted_effects.txt,1350,Warning,CW242,"Field 'name' appears 0 time(s), expected at least 1"
 common/scripted_effects/99_CZE_scripted_effects.txt,1392,Warning,CW100,Localisation key acclimatization_hot_climate_gain_factor_tt is not defined for any language
 common/scripted_effects/99_CZE_scripted_effects.txt,1525,Warning,CW100,Localisation key acclimatization_hot_climate_gain_factor_tt is not defined for any language
+common/scripted_effects/99_CZE_scripted_effects.txt,2802,Warning,CW302,"This branch never runs, because an earlier branch has the same condition"
+common/scripted_effects/99_CZE_scripted_effects.txt,2807,Warning,CW304,"This removes 'CZE_2010_airforce_program5_idea', but the condition asks for 'CZE_2000_airforce_program5_idea'"
 common/scripted_effects/99_CZE_scripted_effects.txt,3121,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_CZE_scripted_effects.txt,3194,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_CZE_scripted_effects.txt,3264,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -1712,11 +1750,36 @@ common/scripted_effects/99_PER_scripted_effects.txt,2922,Information,CW272,This 
 common/scripted_effects/99_PER_scripted_effects.txt,2941,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_PER_scripted_effects.txt,843,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_PHI_scripted_effects.txt,183,Warning,CW121,This 'if' trigger contains no effects
+common/scripted_effects/99_POL_scripted_effects.txt,167,Warning,CW302,"This branch never runs, because an earlier branch has the same condition"
 common/scripted_effects/99_RAJ_scripted_effects.txt,570,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_RAJ_scripted_effects.txt,600,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_RAJ_scripted_effects.txt,630,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_RAJ_scripted_effects.txt,660,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_RAJ_scripted_effects.txt,692,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/scripted_effects/99_SOV_scripted_effects.txt,3183,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,3258,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,3333,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,3407,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,3481,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,3555,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,3630,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,3705,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,3780,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,3855,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,3929,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,4004,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,4078,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,4152,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,4226,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,4300,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,4374,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,4448,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,4522,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,4596,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,4670,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,4745,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,4819,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,4893,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
 common/scripted_effects/99_SOV_scripted_effects.txt,9425,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_UKR_scripted_effects.txt,1729,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_UKR_scripted_effects.txt,1765,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -5294,6 +5357,9 @@ common/scripted_effects/ZAM_political_leaders.txt,96,Information,CW272,This is a
 common/scripted_guis/00_MD_politicsview_scripted_guis.txt,1430,Warning,CW279,No interface element is named 'revolt_button'
 common/scripted_guis/00_MD_politicsview_scripted_guis.txt,825,Warning,CW279,No interface element is named 'revolt_button'
 common/scripted_guis/00_MD_politicsview_scripted_guis.txt,859,Warning,CW279,No interface element is named 'revolt_button'
+common/scripted_guis/00_MD_politicsview_scripted_guis.txt,876,Warning,CW303,"Together with the condition on line 871, this is never true"
+common/scripted_guis/00_MD_politicsview_scripted_guis.txt,878,Warning,CW303,"'set_temp_variable' counts as true, so this OR always is"
+common/scripted_guis/00_MD_politicsview_scripted_guis.txt,919,Warning,CW303,"'set_temp_variable' counts as true, so this OR always is"
 common/scripted_guis/00_missiles_scripted_guis.txt,1144,Error,CW240,"Field 'parent_window_token' has value 'MD_countrymissilesview_production', expected Enum(""parent_window_token"")"
 common/scripted_guis/00_missiles_scripted_guis.txt,1829,Error,CW240,"Field 'parent_window_token' has value 'MD_countrymissilesview_space', expected Enum(""parent_window_token"")"
 common/scripted_guis/00_missiles_scripted_guis.txt,2290,Error,CW240,"Field 'parent_window_token' has value 'MD_countrymissilesview_satellites', expected Enum(""parent_window_token"")"
@@ -5377,6 +5443,29 @@ common/scripted_localisation/99_GRE_scripted_localisation.txt,2,Error,CW261,Key 
 common/scripted_localisation/99_ISR_scripted_localisation.txt,335,Error,CW261,Key agl_bloc_loc of type scripted_loc is defined multiple times
 common/scripted_localisation/99_ISR_scripted_localisation.txt,377,Error,CW261,Key agl_bloc_loc of type scripted_loc is defined multiple times
 common/scripted_localisation/99_ISR_scripted_localisation.txt,419,Error,CW261,Key agl_bloc_loc of type scripted_loc is defined multiple times
+common/scripted_triggers/00_internal_factions_trigger.txt,115,Warning,CW303,"Together with the condition on line 114, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,145,Warning,CW303,"Together with the condition on line 144, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,170,Warning,CW303,"Together with the condition on line 169, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,206,Warning,CW303,"Together with the condition on line 205, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,248,Warning,CW303,"Together with the condition on line 247, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,25,Warning,CW303,"Together with the condition on line 24, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,272,Warning,CW303,"Together with the condition on line 271, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,296,Warning,CW303,"Together with the condition on line 295, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,326,Warning,CW303,"Together with the condition on line 325, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,362,Warning,CW303,"Together with the condition on line 361, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,392,Warning,CW303,"Together with the condition on line 391, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,416,Warning,CW303,"Together with the condition on line 415, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,458,Warning,CW303,"Together with the condition on line 457, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,482,Warning,CW303,"Together with the condition on line 481, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,49,Warning,CW303,"Together with the condition on line 48, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,506,Warning,CW303,"Together with the condition on line 505, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,530,Warning,CW303,"Together with the condition on line 529, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,554,Warning,CW303,"Together with the condition on line 553, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,578,Warning,CW303,"Together with the condition on line 577, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,614,Warning,CW303,"Together with the condition on line 613, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,638,Warning,CW303,"Together with the condition on line 637, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,662,Warning,CW303,"Together with the condition on line 661, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,73,Warning,CW303,"Together with the condition on line 72, this is never true"
 common/special_projects/projects/air_projects.txt,1234,Warning,CW100,Localisation key SP_UNLOCK_TECH is not defined for any language
 common/special_projects/projects/air_projects.txt,1305,Warning,CW100,Localisation key SP_UNLOCK_TECH is not defined for any language
 common/special_projects/projects/air_projects.txt,1366,Warning,CW100,Localisation key SP_UNLOCK_TECH is not defined for any language
@@ -5649,6 +5738,36 @@ events/05_north_korea_events.txt,220,Information,CW272,This is a deprecated comm
 events/05_switzerland_events.txt,729,Warning,CW284,"Icon ""gfx/interface/technologies/GER/AIR/Typhoon-T1.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 events/05_switzerland_events.txt,873,Warning,CW284,"Icon ""gfx/interface/technologies/USA/AIR/C-130J.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 events/05_united_kingdom.txt,1267,Warning,CW284,"Icon ""gfx/interface/technologies/ENG/NAV/AUKUS.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
+events/05_united_kingdom.txt,2662,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,2678,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,2694,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,2710,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,2726,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,2742,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,2758,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,2774,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,2790,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,2806,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,2855,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,2871,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,2887,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,2903,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,2919,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,2935,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,2951,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,2967,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,2983,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,2999,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,3048,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,3064,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,3080,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,3096,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,3112,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,3128,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,3144,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,3160,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,3176,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,3192,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
 events/05_united_kingdom.txt,5853,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/05_united_kingdom.txt,5874,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/05_united_kingdom.txt,5891,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -5875,6 +5994,7 @@ events/Germany.txt,11797,Warning,CW284,"Icon ""gfx/interface/technologies/GER/LA
 events/Germany.txt,11906,Warning,CW284,"Icon ""gfx/interface/technologies/GER/AIR/E2000.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 events/Germany.txt,11931,Warning,CW284,"Icon ""gfx/interface/technologies/GER/AIR/E2000.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 events/Germany.txt,12197,Warning,CW284,"Icon ""gfx/interface/technologies/GER/AIR/AH3.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
+events/Germany.txt,1423,Warning,CW303,"Together with the condition on line 1423, this is never true"
 events/Germany.txt,16489,Warning,CW284,"Icon ""gfx/interface/technologies/FRA/AIR/UAV2.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 events/Germany.txt,16518,Warning,CW284,"Icon ""gfx/interface/technologies/FRA/AIR/UAV2.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 events/Germany.txt,1883,Error,CW266,Localisation key germany.48.d uses command insert date which does not exist in data type scope.
@@ -5903,6 +6023,8 @@ events/Haiti.txt,981,Information,CW272,This is a deprecated command. Use add_cou
 events/Indian.txt,1674,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Indian.txt,1686,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Indonesia.txt,456,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Internal Faction Events.txt,1495,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/Internal Faction Events.txt,1526,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
 events/Iran.txt,11396,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Iran.txt,12706,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Iran.txt,13197,Warning,CW284,"Icon ""gfx/interface/technologies/PER/AIR/MR2.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
@@ -5963,6 +6085,7 @@ events/Iran.txt,3387,Information,CW272,This is a deprecated command. Use add_cou
 events/Iran.txt,3417,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Iran.txt,3429,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Iran.txt,3527,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Iran.txt,9078,Warning,CW302,"This branch never runs, because an earlier branch has the same condition"
 events/Iraq.txt,1456,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Iraq.txt,1616,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Iraq.txt,2353,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -5997,6 +6120,8 @@ events/Israel_events.txt,23906,Information,CW272,This is a deprecated command. U
 events/Israel_events.txt,23996,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Israel_events.txt,24019,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Israel_events.txt,24073,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Israel_events.txt,438,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/Israel_events.txt,448,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
 events/Italy.txt,3805,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Italy.txt,3828,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Italy.txt,3851,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -6042,6 +6167,8 @@ events/Romania.txt,1008,Information,CW272,This is a deprecated command. Use add_
 events/Romania.txt,1069,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Romania.txt,1235,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Romania.txt,984,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Russia.txt,11105,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/Russia.txt,11108,Warning,CW303,"Together with the condition on line 11107, this is never true"
 events/Russia.txt,1849,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Russia.txt,1901,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Russia.txt,2760,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -6482,6 +6609,7 @@ events/United States.txt,23761,Information,CW272,This is a deprecated command. U
 events/United States.txt,23783,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/United States.txt,23804,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/United States.txt,23822,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/United States.txt,243,Warning,CW303,"Together with the condition on line 242, this is always true"
 events/United States.txt,25563,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/United States.txt,26119,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/United States.txt,26141,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
