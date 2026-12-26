@@ -453,7 +453,7 @@ fn names_a_country(field: &NewField) -> bool {
 /// `text` when it has the shape of a HOI4 country tag that nothing defines, give or take a
 /// letter: rules take any two to four capitals for a scope.
 /// Without the base game its tags are unknown, so nothing is.
-pub(super) fn unknown_country_tag(ctx: &ValidationCtx, text: &str) -> Option<String> {
+pub(crate) fn unknown_country_tag(ctx: &ValidationCtx, text: &str) -> Option<String> {
     let [first, rest @ ..] = text.as_bytes() else {
         return None;
     };
@@ -496,7 +496,7 @@ fn unknown_country_name(ctx: &ValidationCtx, field: &NewField, text: &str) -> Op
     (!known).then(|| text.to_string())
 }
 
-pub(super) fn unknown_country_tag_error(
+pub(crate) fn unknown_country_tag_error(
     ctx: &ValidationCtx,
     tag: &str,
     pos: SourceRange,

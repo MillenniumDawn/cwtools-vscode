@@ -31,6 +31,7 @@ mod mathexpr_codes;
 mod misspelled_blocks;
 mod modifier_values;
 mod objecttypes_disambiguation;
+mod outer_names;
 mod position_resolver;
 mod prefixed_names;
 mod required_instances;

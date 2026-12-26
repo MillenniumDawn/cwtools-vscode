@@ -34,6 +34,8 @@
 * Completion for an array, such as after `for_each_scope_loop = { array = `, offers arrays filled with the short form `add_to_array = { my_array = 1 }`. It offered only the long form `add_to_array = { array = my_array value = 1 }`, so `global.EU_member` was missing in Millennium Dawn. The base game is read again once after this update. (#1893)
 * HOI4: the variables that `dynamic_lists` of a scripted GUI name with `index` and `value` are known, so completion offers them and using one is no longer reported as an unset variable. (#1893)
 * HOI4: warn about a name that nothing defines (CW504), such as a misspelled `slot = polticial_advisor` or `division_template = "Armored Divison"`. This covers MIO traits, division templates, equipment variants, fonts, advisor and idea slots, cosmetic tags, game rule options, building tags, AI roles, and the sides and ranges of a balance of power. Most warnings offer the closest name as a quick fix. This needs the base game loaded.
+* HOI4: report decisions under a category that does not exist, such as a misspelled `GER_econmy_category = { ... }` in `common/decisions` (CW500). Every decision needs a category from `common/decisions/categories`. This needs the base game loaded.
+* HOI4: warn about a block for a country tag that does not exist in `common/countries/colors.txt`, `portraits`, `common/names`, `common/units/names` and the icon lists of the equipment designer (CW292). This needs the base game loaded.
 
 ### 4.2.2
 

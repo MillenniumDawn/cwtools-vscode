@@ -3,6 +3,7 @@ mod bop;
 pub(super) mod events;
 pub(super) mod map_rows;
 mod mio;
+pub(super) mod outer_names;
 pub(super) mod prefixed_names;
 pub(super) mod provinces;
 pub(super) mod scripted_gui;

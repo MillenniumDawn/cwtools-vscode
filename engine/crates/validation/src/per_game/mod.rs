@@ -66,6 +66,7 @@ pub(crate) fn run_game_validators(
             focus_anchors::check(ast, table, file_path, &mut errors);
             hoi4::provinces::check(ctx, &mut errors);
             hoi4::scripted_gui::check(ctx, &mut errors);
+            hoi4::outer_names::check(ctx, &mut errors);
             hoi4::map_rows::check(ctx, &mut errors);
             hoi4::events::check(ctx, &mut errors);
             hoi4::prefixed_names::check(ctx, reported, &mut errors);
