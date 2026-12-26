@@ -12,6 +12,7 @@ types = {
     type[idea] = { path = "game/common/ideas" }
     type[ideology] = { path = "game/common/ideologies" }
     type[scripted_trigger] = { path = "game/common/scripted_triggers" }
+    type[country_tag_alias] = { path = "game/common/country_tag_aliases" }
 }
 alias[trigger:NOT] = { alias_name[trigger] = alias_match_left[trigger] }
 alias[trigger:AND] = { alias_name[trigger] = alias_match_left[trigger] }
@@ -22,9 +23,10 @@ alias[trigger:has_government] = <ideology>
 alias[trigger:has_war] = bool
 alias[trigger:tag] = scalar
 alias[trigger:date] = scalar
+alias[trigger:<scripted_trigger>] = bool
 "#;
 
-const DEFINED: [(&str, &str, &str); 3] = [
+const DEFINED: [(&str, &str, &str); 4] = [
     (
         "file://ideas.txt",
         "common/ideas/a.txt",
@@ -40,12 +42,18 @@ const DEFINED: [(&str, &str, &str); 3] = [
         "common/scripted_triggers/a.txt",
         "my_trigger = { }",
     ),
+    (
+        "file://aliases.txt",
+        "common/country_tag_aliases/a.txt",
+        "ALI = { }",
+    ),
 ];
 
 fn errors(script: &str, path: &str, game: Game) -> Vec<ValidationError> {
     let (table, ruleset) = ruleset(RULES);
     let mut index = indexed(&ruleset, &table, &DEFINED);
-    let tags = ["GER", "FRA", "ITA"].map(str::to_string).to_vec();
+    // The rules list the aliases among the tags.
+    let tags = ["GER", "FRA", "ITA", "ALI"].map(str::to_string).to_vec();
     index.complex_enum_values.merge_file(
         "file://tags.txt",
         HashMap::from([("country_tags".to_string(), tags)]),
@@ -142,6 +150,12 @@ fn a_branch_never_runs_when_an_earlier_one_asks_for_the_same_or_less() {
             "my_trigger = yes has_idea = idea_a",
             COVERED,
         ),
+        ("my_trigger = yes", "my_trigger = yes", SAME),
+        (
+            "add_to_temp_array = { x = 1 } has_idea = idea_a",
+            "set_temp_variable = { x = 2 } has_idea = idea_a",
+            SAME,
+        ),
     ] {
         let found = second_branch(first, second);
         assert_eq!(found.as_deref(), Some(reason), "{first} / {second}");
@@ -194,6 +208,24 @@ fn a_branch_that_can_still_run_passes() {
         (
             "is_in_array = { x = 1 }",
             "add_to_temp_array = { x = 1 } is_in_array = { x = 1 }",
+        ),
+        // A scripted trigger may read what was written for it.
+        (
+            "my_trigger = yes",
+            "set_temp_variable = { x = 2 } my_trigger = yes",
+        ),
+        (
+            "FRA = { my_trigger = yes }",
+            "set_temp_variable = { x = 2 } FRA = { my_trigger = yes }",
+        ),
+        (
+            "var:x = { has_war = yes }",
+            "set_temp_variable = { x = FRA } var:x = { has_war = yes }",
+        ),
+        ("tag = var:x", "set_temp_variable = { x = FRA } tag = var:x"),
+        (
+            "check_expr = { value = x }",
+            "set_temp_variable = { x = 2 } check_expr = { value = x }",
         ),
         ("", "has_idea = idea_a"),
         (
@@ -268,14 +300,36 @@ fn a_branch_never_runs_when_it_contradicts_the_one_around_it() {
 		if = { limit = { has_war = yes } remove_ideas = idea_a }
 		if = { limit = { NOT = { has_idea = idea_a } } }
 	}
+	if = {
+		limit = { tag = event_target:winner }
+		random_country = { save_event_target_as = winner }
+		if = { limit = { NOT = { tag = event_target:winner } } }
+	}
 }",
     );
     let message = "This branch never runs, because its condition contradicts the one around it";
     assert_eq!(
         found,
         [5, 7, 16].map(|line| format!("{line} {message}")),
-        "an effect may have changed the ideas in lines 6, 12 and 25, and line 20 is about France"
+        "an effect may have changed the ideas in lines 6, 12 and 25 and the target in line 30, \
+         and line 20 is about France"
     );
+}
+
+#[test]
+fn deeply_nested_conditions_do_not_take_forever() {
+    let nested = |depth: usize, line: &str| {
+        let (open, close) = ("AND = { ".repeat(depth), " }".repeat(depth));
+        format!("{open}{line}{close}")
+    };
+    let conditions = |depth| {
+        let other = nested(depth, "NOT = { has_idea = idea_a }");
+        condition(&format!("{}\n{other}", nested(depth, "has_idea = idea_a")))
+    };
+    let never = "3 Together with the condition on line 2, this is never true";
+    assert_eq!(conditions(4).as_deref(), Some(never));
+    // Without a limit, this many levels would take about 10^17 steps.
+    conditions(30);
 }
 
 #[test]
@@ -361,10 +415,6 @@ fn an_or_can_always_be_true() {
         let message = "3 Together with the condition on line 2, this is always true";
         assert_eq!(condition(lines).as_deref(), Some(message), "{lines}");
     }
-    assert_eq!(
-        condition("OR = { has_war = yes\nset_temp_variable = { x = 5 } }").as_deref(),
-        Some("3 'set_temp_variable' counts as true, so this OR always is")
-    );
 }
 
 #[test]
@@ -383,7 +433,10 @@ fn conditions_that_can_be_true_together_pass() {
         "check_variable = { x > 5 } check_variable = { x < 8 }",
         "check_variable = { x > 5 } set_temp_variable = { x = 1 } check_variable = { x < 3 }",
         "check_variable = { x > 5 } my_trigger = yes check_variable = { x < 3 }",
-        "OR = { AND = { set_temp_variable = { x = 5 } has_war = yes } tag = GER }",
+        // The game leaves such a line out of its `OR`, as version 1.20.2 shows.
+        "OR = { tag = GER set_temp_variable = { x = 5 } has_war = yes }",
+        "set_temp_variable = { x = 5 } NOT = { OR = { set_temp_variable = { x = 5 } tag = GER } }",
+        "set_temp_variable = { x = 1 } my_trigger = yes set_temp_variable = { x = 2 } my_trigger = no",
         // No trigger has this name.
         "my_modifier = yes my_modifier = no",
     ] {
@@ -466,6 +519,18 @@ fn a_swap_that_can_be_meant_passes() {
 		limit = { NOT = { has_idea = idea_a } }
 		add_ideas = idea_a
 		swap_ideas = { remove_idea = idea_a add_idea = idea_c }
+	}
+	if = {
+		limit = { has_idea = idea_a }
+		hidden_effect = { swap_ideas = { remove_idea = idea_b add_idea = idea_c } }
+		remove_ideas = idea_a
+	}
+	# Shows a swap that is already done.
+	effect_tooltip = {
+		if = {
+			limit = { has_idea = idea_c }
+			swap_ideas = { remove_idea = idea_b add_idea = idea_c }
+		}
 	}
 }",
     );
