@@ -1571,18 +1571,21 @@ fn a_required_instance_makes_its_file_a_dependent() {
     let table = cwtools_string_table::string_table::StringTable::new();
     let rules = "types = { type[unit] = {\npath = \"game/common/units\"\n\
         ## required_instances = { sprite = GFX_$_key }\nsubtype[any] = { }\n} }\n\
-        unit = {\n## required_instances = { sprite = GFX_$_black }\nsprite = scalar\n}\n";
+        unit = {\n## required_instances = { sprite = GFX_$_black }\nsprite = scalar\n\
+        filters = {\n## required_any_instance = { sprite = GFX_$ }\nscalar\n}\n}\n";
     backend.state.rules.write().ruleset = Some(Arc::new(
         cwtools_rules::rules_converter::ast_to_ruleset(&parse_string(rules, &table), &table),
     ));
     let parsed = parse_string(
-        "a = { sprite = \"Stealth\" other = ship }",
+        "a = { sprite = \"Stealth\" other = ship filters = { Army x = y } }",
         &backend.state.string_table,
     );
     let tokens = backend.doc_tokens_of(&parsed);
     assert!(tokens.contains(&name_token_hash("GFX_stealth_black")));
     assert!(tokens.contains(&name_token_hash("GFX_a_key")));
     assert!(!tokens.contains(&name_token_hash("GFX_ship_black")));
+    assert!(tokens.contains(&name_token_hash("GFX_army")));
+    assert!(!tokens.contains(&name_token_hash("GFX_y")));
 }
 
 /// `idea_backend` with a `should_be_used` type, so validation tracks `<thing>` uses.
