@@ -8,7 +8,7 @@ use cwtools_rules::rules_types::{Options, TypeType};
 use cwtools_string_table::string_table::{StringId, StringTable};
 
 use crate::ValidationError;
-use crate::common::starts_with_ci;
+use crate::common::{ends_with_ci, starts_with_ci};
 use crate::ctx::ValidationCtx;
 use crate::per_game::common::assigned_leaf;
 use crate::rule_core::{
@@ -100,8 +100,12 @@ fn missing_file<'a>(
 ) -> Option<ValidationError> {
     let files = &index.file_index;
     let tags = || index.complex_enum_members("country_tags");
-    // The game does not mind another extension, and may not mind a missing one.
-    let extension = if name.contains('.') { "" } else { ".dds" };
+    // The game does not mind another extension, and may not mind a missing one. `K.Adenauer` has
+    // none.
+    let has_extension = [".dds", ".tga", ".png"]
+        .iter()
+        .any(|extension| ends_with_ci(name, extension));
+    let extension = if has_extension { "" } else { ".dds" };
     let name = format!("{name}{extension}");
     let in_folder = |tag: &str| format!("gfx/leaders/{tag}/{name}");
     if tags().next().is_none() || texture_exists(files, &name) {

@@ -12,8 +12,9 @@ types = { type[effect_file] = { path = "game/common/scripted_effects" } }
 effect_file = { }
 "#;
 
-const FILES: [&str; 6] = [
+const FILES: [&str; 7] = [
     "gfx/leaders/GER/Merkel.dds",
+    "gfx/leaders/GER/K.Adenauer.dds",
     "gfx/leaders/GER/Old/Kohl.dds",
     "gfx/leaders/POR/Costa.dds",
     "gfx/leaders/POR/Soares.tga",
@@ -117,12 +118,21 @@ fn a_path_may_lead_to_any_folder() {
 
 #[test]
 fn the_extension_may_be_missing_or_another_one() {
-    let pictures = ["Merkel", "Merkel.tga", "Soares.dds", "Merkle", "Merkle.tga"];
+    let pictures = [
+        "Merkel",
+        "Merkel.tga",
+        "Soares.dds",
+        "K.Adenauer",
+        "Merkle",
+        "Merkle.tga",
+        "K.Adenaur",
+    ];
     assert_eq!(
         missing(&pictures, &index(true)),
         [
-            "4 File gfx/leaders/<TAG>/Merkle.dds not found, this is case sensitive",
-            "5 File gfx/leaders/<TAG>/Merkle.tga not found, this is case sensitive",
+            "5 File gfx/leaders/<TAG>/Merkle.dds not found, this is case sensitive",
+            "6 File gfx/leaders/<TAG>/Merkle.tga not found, this is case sensitive",
+            "7 File gfx/leaders/<TAG>/K.Adenaur.dds not found, this is case sensitive",
         ]
     );
 }
