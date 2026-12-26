@@ -463,6 +463,35 @@ mod tests {
     }
 
     #[test]
+    fn a_typo_in_any_offered_option_is_reported() {
+        let mut options: Vec<(&str, String)> = Vec::new();
+        for (block, offered) in [
+            ("types", TYPE_OPTIONS),
+            ("enums", COMPLEX_ENUM_OPTIONS),
+            ("links", LINK_OPTIONS),
+            ("scopes", SCOPE_OPTIONS),
+        ] {
+            let entry = |name| format!("{block} = {{ x = {{ {name}e = a }} }}");
+            options.extend(offered.iter().map(|(name, _)| (*name, entry(name))));
+        }
+        for (name, insert) in DIRECTIVES {
+            let value = if insert.contains(" = ") { " = a" } else { "" };
+            options.push((name, format!("## {name}e{value}\nr = scalar")));
+        }
+        let table = cwtools_string_table::string_table::StringTable::new();
+        for (name, rules) in options {
+            let ast = cwtools_parser::parser::parse_string(&rules, &table);
+            let path = std::path::Path::new("rules.cwt");
+            let errors = cwtools_rules::ruleset_loader::validate_rules_file(path, &ast, &table);
+            let hint = format!("Did you mean `{name}`?");
+            assert!(
+                errors.iter().any(|error| error.message.ends_with(&hint)),
+                "{rules}: {errors:?}"
+            );
+        }
+    }
+
+    #[test]
     fn cwt_field_inventory_covers_converter_keywords() {
         let labels: std::collections::HashSet<&str> =
             FIELD_TYPES.iter().map(|(label, _)| *label).collect();

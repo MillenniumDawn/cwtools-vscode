@@ -4,6 +4,8 @@
 * A warning in the rules no longer raises the "rules-config error(s)" message at startup. It is still listed in the Problems panel and in the log. (#1907)
 * `cwtools rules` and the startup check of the editor respect a `# cwtools-ignore` comment in a `.cwt` file, as `cwtools validate` does. (#1907)
 * A field in a `.cwt` rule that cwtools cannot read is reported (CW606), such as `vale[flag]`, `enum[colors],` with a stray comma or `int[1-100]`, with the field it looks like. It used to load as plain text, so the rule only accepted that exact text and nothing said so. (#1909)
+* A name in a `.cwt` rule that leads nowhere is reported (CW607), with the name it looks like: a subtype, scope, alias category, value set or modifier category that nothing defines, a block of rules for no type, or a misspelled option such as `## cardinalty = 0..1`. Such a typo used to turn a check off without a word. A field with `alias_name[efect]`, for example, took anything. (#1927)
+* `no_scope` in a `## replace_scope` comment stands for any scope. It used to be ignored, so the scope around the block still applied. (#1927)
 
 ### 4.2.2
 

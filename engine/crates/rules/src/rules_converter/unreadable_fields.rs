@@ -5,7 +5,8 @@ use cwtools_parser::ast::{Leaf, SourcePos};
 use std::path::Path;
 
 /// Root blocks that hold names and options, not rules.
-const DATA_BLOCKS: [&str; 8] = [
+pub(crate) const DATA_BLOCKS: [&str; 9] = [
+    "types",
     "enums",
     "values",
     "modifiers",
@@ -301,7 +302,7 @@ fn range_is_readable(keyword: &str, inner: &str) -> Option<bool> {
     Some(bounds.is_some_and(|(min, max)| is_bound(min) && is_bound(max)))
 }
 
-fn with_hint(problem: String, meant: Option<String>) -> String {
+pub(crate) fn with_hint(problem: String, meant: Option<impl std::fmt::Display>) -> String {
     match meant {
         Some(meant) => format!("{problem}. Did you mean `{meant}`?"),
         None => problem,
@@ -340,18 +341,29 @@ fn intended_field(text: &str, keywords: impl IntoIterator<Item = &'static str>) 
     }
 }
 
-/// The word at most one letter away from `text`, or two for a long word. The first letter has to
-/// match, so `pool` does not stand for `bool`.
-fn nearest(text: &str, words: impl IntoIterator<Item = &'static str>) -> Option<&'static str> {
-    let first = text.as_bytes().first()?;
+/// The word at most one letter away from `text`, or two for a long word.
+pub(crate) fn nearest<'a>(text: &str, words: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
     words
         .into_iter()
-        .filter(|word| word.as_bytes()[0].eq_ignore_ascii_case(first))
+        .filter(|word| starts_alike(text, word))
         .filter(|word| word.len().abs_diff(text.len()) <= 2)
         .map(|word| (letters_apart(text, word), word))
         .filter(|(distance, word)| *distance <= if word.len() < 10 { 1 } else { 2 })
-        .min_by_key(|(distance, _)| *distance)
+        .min()
         .map(|(_, word)| word)
+}
+
+/// Whether `text` has the first letter of `word`, so that `pool` does not stand for `bool`. That
+/// letter can be missing or swapped with the second.
+fn starts_alike(text: &str, word: &str) -> bool {
+    let same = |a: Option<&u8>, b: Option<&u8>| match (a, b) {
+        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+        _ => false,
+    };
+    let (text, word) = (text.as_bytes(), word.as_bytes());
+    let swapped = same(text.first(), word.get(1)) && same(text.get(1), word.first());
+    let missing = text.eq_ignore_ascii_case(word.get(1..).unwrap_or_default());
+    same(text.first(), word.first()) || swapped || missing
 }
 
 /// How many letters to add, drop, replace or swap with the next to turn `a` into `b`, ignoring

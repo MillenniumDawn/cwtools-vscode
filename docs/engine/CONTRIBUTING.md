@@ -250,8 +250,8 @@ git -C cwtools-stellaris-config checkout --detach 355458b9ca29f2eeacbee1b0dd5684
 input revisions. To deliberately update it after reviewing a change, run
 `python3 scripts/guard.py stellaris --bless` and explain the changed diagnostics
 in the commit message. This pinned report has 56 mod diagnostics across all 26
-prescripted-country scripts and six rule-config warnings (CW603 and CW606); baseline
-rows keep diagnostic paths and messages, not source text. References provided by the
+prescripted-country scripts and twelve rule-config warnings (CW603, CW606 and CW607);
+baseline rows keep diagnostic paths and messages, not source text. References provided by the
 companion mods can remain unresolved because those mods are not part of this
 corpus.
 

@@ -118,7 +118,7 @@ fn extract_comment_value(comments: &[String], key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-fn parse_only_if_not_from_comments(comments: &[String]) -> Vec<String> {
+pub(crate) fn parse_only_if_not_from_comments(comments: &[String]) -> Vec<String> {
     if let Some(rhs) = find_directive(comments, "only_if_not") {
         if rhs.starts_with('{') && rhs.ends_with('}') {
             let inner = rhs.trim_matches(|c| c == '{' || c == '}');

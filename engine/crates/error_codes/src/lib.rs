@@ -826,6 +826,14 @@ pub const CW606_RULES_UNREADABLE_FIELD: ErrorCode = ErrorCode {
     message_template: "{}",
 };
 
+/// A name in the rules that leads nowhere, such as a subtype, an alias category or a scope that
+/// nothing defines, so a check is off without a word. The message is built at the emit site.
+pub const CW607_RULES_DEAD_NAME: ErrorCode = ErrorCode {
+    id: "CW607",
+    severity: ErrorSeverity::Warning,
+    message_template: "{}",
+};
+
 // ── The catalog as a list ──────────────────────────────
 //
 // The consts above are the definitions; this is the one enumeration of them,
@@ -936,6 +944,7 @@ catalog![
     CW604_RULES_SYNTAX_ERROR,
     CW605_RULES_MALFORMED_ALIAS,
     CW606_RULES_UNREADABLE_FIELD,
+    CW607_RULES_DEAD_NAME,
 ];
 
 #[cfg(test)]

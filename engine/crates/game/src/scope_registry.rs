@@ -35,6 +35,9 @@ pub struct ScopeRegistry {
     pub prefix_links: Vec<(String, ScopeLink)>,
 }
 
+/// The names that stand for any scope in every ruleset.
+pub const ANY_SCOPE_NAMES: [&str; 4] = ["any", "all", "none", "no_scope"];
+
 impl ScopeRegistry {
     pub fn name_of(&self, id: ScopeId) -> String {
         if id == SCOPE_ANY {
@@ -52,9 +55,9 @@ impl ScopeRegistry {
     #[inline]
     pub fn id_of(&self, name: &str) -> Option<ScopeId> {
         let trimmed = name.trim();
-        if trimmed.eq_ignore_ascii_case("any")
-            || trimmed.eq_ignore_ascii_case("all")
-            || trimmed.eq_ignore_ascii_case("none")
+        if ANY_SCOPE_NAMES
+            .iter()
+            .any(|any| trimmed.eq_ignore_ascii_case(any))
         {
             return Some(SCOPE_ANY);
         }
@@ -254,6 +257,9 @@ mod tests {
         let character = reg.id_of("character").expect("character resolves");
 
         assert_eq!(reg.id_of("Character"), Some(character));
+        for any in ["any", "All", "none", "no_scope"] {
+            assert_eq!(reg.id_of(any), Some(super::SCOPE_ANY), "{any}");
+        }
         assert!(reg.is_subscope_or_eq(character, country));
         let owner = reg.links.get("owner").expect("owner link resolves");
         assert_eq!(owner.target, Some(country));
