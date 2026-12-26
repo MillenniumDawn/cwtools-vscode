@@ -16,10 +16,29 @@ thing = {
         trigger = { has_war = bool }
         text = localisation
     }
-    ## cardinality = 0..1
+    ## cardinality = 0..inf
     tooltip = localisation
-    ## cardinality = 0..1
-    tooltip = { localization_key = localisation }
+    ## cardinality = 0..inf
+    tooltip = {
+        localization_key = localisation
+        ## cardinality = 0..inf
+        alias_name[bindable_loc] = alias_match_left[bindable_loc]
+    }
+    ## cardinality = 0..inf
+    alias_name[effect] = alias_match_left[effect]
+}
+alias[effect:custom_effect_tooltip] = localisation
+alias[effect:custom_effect_tooltip] = {
+    localization_key = localisation
+    ## cardinality = 0..inf
+    alias_name[bindable_loc] = alias_match_left[bindable_loc]
+}
+alias[bindable_loc:DAYS] = int
+alias[bindable_loc:scalar] = scalar
+alias[bindable_loc:scalar] = {
+    localization_key = localisation
+    ## cardinality = 0..inf
+    alias_name[bindable_loc] = alias_match_left[bindable_loc]
 }
 "#;
 
@@ -58,11 +77,34 @@ title = { trigger = { has_war = yes } text = a.t }";
 
 #[test]
 fn a_text_with_parameters_may_name_any_of_them() {
-    let body = "tooltip = { localization_key = a.t CHARACTER = someone DAYS = 5 }";
-    assert_eq!(findings(body, Game::Hoi4), Vec::<String>::new());
+    let block = "{ localization_key = a.t CHARACTER = someone DAYS = 5
+WHERE = { localization_key = b.t STATE = \"a state\" } }";
+    let body = format!("tooltip = {block}\ncustom_effect_tooltip = {block}");
+    assert_eq!(findings(&body, Game::Hoi4), Vec::<String>::new());
+}
+
+#[test]
+fn a_parameter_with_a_rule_of_its_own_is_checked_against_it() {
+    let body = "tooltip = { localization_key = a.t DAYS = five }";
+    assert_eq!(findings(body, Game::Hoi4), ["1 CW240"]);
+}
+
+const WITHOUT_KEY: &str = "tooltip = { localisation_key = a.t }
+custom_effect_tooltip = { localisation_key = a.t }
+tooltip = { localization_key = a.t WHERE = { localisation_key = b.t } }
+custom_effect_tooltip = { localization_key = a.t WHERE = { localisation_key = b.t } }";
+
+#[test]
+fn a_text_with_parameters_needs_its_key_at_every_depth() {
+    assert_eq!(
+        findings(WITHOUT_KEY, Game::Hoi4),
+        ["1 CW242", "2 CW242", "3 CW242", "4 CW242"]
+    );
 }
 
 #[test]
 fn other_games_keep_their_behaviour() {
-    assert_eq!(findings(MISTAKES, Game::Stellaris), Vec::<String>::new());
+    for mistakes in [MISTAKES, WITHOUT_KEY] {
+        assert_eq!(findings(mistakes, Game::Stellaris), Vec::<String>::new());
+    }
 }

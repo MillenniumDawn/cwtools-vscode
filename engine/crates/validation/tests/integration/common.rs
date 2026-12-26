@@ -13,7 +13,7 @@ use cwtools_rules::rules_types::{NewField, Options, RuleSet, RuleType};
 use cwtools_string_table::string_table::StringTable;
 use cwtools_validation::{
     FilePaths, InlineScripts, Prepared, ValidationError, build_scope_registry_arc,
-    validate_prepared,
+    subtype_membership_for_instance, validate_prepared,
 };
 
 /// What a test varies about one validation run. `Opts::DEFAULT` is the run
@@ -55,6 +55,25 @@ pub fn ruleset(cwt: &str) -> (StringTable, RuleSet) {
     let table = StringTable::new();
     let ruleset = ast_to_ruleset(&parse_string(cwt, &table), &table);
     (table, ruleset)
+}
+
+/// The index of a mod with these `(uri, path, script)` files and the base game loaded.
+pub fn indexed(ruleset: &RuleSet, table: &StringTable, files: &[(&str, &str, &str)]) -> TypeIndex {
+    let mut idx = TypeIndex::new();
+    for (uri, path, script) in files {
+        let collected = cwtools_index::collect_type_instances_with_subtypes(
+            ruleset,
+            &parse_string(script, table),
+            path,
+            table,
+            subtype_membership_for_instance,
+        );
+        idx.merge(uri, collected.instances);
+        idx.merge(uri, collected.subtype_instances);
+        idx.merge_derived(uri, collected.derived);
+    }
+    idx.complete = true;
+    idx
 }
 
 /// The one place a `Prepared` is spelled out. The registry is a parameter

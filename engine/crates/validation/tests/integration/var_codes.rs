@@ -6,9 +6,9 @@
 //!   by the project variable index.
 
 use cwtools_index::TypeIndex;
-use cwtools_validation::Game;
+use cwtools_validation::{Game, ValidationError};
 
-use super::common::{Opts, codes};
+use super::common::{Opts, codes, error_codes, validate};
 
 const FOO_FILE: Opts<'static> = Opts {
     path: "game/common/foo/test.txt",
@@ -358,6 +358,11 @@ alias[effect:while_loop] = {
 }
 ## scope = any
 alias[effect:use_var] = variable_field
+## scope = any
+alias[effect:check_variable] = {
+    ## cardinality = 1..inf
+    value[variable] = scalar
+}
 "#;
 
 #[test]
@@ -439,6 +444,107 @@ fn other_loop_variant_seeds_implicit_vars() {
         &with_index(&vars(&["my_existing_var"])),
     );
     assert!(!c.contains(&"CW246".to_string()), "got: {:?}", c);
+}
+
+#[test]
+fn loop_var_as_a_key_is_clean() {
+    let mut idx = vars(&["my_existing_var"]);
+    idx.complete = true;
+    let c = codes(
+        LOOP_RULES,
+        "foo = { for_each_loop = { array = my_arr value = my_elem check_variable = { my_elem > 1 } } }",
+        &with_index(&idx),
+    );
+    assert_eq!(c, Vec::<String>::new());
+}
+
+// ── Variables named by a key: `check_variable = { my_var > 1 }` ─────────────
+
+const KEY_RULES: &str = r#"
+types = { type[foo] = { path = "game/common/foo" } }
+values = { value[variable] = { num_days party_popularity@<ideology> sabotaged_<resource> } }
+foo = {
+    ## cardinality = 0..1
+    check_variable = {
+        ## cardinality = 1..inf
+        value[variable] = scalar
+    }
+    ## cardinality = 0..1
+    random_list = {
+        ## cardinality = 0..inf
+        int = { x = int }
+        ## cardinality = 0..inf
+        value[variable] = { x = int }
+    }
+}
+"#;
+
+/// The findings for `foo = { body }`, where only `my_var` and `area_@FROM` are set.
+fn key_findings(body: &str, base_game: bool) -> Vec<ValidationError> {
+    let mut idx = vars(&["my_var", "area_@FROM"]);
+    idx.complete = base_game;
+    let script = format!("foo = {{ {body} }}");
+    validate(KEY_RULES, &script, &with_index(&idx))
+}
+
+#[test]
+fn a_key_that_names_an_unset_variable_is_cw246() {
+    for body in [
+        "check_variable = { my_vra > 1 }",
+        "check_variable = { my_var > 1 my_vra < 5 }",
+        "check_variable = { \"my_vra\" > 1 }",
+        "check_variable = { ROOT.my_vra > 1 }",
+        "check_variable = { var:my_vra > 1 }",
+        "check_variable = { my_vra@FROM > 1 }",
+        "check_variable = { my_vra^0 > 1 }",
+        "random_list = { 5 = { x = 1 } my_vra = { x = 1 } }",
+    ] {
+        assert_eq!(error_codes(&key_findings(body, true)), ["CW246"], "{body}");
+        assert!(
+            key_findings(body, false).is_empty(),
+            "{body}, base game not loaded"
+        );
+    }
+}
+
+#[test]
+fn a_key_that_may_name_a_variable_is_clean() {
+    for name in [
+        "my_var",
+        "MY_VAR",
+        "\"my_var\"",
+        "ROOT.my_var",
+        "var:my_var",
+        "my_var@FROM",
+        "my_var^ROOT.my_vra",
+        "my_var?0",
+        "area_GER",
+        "num_days",
+        "global.num_days",
+        "GER.party_popularity@democratic",
+        "sabotaged_oil",
+        "0.5",
+        "$VAR$",
+        "my_vra_$TAG$",
+        "[Root.GetTag]_vra",
+        "event_target:my_target.my_vra",
+    ] {
+        for body in [
+            format!("check_variable = {{ {name} > 1 }}"),
+            format!("random_list = {{ {name} = {{ x = 1 }} }}"),
+        ] {
+            let found = key_findings(&body, true);
+            assert!(found.is_empty(), "{body}: {:?}", error_codes(&found));
+        }
+    }
+}
+
+#[test]
+fn an_unset_key_is_underlined_without_its_block() {
+    let found = key_findings("random_list = { my_vra = { x = 1 } }", true);
+    let start = "foo = { random_list = { ".len() as u16;
+    let ranges: Vec<_> = found.iter().map(|e| (e.col, e.end)).collect();
+    assert_eq!(ranges, [(start, Some((1, start + 6)))]);
 }
 
 // ── Issue #306: base-game variables must resolve in the LSP (#306) ───────────
@@ -567,7 +673,7 @@ fn keyed_variable_field_accepts_references_and_dynamic_values() {
     ] {
         let c = codes(
             BOUNDS_RULES,
-            &format!("foo = {{ key = {value} }}"),
+            &format!("@my_const = 1 foo = {{ key = {value} }}"),
             &with_index(&vars(&["my_var"])),
         );
         assert!(c.is_empty(), "dynamic {value}: {c:?}");

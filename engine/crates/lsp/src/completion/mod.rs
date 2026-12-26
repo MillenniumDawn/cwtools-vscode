@@ -8,8 +8,8 @@ mod scope_names;
 mod snippets;
 
 pub(crate) use builders::{
-    BuildFilter, apply_label_details, completions_from_rules_with, root_type_snippets,
-    value_rules_need_loc_keys,
+    BuildFilter, apply_label_details, completions_from_rules_with, constant_items,
+    root_type_snippets, value_rules_need_loc_keys, variable_names,
 };
 pub use builders::{
     ValueCompletionSets, completions_from_rules, expanded_modifier_scopes, value_completions,
@@ -19,9 +19,9 @@ pub(crate) use scope_names::loc_completions;
 
 pub use filter::{CONTEXT_CAP, CONTEXT_COMPLETE_THRESHOLD, prepare_context_items};
 pub(crate) use filter::{
-    anchor_items, best_matches, filter_by_token, sort_for_kind, subsequence_match,
+    anchor_items, anchor_names, best_matches, filter_by_token, sort_for_kind, subsequence_match,
 };
-pub(crate) use snippets::generate_node_snippet;
+pub(crate) use snippets::{generate_node_snippet, keep_typed_operator};
 
 #[cfg(test)]
 mod tests {
@@ -566,16 +566,12 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_root_type_snippets_path_match() {
-        let rs = bool_enum_ruleset();
-        let items = root_type_snippets(&rs, "events/test.txt");
-        let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
-        assert!(
-            labels.contains(&"my_type") || !labels.is_empty(),
-            "expected type items: {:?}",
-            labels
-        );
+    /// The blocks offered in an empty file at `path`.
+    fn root_items(rs: &RuleSet, path: &str) -> Option<Vec<CompletionItem>> {
+        let info = cwtools_info::InfoService::new();
+        let table = cwtools_string_table::string_table::StringTable::new();
+        let empty = cwtools_parser::parser::parse_string("", &table);
+        root_type_snippets(rs, &info, &table, &empty, path, (1, 0), "").map(|(items, _)| items)
     }
 
     #[test]
@@ -588,25 +584,14 @@ mod tests {
         rs.types.push(other);
         rs.reindex();
         let labels = |path| {
-            root_type_snippets(&rs, path)
-                .into_iter()
-                .map(|item| item.label)
-                .collect::<Vec<_>>()
+            let items = root_items(&rs, path).unwrap_or_default();
+            items.into_iter().map(|item| item.label).collect::<Vec<_>>()
         };
         assert_eq!(labels(r"DLC\pack/Events\OTHER.txt"), ["my_type", "other"]);
         assert_eq!(labels("events/a.txt"), ["my_type"]);
-        assert!(labels("events/sub/other.txt").is_empty());
-    }
-
-    #[test]
-    fn test_root_type_snippets_path_mismatch() {
-        let rs = bool_enum_ruleset();
-        let items = root_type_snippets(&rs, "common/foo.txt");
-        assert!(
-            items.is_empty(),
-            "should not offer types for wrong path, got: {:?}",
-            items.iter().map(|i| &i.label).collect::<Vec<_>>()
-        );
+        for no_type in ["events/sub/other.txt", "common/foo.txt"] {
+            assert!(root_items(&rs, no_type).is_none(), "{no_type}");
+        }
     }
 
     // ── #67: bool trigger alias must insert `key = ${yes/no}` ────────────────
@@ -788,6 +773,7 @@ mod tests {
                 modifier_keys: &HashSet::new(),
                 modifier_scopes: &Default::default(),
                 loc_keys: &HashSet::new(),
+                constants: &[],
             },
             None,
             "",
@@ -1540,7 +1526,9 @@ modifiers = {
             )
             .0,
         ));
-        snips.extend(snippet_texts(&root_type_snippets(&rs, "events/x.txt")));
+        snips.extend(snippet_texts(
+            &root_items(&rs, "events/x.txt").expect("a type"),
+        ));
 
         let rs = alias_effect_ruleset();
         snips.extend(snippet_texts(

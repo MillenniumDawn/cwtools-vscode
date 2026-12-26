@@ -1,3 +1,5 @@
+//! The quick fix that adds a missing localisation key, one at a time or all of a file's.
+
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};

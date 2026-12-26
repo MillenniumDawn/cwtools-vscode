@@ -62,7 +62,8 @@ fn findings(body: &str, game: Game, complete: bool) -> Vec<String> {
         modifier_keys: Some(&keys),
         ..Opts::DEFAULT
     };
-    validate(RULES, &format!("sample_idea = {{\n{body}\n}}\n"), &opts)
+    let script = format!("@my_const = 1\nsample_idea = {{\n{body}\n}}\n");
+    validate(RULES, &script, &opts)
         .iter()
         .map(|e| format!("{} {}", e.code.unwrap_or("-"), e.message))
         .collect()

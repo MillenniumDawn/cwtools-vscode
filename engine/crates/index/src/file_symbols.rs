@@ -36,11 +36,12 @@ impl FileSymbols {
         var_effects: Option<&HashSet<String>>,
         types: CollectedTypeInstances,
     ) -> Self {
+        let mut names = collect_variables_and_value_sets(ast, ruleset, table, var_effects);
+        collect_type_value_sets(ruleset, ast, logical_path, table, &mut names);
         let CollectedVariablesAndValueSets {
             variables,
-            mut value_sets,
-        } = collect_variables_and_value_sets(ast, ruleset, table, var_effects);
-        collect_type_value_sets(ruleset, ast, logical_path, table, &mut value_sets);
+            value_sets,
+        } = names;
         Self {
             types,
             variables,

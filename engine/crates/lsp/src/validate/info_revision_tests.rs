@@ -167,8 +167,7 @@ async fn closing_a_document_releases_its_overlay_region() {
 
 /// Between an edit and its debounced validation the stored AST belongs to the
 /// previous text. Handlers map positions with the new text, so they must get
-/// the new tree. Completion gets it too while it parses cleanly (#1794), and the
-/// stored one, tagged stale, once it does not.
+/// the new tree (#1794), also when the text is half typed and does not parse.
 #[tokio::test(flavor = "multi_thread")]
 async fn ast_for_matches_the_current_text_before_validation_catches_up() {
     let backend = idea_backend();
@@ -189,13 +188,6 @@ async fn ast_for_matches_the_current_text_before_validation_catches_up() {
         &backend.ast_for(&uri).expect("memoized ast")
     ));
 
-    let for_completion = backend.ast_snapshot_for(&uri).expect("current ast");
-    assert!(matches!(
-        for_completion.source,
-        crate::state::AstSource::FreshParse
-    ));
-    assert!(Arc::ptr_eq(&for_completion.ast, &current));
-
     // The validation of that version takes the same parse instead of making
     // a second one.
     let (_, validated) = backend
@@ -208,16 +200,15 @@ async fn ast_for_matches_the_current_text_before_validation_catches_up() {
         .await;
     assert!(Arc::ptr_eq(&validated.expect("script").ast, &current));
 
-    // Half-typed text that does not parse falls back to the last validated tree.
     backend
         .state
         .documents
         .lock()
         .change(&uri, 4, Arc::from("inserted = { }\nidea_a = {\nhalf = {"))
         .unwrap();
-    let stale = backend.ast_snapshot_for(&uri).expect("stored ast");
-    assert!(matches!(stale.source, crate::state::AstSource::StoredStale));
-    assert_eq!(stale.ast.root_children.len(), 1);
+    let half_typed = backend.ast_for(&uri).expect("current ast");
+    assert!(!half_typed.errors.is_empty());
+    assert_eq!(half_typed.root_children.len(), 2);
 }
 
 /// A request snapshots a document, the document closes, and the request's
@@ -1141,12 +1132,12 @@ async fn defined_variables_and_event_targets_bump_the_revision() {
     assert_ne!(revision(&backend), settled, "an @-var is an export");
     assert!(!fallback_cache_hits(&backend));
     assert!(
-        backend
+        !backend
             .state
             .info_service
             .read()
-            .variable_counts
-            .contains_key("@my_var")
+            .variable_definitions("@my_var")
+            .is_empty()
     );
 
     let settled = revision(&backend);
@@ -1203,9 +1194,9 @@ fn exports(
             .or_default()
             .push(cwtools_info::DefinedVariable {
                 name: name.to_string(),
-                namespace: None,
                 location,
                 value: None,
+                write: Default::default(),
             });
     }
     file
@@ -1469,6 +1460,12 @@ fn export_tokens_equal_the_tokens_a_document_stores_for_the_name() {
             "\u{422}\u{415}\u{421}\u{422}_\u{418}\u{43c}\u{44f}",
             "\u{442}\u{435}\u{441}\u{442}_\u{438}\u{43c}\u{44f}",
         ),
+        ("\"quoted_name\"", "quoted_name"),
+        ("event_target:My_Target.owner", "my_target"),
+        ("my_flag@ROOT", "my_flag"),
+        ("ROOT.my_array^0", "GER.my_array"),
+        ("area_GER", "area_@ROOT"),
+        ("7", "7"),
     ] {
         let parsed = parse_string(
             &format!("key = {{ ref = {in_document} }}"),
@@ -1750,4 +1747,15 @@ async fn watched_loc_validation_is_profiled_once_and_only_as_a_loc_stage() {
     // A localisation file is neither indexed as script nor run through the rule engine.
     assert!(log.named("index_parsed_file").is_empty());
     assert!(log.named("validate_prepared").is_empty());
+}
+
+/// A button added to a `.gui` file has to reach the open scripted GUI that handles its click.
+#[test]
+fn a_scripted_gui_stores_the_elements_its_events_belong_to() {
+    let table = cwtools_string_table::string_table::StringTable::new();
+    let script = "scripted_gui = { my_gui = { effects = { My_Button_right_click = { } } } }";
+    let tokens = collect_doc_tokens(&parse_string(script, &table), &table, &[]);
+    for element in ["My_Button_right", "my_button"] {
+        assert!(tokens.contains(&name_token_hash(element)), "{element}");
+    }
 }

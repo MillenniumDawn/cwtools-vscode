@@ -79,6 +79,9 @@ alias[effect:listed_list] = {
 alias[effect:clr_country_flag] = value[country_flag]
 alias[effect:clr_state_flag] = value[state_flag]
 alias[effect:modify_country_flag] = { flag = value[country_flag] value = int }
+alias[effect:clear_array] = value[array]
+alias[effect:is_in_array] = { value[array] = scalar }
+alias[effect:is_in_array] = { array = value[array] value = scalar }
 alias[effect:declare_war_on] = {
     target = enum[country_tags]
     target = scope[country]
@@ -104,6 +107,7 @@ alias[effect:stats] = {
     ## cardinality = 0..inf
     enum[unit_category] = { x = float }
 }
+values = { value[array] = { enemies } }
 scripted_effect = { alias_name[effect] = alias_match_left[effect] }
 "#;
 
@@ -150,6 +154,11 @@ fn index() -> TypeIndex {
     idx.value_set_values.merge_file(
         "file://flags.txt",
         HashMap::from([("country_flag".to_string(), flags.to_vec())]),
+    );
+    let arrays = ["my_array", "global.members", "targets_", "list_[TYPE]"].map(String::from);
+    idx.value_set_values.merge_file(
+        "file://arrays.txt",
+        HashMap::from([("array".to_string(), arrays.to_vec())]),
     );
     idx.value_set_values
         .merge_file("file://tokens.txt", names("advisor_token", "my_advisor"));
@@ -240,7 +249,7 @@ set_owner = prev
 set_owner = PREV.OWNER
 set_owner = GER.my_state
 set_owner = var:nobody
-set_owner = event_target:nobody
+set_owner = event_target:my_target
 set_owner = nobody@GER
 set_owner = $TAG$
 set_owner = [Root.GetTag]"#;
@@ -257,13 +266,19 @@ fn words_are_not_looked_up_as_countries_without_the_base_game_or_in_other_games(
 
 const NEVER_SET: &str = "clr_country_flag = my_flagg
 clr_country_flag = other_@FROM
-modify_country_flag = { flag = nope value = 1 }";
+modify_country_flag = { flag = nope value = 1 }
+clear_array = my_arrray
+clear_array = ROOT.others_@FROM
+is_in_array = { global.memberz = 1 }
+is_in_array = { array = global.memberz value = 1 }";
 
 #[test]
-fn flags_that_nothing_sets_are_reported() {
+fn flags_that_nothing_sets_and_arrays_that_nothing_fills_are_reported() {
     assert_eq!(
         findings(NEVER_SET, Game::Hoi4, &index()),
-        ["1 CW296", "2 CW296", "3 CW296"]
+        [
+            "1 CW296", "2 CW296", "3 CW296", "4 CW298", "5 CW298", "6 CW298", "7 CW298"
+        ]
     );
 }
 
@@ -285,7 +300,38 @@ clr_state_flag = no_state_flag_is_indexed"#;
 }
 
 #[test]
-fn flags_are_not_checked_without_the_base_game_or_in_other_games() {
+fn arrays_that_something_may_fill_pass() {
+    let body = r#"clear_array = my_array
+clear_array = "MY_ARRAY"
+clear_array = ROOT.my_array
+clear_array = var:my_target.my_array@FROM
+clear_array = my_array^ROOT.my_index
+clear_array = my_arrayGER
+clear_array = global.members
+clear_array = members
+clear_array = targets_@PREV
+clear_array = targets_GER
+clear_array = PREV.enemies
+clear_array = my_state
+clear_array = list_armor
+clear_array = [Root.GetTag]_array
+clear_array = $ARRAY$
+is_in_array = { my_array = 1 }
+is_in_array = { ROOT.my_array@FROM = 1 }
+is_in_array = { array = global.members value = 1 }"#;
+    assert_eq!(findings(body, Game::Hoi4, &index()), Vec::<String>::new());
+
+    let mut idx = index();
+    idx.value_set_values.remove_file("file://arrays.txt");
+    assert_eq!(
+        findings("clear_array = nope", Game::Hoi4, &idx),
+        Vec::<String>::new(),
+        "no arrays are known"
+    );
+}
+
+#[test]
+fn flags_and_arrays_are_not_checked_without_the_base_game_or_in_other_games() {
     let mut idx = index();
     idx.complete = false;
     assert!(findings(NEVER_SET, Game::Hoi4, &idx).is_empty());
@@ -355,7 +401,8 @@ category_or_idea = { cat_air my_idea }
 other_lists = { anything }
 tag_list = { ZZZ }
 province_list = { 999 "999" }
-listed_list = { cat_listed }"#;
+listed_list = { cat_listed }
+@category = cat_air"#;
     assert_eq!(findings(body, Game::Hoi4, &index()), Vec::<String>::new());
 }
 

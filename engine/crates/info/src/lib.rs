@@ -1,7 +1,11 @@
+//! What the editor knows about the mod's symbols: definitions, uses, variables and event targets.
+//! [`FileCollector`] reads one file without touching shared state, [`InfoService`] merges the result.
+
 // stripped to WHY-only — see git history for full docs
 use cwtools_parser::ast::{Arena, Child, ParsedFile, Value};
 use cwtools_rules::rules_types::RuleSet;
 use cwtools_string_table::string_table::StringTable;
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
@@ -10,203 +14,80 @@ pub use cwtools_index::*;
 
 mod position;
 mod references;
+mod use_index;
 
-pub use position::{PositionElement, ReferenceHint, element_at_position, position_is_on_key};
-use references::{
-    AliasKeyCache, CollectedRef, FileAliasSites, TypeRefRule, build_schema_keys,
-    build_type_ref_keys, candidate_ref, classify_alias_key_sites, collect_alias_key_candidates,
-    collect_type_ref_uses,
+pub use position::{
+    PositionElement, ReferenceHint, element_at_position, leaf_at_position, position_is_on_key,
 };
 pub use references::{
-    IndexedUseSite, ReferenceIndex, TypePatternAlias, UseSite, build_type_patterns,
-    key_matches_type_pattern, type_ref_key_locations, value_location,
+    IndexedUseSite, TypePatternAlias, UseSite, build_type_patterns, name_in_type_pattern,
+    outermost_block_type, type_ref_locations,
 };
-
-/// Entry points for this crate's `benches/`, which link it as an external crate
-/// and so see only `pub` items. Not an API for anyone else, which is why it is
-/// `doc(hidden)`. `merge` costs tens of nanoseconds per site, so the bench
-/// drives the index directly rather than through `index_file_with_path`, where
-/// parsing and the rest of indexing would hide it (#866).
-#[doc(hidden)]
-pub mod bench_support {
-    use std::collections::{HashMap, HashSet};
-    use std::sync::Arc;
-
-    use cwtools_parser::ast::ParsedFile;
-    use cwtools_rules::rules_types::RuleSet;
-    use cwtools_string_table::string_table::StringTable;
-
-    use crate::references::{
-        AliasKeyCache, CollectedRef, TypeRefRule, build_schema_keys, build_type_ref_keys,
-        classify_alias_key_sites, collect_alias_key_candidates, collect_type_ref_uses,
-    };
-    use crate::{ReferenceIndex, SourceLocation, TypeIndex, TypePatternAlias, build_type_patterns};
-
-    /// One file's references to a single type, ready for [`merge`].
-    #[derive(Clone)]
-    pub struct Refs(Vec<CollectedRef>);
-
-    impl Refs {
-        pub fn new(ref_type: &str, names: impl IntoIterator<Item = String>) -> Self {
-            let ref_type: Arc<str> = Arc::from(ref_type);
-            let at = SourceLocation {
-                line: 1,
-                col: 0,
-                end: (1, 0),
-            };
-            Self(
-                names
-                    .into_iter()
-                    .map(|name| CollectedRef {
-                        ref_type: Arc::clone(&ref_type),
-                        name,
-                        key: at,
-                        value: at,
-                    })
-                    .collect(),
-            )
-        }
-    }
-
-    pub struct FileCollectors {
-        type_refs: HashMap<String, Vec<TypeRefRule>>,
-        schema_keys: HashSet<String>,
-        patterns: Vec<TypePatternAlias>,
-        alias_cache: AliasKeyCache,
-    }
-
-    impl FileCollectors {
-        pub fn new(ruleset: &RuleSet) -> Self {
-            Self {
-                type_refs: build_type_ref_keys(ruleset),
-                schema_keys: build_schema_keys(ruleset),
-                patterns: build_type_patterns(ruleset),
-                alias_cache: AliasKeyCache::default(),
-            }
-        }
-
-        pub fn type_refs(
-            &self,
-            ast: &ParsedFile,
-            table: &StringTable,
-            ruleset: &RuleSet,
-            logical_path: &str,
-        ) -> Refs {
-            let mut refs = Vec::new();
-            collect_type_ref_uses(
-                ast,
-                table,
-                &self.type_refs,
-                ruleset,
-                logical_path,
-                &mut refs,
-            );
-            Refs(refs)
-        }
-
-        pub fn replace_alias_candidates(
-            &mut self,
-            uri: &str,
-            ast: &ParsedFile,
-            table: &StringTable,
-        ) -> usize {
-            let mut candidates = Vec::new();
-            collect_alias_key_candidates(
-                &ast.root_children,
-                &ast.arena,
-                table,
-                &self.schema_keys,
-                &mut candidates,
-            );
-            self.alias_cache
-                .merge_file(uri, candidates, &self.patterns)
-                .len()
-        }
-
-        pub fn alias_refs(&self, uri: &str, type_index: &TypeIndex) -> Refs {
-            Refs(classify_alias_key_sites(
-                self.alias_cache.sites(uri),
-                uri,
-                &self.patterns,
-                type_index,
-            ))
-        }
-
-        pub fn alias_summary(&self, uri: &str) -> String {
-            let sites = self.alias_cache.sites(uri);
-            let keys: HashSet<_> = sites.iter().map(|site| site.key.as_str()).collect();
-            let mut pairs = 0;
-            let mut distinct = HashSet::new();
-            for site in sites {
-                for pattern in &self.patterns {
-                    if let Some(middle) =
-                        crate::references::strip_affix(&site.key, &pattern.prefix, &pattern.suffix)
-                    {
-                        pairs += 1;
-                        distinct.insert((&*pattern.type_name, middle.to_ascii_lowercase()));
-                    }
-                }
-            }
-            format!(
-                "{} sites, {} distinct keys, {} patterns, {pairs} matched pairs, {} distinct pairs",
-                sites.len(),
-                keys.len(),
-                self.patterns.len(),
-                distinct.len(),
-            )
-        }
-    }
-
-    pub fn merge(index: &mut ReferenceIndex, file_uri: &str, refs: Refs) {
-        index.merge(file_uri, refs.0);
-    }
-
-    pub fn remove_file(index: &mut ReferenceIndex, file_uri: &str) {
-        index.remove_file(file_uri);
-    }
-}
+use references::{
+    TypeRefRule, build_schema_keys, build_type_ref_keys, collect_key_uses, collect_type_ref_uses,
+};
+pub use use_index::FileUses;
+use use_index::{NameUses, UseCollector, UseIndex};
 
 #[derive(Debug, Clone, Default)]
 pub struct FileInfo {
-    pub type_definitions: HashMap<String, Vec<SourceLocation>>,
-    pub type_references: HashMap<String, Vec<SourceLocation>>,
     pub defined_variables_ns: HashMap<String, Vec<DefinedVariable>>,
     pub defined_variables: HashMap<String, SourceLocation>,
     pub saved_event_targets_detailed: Vec<SavedEventTarget>,
     pub saved_event_targets: HashSet<String>,
-    pub inline_scripts: HashMap<String, SourceLocation>,
     pub export_instances_hash: u64,
     pub export_loc_registry_hash: u64,
     pub export_instance_names: HashSet<String>,
+    pub uses: Arc<FileUses>,
 }
 
-/// One definition of a variable, as `find_variable_definitions` answers it:
-/// the file and where in it. The value stays in that file's
-/// `defined_variables_ns`, so it is stored once; `variable_values` reads it
-/// back through the file record.
+/// One definition of a variable: the file, where in it and how. The value stays
+/// in that file's `defined_variables_ns`, so it is stored once;
+/// `variable_values` reads it back through the file record.
 #[derive(Debug, Clone)]
-struct VariableDef {
-    uri: Arc<str>,
-    location: SourceLocation,
+pub struct VariableDef {
+    pub uri: Arc<str>,
+    pub location: SourceLocation,
+    pub write: VariableWrite,
+    /// The array entry it writes: see [`array_entry`].
+    entry: Option<u16>,
+}
+
+/// Write to `key` what `variable_defs` files a variable under. `ROOT.x`,
+/// `global.x`, `x^0` and `x@GER` are all `x`; a constant keeps its `@`.
+fn variable_key_into(name: &str, key: &mut String) {
+    if name.starts_with('@') {
+        key.clear();
+        key.extend(name.chars().map(|c| c.to_ascii_lowercase()));
+    } else {
+        VarIndex::normalize_into(name, key);
+    }
+}
+
+fn variable_key(name: &str) -> String {
+    let mut key = String::new();
+    variable_key_into(name, &mut key);
+    key
+}
+
+/// The entry of an array that `name` spells out: 2 in `ROOT.x^2`, none in `x^i`.
+fn array_entry(name: &str) -> Option<u16> {
+    name.split_once('^')?.1.parse().ok()
 }
 
 pub struct InfoService {
     pub files: HashMap<String, FileInfo>,
-    pub all_type_defs: HashMap<String, Vec<(String, SourceLocation)>>,
     pub type_index: Arc<TypeIndex>,
     pub event_target_counts: HashMap<String, usize>,
     pub variable_counts: HashMap<String, usize>,
-    /// Lower-cased variable name → every definition in the workspace, so a
-    /// hover or goto on a variable is one lookup rather than a scan of every
-    /// file's `defined_variables_ns` (#872). Maintained next to
-    /// `variable_counts` in `index_file_with_precomputed_instances` and
-    /// `clear_file`.
+    /// [`variable_key`] → every definition in the workspace, so a hover or goto
+    /// on a variable is one lookup rather than a scan of every file's
+    /// `defined_variables_ns` (#872). Maintained next to `variable_counts` in
+    /// `index_file_with_precomputed_instances` and `clear_file`.
     variable_defs: HashMap<String, Vec<VariableDef>>,
-    pub inline_script_counts: HashMap<String, usize>,
     var_effects: Arc<HashSet<String>>,
-    pub reference_index: ReferenceIndex,
-    pub alias_key_index: ReferenceIndex,
-    alias_key_cache: AliasKeyCache,
+    /// Finds the `uses` of `files` by name.
+    uses: UseIndex,
     collector: OnceLock<Arc<FileCollector>>,
 }
 
@@ -228,8 +109,6 @@ pub struct CollectedFile {
     uri: String,
     info: FileInfo,
     symbols: FileSymbols,
-    type_refs: Vec<CollectedRef>,
-    alias_sites: FileAliasSites,
 }
 
 impl FileCollector {
@@ -256,9 +135,8 @@ impl FileCollector {
     ) -> CollectedFile {
         let mut info = FileInfo::default();
 
-        let type_names = ruleset.type_by_name();
         for child in &ast.root_children {
-            InfoService::index_child_heuristic(child, &ast.arena, table, type_names, &mut info);
+            InfoService::collect_names(child, &ast.arena, table, &mut info);
         }
 
         let mut symbols = FileSymbols::collect(
@@ -280,9 +158,17 @@ impl FileCollector {
                 .wrapping_add(mix_export_symbol(&["g", &name.to_ascii_lowercase()]));
         }
 
-        info.export_instances_hash = hash_instance_exports(&symbols.types.instances);
-        info.export_instance_names = symbols
-            .types
+        // A name that only changes its subtypes gets other warnings in other files too.
+        let types = &symbols.types;
+        info.export_instances_hash = hash_instance_exports(&types.instances)
+            .wrapping_add(hash_instance_exports(&types.subtype_instances));
+        for member in &types.derived.inherited {
+            let parts = ["i", &member.subtype, &member.name, &member.via_name];
+            info.export_instances_hash = info
+                .export_instances_hash
+                .wrapping_add(mix_export_symbol(&parts));
+        }
+        info.export_instance_names = types
             .instances
             .values()
             .flat_map(|v| v.iter())
@@ -294,9 +180,9 @@ impl FileCollector {
             .iter()
             .map(|(name, loc)| DefinedVariable {
                 name: name.clone(),
-                namespace: None,
                 location: *loc,
                 value: None,
+                write: VariableWrite::CONSTANT,
             })
             .collect();
         info.defined_variables_ns =
@@ -321,27 +207,7 @@ impl FileCollector {
                 .map(|e| e.name.clone()),
         );
 
-        let mut type_refs = Vec::new();
-        if !self.type_ref_keys.is_empty() {
-            collect_type_ref_uses(
-                ast,
-                table,
-                &self.type_ref_keys,
-                ruleset,
-                logical_path,
-                &mut type_refs,
-            );
-        }
-
-        let mut candidates = Vec::new();
-        collect_alias_key_candidates(
-            &ast.root_children,
-            &ast.arena,
-            table,
-            &self.schema_keys,
-            &mut candidates,
-        );
-        let alias_sites = FileAliasSites::new(uri, candidates, &self.type_patterns);
+        info.uses = Arc::new(self.collect_uses(uri, ast, table, ruleset, logical_path));
 
         symbols.provinces =
             cwtools_validation::per_game::hoi4::collect_province_list(ast, table, logical_path);
@@ -351,9 +217,43 @@ impl FileCollector {
             uri: uri.to_string(),
             info,
             symbols,
-            type_refs,
-            alias_sites,
         }
+    }
+
+    fn collect_uses(
+        &self,
+        uri: &str,
+        ast: &ParsedFile,
+        table: &StringTable,
+        ruleset: &RuleSet,
+        logical_path: &str,
+    ) -> FileUses {
+        let mut uses = UseCollector::default();
+        collect_type_ref_uses(
+            ast,
+            table,
+            &self.type_ref_keys,
+            ruleset,
+            logical_path,
+            &mut uses,
+        );
+        collect_key_uses(
+            &ast.root_children,
+            &ast.arena,
+            table,
+            &self.schema_keys,
+            &mut uses,
+        );
+        uses.finish(uri)
+    }
+}
+
+/// What other files call a variable: `x` for `ROOT.x`, `x@GER` and `x^0`. A constant keeps its `@`.
+fn variable_as_read(name: &str) -> Cow<'_, str> {
+    if name.starts_with('@') || !name.contains(['.', ':', '@', '?', '^']) {
+        Cow::Borrowed(name)
+    } else {
+        Cow::Owned(VarIndex::normalize(name))
     }
 }
 
@@ -367,16 +267,12 @@ impl InfoService {
     pub fn new() -> Self {
         Self {
             files: HashMap::new(),
-            all_type_defs: HashMap::new(),
             type_index: Arc::new(TypeIndex::new()),
             event_target_counts: HashMap::new(),
             variable_counts: HashMap::new(),
             variable_defs: HashMap::new(),
-            inline_script_counts: HashMap::new(),
             var_effects: Arc::default(),
-            reference_index: ReferenceIndex::default(),
-            alias_key_index: ReferenceIndex::default(),
-            alias_key_cache: AliasKeyCache::default(),
+            uses: UseIndex::default(),
             collector: OnceLock::new(),
         }
     }
@@ -384,20 +280,17 @@ impl InfoService {
     pub fn update_ruleset_data(&mut self, effects: HashSet<String>) {
         self.var_effects = Arc::new(effects);
         self.collector = OnceLock::new();
-        self.alias_key_cache = AliasKeyCache::default();
-        self.alias_key_index = ReferenceIndex::default();
     }
 
     pub fn profile_summary(&self) -> String {
         let cross_file: usize = self.type_index.map().values().map(|v| v.len()).sum();
         format!(
-            "info: {} files | type_index {} instances / {} types | {} vars | {} targets | {} type_defs",
+            "info: {} files | type_index {} instances / {} types | {} vars | {} targets",
             self.files.len(),
             cross_file,
             self.type_index.map().len(),
             self.variable_counts.len(),
             self.event_target_counts.len(),
-            self.all_type_defs.len(),
         )
     }
 
@@ -470,8 +363,8 @@ impl InfoService {
     /// the file's definitions with base-game provenance, so they resolve but
     /// never count as workspace definitions (a parent mod, #786).
     ///
-    /// Returns `false`, and merges nothing, when [`update_ruleset_data`]
-    /// (Self::update_ruleset_data) ran since `collected` was built: its data
+    /// Returns `false`, and merges nothing, when
+    /// [`update_ruleset_data`](Self::update_ruleset_data) ran since `collected` was built: its data
     /// belongs to the previous ruleset, so the caller collects the file again.
     pub fn merge_collected_file(&mut self, collected: CollectedFile, base_game: bool) -> bool {
         let current = self
@@ -486,125 +379,41 @@ impl InfoService {
 
     fn merge_current(&mut self, collected: CollectedFile, base_game: bool) {
         let CollectedFile {
-            collector,
+            collector: _,
             uri,
             info,
             symbols,
-            type_refs,
-            alias_sites,
         } = collected;
         let uri = uri.as_str();
 
         Arc::make_mut(&mut self.type_index).merge_file_symbols(uri, symbols, base_game);
 
-        for (type_name, locs) in &info.type_definitions {
-            self.all_type_defs
-                .entry(type_name.clone())
-                .or_default()
-                .extend(locs.iter().map(|l| (uri.to_string(), *l)));
-        }
         for et in &info.saved_event_targets {
             *self.event_target_counts.entry(et.clone()).or_insert(0) += 1;
         }
         let uri_arc: Arc<str> = Arc::from(uri);
         for (ns, vars) in &info.defined_variables_ns {
             for v in vars {
-                *self.variable_counts.entry(v.name.clone()).or_insert(0) += 1;
                 self.variable_defs
-                    .entry(v.name.to_ascii_lowercase())
+                    .entry(variable_key(&v.name))
                     .or_default()
                     .push(VariableDef {
                         uri: Arc::clone(&uri_arc),
                         location: v.location,
+                        write: v.write,
+                        entry: array_entry(&v.name),
                     });
-                if ns != "@" {
+                if ns == "variable" {
+                    *self.variable_counts.entry(v.name.clone()).or_insert(0) += 1;
                     Arc::make_mut(&mut self.type_index)
                         .var_index
                         .add_name(&v.name);
                 }
             }
         }
-        for script in info.inline_scripts.keys() {
-            *self.inline_script_counts.entry(script.clone()).or_insert(0) += 1;
-        }
 
-        self.reference_index.merge(uri, type_refs);
-
-        // Classify before the cache takes the matches. `collector` built them,
-        // so its patterns are the list their indices belong to.
-        let alias_refs = alias_sites.classify(&collector.type_patterns, &self.type_index);
-        let candidate_names = self.alias_key_cache.merge_prepared(alias_sites);
-        for (type_name, lower_name) in candidate_names {
-            if !self.type_index.contains(&type_name, &lower_name)
-                && self
-                    .type_index
-                    .has_pending_instance_name_change(&type_name, &lower_name)
-            {
-                self.type_index
-                    .mark_instance_name_dirty(&type_name, lower_name);
-            }
-        }
-        self.alias_key_index.remove_file(uri);
-        self.alias_key_index.merge(uri, alias_refs);
-
+        self.uses.add(&info.uses);
         self.files.insert(uri.to_string(), info);
-    }
-
-    pub fn rebuild_alias_key_index(&mut self, ruleset: &RuleSet) {
-        self.alias_key_index = ReferenceIndex::default();
-        let collector = self.file_collector(ruleset);
-        let classified = self
-            .alias_key_cache
-            .classify_all(&collector.type_patterns, &self.type_index);
-        for (file, refs) in classified {
-            self.alias_key_index.merge(file, refs);
-        }
-        // A full rebuild covers every name that was still pending.
-        self.type_index.take_instance_name_changes();
-    }
-
-    /// Reclassify only the alias references whose candidate keys carry an
-    /// instance name that entered or left the index since the last refresh.
-    /// The reverse site map keeps the work proportional to those candidates,
-    /// not to the workspace. Returns the candidate sites visited, or `None`
-    /// when no name was pending.
-    pub fn refresh_alias_key_names(&mut self, ruleset: &RuleSet) -> Option<usize> {
-        let changes = self.type_index.take_instance_name_changes();
-        if changes.is_empty() {
-            return None;
-        }
-        let collector = self.file_collector(ruleset);
-        let patterns = collector.type_patterns.as_slice();
-        let mut refs_by_file: HashMap<Arc<str>, Vec<CollectedRef>> = HashMap::new();
-        let mut visited = 0;
-        for (type_name, name) in &changes {
-            self.alias_key_index.remove_name(type_name, name);
-            let candidates = self.alias_key_cache.candidates_for(type_name, name);
-            visited += candidates.len();
-            if !self.type_index.contains(type_name, name) {
-                continue;
-            }
-            for candidate in candidates {
-                let Some(site) = self
-                    .alias_key_cache
-                    .site(&candidate.file, candidate.site_index)
-                else {
-                    continue;
-                };
-                if let Some(reference) =
-                    candidate_ref(&self.type_index, patterns, type_name, name, candidate, site)
-                {
-                    refs_by_file
-                        .entry(Arc::clone(&candidate.file))
-                        .or_default()
-                        .push(reference);
-                }
-            }
-        }
-        for (file, refs) in refs_by_file {
-            self.alias_key_index.merge(&file, refs);
-        }
-        Some(visited)
     }
 
     pub fn export_fingerprint(&self, uri: &str) -> u64 {
@@ -622,17 +431,28 @@ impl InfoService {
         for et in &fi.saved_event_targets {
             acc = acc.wrapping_add(mix_export_symbol(&["e", et]));
         }
+        for (set, name) in self.collected_values(uri) {
+            acc = acc.wrapping_add(mix_export_symbol(&["c", set, name]));
+        }
         acc
     }
 
-    /// Fingerprint references, alias-key sites and definition positions for
+    /// Fingerprint the references in a file and the positions of its definitions, for
     /// CodeLens refreshes.
     pub fn reference_fingerprint(&self, uri: &str) -> u64 {
         use std::hash::{Hash, Hasher};
 
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        self.reference_index.file_fingerprint(uri).hash(&mut hasher);
-        self.alias_key_index.file_fingerprint(uri).hash(&mut hasher);
+        for IndexedUseSite {
+            type_name,
+            name,
+            site,
+            ..
+        } in self.file_reference_sites(uri)
+        {
+            let [key, value] = [site.key, site.value].map(|at| (at.line, at.col));
+            (type_name, name, key, value).hash(&mut hasher);
+        }
         for (type_name, instance) in self.type_index.instances_in_file(uri) {
             (
                 type_name,
@@ -645,25 +465,93 @@ impl InfoService {
         hasher.finish()
     }
 
-    /// References contributed by one parsed file, including references found
-    /// through concrete type-reference rules and alias-key patterns.
-    pub fn file_reference_sites(&self, uri: &str) -> Vec<IndexedUseSite> {
-        let mut sites = self.reference_index.file_references(uri);
-        sites.extend(
-            self.alias_key_index
-                .file_references(uri)
-                .into_iter()
-                .map(|mut site| {
-                    site.case_insensitive = true;
-                    site
-                }),
-        );
-        sites
+    /// Where files use the instance `name` of `type_name`, without the places that
+    /// define it. Values come first, in the order the files were indexed, then keys.
+    pub fn uses_of<'a>(
+        &'a self,
+        type_name: &'a str,
+        name: &'a str,
+    ) -> impl Iterator<Item = UseSite> + 'a {
+        let values = self
+            .uses
+            .named(name)
+            .filter(move |uses| uses.kind == Some(type_name) && uses.name == name)
+            .flat_map(NameUses::sites);
+        let keys = self
+            .type_index
+            .contains(type_name, name)
+            .then(|| self.keys_naming(type_name, name))
+            .into_iter()
+            .flatten()
+            .flat_map(move |(pattern, uses)| self.key_uses(pattern, name, uses));
+        values.chain(keys)
     }
 
-    /// Classify references from an accepted open-buffer AST using the current
-    /// ruleset and type index. This deliberately avoids a workspace file index:
-    /// a scan may have reindexed the on-disk version of this URI instead.
+    /// The keys that name `name` in any case, if `type_name` has such an instance.
+    fn keys_naming<'a>(
+        &'a self,
+        type_name: &'a str,
+        name: &'a str,
+    ) -> impl Iterator<Item = (&'a TypePatternAlias, NameUses<'a>)> {
+        self.type_patterns()
+            .iter()
+            .filter(move |pattern| *pattern.type_name == *type_name)
+            .flat_map(move |pattern| {
+                self.uses
+                    .named(&pattern.key_for(name))
+                    .filter(|uses| uses.kind.is_none() && pattern.name_in(uses.name).is_some())
+                    .map(move |uses| (pattern, uses))
+            })
+    }
+
+    /// The uses of a key as the instance `name`, which `pattern` finds in it, without
+    /// those that define the instance.
+    fn key_uses<'a>(
+        &'a self,
+        pattern: &'a TypePatternAlias,
+        name: &'a str,
+        uses: NameUses<'a>,
+    ) -> impl Iterator<Item = UseSite> + 'a {
+        uses.sites()
+            .filter(move |UseSite { file, key, .. }| {
+                !self
+                    .type_index
+                    .is_instance_at(&pattern.type_name, file, name, key.line, key.col)
+            })
+            .map(|site| UseSite {
+                value: pattern.name_location(site.key),
+                ..site
+            })
+    }
+
+    fn type_patterns(&self) -> &[TypePatternAlias] {
+        self.collector
+            .get()
+            .map_or(&[], |collector| &collector.type_patterns)
+    }
+
+    /// Whether an instance name that came or went since the last call is a key in some
+    /// file. The references an open buffer keeps are out of date then.
+    pub fn take_key_name_changes(&self) -> bool {
+        let changes = self.type_index.take_instance_name_changes();
+        changes.iter().any(|(type_name, names)| {
+            names
+                .iter()
+                .any(|name| self.keys_naming(type_name, name).next().is_some())
+        })
+    }
+
+    /// The references in one indexed file.
+    pub fn file_reference_sites(&self, uri: &str) -> Vec<IndexedUseSite> {
+        self.files
+            .get(uri)
+            .map(|file| self.reference_sites(&file.uses))
+            .unwrap_or_default()
+    }
+
+    /// The references in an accepted open-buffer AST under the current ruleset and
+    /// type index. This deliberately avoids the workspace file index: a scan may have
+    /// reindexed the on-disk version of this URI instead.
     pub fn file_reference_sites_for_ast(
         &self,
         uri: &str,
@@ -673,87 +561,76 @@ impl InfoService {
         logical_path: &str,
     ) -> Vec<IndexedUseSite> {
         let collector = self.file_collector(ruleset);
-        let mut type_refs = Vec::new();
-        collect_type_ref_uses(
-            ast,
-            table,
-            &collector.type_ref_keys,
-            ruleset,
-            logical_path,
-            &mut type_refs,
-        );
-        let mut sites: Vec<IndexedUseSite> = type_refs
-            .into_iter()
-            .map(|reference| IndexedUseSite {
-                type_name: reference.ref_type.to_string(),
-                name: reference.name,
-                case_insensitive: false,
-                site: UseSite {
-                    file: Arc::from(uri),
-                    key: reference.key,
-                    value: reference.value,
-                },
-            })
-            .collect();
-
-        let mut candidates = Vec::new();
-        collect_alias_key_candidates(
-            &ast.root_children,
-            &ast.arena,
-            table,
-            &collector.schema_keys,
-            &mut candidates,
-        );
-        let alias_refs =
-            classify_alias_key_sites(&candidates, uri, &collector.type_patterns, &self.type_index);
-        sites.extend(alias_refs.into_iter().map(|reference| IndexedUseSite {
-            type_name: reference.ref_type.to_string(),
-            name: reference.name,
-            case_insensitive: true,
-            site: UseSite {
-                file: Arc::from(uri),
-                key: reference.key,
-                value: reference.value,
-            },
-        }));
-        sites
+        self.reference_sites(&collector.collect_uses(uri, ast, table, ruleset, logical_path))
     }
 
-    /// Every instance, variable and saved event target name `uri` exports, as stored and with
-    /// repeats. Instance names are already lowercase; the others keep their spelling, so fold
-    /// case before comparing. Borrows the index so a before/after snapshot allocates no names.
+    fn reference_sites(&self, uses: &FileUses) -> Vec<IndexedUseSite> {
+        let mut found = Vec::new();
+        for uses in uses.groups() {
+            if let Some(kind) = uses.kind {
+                found.extend(uses.sites().map(|site| IndexedUseSite {
+                    type_name: kind.to_string(),
+                    name: uses.name.to_string(),
+                    case_insensitive: false,
+                    site,
+                }));
+                continue;
+            }
+            for pattern in self.type_patterns() {
+                let Some(name) = pattern.name_in(uses.name) else {
+                    continue;
+                };
+                if self.type_index.contains(&pattern.type_name, name) {
+                    found.extend(
+                        self.key_uses(pattern, name, uses)
+                            .map(|site| IndexedUseSite {
+                                type_name: pattern.type_name.to_string(),
+                                name: name.to_string(),
+                                case_insensitive: true,
+                                site,
+                            }),
+                    );
+                }
+            }
+        }
+        found
+    }
+
+    /// Every name `uri` defines for other files, as stored and with repeats: instances,
+    /// variables, saved event targets, flags, country tags and the like. Instance names are
+    /// already lowercase; the others keep their spelling, so fold case before comparing.
+    /// Borrows the index so a before/after snapshot allocates no names.
     pub fn export_names<'src>(
         &'src self,
         uri: &str,
-    ) -> impl Iterator<Item = &'src str> + use<'src> {
-        self.files.get(uri).into_iter().flat_map(|fi| {
-            let variables = fi
-                .defined_variables_ns
-                .values()
-                .flatten()
-                .map(|v| v.name.as_str());
-            fi.export_instance_names
-                .iter()
-                .map(String::as_str)
-                .chain(variables)
-                .chain(fi.saved_event_targets.iter().map(String::as_str))
-        })
+    ) -> impl Iterator<Item = Cow<'src, str>> + use<'src> {
+        let collected = self.collected_values(uri).map(|(_, name)| name);
+        let file = self.files.get(uri).into_iter().flat_map(|fi| {
+            let variables = fi.defined_variables_ns.values().flatten();
+            let names = fi.export_instance_names.iter();
+            names
+                .chain(&fi.saved_event_targets)
+                .map(|name| Cow::Borrowed(name.as_str()))
+                .chain(variables.map(|variable| variable_as_read(&variable.name)))
+        });
+        file.chain(collected.map(Cow::Borrowed))
+    }
+
+    /// The flags, arrays, country tags and other names that `uri` adds to a value set or a
+    /// complex enum, each after the name of its set.
+    fn collected_values<'src>(
+        &'src self,
+        uri: &str,
+    ) -> impl Iterator<Item = (&'src str, &'src str)> + use<'src> {
+        let index = &*self.type_index;
+        let enums = index.complex_enum_values.values_in_file(uri);
+        index.value_set_values.values_in_file(uri).chain(enums)
     }
 
     pub fn clear_file(&mut self, uri: &str) {
         if let Some(info) = self.files.remove(uri) {
-            for type_name in info.type_definitions.keys() {
-                if let Some(locs) = self.all_type_defs.get_mut(type_name) {
-                    locs.retain(|(u, _)| u != uri);
-                    if locs.is_empty() {
-                        self.all_type_defs.remove(type_name);
-                    }
-                }
-            }
             Arc::make_mut(&mut self.type_index).remove_file(uri);
-            self.reference_index.remove_file(uri);
-            self.alias_key_index.remove_file(uri);
-            self.alias_key_cache.remove_file(uri);
+            self.uses.remove(&info.uses);
             for et in &info.saved_event_targets {
                 if let Some(count) = self.event_target_counts.get_mut(et) {
                     *count -= 1;
@@ -765,64 +642,59 @@ impl InfoService {
             let mut cleared_defs: HashSet<String> = HashSet::new();
             for (ns, vars) in &info.defined_variables_ns {
                 for v in vars {
-                    if let Some(count) = self.variable_counts.get_mut(&v.name) {
-                        *count -= 1;
-                        if *count == 0 {
-                            self.variable_counts.remove(&v.name);
-                        }
-                    }
-                    let lower = v.name.to_ascii_lowercase();
-                    if cleared_defs.insert(lower.clone())
-                        && let Some(defs) = self.variable_defs.get_mut(&lower)
+                    let key = variable_key(&v.name);
+                    if cleared_defs.insert(key.clone())
+                        && let Some(defs) = self.variable_defs.get_mut(&key)
                     {
                         defs.retain(|d| &*d.uri != uri);
                         if defs.is_empty() {
-                            self.variable_defs.remove(&lower);
+                            self.variable_defs.remove(&key);
                         }
                     }
-                    if ns != "@" {
+                    if ns == "variable" {
+                        if let Some(count) = self.variable_counts.get_mut(&v.name) {
+                            *count -= 1;
+                            if *count == 0 {
+                                self.variable_counts.remove(&v.name);
+                            }
+                        }
                         Arc::make_mut(&mut self.type_index)
                             .var_index
                             .remove_name(&v.name);
                     }
                 }
             }
-            for script in info.inline_scripts.keys() {
-                if let Some(count) = self.inline_script_counts.get_mut(script) {
-                    *count -= 1;
-                    if *count == 0 {
-                        self.inline_script_counts.remove(script);
-                    }
-                }
-            }
         }
     }
 
-    pub fn find_definitions(&self, name: &str) -> Option<&Vec<(String, SourceLocation)>> {
-        self.all_type_defs.get(name)
-    }
-
-    fn variable_defs_for(&self, name: &str) -> &[VariableDef] {
-        self.variable_defs
-            .get(&name.to_ascii_lowercase())
-            .map_or(&[], Vec::as_slice)
-    }
-
-    pub fn find_variable_definitions(&self, name: &str) -> Vec<(String, SourceLocation)> {
-        self.variable_defs_for(name)
-            .iter()
-            .map(|d| (d.uri.to_string(), d.location))
-            .collect()
+    /// Every definition of the variable that `name` reads, in whatever scope.
+    /// For an array entry such as `x^2` that is what writes this entry, else
+    /// what writes the array.
+    pub fn variable_definitions(&self, name: &str) -> Vec<&VariableDef> {
+        let Some(definitions) = self.variable_defs.get(&variable_key(name)) else {
+            return Vec::new();
+        };
+        if let Some(entry) = array_entry(name) {
+            let found: Vec<_> = definitions
+                .iter()
+                .filter(|d| d.entry == Some(entry))
+                .collect();
+            if !found.is_empty() {
+                return found;
+            }
+        }
+        definitions.iter().collect()
     }
 
     pub fn variable_values(&self, name: &str, limit: usize) -> (Vec<String>, bool) {
         let mut values: Vec<String> = Vec::new();
         let mut seen: HashSet<&str> = HashSet::new();
-        let mut truncated = false;
         // The index names the files that define `name`; each file's own
         // variable list is short, so the value lookup stays local to them.
         let mut files_seen: HashSet<&str> = HashSet::new();
-        for d in self.variable_defs_for(name) {
+        let (wanted, entry) = (variable_key(name), array_entry(name));
+        let mut key = String::new();
+        for d in self.variable_definitions(name) {
             if !files_seen.insert(&d.uri) {
                 continue;
             }
@@ -830,177 +702,61 @@ impl InfoService {
                 continue;
             };
             for v in fi.defined_variables_ns.values().flatten() {
-                if !v.name.eq_ignore_ascii_case(name) {
+                let Some(value) = &v.value else { continue };
+                if entry.is_some() && array_entry(&v.name) != entry {
                     continue;
                 }
-                if let Some(val) = &v.value
-                    && seen.insert(val.as_str())
-                {
+                variable_key_into(&v.name, &mut key);
+                if key == wanted && seen.insert(value.as_str()) {
                     if values.len() >= limit {
-                        truncated = true;
-                    } else {
-                        values.push(val.clone());
+                        return (values, true);
                     }
+                    values.push(value.clone());
                 }
             }
         }
-        (values, truncated)
+        (values, false)
     }
 
-    pub fn find_references(&self, name: &str) -> Option<Vec<(String, SourceLocation)>> {
-        let mut result = Vec::new();
-        for (uri, info) in &self.files {
-            if let Some(locs) = info.type_references.get(name) {
-                for loc in locs {
-                    result.push((uri.clone(), *loc));
-                }
-            }
-        }
-        if result.is_empty() {
-            None
-        } else {
-            Some(result)
-        }
-    }
-
-    fn index_child_heuristic<S: std::hash::BuildHasher>(
-        child: &Child,
-        arena: &Arena,
-        table: &StringTable,
-        type_names: &HashMap<String, usize, S>,
-        info: &mut FileInfo,
-    ) {
-        if let Child::Leaf(idx) = child {
-            let leaf = &arena.leaves[*idx as usize];
-            let key = table.get_string(leaf.key.normal).unwrap_or_default();
-
-            Self::record_top_level_key(leaf, &key, type_names, info);
-
-            let value_str = leaf_value_string(&leaf.value, table);
-
-            Self::record_type_reference(leaf, &value_str, info);
-
-            if let Value::Clause(children) = &leaf.value {
-                for c in children {
-                    Self::index_child_heuristic(c, arena, table, type_names, info);
-                }
-            }
-
-            Self::record_saved_event_target(leaf, &key, &value_str, info);
-            Self::record_inline_script(leaf, arena, table, &key, info);
-
-            Self::record_defined_variable(leaf, key, info);
-        }
-    }
-
-    fn record_top_level_key<S: std::hash::BuildHasher>(
-        leaf: &cwtools_parser::ast::Leaf,
-        key: &str,
-        type_names: &HashMap<String, usize, S>,
-        info: &mut FileInfo,
-    ) {
-        if let Value::Clause(_) = &leaf.value
-            && type_names.contains_key(key)
-        {
-            info.type_definitions
-                .entry(key.to_string())
-                .or_default()
-                .push(SourceLocation {
-                    line: leaf.pos.start.line,
-                    col: leaf.pos.start.col,
-                    end: (leaf.pos.end.line, leaf.pos.end.col),
-                });
-        }
-    }
-
-    fn record_type_reference(
-        leaf: &cwtools_parser::ast::Leaf,
-        value_str: &str,
-        info: &mut FileInfo,
-    ) {
-        if value_str.starts_with('<') && value_str.ends_with('>') {
-            let inner = &value_str[1..value_str.len() - 1];
-            info.type_references
-                .entry(inner.to_string())
-                .or_default()
-                .push(SourceLocation {
-                    line: leaf.pos.start.line,
-                    col: leaf.pos.start.col,
-                    end: (leaf.pos.end.line, leaf.pos.end.col),
-                });
-        }
-    }
-
-    fn record_saved_event_target(
-        leaf: &cwtools_parser::ast::Leaf,
-        key: &str,
-        value_str: &str,
-        info: &mut FileInfo,
-    ) {
-        if key.starts_with("event_target:") {
-            let target = key.strip_prefix("event_target:").unwrap_or("");
-            if !target.is_empty() {
-                info.saved_event_targets.insert(target.to_string());
-            }
-        }
-
-        if (key == "save_event_target_as" || key == "save_global_event_target_as")
-            && !value_str.is_empty()
-        {
-            info.saved_event_targets_detailed.push(SavedEventTarget {
-                name: value_str.to_string(),
-                location: SourceLocation {
-                    line: leaf.pos.start.line,
-                    col: leaf.pos.start.col,
-                    end: (leaf.pos.end.line, leaf.pos.end.col),
-                },
-                is_global: key == "save_global_event_target_as",
-            });
-        }
-    }
-
-    fn record_inline_script(
-        leaf: &cwtools_parser::ast::Leaf,
-        arena: &Arena,
-        table: &StringTable,
-        key: &str,
-        info: &mut FileInfo,
-    ) {
-        if key == "inline_script"
-            && let Value::Clause(children) = &leaf.value
-        {
+    /// Record the `@` variables and event targets in `child`.
+    fn collect_names(child: &Child, arena: &Arena, table: &StringTable, info: &mut FileInfo) {
+        let Child::Leaf(idx) = child else { return };
+        let leaf = &arena.leaves[*idx as usize];
+        if let Value::Clause(children) = &leaf.value {
             for c in children {
-                if let Child::Leaf(script_idx) = c {
-                    let script_leaf = &arena.leaves[*script_idx as usize];
-                    let script_key = table.get_string(script_leaf.key.normal).unwrap_or_default();
-                    if script_key == "script" {
-                        let script_name = leaf_value_string(&script_leaf.value, table);
-                        if !script_name.is_empty() {
-                            info.inline_scripts.insert(
-                                script_name,
-                                SourceLocation {
-                                    line: script_leaf.pos.start.line,
-                                    col: script_leaf.pos.start.col,
-                                    end: (script_leaf.pos.end.line, script_leaf.pos.end.col),
-                                },
-                            );
-                        }
-                    }
-                }
+                Self::collect_names(c, arena, table, info);
             }
         }
-    }
-
-    fn record_defined_variable(leaf: &cwtools_parser::ast::Leaf, key: String, info: &mut FileInfo) {
-        if key.starts_with('@') {
-            info.defined_variables.insert(
-                key,
-                SourceLocation {
-                    line: leaf.pos.start.line,
-                    col: leaf.pos.start.col,
-                    end: (leaf.pos.end.line, leaf.pos.end.col),
-                },
-            );
+        let location = SourceLocation {
+            line: leaf.pos.start.line,
+            col: leaf.pos.start.col,
+            end: (leaf.pos.end.line, leaf.pos.end.col),
+        };
+        let saves_globally = table
+            .with_string(leaf.key.normal, |key| match key {
+                "save_event_target_as" => Some(false),
+                "save_global_event_target_as" => Some(true),
+                _ => {
+                    if key.starts_with('@') {
+                        info.defined_variables.insert(key.to_string(), location);
+                    } else if let Some(target) = key.strip_prefix("event_target:")
+                        && !target.is_empty()
+                    {
+                        info.saved_event_targets.insert(target.to_string());
+                    }
+                    None
+                }
+            })
+            .flatten();
+        if let Some(is_global) = saves_globally {
+            let name = leaf_value_string(&leaf.value, table);
+            if !name.is_empty() {
+                info.saved_event_targets_detailed.push(SavedEventTarget {
+                    name,
+                    location,
+                    is_global,
+                });
+            }
         }
     }
 }
@@ -1045,110 +801,39 @@ mod tests {
         rs
     }
 
-    fn make_info_heuristic(source: &str) -> (FileInfo, StringTable) {
+    fn collected_names(source: &str) -> FileInfo {
         let table = StringTable::new();
         let parsed = parse_string(source, &table);
         let mut info = FileInfo::default();
-        let type_names = HashMap::new();
         for child in &parsed.root_children {
-            InfoService::index_child_heuristic(
-                child,
-                &parsed.arena,
-                &table,
-                &type_names,
-                &mut info,
-            );
+            InfoService::collect_names(child, &parsed.arena, &table, &mut info);
         }
-        (info, table)
-    }
-
-    #[test]
-    fn benchmark_collectors_match_file_reference_indexes() {
-        use cwtools_rules::rules_converter::ast_to_ruleset;
-
-        let table = StringTable::new();
-        let ruleset = ast_to_ruleset(
-            &parse_string(
-                r#"
-                types = {
-                    type[scripted_effect] = { path = "common/scripted_effects" }
-                    type[decision] = { path = "common/decisions" }
-                }
-                scripted_effect = { alias_name[effect] = alias_match_left[effect] }
-                decision = { my_ref = <scripted_effect> }
-                alias[effect:<scripted_effect>] = yes
-                "#,
-                &table,
-            ),
-            &table,
-        );
-        let mut info = InfoService::new();
-        info.index_file_with_path(
-            "effects.txt",
-            &parse_string("my_effect = {}", &table),
-            &table,
-            &ruleset,
-            "common/scripted_effects/effects.txt",
-        );
-        let uri = "decisions.txt";
-        let path = "common/decisions/decisions.txt";
-        let ast = parse_string("decision = { my_ref = my_effect my_effect = yes }", &table);
-        info.index_file_with_path(uri, &ast, &table, &ruleset, path);
-
-        let mut collectors = bench_support::FileCollectors::new(&ruleset);
-        let mut refs = ReferenceIndex::default();
-        bench_support::merge(
-            &mut refs,
-            uri,
-            collectors.type_refs(&ast, &table, &ruleset, path),
-        );
-        assert_eq!(refs.references("scripted_effect", "my_effect").len(), 1);
-        assert_eq!(
-            refs.file_fingerprint(uri),
-            info.reference_index.file_fingerprint(uri)
-        );
-
-        assert!(collectors.replace_alias_candidates(uri, &ast, &table) > 0);
-        let mut aliases = ReferenceIndex::default();
-        bench_support::merge(
-            &mut aliases,
-            uri,
-            collectors.alias_refs(uri, &info.type_index),
-        );
-        assert_eq!(aliases.references("scripted_effect", "my_effect").len(), 1);
-        assert_eq!(
-            aliases.file_fingerprint(uri),
-            info.alias_key_index.file_fingerprint(uri)
-        );
-        assert!(!collectors.alias_summary(uri).is_empty());
+        info
     }
 
     #[test]
     fn test_defined_variables() {
-        let source = "@my_var = 5\nfoo = { bar = @my_var }";
-        let (info, _) = make_info_heuristic(source);
-        assert!(info.defined_variables.contains_key("@my_var"));
-    }
-
-    #[test]
-    fn test_type_references() {
-        let source = "create_country = { ethos = <ethos> }";
-        let (info, _) = make_info_heuristic(source);
-        assert!(info.type_references.contains_key("ethos"));
+        let info = collected_names("@my_var = 5\nfoo = { bar = @my_var }");
+        let names: Vec<_> = info.defined_variables.keys().collect();
+        assert_eq!(names, ["@my_var"]);
     }
 
     #[test]
     fn test_event_targets() {
-        let source = "event_target:my_target = { foo = bar }";
-        let (info, _) = make_info_heuristic(source);
-        assert!(info.saved_event_targets.contains("my_target"));
-    }
-
-    #[test]
-    fn test_inline_scripts() {
-        let source = "inline_script = { script = my_inline_script }";
-        let (info, _) = make_info_heuristic(source);
-        assert!(info.inline_scripts.contains_key("my_inline_script"));
+        let info = collected_names(
+            "event_target:my_target = { foo = bar }\n\
+             a = { save_event_target_as = here }\n\
+             save_global_event_target_as = everywhere\n\
+             save_event_target_as = { }",
+        );
+        let used: Vec<_> = info.saved_event_targets.iter().collect();
+        assert_eq!(used, ["my_target"]);
+        let saved: Vec<_> = info
+            .saved_event_targets_detailed
+            .iter()
+            .map(|t| (t.name.as_str(), t.location.line, t.is_global))
+            .collect();
+        assert_eq!(saved, [("here", 2, false), ("everywhere", 3, true)]);
     }
 
     #[test]
@@ -1473,6 +1158,33 @@ effect = {
     }
 
     #[test]
+    fn a_position_where_two_neighbors_meet_belongs_to_the_later_one() {
+        let table = StringTable::new();
+        let parsed = parse_string("a = 1 b = 2\nc = { d = 3 e }\nf = 4\n", &table);
+        let at = |line, col| match element_at_position(&parsed, line, col, &table) {
+            Some(PositionElement::Leaf { key, .. }) => key,
+            Some(PositionElement::LeafValue { value }) => value,
+            None => "nothing".to_string(),
+        };
+        for (line, col, name) in [
+            (1, 0, "a"),
+            (1, 6, "b"),
+            (2, 0, "c"),
+            (2, 12, "e"),
+            (3, 0, "f"),
+        ] {
+            assert_eq!(at(line, col), name, "{line}:{col}");
+        }
+        assert_eq!(crate::position_is_on_key(&parsed, 1, 6), Some(true));
+        assert_eq!(crate::position_is_on_key(&parsed, 3, 0), Some(true));
+        let (inner, outer) = crate::leaf_at_position(&parsed, 2, 6).expect("on `d`");
+        assert_eq!(
+            (inner.pos.start.col, outer.map(|leaf| leaf.pos.start.col)),
+            (6, Some(0))
+        );
+    }
+
+    #[test]
     fn test_element_at_position_leaf() {
         let source = "foo = bar\n";
         let table = StringTable::new();
@@ -1738,6 +1450,24 @@ second = {
                 "{name} not in var_index"
             );
         }
+
+        let exported = export_names_sorted(&service, "test.txt");
+        for name in ["outer_var", "plain_flag", "root_scalar"] {
+            assert!(exported.iter().any(|n| n == name), "{name}: {exported:?}");
+        }
+        for name in ["plain_flag", "root_scalar"] {
+            let before = service.export_fingerprint("test.txt");
+            let renamed = parse_string(&SCRIPT.replace(name, "renamed"), &table);
+            service.clear_file("test.txt");
+            service.index_file_with_path(
+                "test.txt",
+                &renamed,
+                &table,
+                &ruleset,
+                "common/foo/test.txt",
+            );
+            assert_ne!(service.export_fingerprint("test.txt"), before, "{name}");
+        }
     }
 
     #[test]
@@ -1781,7 +1511,7 @@ second = {
             &new_rules,
             "common/decisions/new.txt",
         );
-        assert_eq!(service.reference_index.references("focus", "NEW").len(), 1);
+        assert_eq!(service.uses_of("focus", "NEW").count(), 1);
     }
 
     #[test]
@@ -1860,47 +1590,40 @@ second = {
     fn value_set_var_cleared_on_file_clear() {
         let mut svc = InfoService::new();
         let uri = "file://test.txt";
-
+        let location = cwtools_index::SourceLocation {
+            line: 1,
+            col: 0,
+            end: (1, 0),
+        };
         let mut file_info = FileInfo::default();
-        file_info.defined_variables.insert(
-            "my_var".to_string(),
-            cwtools_index::SourceLocation {
-                line: 1,
-                col: 0,
-                end: (1, 0),
-            },
-        );
-        file_info.defined_variables_ns.insert(
-            "@".to_string(),
-            vec![cwtools_index::DefinedVariable {
-                name: "my_var".to_string(),
-                namespace: None,
-                location: cwtools_index::SourceLocation {
-                    line: 1,
-                    col: 0,
-                    end: (1, 0),
-                },
+        file_info
+            .defined_variables
+            .insert("my_var".to_string(), location);
+        for (namespace, name) in [("variable", "my_var"), ("@", "unrelated")] {
+            let defined = cwtools_index::DefinedVariable {
+                name: name.to_string(),
+                location,
                 value: None,
-            }],
-        );
+                write: VariableWrite::default(),
+            };
+            file_info
+                .defined_variables_ns
+                .insert(namespace.to_string(), vec![defined]);
+            svc.variable_counts.insert(name.to_string(), 1);
+            Arc::make_mut(&mut svc.type_index).var_index.add_name(name);
+        }
         svc.files.insert(uri.to_string(), file_info);
-        svc.variable_counts.insert("my_var".to_string(), 1);
-        Arc::make_mut(&mut svc.type_index)
-            .var_index
-            .add_name("unrelated");
-
-        assert!(svc.variable_counts.contains_key("my_var"));
-        assert!(svc.type_index.var_index.contains("unrelated"));
-        assert!(!svc.type_index.var_index.contains("my_var"));
 
         svc.clear_file(uri);
         assert!(
-            !svc.variable_counts.contains_key("my_var"),
+            !svc.variable_counts.contains_key("my_var")
+                && !svc.type_index.var_index.contains("my_var"),
             "my_var should be gone after clear_file"
         );
         assert!(
-            svc.type_index.var_index.contains("unrelated"),
-            "@-namespace clear must not strip an unrelated var_index name"
+            svc.variable_counts.contains_key("unrelated")
+                && svc.type_index.var_index.contains("unrelated"),
+            "@-namespace clear must not strip an unrelated variable name"
         );
     }
 
@@ -1955,7 +1678,7 @@ alias[effect:set_variable] = {
     }
 
     fn export_names_sorted(svc: &InfoService, uri: &str) -> Vec<String> {
-        let mut names: Vec<String> = svc.export_names(uri).map(str::to_string).collect();
+        let mut names: Vec<String> = svc.export_names(uri).map(Cow::into_owned).collect();
         names.sort();
         names
     }
@@ -1991,15 +1714,16 @@ alias[effect:set_variable] = {
         };
         let var = |name: &str| cwtools_index::DefinedVariable {
             name: name.to_string(),
-            namespace: None,
             location: at,
             value: None,
+            write: VariableWrite::default(),
         };
         let mut file_info = FileInfo::default();
         file_info.export_instance_names.insert("idea_a".to_string());
-        file_info
-            .defined_variables_ns
-            .insert("variable".to_string(), vec![var("Foo_Var")]);
+        file_info.defined_variables_ns.insert(
+            "variable".to_string(),
+            vec![var("Foo_Var"), var("GER.x@ROOT")],
+        );
         file_info
             .defined_variables_ns
             .insert("global".to_string(), vec![var("Foo_Var"), var("@scale")]);
@@ -2011,54 +1735,71 @@ alias[effect:set_variable] = {
 
         assert_eq!(
             export_names_sorted(&svc, "f.txt"),
-            ["@scale", "Foo_Var", "Foo_Var", "My_Target", "idea_a"],
+            ["@scale", "Foo_Var", "Foo_Var", "My_Target", "idea_a", "x"],
             "names keep their spelling, and a name in two namespaces repeats"
         );
         assert!(export_names_sorted(&svc, "other.txt").is_empty());
     }
 
+    fn files_that_define(svc: &InfoService, name: &str) -> Vec<String> {
+        svc.variable_definitions(name)
+            .iter()
+            .map(|d| d.uri.to_string())
+            .collect()
+    }
+
     #[test]
-    fn variable_definitions_are_keyed_case_insensitively_and_cleared_per_file() {
+    fn variable_definitions_are_keyed_by_plain_name_and_cleared_per_file() {
         let table = StringTable::new();
         let ruleset = set_variable_ruleset(&table);
         let mut svc = InfoService::new();
         svc.update_ruleset_data(variable_defining_effects(&ruleset));
         index_set_variable(&mut svc, "a.txt", "My_Var", &table, &ruleset);
-        index_set_variable(&mut svc, "b.txt", "my_var", &table, &ruleset);
+        index_set_variable(&mut svc, "b.txt", "ROOT.my_var", &table, &ruleset);
         index_set_variable(&mut svc, "c.txt", "other", &table, &ruleset);
 
-        let mut defs = svc.find_variable_definitions("MY_VAR");
-        defs.sort_by(|a, b| a.0.cmp(&b.0));
         assert_eq!(
-            defs.iter().map(|(uri, _)| uri.as_str()).collect::<Vec<_>>(),
+            files_that_define(&svc, "GER.MY_VAR@FROM"),
             ["a.txt", "b.txt"]
         );
         let (values, truncated) = svc.variable_values("my_var", 8);
         assert_eq!(values, ["3"]);
         assert!(!truncated);
-        assert!(svc.find_variable_definitions("missing").is_empty());
+        assert!(files_that_define(&svc, "missing").is_empty());
 
         // A re-index goes through clear_file first, like the LSP does, and
         // leaves one entry per definition rather than stacking them.
         svc.clear_file("a.txt");
         index_set_variable(&mut svc, "a.txt", "My_Var", &table, &ruleset);
-        assert_eq!(svc.find_variable_definitions("my_var").len(), 2);
+        assert_eq!(files_that_define(&svc, "my_var"), ["b.txt", "a.txt"]);
 
         svc.clear_file("a.txt");
-        assert_eq!(
-            svc.find_variable_definitions("my_var")
-                .iter()
-                .map(|(uri, _)| uri.as_str())
-                .collect::<Vec<_>>(),
-            ["b.txt"]
-        );
+        assert_eq!(files_that_define(&svc, "my_var"), ["b.txt"]);
         svc.clear_file("b.txt");
-        assert!(svc.find_variable_definitions("my_var").is_empty());
+        assert!(files_that_define(&svc, "my_var").is_empty());
         assert!(
             !svc.variable_defs.contains_key("my_var"),
             "an emptied bucket is dropped"
         );
-        assert_eq!(svc.find_variable_definitions("other").len(), 1);
+        assert_eq!(files_that_define(&svc, "other"), ["c.txt"]);
+    }
+
+    #[test]
+    fn an_array_entry_has_the_definitions_that_write_it() {
+        let table = StringTable::new();
+        let ruleset = set_variable_ruleset(&table);
+        let mut svc = InfoService::new();
+        svc.update_ruleset_data(variable_defining_effects(&ruleset));
+        index_set_variable(&mut svc, "first.txt", "list^0", &table, &ruleset);
+        index_set_variable(&mut svc, "second.txt", "ROOT.list^1", &table, &ruleset);
+        index_set_variable(&mut svc, "any.txt", "list^i", &table, &ruleset);
+
+        assert_eq!(files_that_define(&svc, "FROM.list^1"), ["second.txt"]);
+        assert_eq!(svc.variable_values("list^1", 8).0, ["3"]);
+        for name in ["list", "list^i", "list^2"] {
+            assert_eq!(files_that_define(&svc, name).len(), 3, "{name}");
+        }
+        assert!(svc.variable_values("list^2", 8).0.is_empty());
     }
 
     #[test]
@@ -2091,6 +1832,34 @@ alias[effect:set_variable] = {
         assert!(svc.type_index.var_index.contains("real_var"));
         assert!(!svc.type_index.var_index.contains("@my_at"));
         assert!(!svc.type_index.var_index.contains("my_at"));
+    }
+
+    #[test]
+    fn only_variables_count_as_variables() {
+        let table = StringTable::new();
+        let rules = "types = { type[org] = { path = \"game/common/foo\" } }\n\
+            org = {\n\ttoken = value_set[trait_token]\n\tsize = value_set[variable]\n}\n";
+        let ruleset =
+            cwtools_rules::rules_converter::ast_to_ruleset(&parse_string(rules, &table), &table);
+        let script = "@cap = 5\nan_org = { token = a_trait size = a_size }";
+        let mut svc = InfoService::new();
+        svc.index_file_with_path(
+            "f.txt",
+            &parse_string(script, &table),
+            &table,
+            &ruleset,
+            "game/common/foo/f.txt",
+        );
+        let mut names: Vec<_> = svc.variable_counts.keys().collect();
+        names.sort_unstable();
+        assert_eq!(names, ["a_size"]);
+        assert!(svc.type_index.var_index.contains("a_size"));
+        assert!(!svc.type_index.var_index.contains("a_trait"));
+        assert_eq!(svc.variable_definitions("a_trait").len(), 1);
+
+        svc.clear_file("f.txt");
+        assert!(svc.variable_counts.is_empty());
+        assert!(svc.type_index.var_index.is_empty());
     }
 
     #[test]
@@ -2136,7 +1905,7 @@ alias[effect:set_variable] = {
     }
 
     #[test]
-    fn reference_index_clear_file_removes_only_that_files_sites() {
+    fn clearing_a_file_removes_only_its_own_uses() {
         use cwtools_rules::rules_converter::ast_to_ruleset;
         let table = StringTable::new();
         let rules = ast_to_ruleset(
@@ -2164,10 +1933,10 @@ alias[effect:set_variable] = {
             &rules,
             "common/decisions/b.txt",
         );
-        assert_eq!(svc.reference_index.references("focus", "SHARED").len(), 2);
+        assert_eq!(svc.uses_of("focus", "SHARED").count(), 2);
 
         svc.clear_file("a.txt");
-        let refs = svc.reference_index.references("focus", "SHARED");
+        let refs: Vec<_> = svc.uses_of("focus", "SHARED").collect();
         assert_eq!(refs.len(), 1, "only b's site should remain");
         assert_eq!(refs[0].file.as_ref(), "b.txt");
         // `test = { my_ref = SHARED }` — the leaf key starts at column 9 and
@@ -2183,11 +1952,11 @@ alias[effect:set_variable] = {
             &rules,
             "common/decisions/a.txt",
         );
-        assert_eq!(svc.reference_index.references("focus", "SHARED").len(), 2);
+        assert_eq!(svc.uses_of("focus", "SHARED").count(), 2);
         svc.clear_file("never.txt");
         svc.clear_file("b.txt");
         svc.clear_file("a.txt");
-        assert!(svc.reference_index.references("focus", "SHARED").is_empty());
+        assert_eq!(svc.uses_of("focus", "SHARED").count(), 0);
     }
 
     #[test]

@@ -1,5 +1,7 @@
 use tower_lsp::lsp_types::*;
 
+use crate::paths::encoded_position_len;
+
 /// The sort-text prefix that puts `kind` in its ranking bucket.
 pub(crate) fn kind_prefix(kind: CompletionItemKind) -> &'static str {
     match kind {
@@ -31,6 +33,22 @@ pub(crate) fn anchor_items(items: &mut [CompletionItem], range: Range) {
             it.filter_text = Some(it.label.clone());
         }
         it.text_edit = Some(CompletionTextEdit::Edit(TextEdit { range, new_text }));
+    }
+}
+
+/// [`anchor_items`] for a script, where `typed` is the name that ends at `end`: each item
+/// replaces the part of it that it completes.
+pub(crate) fn anchor_names(
+    items: &mut [CompletionItem],
+    typed: &str,
+    end: Position,
+    encoding: &PositionEncodingKind,
+) {
+    for it in items {
+        let part = after_scope(typed, |separator| hay(it).contains(separator));
+        let start = end.character - encoded_position_len(part, encoding);
+        let range = Range::new(Position::new(end.line, start), end);
+        anchor_items(std::slice::from_mut(it), range);
     }
 }
 
@@ -66,96 +84,120 @@ pub(crate) fn subsequence_match(haystack: &str, needle: &str) -> bool {
     needle_it.peek().is_none()
 }
 
-/// How well `hay` matches the typed `token`, lower first. With nothing typed all tie.
-fn token_match_rank(hay: &str, token: &str) -> u8 {
-    if token.is_empty() || hay.eq_ignore_ascii_case(token) {
-        0
-    } else if hay
-        .get(..token.len())
-        .is_some_and(|p| p.eq_ignore_ascii_case(token))
-    {
-        1
-    } else {
-        2
+/// The part of the `typed` name that a label completes: what follows the last `.` or `:` that the
+/// label does not have itself. `treasury` completes the `trea` of `ROOT.trea`, while `belarus.1`
+/// completes all of `belarus.`.
+pub(crate) fn after_scope(typed: &str, label_has: impl Fn(char) -> bool) -> &str {
+    let scope_end = typed
+        .bytes()
+        .rposition(|b| matches!(b, b'.' | b':') && !label_has(b.into()));
+    match scope_end {
+        Some(at) if !is_global(&typed[..at]) => &typed[at + 1..],
+        _ => typed,
     }
 }
 
-/// Drop every item whose `filter_text` (or `label`) doesn't subsequence-match `token`, then
-/// sort by match quality so a later truncation keeps an exact match for the typed token
-/// instead of truncating it away behind better-bucketed items (#94).
-pub(crate) fn filter_by_token(items: Vec<CompletionItem>, token: &str) -> Vec<CompletionItem> {
-    let mut items = items;
-    items.retain(|it| token_matches(it, token));
-    sort_by_token(&mut items, token);
-    items
+/// Whether what follows `scope` keeps it in its name: `global.treasury` is not the `treasury` that
+/// every country has.
+pub(crate) fn is_global(scope: &str) -> bool {
+    let last = scope.rsplit(':').next().unwrap_or(scope);
+    last.eq_ignore_ascii_case("global")
+}
+
+/// How a label matches, best first: one that starts with what is typed before one that only has
+/// the letters in order, then the one that completes more of the typed name, then an exact match.
+pub(crate) type MatchRank = (bool, usize, bool);
+
+/// The rank of a matching `label` that completes `part` of the `typed` name.
+fn match_rank(label: &str, typed: &str, part: &str) -> MatchRank {
+    let starts = label
+        .get(..part.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(part));
+    let exact = part.is_empty() || (starts && label.len() == part.len());
+    (!starts, typed.len() - part.len(), !exact)
+}
+
+/// The rank of `label` for the `typed` name, or `None` when it does not match.
+fn name_match_rank(label: &str, typed: &str) -> Option<MatchRank> {
+    let part = after_scope(typed, |separator| label.contains(separator));
+    subsequence_match(label, part).then(|| match_rank(label, typed, part))
 }
 
 fn hay(it: &CompletionItem) -> &str {
     it.filter_text.as_deref().unwrap_or(it.label.as_str())
 }
 
-fn token_matches(it: &CompletionItem, token: &str) -> bool {
-    token.is_empty() || subsequence_match(hay(it), token)
+fn sort_key(it: &CompletionItem) -> &str {
+    it.sort_text.as_deref().unwrap_or(it.label.as_str())
 }
 
-fn token_order(a: &CompletionItem, b: &CompletionItem, token: &str) -> std::cmp::Ordering {
-    let ra = token_match_rank(hay(a), token);
-    let rb = token_match_rank(hay(b), token);
-    if ra != rb {
-        return ra.cmp(&rb);
-    }
-    let ka = a.sort_text.as_deref().unwrap_or(a.label.as_str());
-    let kb = b.sort_text.as_deref().unwrap_or(b.label.as_str());
-    ka.cmp(kb)
+/// The items that `rank` takes, best first.
+fn ranked(
+    items: Vec<CompletionItem>,
+    rank: impl Fn(&str) -> Option<MatchRank>,
+) -> Vec<CompletionItem> {
+    let mut ranked: Vec<(MatchRank, CompletionItem)> = items
+        .into_iter()
+        .filter_map(|it| Some((rank(hay(&it))?, it)))
+        .collect();
+    ranked.sort_by(|(a, x), (b, y)| (a, sort_key(x)).cmp(&(b, sort_key(y))));
+    ranked.into_iter().map(|(_, it)| it).collect()
 }
 
-fn sort_by_token(items: &mut [CompletionItem], token: &str) {
-    items.sort_by(|a, b| token_order(a, b, token));
+/// Drop every item whose `filter_text` (or `label`) doesn't subsequence-match `token`, then
+/// sort by match quality so a later truncation keeps an exact match for the typed token
+/// instead of truncating it away behind better-bucketed items (#94).
+pub(crate) fn filter_by_token(items: Vec<CompletionItem>, token: &str) -> Vec<CompletionItem> {
+    ranked(items, |hay| {
+        subsequence_match(hay, token).then(|| match_rank(hay, token, token))
+    })
 }
 
-/// `token_order` as a key, so a completion can be ranked before its item exists: match quality,
-/// then the sort text split after its two-byte bucket prefix.
-pub(crate) type RankKey<'a> = (u8, &'a str, &'a str);
+/// The order of [`ranked`] as a key, so a completion can be ranked before its item exists: match
+/// quality, then the sort text split after its two-byte bucket prefix.
+pub(crate) type RankKey<'a> = (MatchRank, &'a str, &'a str);
 
-/// The key of an unbuilt completion whose sort text will be `prefix` followed by `label`.
-pub(crate) fn rank_key<'a>(prefix: &'a str, label: &'a str, token: &str) -> RankKey<'a> {
-    (token_match_rank(label, token), prefix, label)
+/// The key of an unbuilt completion whose sort text will be `prefix` followed by `label`, one
+/// that matches the `typed` name.
+pub(crate) fn rank_key<'a>(prefix: &'a str, label: &'a str, typed: &str) -> RankKey<'a> {
+    let part = after_scope(typed, |separator| label.contains(separator));
+    (match_rank(label, typed, part), prefix, label)
 }
 
-/// The key of a built item, or `None` when `token` filters it out.
-pub(crate) fn item_rank_key<'a>(it: &'a CompletionItem, token: &str) -> Option<RankKey<'a>> {
-    if !token_matches(it, token) {
-        return None;
-    }
-    let text = it.sort_text.as_deref().unwrap_or(it.label.as_str());
+/// The key of a built item, or `None` when `typed` filters it out.
+pub(crate) fn item_rank_key<'a>(it: &'a CompletionItem, typed: &str) -> Option<RankKey<'a>> {
+    let rank = name_match_rank(hay(it), typed)?;
+    let text = sort_key(it);
     let (prefix, rest) = text.split_at_checked(2).unwrap_or((text, ""));
-    Some((token_match_rank(hay(it), token), prefix, rest))
+    Some((rank, prefix, rest))
 }
 
-/// The first `cap` items that match `token`, in `sort_by_token` order. Only those are cloned,
-/// so a large list costs a selection rather than a full clone and sort.
+/// The first `cap` items that match the `typed` name, in the order of [`filter_and_cap`]. Only
+/// those are cloned, so a large list costs a selection rather than a full clone and sort.
 pub(crate) fn best_matches(
     items: &[CompletionItem],
-    token: &str,
+    typed: &str,
     cap: usize,
 ) -> Vec<CompletionItem> {
-    let mut matches: Vec<&CompletionItem> =
-        items.iter().filter(|it| token_matches(it, token)).collect();
+    let mut matches: Vec<(MatchRank, &str, &CompletionItem)> = items
+        .iter()
+        .filter_map(|it| Some((name_match_rank(hay(it), typed)?, sort_key(it), it)))
+        .collect();
     if matches.len() > cap {
-        matches.select_nth_unstable_by(cap, |a, b| token_order(a, b, token));
+        matches.select_nth_unstable_by_key(cap, |&(rank, text, _)| (rank, text));
         matches.truncate(cap);
     }
-    matches.sort_by(|a, b| token_order(a, b, token));
-    matches.into_iter().cloned().collect()
+    matches.sort_by_key(|&(rank, text, _)| (rank, text));
+    matches.into_iter().map(|(.., it)| it.clone()).collect()
 }
 
 pub(crate) fn filter_and_cap(
     items: Vec<CompletionItem>,
-    token: &str,
+    typed: &str,
     cap: usize,
 ) -> (Vec<CompletionItem>, bool) {
     let total = items.len();
-    let mut filtered = filter_by_token(items, token);
+    let mut filtered = ranked(items, |hay| name_match_rank(hay, typed));
     let dropped = filtered.len() < total || filtered.len() > cap;
     filtered.truncate(cap);
     (filtered, dropped)
@@ -164,16 +206,15 @@ pub(crate) fn filter_and_cap(
 pub fn prepare_context_items(
     items: Vec<CompletionItem>,
     built_dropped: usize,
-    token: &str,
+    typed: &str,
     ast_clean: bool,
-    ast_current: bool,
     complete_threshold: usize,
     cap: usize,
 ) -> (Vec<CompletionItem>, bool, &'static str) {
-    if built_dropped == 0 && ast_clean && ast_current && items.len() <= complete_threshold {
+    if built_dropped == 0 && ast_clean && items.len() <= complete_threshold {
         return (items, false, "complete");
     }
-    let (items, _) = filter_and_cap(items, token, cap);
+    let (items, _) = filter_and_cap(items, typed, cap);
     (items, true, "filtered")
 }
 
@@ -193,10 +234,9 @@ mod tests {
         let items: Vec<CompletionItem> = (0..500)
             .map(|i| item(&format!("{}_{i:03}", ["alpha", "beta", "gamma"][i % 3])))
             .collect();
-        for token in ["", "a", "ga", "beta_1", "zzz"] {
+        for token in ["", "a", "ga", "beta_1", "ROOT.beta_1", "zzz"] {
             for cap in [0, 1, 7, 100, 1000] {
-                let mut expected = filter_by_token(items.clone(), token);
-                expected.truncate(cap);
+                let (expected, _) = filter_and_cap(items.clone(), token, cap);
                 let labels = |list: &[CompletionItem]| {
                     list.iter().map(|it| it.label.clone()).collect::<Vec<_>>()
                 };
@@ -224,6 +264,75 @@ mod tests {
     fn subsequence_match_empty_needle_matches_everything() {
         assert!(subsequence_match("anything", ""));
         assert!(subsequence_match("", ""));
+    }
+
+    #[test]
+    fn a_label_completes_what_follows_the_scope_it_lacks() {
+        for (typed, label, part) in [
+            ("ROOT.trea", "treasury", "trea"),
+            ("belarus.1", "belarus.10", "belarus.1"),
+            ("var:global.EU", "global.EU_member", "global.EU"),
+            ("root.var:my", "var:my_name", "var:my"),
+            ("event_target:ho", "event_target:home", "event_target:ho"),
+            ("event_target:home.", "capital", ""),
+            ("opinion@var:tar", "target", "tar"),
+            ("global.trea", "treasury", "global.trea"),
+            ("var:global.trea", "treasury", "var:global.trea"),
+        ] {
+            let got = after_scope(typed, |separator| label.contains(separator));
+            assert_eq!(got, part, "{label} after {typed}");
+        }
+    }
+
+    fn matches<'a>(typed: &str, labels: &[&'a str]) -> Vec<&'a str> {
+        let items = labels.iter().map(|label| item(label)).collect();
+        let (found, _) = filter_and_cap(items, typed, labels.len());
+        found
+            .iter()
+            .filter_map(|it| labels.iter().find(|label| **label == it.label).copied())
+            .collect()
+    }
+
+    #[test]
+    fn a_typed_dot_keeps_out_the_names_of_other_scopes() {
+        let events = ["armenia.1", "belarus.1", "belarus_LTB.1", "belgium.5"];
+        assert_eq!(matches("belarus.", &events), ["belarus.1", "belarus_LTB.1"]);
+        let variables = ["global.treasury", "treasury"];
+        assert_eq!(matches("ROOT.trea", &variables), ["treasury"]);
+        assert_eq!(matches("global.trea", &variables), ["global.treasury"]);
+    }
+
+    #[test]
+    fn a_typed_at_sign_needs_a_name_that_has_it() {
+        let names = ["GER", "my_count", "@my_const", "opinion@GER"];
+        assert_eq!(matches("@my_c", &names), ["@my_const"]);
+        assert_eq!(matches("opinion@GE", &names), ["opinion@GER"]);
+    }
+
+    #[test]
+    fn a_name_that_starts_like_the_typed_one_ranks_before_scattered_letters() {
+        let names = ["ROOT.old_treaty", "a_trade", "treasury", "tre"];
+        assert_eq!(
+            matches("ROOT.tre", &names),
+            ["tre", "treasury", "ROOT.old_treaty", "a_trade"]
+        );
+    }
+
+    #[test]
+    fn each_name_replaces_the_part_it_completes() {
+        let typed = "home.\u{10400}";
+        for encoding in [PositionEncodingKind::UTF16, PositionEncodingKind::UTF32] {
+            let width = |text| encoded_position_len(text, &encoding);
+            let end = Position::new(4, 2 + width(typed));
+            let mut items = vec![item("home.\u{10400}1"), item("\u{10400}2")];
+            anchor_names(&mut items, typed, end, &encoding);
+            for (it, column) in items.iter().zip([2, 2 + width("home.")]) {
+                let Some(CompletionTextEdit::Edit(edit)) = &it.text_edit else {
+                    panic!("{} has no text edit", it.label);
+                };
+                assert_eq!(edit.range, Range::new(Position::new(4, column), end));
+            }
+        }
     }
 
     #[test]
@@ -263,26 +372,18 @@ mod tests {
     }
 
     #[test]
-    fn prepare_context_items_marks_small_current_clean_list_complete() {
+    fn prepare_context_items_marks_small_clean_list_complete() {
         let items = vec![item("a"), item("b")];
-        let (out, incomplete, strategy) = prepare_context_items(items, 0, "a", true, true, 10, 10);
+        let (out, incomplete, strategy) = prepare_context_items(items, 0, "a", true, 10, 10);
         assert!(!incomplete);
         assert_eq!(strategy, "complete");
         assert_eq!(out.len(), 2);
     }
 
     #[test]
-    fn prepare_context_items_marks_small_stale_list_incomplete() {
-        let items = vec![item("a")];
-        let (_, incomplete, strategy) = prepare_context_items(items, 0, "a", true, false, 10, 10);
-        assert!(incomplete);
-        assert_eq!(strategy, "filtered");
-    }
-
-    #[test]
     fn prepare_context_items_marks_dirty_list_incomplete() {
         let items = vec![item("a")];
-        let (_, incomplete, strategy) = prepare_context_items(items, 0, "a", false, true, 10, 10);
+        let (_, incomplete, strategy) = prepare_context_items(items, 0, "a", false, 10, 10);
         assert!(incomplete);
         assert_eq!(strategy, "filtered");
     }
@@ -290,7 +391,7 @@ mod tests {
     #[test]
     fn prepare_context_items_filters_and_caps_large_list() {
         let items = (0..20).map(|i| item(&format!("a{i}"))).collect();
-        let (out, incomplete, strategy) = prepare_context_items(items, 0, "a", true, true, 5, 3);
+        let (out, incomplete, strategy) = prepare_context_items(items, 0, "a", true, 5, 3);
         assert!(incomplete);
         assert_eq!(strategy, "filtered");
         assert_eq!(out.len(), 3);

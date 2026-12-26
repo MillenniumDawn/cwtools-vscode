@@ -4,14 +4,14 @@ use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
 
-use cwtools_parser::ast::{Arena, Child, Leaf, ParsedFile, Value};
+use cwtools_parser::ast::{Arena, Child, Leaf, ParsedFile, SourceRange, Value};
 use cwtools_parser::unquote;
 use cwtools_rules::rules_types::{
     ComplexEnumNameTree, ComplexEnumNameTreeEntry, RuleSet, SCRIPTED_EFFECT_PARAMS, ValueSetBlock,
 };
 use cwtools_string_table::string_table::{StringId, StringTable};
 
-use crate::{path_contains_segment, path_matcher};
+use crate::{leaf_value_string, path_contains_segment, path_matcher};
 
 type NameValuePair = (Arc<str>, Arc<str>);
 
@@ -81,19 +81,28 @@ impl NamedValueIndex {
             .is_some_and(|m| m.contains_key(value))
     }
 
-    /// The files whose content gave `name` the value `value`, sorted.
+    /// The files whose content gave `name` the value `value`, in any case, sorted.
     pub fn files_with(&self, name: &str, value: &str) -> Vec<&str> {
         let mut files: Vec<&str> = self
             .per_file
             .iter()
             .filter(|(_, flat)| {
                 flat.iter()
-                    .any(|(n, v)| n.as_ref() == name && v.as_ref() == value)
+                    .any(|(n, v)| n.as_ref() == name && v.eq_ignore_ascii_case(value))
             })
             .map(|(file, _)| file.as_str())
             .collect();
         files.sort_unstable();
         files
+    }
+
+    /// Each name and value that `file_uri` adds, with repeats.
+    pub fn values_in_file<'a>(
+        &'a self,
+        file_uri: &str,
+    ) -> impl Iterator<Item = (&'a str, &'a str)> + use<'a> {
+        let values = self.per_file.get(file_uri).into_iter().flatten();
+        values.map(|(name, value)| (name.as_ref(), value.as_ref()))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -111,6 +120,51 @@ impl NamedValueIndex {
             })
             .collect()
     }
+}
+
+/// The leaves of `file` that add `name` to the value set `set`, in file order: each
+/// `set_country_flag = my_flag`, or `name = my_option` where a type's `name` fills the set.
+pub fn value_set_sites(
+    file: &ParsedFile,
+    ruleset: &RuleSet,
+    table: &StringTable,
+    set: &str,
+    name: &str,
+) -> Vec<SourceRange> {
+    fn fields_for<'a>(block: &'a ValueSetBlock, set: &str, out: &mut Vec<&'a str>) {
+        let fields = block.fields.iter().filter(|(_, ns)| ns == set);
+        out.extend(fields.map(|(field, _)| field.as_str()));
+        for (_, nested) in &block.blocks {
+            fields_for(nested, set, out);
+        }
+    }
+    let mut type_fields = Vec::new();
+    for block in ruleset.type_value_set_fields().values() {
+        fields_for(block, set, &mut type_fields);
+    }
+    let mut added = HashMap::new();
+    let mut sites: Vec<SourceRange> = file
+        .arena
+        .leaves
+        .iter()
+        .filter(|leaf| {
+            added.clear();
+            value_set_leaf(leaf, file, ruleset, table, &mut added);
+            if type_fields
+                .iter()
+                .any(|field| key_matches(table, leaf.key.normal, field))
+            {
+                let value = leaf_value_string(&leaf.value, table);
+                push_member(&mut added, set.to_string(), &value);
+            }
+            added
+                .get(set)
+                .is_some_and(|names| names.iter().any(|n: &String| n.eq_ignore_ascii_case(name)))
+        })
+        .map(|leaf| leaf.pos)
+        .collect();
+    sites.sort_unstable_by_key(|site| (site.start.line, site.start.col));
+    sites
 }
 
 pub fn collect_complex_enum_values(
@@ -219,11 +273,30 @@ fn push_param_names(text: &str, out: &mut Vec<String>) {
     }
 }
 
+/// The name that `raw` sets or reads in the value set `ns`: the part before an `@`, and of an
+/// array neither its index nor the scope that holds it. A `global.` stays, because every
+/// reader writes it too.
+pub fn member_name<'a>(ns: &str, raw: &'a str) -> &'a str {
+    let name = unquote(raw).split('@').next().unwrap_or_default();
+    if ns != "array" {
+        return name;
+    }
+    let name = name.split(['^', '?']).next().unwrap_or_default();
+    // `[ROOT.GetTag]_array` has no scope in front.
+    let fixed = name.split('[').next().unwrap_or_default();
+    let (scope, _) = name.split_at(fixed.rfind(['.', ':']).map_or(0, |at| at + 1));
+    if scope.eq_ignore_ascii_case("global.") {
+        name
+    } else {
+        &name[scope.len()..]
+    }
+}
+
 pub(crate) fn push_member(out: &mut HashMap<String, Vec<String>>, ns: String, raw: &str) {
-    let v = unquote(raw);
-    let base = v.split('@').next().unwrap_or(v);
-    if !base.is_empty() {
-        out.entry(ns).or_default().push(base.to_string());
+    let name = member_name(&ns, raw);
+    if !name.is_empty() {
+        let name = name.to_string();
+        out.entry(ns).or_default().push(name);
     }
 }
 
@@ -307,13 +380,16 @@ fn walk_name_tree(
     }
 }
 
-/// Add the members written in `children` for the fields `block` declares, at any depth.
+/// Takes a value set, a name as written and its place.
+pub(crate) type AddName<'a> = dyn FnMut(&str, &str, SourceRange) + 'a;
+
+/// Pass on the names that `children` give the value sets of `block`, at any depth.
 pub(crate) fn collect_value_set_block(
     block: &ValueSetBlock,
     children: &[Child],
     arena: &Arena,
     table: &StringTable,
-    out: &mut HashMap<String, Vec<String>>,
+    add: &mut AddName,
 ) {
     for child in children {
         let Child::Leaf(idx) = child else { continue };
@@ -331,33 +407,49 @@ pub(crate) fn collect_value_set_block(
             })
             .flatten();
         if let Some(ns) = ns {
-            table.with_string(t.normal, |v| push_member(out, ns.clone(), v));
+            table.with_string(t.normal, |v| add(ns, v, leaf.pos));
         }
     }
-    collect_nested_value_sets(block, children, arena, table, out);
+    collect_indirect_names(block, children, arena, table, add);
 }
 
-/// `collect_value_set_block` for the blocks inside `children` only.
-fn collect_nested_value_sets(
+/// `collect_value_set_block` without the direct fields: only keys and list items that are names
+/// themselves, such as `my_array` in `add_to_array = { my_array = 1 }`, and nested blocks.
+fn collect_indirect_names(
     block: &ValueSetBlock,
     children: &[Child],
     arena: &Arena,
     table: &StringTable,
-    out: &mut HashMap<String, Vec<String>>,
+    add: &mut AddName,
 ) {
-    if block.blocks.is_empty() {
-        return;
-    }
     for child in children {
+        if let Child::LeafValue(idx) = child {
+            let item = &arena.leaf_values[*idx as usize];
+            if let Value::String(t) | Value::QString(t) = &item.value {
+                for ns in &block.items {
+                    table.with_string(t.normal, |v| add(ns, v, item.pos));
+                }
+            }
+        }
         let Child::Leaf(idx) = child else { continue };
         let leaf = &arena.leaves[*idx as usize];
+        if let Some(ns) = &block.keys {
+            table.with_string(leaf.key.normal, |key| {
+                if !block.is_named(key) {
+                    add(ns, key, leaf.pos);
+                }
+            });
+        }
         let Value::Clause(sub) = &leaf.value else {
             continue;
         };
         for (key, nested) in &block.blocks {
-            let matches = table.with_string(leaf.key.normal, |k| k.eq_ignore_ascii_case(key));
+            let matches = table.with_string(leaf.key.normal, |k| match key {
+                Some(key) => k.eq_ignore_ascii_case(key),
+                None => !block.is_named(k),
+            });
             if matches == Some(true) {
-                collect_value_set_block(nested, sub, arena, table, out);
+                collect_value_set_block(nested, sub, arena, table, add);
             }
         }
     }
@@ -406,34 +498,29 @@ pub(crate) fn value_set_leaf(
     table: &StringTable,
     out: &mut HashMap<String, Vec<String>>,
 ) -> Option<String> {
-    thread_local! {
-        static LOWER_BUF: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
-    }
-    let ns = table
-        .with_string(leaf.key.normal, |s| {
-            LOWER_BUF.with(|buf| {
-                let mut key = buf.borrow_mut();
-                key.clear();
-                key.extend(s.chars().map(|c| c.to_ascii_lowercase()));
-                ruleset.value_set_effects().get(key.as_str()).cloned()
-            })
-        })
+    let effect = table
+        .with_string(leaf.key.lower, |key| ruleset.value_set_effects().get(key))
         .flatten();
+    let ns = effect.map(|effect| effect.set.clone());
     match (&leaf.value, ns.as_deref()) {
         (_, Some("variable")) => {}
-        (Value::String(t) | Value::QString(t), Some(n)) => {
-            table.with_string(t.normal, |v| push_member(out, n.to_string(), v));
+        (Value::String(t) | Value::QString(t), Some(_)) => {
+            // Other blocks can have a field of the same name, which only reads the set:
+            // `division_template` in `delete_unit_template_and_units`.
+            if let Some(set) = effect.and_then(|effect| effect.text_set.as_ref()) {
+                table.with_string(t.normal, |v| push_member(out, set.clone(), v));
+            }
         }
         (Value::Clause(sub), Some(n)) => {
             let nested = table
-                .with_string(leaf.key.normal, |s| {
-                    ruleset
-                        .value_set_effect_blocks()
-                        .get(&s.to_ascii_lowercase())
+                .with_string(leaf.key.lower, |key| {
+                    ruleset.value_set_effect_blocks().get(key)
                 })
                 .flatten();
             if let Some(block) = nested {
-                collect_nested_value_sets(block, sub, &ast.arena, table, out);
+                collect_indirect_names(block, sub, &ast.arena, table, &mut |ns, name, _| {
+                    push_member(out, ns.to_string(), name);
+                });
                 if key_matches(table, leaf.key.normal, "generate_character") {
                     collect_generated_advisors(sub, &ast.arena, table, out);
                 }
@@ -441,13 +528,8 @@ pub(crate) fn value_set_leaf(
             // Block form: the member is the value of the child bound to
             // `value_set[ns]` in the rules (e.g. `flag`, `token_base`, `id`).
             let bindings = table
-                .with_string(leaf.key.normal, |s| {
-                    LOWER_BUF.with(|buf| {
-                        let mut key = buf.borrow_mut();
-                        key.clear();
-                        key.extend(s.chars().map(|c| c.to_ascii_lowercase()));
-                        ruleset.value_set_effect_fields().get(key.as_str()).cloned()
-                    })
+                .with_string(leaf.key.lower, |key| {
+                    ruleset.value_set_effect_fields().get(key).cloned()
                 })
                 .flatten();
             if let Some(bindings) = bindings.filter(|b| !b.is_empty()) {
@@ -459,18 +541,10 @@ pub(crate) fn value_set_leaf(
                     let (Value::String(t) | Value::QString(t)) = &cl.value else {
                         continue;
                     };
-                    let field_ns = table
-                        .with_string(cl.key.normal, |s| {
-                            bindings
-                                .iter()
-                                .find(|(fk, _)| s.eq_ignore_ascii_case(fk))
-                                .map(|(_, n)| n.clone())
-                        })
-                        .flatten();
-                    if let Some(field_ns) = field_ns
-                        && field_ns != "variable"
-                    {
-                        table.with_string(t.normal, |v| push_member(out, field_ns, v));
+                    for (field, field_ns) in &bindings {
+                        if field_ns != "variable" && key_matches(table, cl.key.normal, field) {
+                            table.with_string(t.normal, |v| push_member(out, field_ns.clone(), v));
+                        }
                     }
                 }
             } else {
@@ -501,9 +575,7 @@ pub(crate) fn value_set_leaf(
     ns.filter(|n| {
         n != "variable"
             || !table
-                .with_string(leaf.key.normal, |s| {
-                    ruleset.effect_holds_effects(&s.to_ascii_lowercase())
-                })
+                .with_string(leaf.key.lower, |key| ruleset.effect_holds_effects(key))
                 .unwrap_or(false)
     })
 }
@@ -753,6 +825,47 @@ alias[effect:set_country_flag] = {
     }
 
     #[test]
+    fn a_name_goes_into_every_set_its_field_fills() {
+        let table = StringTable::new();
+        let rs = ruleset_from(
+            r#"
+alias[gui:iconType] = {
+    name = value_set[icon_name]
+    name = value_set[gui_element_name]
+}
+"#,
+            &table,
+        );
+        let file = parse_string(
+            "guiTypes = { containerWindowType = { name = w iconType = { name = \"my_icon\" } } }\n",
+            &table,
+        );
+        let got = crate::collect_variables_and_value_sets(&file, &rs, &table, None).value_sets;
+        let icon = vec!["my_icon".to_string()];
+        assert_eq!(
+            got,
+            HashMap::from([
+                ("icon_name".to_string(), icon.clone()),
+                ("gui_element_name".to_string(), icon),
+            ])
+        );
+    }
+
+    /// Stellaris gives a planet its flags in `planet = { flags = { ... } }`, but `planet = prev`
+    /// elsewhere names no flag.
+    #[test]
+    fn a_block_outside_effects_does_not_make_its_key_fill_a_set() {
+        let table = StringTable::new();
+        let rs = ruleset_from(
+            "alias[planet_initializer:planet] = { flags = { value_set[planet_flag] } }\n",
+            &table,
+        );
+        let file = parse_string("e = { planet = prev }\n", &table);
+        let got = crate::collect_variables_and_value_sets(&file, &rs, &table, None).value_sets;
+        assert_eq!(got, HashMap::new());
+    }
+
+    #[test]
     fn value_set_member_in_a_block_nested_in_an_effect() {
         let table = StringTable::new();
         let rs = ruleset_from(
@@ -774,6 +887,66 @@ alias[effect:add_advisor_role] = {
         assert_eq!(
             got.get("advisor_token"),
             Some(&vec!["my_chief".to_string()])
+        );
+    }
+
+    #[test]
+    fn a_field_named_like_an_effect_with_only_a_block_names_nothing() {
+        // `division_template` in `create_unit` picks a template, it does not make one.
+        let table = StringTable::new();
+        let rs = ruleset_from(
+            r#"
+alias[effect:division_template] = { name = value_set[division_template_name] }
+alias[effect:create_unit] = { division_template = value[division_template_name] }
+"#,
+            &table,
+        );
+        let file = parse_string(
+            "division_template = { name = \"Made\" }\ncreate_unit = { division_template = \"Picked\" }\n",
+            &table,
+        );
+        let got = crate::collect_variables_and_value_sets(&file, &rs, &table, None).value_sets;
+        let made = HashMap::from([(
+            "division_template_name".to_string(),
+            vec!["Made".to_string()],
+        )]);
+        assert_eq!(got, made);
+    }
+
+    #[test]
+    fn arrays_are_collected_from_both_forms_without_their_scope() {
+        let table = StringTable::new();
+        let rs = ruleset_from(
+            r#"
+alias[effect:add_to_array] = { array = value_set[array] value = scalar }
+alias[effect:resize_array] = { value_set[array] = int value = int }
+alias[effect:remove_from_array] = { value[array] = scalar }
+"#,
+            &table,
+        );
+        let file = parse_string(
+            r#"
+add_to_array = { array = ROOT.long_form value = 1 }
+add_to_array = { array = global.members value = THIS }
+resize_array = { short_form = 5 value = 0 }
+resize_array = { var:my_card.scoped@FROM = 5 }
+resize_array = { indexed^ROOT.num = 5 }
+resize_array = { [ROOT.GetTag]_list = 5 }
+remove_from_array = { read_only = 1 }
+"#,
+            &table,
+        );
+        let got = crate::collect_variables_and_value_sets(&file, &rs, &table, None).value_sets;
+        assert_eq!(
+            got["array"],
+            [
+                "long_form",
+                "global.members",
+                "short_form",
+                "scoped",
+                "indexed",
+                "[ROOT.GetTag]_list"
+            ]
         );
     }
 
