@@ -13,8 +13,17 @@ pub struct SubtypeRuleKeyGroup {
     pub node_rule_groups: Vec<Vec<SubtypeRuleKeyGroup>>,
 }
 
-/// Effect names mapped to the value-set namespace they collect.
-type ValueSetEffects = rustc_hash::FxHashMap<String, String>;
+/// The value sets that an effect adds names to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValueSetEffect {
+    /// The first set in its rules.
+    pub set: String,
+    /// The set for the name in `effect = my_name`. `None` when the effect takes only a block.
+    pub text_set: Option<String>,
+}
+
+/// Effect names mapped to the value sets they fill.
+type ValueSetEffects = rustc_hash::FxHashMap<String, ValueSetEffect>;
 
 /// Effect names mapped to their collected field and value-set namespace pairs.
 type ValueSetEffectFields = rustc_hash::FxHashMap<String, Vec<(String, String)>>;
@@ -35,6 +44,8 @@ pub struct ValueSetBlock {
     pub keys: Option<String>,
     /// The keys that the rules spell out.
     pub named: Vec<String>,
+    /// `value_set[ns]` in a list: every item is a name.
+    pub items: Vec<String>,
 }
 
 impl ValueSetBlock {
@@ -43,7 +54,10 @@ impl ValueSetBlock {
     }
 
     fn is_empty(&self) -> bool {
-        self.fields.is_empty() && self.blocks.is_empty() && self.keys.is_none()
+        self.fields.is_empty()
+            && self.blocks.is_empty()
+            && self.keys.is_none()
+            && self.items.is_empty()
     }
 
     /// The set named `variable` counts only with `variables`: the effects that set variables
@@ -60,7 +74,11 @@ impl ValueSetBlock {
                     self.read(rules, variables);
                     continue;
                 }
-                _ => continue,
+                RuleType::LeafValueRule { right } => {
+                    self.items.extend(set(right));
+                    continue;
+                }
+                RuleType::ValueClauseRule { .. } => continue,
             };
             let key = match left {
                 NewField::SpecificField(key) => Some(key.clone()),
@@ -110,7 +128,7 @@ pub struct RuleSet {
     type_rules_idx: rustc_hash::FxHashMap<String, usize>,
     root_type_rules_idx: rustc_hash::FxHashMap<String, Vec<usize>>,
     type_reference_rules: rustc_hash::FxHashMap<String, Vec<TypeReferenceRule>>,
-    value_set_effects: rustc_hash::FxHashMap<String, String>,
+    value_set_effects: ValueSetEffects,
     value_set_effect_fields: rustc_hash::FxHashMap<String, Vec<(String, String)>>,
     type_value_set_fields: rustc_hash::FxHashMap<usize, ValueSetBlock>,
     value_set_effect_blocks: rustc_hash::FxHashMap<String, ValueSetBlock>,
@@ -1166,9 +1184,16 @@ impl RuleSet {
         for (name, (rule, _)) in &self.aliases {
             if let Some((_, key)) = name.split_once(':') {
                 if let Some(ns) = first_value_set_ns(rule) {
-                    effects
-                        .entry(key.to_ascii_lowercase())
-                        .or_insert_with(|| ns.to_string());
+                    let effect =
+                        effects
+                            .entry(key.to_ascii_lowercase())
+                            .or_insert_with(|| ValueSetEffect {
+                                set: ns.to_string(),
+                                text_set: None,
+                            });
+                    if matches!(rule, RuleType::LeafRule { .. }) {
+                        effect.text_set.get_or_insert_with(|| ns.to_string());
+                    }
                 }
                 let mut bindings = Vec::new();
                 collect_binding_fields(rule, &self.enums, &mut bindings);
@@ -1240,7 +1265,9 @@ impl RuleSet {
                     .read(rules, false);
             }
         }
-        by_key.retain(|_, block| !block.blocks.is_empty() || block.keys.is_some());
+        by_key.retain(|_, block| {
+            !block.blocks.is_empty() || block.keys.is_some() || !block.items.is_empty()
+        });
         by_key
     }
 
@@ -1294,7 +1321,7 @@ impl RuleSet {
             .collect()
     }
 
-    pub fn value_set_effects(&self) -> &rustc_hash::FxHashMap<String, String> {
+    pub fn value_set_effects(&self) -> &ValueSetEffects {
         self.assert_reindexed();
         &self.value_set_effects
     }

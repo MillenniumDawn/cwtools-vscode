@@ -12,6 +12,7 @@ mod cardinality_keys;
 mod cardinality_position;
 mod clause_single_alias;
 mod default_bool;
+mod definitions;
 mod derived_equipment;
 mod dispatch_resolution;
 mod duplicate_type_defs;

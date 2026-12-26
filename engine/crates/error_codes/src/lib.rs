@@ -783,6 +783,14 @@ pub const CW500_TYPE_NOT_FOUND: ErrorCode = ErrorCode {
     message_template: "Type '{}' not found",
 };
 
+/// A name that has to be in a set of HOI4 definitions, such as the advisor slots, and is not.
+/// Rust-only.
+pub const CW504_NAME_NOT_DEFINED: ErrorCode = ErrorCode {
+    id: "CW504",
+    severity: ErrorSeverity::Warning,
+    message_template: "Nothing defines the {} '{}'",
+};
+
 // CW501 (duplicate type) retired: converged onto F#'s CW261
 // (`CW261_DUPLICATE_TYPE_DEF`). See the reconciliation note there.
 
@@ -977,6 +985,7 @@ catalog![
     CW299_EVENT_TARGET_NEVER_SAVED,
     CW500_TYPE_NOT_FOUND,
     CW503_WRONG_SUBTYPE,
+    CW504_NAME_NOT_DEFINED,
     CW600_RULES_FILE_UNREADABLE,
     CW601_RULES_UNDEFINED_REFERENCE,
     CW602_RULES_UNEXPANDED_ALIAS,

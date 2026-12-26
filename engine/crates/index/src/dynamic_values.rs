@@ -368,8 +368,8 @@ pub(crate) fn collect_value_set_block(
     collect_indirect_names(block, children, arena, table, add);
 }
 
-/// `collect_value_set_block` without the direct fields: only keys that are names themselves,
-/// such as `my_array` in `add_to_array = { my_array = 1 }`, and nested blocks.
+/// `collect_value_set_block` without the direct fields: only keys and list items that are names
+/// themselves, such as `my_array` in `add_to_array = { my_array = 1 }`, and nested blocks.
 fn collect_indirect_names(
     block: &ValueSetBlock,
     children: &[Child],
@@ -378,6 +378,14 @@ fn collect_indirect_names(
     add: &mut AddName,
 ) {
     for child in children {
+        if let Child::LeafValue(idx) = child {
+            let item = &arena.leaf_values[*idx as usize];
+            if let Value::String(t) | Value::QString(t) = &item.value {
+                for ns in &block.items {
+                    table.with_string(t.normal, |v| add(ns, v, item.pos));
+                }
+            }
+        }
         let Child::Leaf(idx) = child else { continue };
         let leaf = &arena.leaves[*idx as usize];
         if let Some(ns) = &block.keys {
@@ -445,15 +453,18 @@ pub(crate) fn value_set_leaf(
     table: &StringTable,
     out: &mut HashMap<String, Vec<String>>,
 ) -> Option<String> {
-    let ns = table
-        .with_string(leaf.key.lower, |key| {
-            ruleset.value_set_effects().get(key).cloned()
-        })
+    let effect = table
+        .with_string(leaf.key.lower, |key| ruleset.value_set_effects().get(key))
         .flatten();
+    let ns = effect.map(|effect| effect.set.clone());
     match (&leaf.value, ns.as_deref()) {
         (_, Some("variable")) => {}
-        (Value::String(t) | Value::QString(t), Some(n)) => {
-            table.with_string(t.normal, |v| push_member(out, n.to_string(), v));
+        (Value::String(t) | Value::QString(t), Some(_)) => {
+            // Other blocks can have a field of the same name, which only reads the set:
+            // `division_template` in `delete_unit_template_and_units`.
+            if let Some(set) = effect.and_then(|effect| effect.text_set.as_ref()) {
+                table.with_string(t.normal, |v| push_member(out, set.clone(), v));
+            }
         }
         (Value::Clause(sub), Some(n)) => {
             let nested = table
@@ -818,6 +829,29 @@ alias[effect:add_advisor_role] = {
             got.get("advisor_token"),
             Some(&vec!["my_chief".to_string()])
         );
+    }
+
+    #[test]
+    fn a_field_named_like_an_effect_with_only_a_block_names_nothing() {
+        // `division_template` in `create_unit` picks a template, it does not make one.
+        let table = StringTable::new();
+        let rs = ruleset_from(
+            r#"
+alias[effect:division_template] = { name = value_set[division_template_name] }
+alias[effect:create_unit] = { division_template = value[division_template_name] }
+"#,
+            &table,
+        );
+        let file = parse_string(
+            "division_template = { name = \"Made\" }\ncreate_unit = { division_template = \"Picked\" }\n",
+            &table,
+        );
+        let got = crate::collect_variables_and_value_sets(&file, &rs, &table, None).value_sets;
+        let made = HashMap::from([(
+            "division_template_name".to_string(),
+            vec!["Made".to_string()],
+        )]);
+        assert_eq!(got, made);
     }
 
     #[test]

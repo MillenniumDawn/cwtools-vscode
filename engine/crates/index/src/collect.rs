@@ -1302,6 +1302,37 @@ character = {
     }
 
     #[test]
+    fn type_value_sets_are_read_from_lists() {
+        let table = StringTable::new();
+        let rs = cwtools_rules::rules_converter::ast_to_ruleset(
+            &parse_string(
+                r#"
+types = { type[ai_equipment] = { path = "game/common/ai_equipment" } }
+ai_equipment = {
+	roles = { value_set[ai_equipment_roles] }
+	blocked_for = { scalar }
+}
+"#,
+                &table,
+            ),
+            &table,
+        );
+        let file = parse_string(
+            "GER_tanks = {\n\troles = { medium_armor \"heavy_armor\" }\n\tblocked_for = { ITA }\n}\n",
+            &table,
+        );
+        let mut got = CollectedVariablesAndValueSets::default();
+        collect_type_value_sets(&rs, &file, "common/ai_equipment/a.txt", &table, &mut got);
+        assert_eq!(
+            got.value_sets,
+            HashMap::from([(
+                "ai_equipment_roles".to_string(),
+                ["medium_armor", "heavy_armor"].map(String::from).to_vec()
+            )])
+        );
+    }
+
+    #[test]
     fn type_value_sets_come_from_the_types_own_files() {
         // #1798: `slot = value_set[idea_slot]` sits in a subtype of a type body, which the
         // effect-keyed value-set walk never reads.
