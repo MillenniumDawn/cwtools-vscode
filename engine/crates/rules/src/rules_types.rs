@@ -34,6 +34,10 @@ type ValueSetEffectFields = rustc_hash::FxHashMap<String, Vec<(String, String)>>
 /// trigger files when a config uses it without defining it.
 pub const SCRIPTED_EFFECT_PARAMS: &str = "scripted_effect_params";
 
+/// The enum of `$PARAM$` keys in scripted effects and triggers. Configs use it
+/// without defining it.
+pub const DOLLAR_PARAMS: &str = "scripted_effect_params_dollar";
+
 /// The names a rule block and the blocks nested in it add to value sets.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ValueSetBlock {
