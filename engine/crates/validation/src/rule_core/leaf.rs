@@ -15,7 +15,7 @@ use crate::scope::{ScopeData, scope_target_error};
 use cwtools_error_codes as error_codes;
 
 use super::children::validate_math_clause;
-use super::definitions::undefined_name_error;
+use super::definitions::{is_defined, undefined_name_error};
 use super::matching::is_uncollected_enum_value;
 use super::suggest::best_suggestion;
 
@@ -678,10 +678,8 @@ pub(super) fn field_accepts_unknown_name(
                     return !index.var_index.is_empty() && !is_known_variable(ctx, name);
                 }
                 // The index does not collect every set. An empty one says nothing.
-                let set = &index.value_set_values;
-                set.values(namespace).next().is_some()
-                    && !set.contains(namespace, name)
-                    && ctx.ruleset.value_set_lookup(namespace, name) != Some(true)
+                index.value_set_values.values(namespace).next().is_some()
+                    && !is_defined(ctx, index, namespace, name)
             })
         }
         _ => false,

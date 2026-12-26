@@ -1,6 +1,7 @@
 //! HOI4 names that have to be defined somewhere, such as an advisor slot or a font, and are not.
 
 use cwtools_game::constants::Game;
+use cwtools_index::TypeIndex;
 use cwtools_parser::ast::SourceRange;
 use cwtools_parser::fix::SuggestedFix;
 use cwtools_parser::unquote;
@@ -48,12 +49,7 @@ pub(super) fn undefined_name_error(
         return None;
     }
     let collected = &index.value_set_values;
-    let mut names = collected.values(set).peekable();
-    if names.peek().is_none()
-        || collected.contains(set, name)
-        || ctx.ruleset.value_set_lookup(set, name) == Some(true)
-        || names.any(|known| can_be(known, name))
-    {
+    if collected.values(set).next().is_none() || is_defined(ctx, index, set, name) {
         return None;
     }
     let error = ValidationError::from_code(
@@ -80,6 +76,14 @@ pub(super) fn undefined_name_error(
     };
     let title = cwtools_i18n::format(cwtools_i18n::Key::ActionDidYouMean, &[candidate]);
     Some(error.with_fix(SuggestedFix::replace(title, text_pos, replacement)))
+}
+
+/// Whether a definition or the rules put `name` in `set`.
+pub(super) fn is_defined(ctx: &ValidationCtx, index: &TypeIndex, set: &str, name: &str) -> bool {
+    let collected = &index.value_set_values;
+    collected.contains(set, name)
+        || ctx.ruleset.value_set_lookup(set, name) == Some(true)
+        || collected.values(set).any(|known| can_be(known, name))
 }
 
 /// Whether the game can turn `known` into `name`. In `[TAG]_REBEL`, `[TAG]` may become any text.
