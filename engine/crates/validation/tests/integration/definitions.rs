@@ -181,6 +181,47 @@ has_nickname = nobody"#;
 }
 
 #[test]
+fn a_tag_that_the_game_fills_in_is_a_country_tag() {
+    let sets = [
+        "[?original_tag.GetTag]",
+        "[ROOT.GetTag]_REB",
+        "EFS_[GetTag]",
+        "[FROM.GetTag]_[ROOT.GetTag]_union",
+        "[MyGetTag]_guard",
+    ];
+    let mut idx = index();
+    let names = |names: &[&str]| names.iter().map(|name| (*name).to_string()).collect();
+    let sets = HashMap::from([("cosmetic_tag".to_string(), names(&sets))]);
+    idx.value_set_values.merge_file("file://tags.txt", sets);
+    let known = "has_cosmetic_tag = GER
+has_cosmetic_tag = ger
+has_cosmetic_tag = GER_REB
+has_cosmetic_tag = EFS_GER
+has_cosmetic_tag = GER_FRA_union
+has_cosmetic_tag = old_guard";
+    let unknown = "has_cosmetic_tag = SOV_USSR
+has_cosmetic_tag = GRE_REB
+has_cosmetic_tag = _REB
+has_cosmetic_tag = EFS_GRE";
+    // Without the list of tags, any text may be one.
+    let body = format!("{known}\n{unknown}");
+    assert_eq!(messages(&body, Game::Hoi4, &idx), Vec::<String>::new());
+    let tags = HashMap::from([("country_tags".to_string(), names(&["GER", "FRA"]))]);
+    idx.complex_enum_values
+        .merge_file("file://countries.txt", tags);
+    assert_eq!(messages(known, Game::Hoi4, &idx), Vec::<String>::new());
+    assert_eq!(
+        messages(unknown, Game::Hoi4, &idx),
+        [
+            "1 Nothing defines the cosmetic tag 'SOV_USSR'",
+            "2 Nothing defines the cosmetic tag 'GRE_REB'",
+            "3 Nothing defines the cosmetic tag '_REB'",
+            "4 Nothing defines the cosmetic tag 'EFS_GRE'",
+        ]
+    );
+}
+
+#[test]
 fn nothing_is_reported_when_the_definitions_are_not_known() {
     let mut idx = index();
     idx.complete = false;
