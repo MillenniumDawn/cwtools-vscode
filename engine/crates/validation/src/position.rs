@@ -134,7 +134,8 @@ impl<'a> RuleBodyMatcher<'a> {
 
     /// Match a semantic-token key once for both its token class and value
     /// references. Alias detection and value-rule expansion share the same
-    /// candidate list instead of repeating path/index matching.
+    /// candidate list instead of repeating path/index matching. A key that is
+    /// only free text, such as a parameter of a text, is no alias.
     pub fn semantic_rules_for_key(
         &self,
         ruleset: &'a RuleSet,
@@ -142,17 +143,19 @@ impl<'a> RuleBodyMatcher<'a> {
         key: &str,
     ) -> (Vec<&'a (RuleType, Options)>, bool) {
         let candidates = self.candidates(key, ruleset, type_index);
-        let is_alias = candidates.iter().any(|(rt, _)| {
-            matches!(
-                rt,
-                RuleType::LeafRule {
-                    left: NewField::AliasField(_),
-                    ..
-                } | RuleType::NodeRule {
-                    left: NewField::AliasField(_),
-                    ..
-                }
-            )
+        let is_alias = candidates.iter().any(|(rt, _)| match rt {
+            RuleType::LeafRule {
+                left: NewField::AliasField(category),
+                ..
+            }
+            | RuleType::NodeRule {
+                left: NewField::AliasField(category),
+                ..
+            } => {
+                let index = ruleset.alias_categories().get(category);
+                !index.is_some_and(|index| index.takes_any_key())
+            }
+            _ => false,
         });
         let values = value_rules_for_candidates(ruleset, type_index, key, candidates);
         (values, is_alias)
@@ -1196,6 +1199,22 @@ mod tests {
         assert!(pos_in_range(1, 5, &r));
         assert!(!pos_in_range(1, 4, &r));
         assert!(!pos_in_range(1, 6, &r));
+    }
+
+    #[test]
+    fn a_free_text_key_is_no_alias_key() {
+        use cwtools_parser::parser::parse_string;
+        use cwtools_rules::rules_converter::ast_to_ruleset;
+        use cwtools_string_table::string_table::StringTable;
+
+        let table = StringTable::new();
+        let rules = "foo = { alias_name[parameter] = alias_match_left[parameter] }
+            alias[parameter:scalar] = localisation";
+        let ruleset = ast_to_ruleset(&parse_string(rules, &table), &table);
+        let matcher = RuleBodyMatcher::new(find_rules_by_name("foo", &ruleset), &ruleset);
+        let (matched, is_alias) = matcher.semantic_rules_for_key(&ruleset, None, "NAME");
+        assert_eq!(matched.len(), 1, "the value rule still applies");
+        assert!(!is_alias);
     }
 
     #[test]

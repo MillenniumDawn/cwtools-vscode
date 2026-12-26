@@ -126,6 +126,8 @@ pub enum PatternKind {
     Type,
     Enum,
     Value,
+    /// `alias[category:scalar]`: any key.
+    Any,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -139,6 +141,15 @@ pub struct ParsedAliasPattern {
 
 impl ParsedAliasPattern {
     pub fn parse(rest: &str, alias_idx: usize) -> Option<Self> {
+        if rest == "scalar" {
+            return Some(ParsedAliasPattern {
+                alias_idx,
+                prefix: String::new(),
+                suffix: String::new(),
+                kind: PatternKind::Any,
+                placeholder_name: String::new(),
+            });
+        }
         if let Some(open) = rest.find('<') {
             let close = open + rest[open..].find('>')?;
             return Some(ParsedAliasPattern {
@@ -332,6 +343,13 @@ fn rule_body_key_hash(key: &str) -> u64 {
 }
 
 impl AliasCategoryIndex {
+    /// Whether an `alias[category:scalar]` takes every key.
+    pub fn takes_any_key(&self) -> bool {
+        self.parsed_patterns
+            .iter()
+            .any(|pattern| pattern.kind == PatternKind::Any)
+    }
+
     /// The patterns whose prefix can match `key`, in declaration order.
     pub fn patterns_for_key<'a>(&'a self, key: &str) -> AliasPatternCandidates<'a> {
         self.pattern_buckets
@@ -1276,6 +1294,7 @@ mod tests {
             "effect:scope_field",
             "effect:second",
             "effect:first",
+            "parameter:scalar",
         ] {
             ruleset.aliases.push((
                 name.to_string(),
@@ -1295,6 +1314,11 @@ mod tests {
         assert_eq!(category.parsed_patterns.len(), 1);
         assert_eq!(category.parsed_patterns[0].alias_idx, 1);
         assert_eq!(category.scope_field_idx, Some(2));
+        assert!(!category.takes_any_key());
+
+        let any_key = &ruleset.alias_categories()["parameter"];
+        assert!(any_key.plain_alias_indices.is_empty());
+        assert!(any_key.takes_any_key());
     }
 
     #[test]

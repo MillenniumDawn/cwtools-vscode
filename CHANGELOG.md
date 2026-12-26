@@ -18,6 +18,8 @@
 * HOI4: report operators the game does not have, such as `num_of_factories >= 10` or `tag == GER`, and say what to write instead (CW278). Only `=`, `<` and `>` exist in Hearts of Iron IV scripts, and cwtools accepted the others without a word.
 * HOI4: warn about names in a scripted GUI that no button, icon or other interface element has, such as a misspelled `my_buton_click` (CW279). The game ignores such a name, so the button does nothing. The quick fix puts in the closest name. The base game is read again once after this update.
 * HOI4: a misspelled block name in a `.gfx`, `.gui`, event or equipment file is reported, with a fix for the spelling, as in `spritTypes = { ... }`, `containerWindwType = { ... }`, `contry_event = { ... }` or `equpments = { ... }`. The whole block used to be skipped without a word.
+* HOI4: tooltip blocks such as `custom_effect_tooltip = { localization_key = my_text NAME = "..." }` are checked. A misspelled `localization_key` and a text that does not exist are now reported, and the parameters no longer get errors in places like a building's `missing_tech_loc`. (#1918)
+* HOI4: a misspelled block name in a `.gfx`, `.gui` or event file is reported, with a fix for the spelling, as in `spritTypes = { ... }`, `containerWindwType = { ... }` or `contry_event = { ... }`. The whole block used to be skipped without a word.
 * Mistakes inside a flag block, such as `set_country_flag = { flg = my_flag value = 1 }`, are reported. The plain `set_country_flag = my_flag` form used to accept any block.
 
 ### 4.2.2
