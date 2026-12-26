@@ -701,8 +701,9 @@ fn a_scope_value_that_may_be_in_the_base_game_is_clean() {
         ("every_state = { take_tag = THIS }", true),
         ("every_state = { take_tag = NOR }", false),
     ] {
+        let index = TypeIndex::new();
         let opts = Opts {
-            type_index: Some(&TypeIndex::new()),
+            type_index: Some(&index),
             ..HOI4
         };
         let found = codes(SCOPE_VALUE_RULES, &format!("foo = {{ {script} }}"), &opts);
