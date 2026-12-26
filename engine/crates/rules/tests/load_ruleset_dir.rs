@@ -194,12 +194,38 @@ fn load_ruleset_dir_merges_cwt_files_in_sorted_order() {
 fn load_pinned_config_dirs() {
     // The game, its rules, and the problems its pin already had.
     let pinned: [(&str, &Path, &[&str]); 3] = [
-        ("eu4", cwtools_test_support::eu4_config(), &[]),
+        (
+            "eu4",
+            cwtools_test_support::eu4_config(),
+            &[
+                "cwtools cannot read `ancestor_$enum[ancestor_key]$_personality`, so it only matches that exact text",
+                "type `ancestor_personalities` has no subtype `ai`",
+                "type `building` has no subtype `cost`",
+                "`scopes` does not define the scope `owner`",
+                "`scopes` does not define the scope `root`",
+                "`scopes` does not define the scope `=`",
+                "`scopes` does not define the scope `this`",
+                "`scopes` does not define the scope `capital_scope`",
+            ],
+        ),
         ("hoi4", cwtools_test_support::hoi4_config(), &[]),
         (
             "stellaris",
             cwtools_test_support::stellaris_config(),
-            &["malformed `cardinality` bound `0.inf`"],
+            &[
+                "malformed `cardinality` bound `0.inf`",
+                "missing `=` after `cardinality`, so the directive is ignored",
+                "cwtools cannot read the range of `float[0.0...1.0]`, so numbers outside it can pass. Write it as `float[min..max]`",
+                "cwtools cannot read the range of `int_value_field[1...99]`, so numbers outside it can pass. Write it as `int_value_field[min..max]`",
+                "cwtools cannot read the range of `int_value_field[1...inf]`, so numbers outside it can pass. Write it as `int_value_field[min..max]`",
+                "cwtools cannot read `scope[any].enum[exe_set_variable]`: `any].enum[exe_set_variable` is not a name",
+                "no rule uses aliases of the category `triggered_planet_modifier_leader`",
+                "no rule uses aliases of the category `triggered_modifier_system`",
+                "type `civic_or_origin` has no subtype `localised`",
+                "type `event` has no subtype `cosmicstorm`",
+                "type `event` has no subtype `cosmicstorminfluence`",
+                "no rule fills the value set `timed_flag`",
+            ],
         ),
     ];
     for (game, config, known) in pinned {
