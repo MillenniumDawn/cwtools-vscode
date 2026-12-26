@@ -220,9 +220,8 @@ fn pick_best_candidate<F, G>(
     G: FnMut(usize) -> Option<ValidationError>,
 {
     // Prefer errors inside a declared block over an inapplicable scalar's
-    // shape mismatch. CK3 character history permits death = yes/date/{ ... },
-    // HOI4 equipment a module slot of `inherit` or { ... }. A block that takes
-    // any key does not declare this one.
+    // shape mismatch: HOI4 equipment has module slots of `inherit` or { ... }.
+    // A block that takes any key does not declare this one.
     let named_block = matches!(value, Value::Clause(_))
         && candidates.len() > 1
         && candidates.iter().any(|(rule, _)| {
@@ -1160,8 +1159,7 @@ mod tests {
     use cwtools_rules::rules_types::{NewField, Options, RuleSet, RuleType};
     use cwtools_string_table::string_table::StringTable;
 
-    // The pinned CK3 character-history rule has all three overloads. The
-    // accepted-block fallback on a lone literal is a compatibility constraint.
+    // The accepted-block fallback on a lone literal is a compatibility constraint.
     #[test]
     fn plain_key_selects_its_block_without_masking_nested_findings() {
         let date = "death = date_field";

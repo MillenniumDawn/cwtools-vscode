@@ -2340,9 +2340,6 @@ pub enum ValueType {
     Percent,
     Date,
     DateTime,
-    Ck2Dna,
-    Ck2DnaProperty,
-    IrFamilyName,
     StlNameFormat(String),
     MathExpr,
 }
@@ -2371,7 +2368,6 @@ impl TypeType {
 pub enum Marker {
     ClauseSingleAlias,
     ColourField,
-    IrCountryTag,
 }
 
 #[derive(Debug, Clone, PartialEq)]

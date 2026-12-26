@@ -402,10 +402,7 @@ fn classify_ext() {
         classify_extension(Path::new("foo.yml")),
         FileKind::Localisation
     );
-    assert_eq!(
-        classify_extension(Path::new("foo.csv")),
-        FileKind::Localisation
-    );
+    assert_eq!(classify_extension(Path::new("foo.csv")), FileKind::Resource);
     assert_eq!(classify_extension(Path::new("foo.dds")), FileKind::Resource);
     assert_eq!(classify_extension(Path::new("foo.png")), FileKind::Resource);
 }

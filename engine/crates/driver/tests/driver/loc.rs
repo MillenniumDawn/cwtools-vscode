@@ -3,22 +3,6 @@ use cwtools_localization::Lang;
 
 use crate::common::{THING_RULES, loc_gate_workspace, workspace_config, write_tree};
 
-#[test]
-fn bom_prefixed_csv_loads_without_invalid_key_diagnostic() {
-    let ws = write_tree(&[
-        ("rules/things.cwt", THING_RULES),
-        ("mod/localisation/bom.csv", "\u{feff}csv_key;Text;;;;\n"),
-    ]);
-    let session = Session::load(workspace_config(ws.path()));
-    assert!(session.loc_index().exists_any("csv_key"));
-    assert!(
-        !session
-            .loc_project_diagnostics()
-            .iter()
-            .any(|d| d.code == "CW276")
-    );
-}
-
 // ── CW100 loc gate ───────────────────────────────────────────────────────────
 
 fn cw100_count(workspace: &std::path::Path) -> usize {
@@ -128,11 +112,6 @@ fn session_loc_load_filters_the_mod_but_not_vanilla() {
         "l_english:\n vanilla_key:0 \"v\"\n",
     )
     .unwrap();
-    std::fs::write(
-        vanilla_loc.join("names.csv"),
-        "key;english;french\nvanilla_csv_key;;Nom\n",
-    )
-    .unwrap();
     let ignore_files = ["skip_*".to_string()];
 
     let mut config = workspace_config(ws.path());
@@ -143,7 +122,6 @@ fn session_loc_load_filters_the_mod_but_not_vanilla() {
 
     assert!(!session.loc_index().exists_any("ignored_mod_key"));
     assert!(session.loc_index().exists_any("vanilla_key"));
-    assert!(session.loc_index().exists_any("vanilla_csv_key"));
 }
 
 #[test]
@@ -170,8 +148,8 @@ fn scoped_loc_load_still_validates_unrecognised_headers() {
 
 // ── filtered loc linting ─────────────────────────────────────────────────────
 
-/// Files that reference keys defined in other files, a CSV (several projections of one
-/// path), an unrecognised header, a parent-only key and a mod-only key.
+/// Files that reference keys defined in other files, an unrecognised header, a
+/// parent-only key and a mod-only key.
 fn loc_filter_workspace() -> tempfile::TempDir {
     write_tree(&[
         ("rules/things.cwt", THING_RULES),
@@ -187,10 +165,6 @@ fn loc_filter_workspace() -> tempfile::TempDir {
         (
             "mod/localisation/b_l_french.yml",
             "l_french:\n b_key:0 \"voir $a_key$\"\n",
-        ),
-        (
-            "mod/localisation/names.csv",
-            "key;english;french\ncsv_key;see $a_key$ $nope$;x\n",
         ),
         (
             "mod/localisation/c_l_klingon.yml",
@@ -231,12 +205,7 @@ fn filtered_loc_diagnostics_are_the_full_report_filtered_by_path() {
         let (all, all_linted) = linted_with(&session, |_| true);
         assert_eq!(all, full, "an accept-all filter is the unfiltered report");
 
-        for suffix in [
-            "a_l_english.yml",
-            "b_l_french.yml",
-            "names.csv",
-            "c_l_klingon.yml",
-        ] {
+        for suffix in ["a_l_english.yml", "b_l_french.yml", "c_l_klingon.yml"] {
             let (got, linted) = linted_with(&session, |f| f.ends_with(suffix));
             let want: Vec<_> = full
                 .iter()

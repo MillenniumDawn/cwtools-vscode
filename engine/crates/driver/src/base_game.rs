@@ -144,7 +144,7 @@ impl BaseGameLoader<'_> {
                 let loc_paths = vanilla_loc_paths(&report, install, Some(self.shadow));
                 let loc = if target.is_some() {
                     // The cache keeps every language; the session narrows its copy.
-                    let mut loc = read_vanilla_loc(loc_paths, None, Some(self.game));
+                    let mut loc = read_vanilla_loc(loc_paths, None);
                     let aux = vanilla_cache_aux(&report, &loc, &install_index, Some(self.shadow));
                     self.write_cache(&target, &install_index, Ok(aux));
                     if let Some(langs) = self.loc_languages {
@@ -152,7 +152,7 @@ impl BaseGameLoader<'_> {
                     }
                     loc
                 } else {
-                    read_vanilla_loc(loc_paths, self.loc_languages, Some(self.game))
+                    read_vanilla_loc(loc_paths, self.loc_languages)
                 };
                 loaded.loc = BaseGameLoc::Read(loc);
                 walked_paths = Some(
@@ -320,7 +320,7 @@ impl BaseGameLoader<'_> {
                         Vec::new()
                     }
                 };
-                read_vanilla_loc(paths, self.loc_languages, Some(self.game))
+                read_vanilla_loc(paths, self.loc_languages)
             }
         };
         let base_game = LocIndex::build_keys(&service);

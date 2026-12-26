@@ -1,11 +1,9 @@
 use crate::commands::{Lang, LocFile};
-use crate::csv_parser::{CsvDialect, parse_csv_loc_per_lang};
-use crate::yaml_parser::{LocFileParseError, parse_loc_text};
+use crate::yaml_parser::parse_loc_text;
 use cwtools_file_manager::{FileEncoding, ScanBudget, ScanBytes, read_text_capped_with_encoding};
-use cwtools_game::constants::Game;
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use std::hash::Hasher;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 pub struct LocService {
     files: Vec<LocFile>,
@@ -36,21 +34,19 @@ impl LocService {
     pub fn from_files_with_encoding(files: Vec<(String, String, Option<FileEncoding>)>) -> Self {
         use rayon::prelude::*;
 
-        let results: Vec<Result<Vec<LocFile>, (String, String)>> = files
+        let results: Vec<Result<LocFile, (String, String)>> = files
             .into_par_iter()
-            .map(|(path, text, encoding)| {
-                parse_loc_file_entry(path, text, encoding, CsvDialect::Auto)
-            })
+            .map(|(path, text, encoding)| parse_loc_file_entry(path, &text, encoding))
             .collect();
         Self::from_results(results)
     }
 
-    fn from_results(results: Vec<Result<Vec<LocFile>, (String, String)>>) -> Self {
+    fn from_results(results: Vec<Result<LocFile, (String, String)>>) -> Self {
         let mut parsed: Vec<LocFile> = Vec::new();
         let mut errors: Vec<(String, String)> = Vec::new();
         for r in results {
             match r {
-                Ok(files) => parsed.extend(files),
+                Ok(file) => parsed.push(file),
                 Err(e) => errors.push(e),
             }
         }
@@ -62,16 +58,7 @@ impl LocService {
     }
 
     pub fn from_paths(paths: Vec<PathBuf>, budget: ScanBudget, langs: Option<&[Lang]>) -> Self {
-        Self::from_paths_for_game(paths, budget, langs, None)
-    }
-
-    pub fn from_paths_for_game(
-        paths: Vec<PathBuf>,
-        budget: ScanBudget,
-        langs: Option<&[Lang]>,
-        game: Option<Game>,
-    ) -> Self {
-        Self::from_paths_with_source(paths, budget, langs, game, |_, _, _| None::<()>).0
+        Self::from_paths_with_source(paths, budget, langs, |_, _, _| None::<()>).0
     }
 
     /// Inspect the same bounded decoded source used for parsing without retaining text.
@@ -81,12 +68,10 @@ impl LocService {
         paths: Vec<PathBuf>,
         budget: ScanBudget,
         langs: Option<&[Lang]>,
-        game: Option<Game>,
         inspect: impl Fn(&str, &str, u64) -> Option<T> + Sync + Send,
     ) -> (Self, FxHashMap<String, T>) {
         use rayon::prelude::*;
         let bytes = ScanBytes::new();
-        let dialect = CsvDialect::for_game(game);
         let records: Vec<_> = paths
             .into_par_iter()
             .map(|path| {
@@ -95,20 +80,16 @@ impl LocService {
                     Ok((text, enc, n)) => {
                         if !bytes.try_reserve(n, budget.max_bytes) {
                             return (
-                                Err((path_str, "scan byte budget exceeded".to_string())),
+                                Some(Err((path_str, "scan byte budget exceeded".to_string()))),
                                 None,
                                 None,
                             );
                         }
-                        let is_csv = path
-                            .extension()
-                            .is_some_and(|e| e.eq_ignore_ascii_case("csv"));
-                        if !is_csv
-                            && let Some(langs) = langs
+                        if let Some(langs) = langs
                             && let Some(lang) = loc_header_language(&text, &path_str)
                             && !langs.contains(&lang)
                         {
-                            return (Ok(Vec::new()), None, None);
+                            return (None, None, None);
                         }
                         let source = SourceFingerprint {
                             len: n,
@@ -118,12 +99,16 @@ impl LocService {
                         let metadata =
                             inspect(&path_str, &text, n).map(|value| (path_str.clone(), value));
                         (
-                            parse_loc_file_entry(path_str, text, Some(enc), dialect),
+                            Some(parse_loc_file_entry(path_str, &text, Some(enc))),
                             Some(fingerprint),
                             metadata,
                         )
                     }
-                    Err(e) => (Err((path_str, format!("IO error: {}", e))), None, None),
+                    Err(e) => (
+                        Some(Err((path_str, format!("IO error: {}", e)))),
+                        None,
+                        None,
+                    ),
                 }
             })
             .collect();
@@ -131,7 +116,7 @@ impl LocService {
         let mut sources = FxHashMap::default();
         let mut inspected = FxHashMap::default();
         for (result, source, metadata) in records {
-            results.push(result);
+            results.extend(result);
             if let Some((path, fingerprint)) = source {
                 sources.insert(path, fingerprint);
             }
@@ -167,15 +152,13 @@ impl LocService {
     /// Narrow a service that read every language to `langs`, without reading the files
     /// again. The result holds what `from_paths` would have kept for the same `langs`.
     ///
-    /// CSV files stay, as `from_paths` never skips them, and so do YAML files whose
-    /// header names no known language. A file that failed to read or parse has no
-    /// language to select on, so its entry in [`LocService::errors`] stays, and so
-    /// does the source fingerprint of one that failed to parse.
+    /// Files whose header names no known language stay. A file that failed to read or
+    /// parse has no language to select on, so its entry in [`LocService::errors`] stays,
+    /// and so does the source fingerprint of one that failed to parse.
     pub fn retain_languages(&mut self, langs: &[Lang]) {
         let mut dropped = FxHashSet::default();
         self.files.retain(|file| {
-            let keep =
-                file.csv_dialect.is_some() || file.lang.is_none_or(|lang| langs.contains(&lang));
+            let keep = file.lang.is_none_or(|lang| langs.contains(&lang));
             if !keep {
                 dropped.insert(file.path.clone());
             }
@@ -207,70 +190,15 @@ impl LocService {
 
 fn parse_loc_file_entry(
     path: String,
-    text: String,
-    encoding: Option<FileEncoding>,
-    dialect: CsvDialect,
-) -> Result<Vec<LocFile>, (String, String)> {
-    parse_loc_files_with_dialect(&path, &text, encoding, dialect).map_err(|e| (path, e.to_string()))
-}
-
-pub fn parse_loc_files(
-    path: &str,
     text: &str,
     encoding: Option<FileEncoding>,
-) -> Result<Vec<LocFile>, LocFileParseError> {
-    parse_loc_files_for_game(path, text, encoding, None)
-}
-
-pub fn parse_loc_files_for_game(
-    path: &str,
-    text: &str,
-    encoding: Option<FileEncoding>,
-    game: Option<Game>,
-) -> Result<Vec<LocFile>, LocFileParseError> {
-    parse_loc_files_with_dialect(path, text, encoding, CsvDialect::for_game(game))
-}
-
-fn parse_loc_files_with_dialect(
-    path: &str,
-    text: &str,
-    encoding: Option<FileEncoding>,
-    dialect: CsvDialect,
-) -> Result<Vec<LocFile>, LocFileParseError> {
-    let is_csv = Path::new(path)
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("csv"));
-    if is_csv {
-        let entries_by_lang = parse_csv_loc_per_lang(text, path, None, dialect);
-        // A Vec keeps the column order, so every run lists the languages alike.
-        let mut by_lang: Vec<(Lang, Vec<crate::commands::LocEntry>)> = Vec::new();
-        for (_key, lang, entry) in entries_by_lang {
-            match by_lang.iter_mut().find(|(seen, _)| *seen == lang) {
-                Some((_, entries)) => entries.push(entry),
-                None => by_lang.push((lang, vec![entry])),
-            }
+) -> Result<LocFile, (String, String)> {
+    match parse_loc_text(text, &path) {
+        Ok(mut file) => {
+            file.encoding = encoding;
+            Ok(file)
         }
-        let loc_files: Vec<LocFile> = by_lang
-            .into_iter()
-            .map(|(lang, entries)| LocFile {
-                path: path.to_string(),
-                language_prefix: lang.to_string(),
-                lang: Some(lang),
-                csv_dialect: Some(dialect),
-                entries,
-                parse_errors: Vec::new(),
-                encoding,
-            })
-            .collect();
-        Ok(loc_files)
-    } else {
-        match parse_loc_text(text, path) {
-            Ok(mut file) => {
-                file.encoding = encoding;
-                Ok(vec![file])
-            }
-            Err(e) => Err(e), // LocFileParseError
-        }
+        Err(e) => Err((path, e.to_string())),
     }
 }
 
@@ -292,24 +220,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn csv_languages_follow_the_column_order() {
-        let text = "#CODE;ENGLISH;FRENCH;GERMAN;;SPANISH;x\n\
-                    key_a;a en;a fr;a de;;a es;x\n\
-                    key_b;b en;b fr;b de;;b es;x\n";
-        let expected: Vec<Lang> = crate::csv_parser::CK2_COLUMN_LANGS
-            .iter()
-            .flatten()
-            .copied()
-            .collect();
-        for _ in 0..32 {
-            let files = parse_loc_files("loc.csv", text, None).unwrap();
-            let langs: Vec<Lang> = files.iter().filter_map(|f| f.lang).collect();
-            assert_eq!(langs, expected);
-            assert!(files.iter().all(|f| f.entries.len() == 2));
-        }
-    }
-
-    #[test]
     fn source_observer_receives_the_parsed_snapshot_once_per_file() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let tmp = tempfile::tempdir().unwrap();
@@ -320,7 +230,6 @@ mod tests {
         let (service, metadata) = LocService::from_paths_with_source(
             vec![path.clone()],
             ScanBudget::default(),
-            None,
             None,
             |_, text, bytes| {
                 observed.fetch_add(1, Ordering::Relaxed);
@@ -445,30 +354,6 @@ mod tests {
     }
 
     #[test]
-    fn from_files_routes_csv_to_csv_parser() {
-        let csv = "#CODE;English;French;German;;Spanish\nKEY_A;Hello;Bonjour;Hallo;;Hola\n";
-        let svc = LocService::from_files(vec![(
-            "mod/localisation/localisation.csv".to_string(),
-            csv.to_string(),
-        )]);
-        assert!(svc.errors().is_empty(), "{:?}", svc.errors());
-        let langs = svc.languages();
-        assert!(langs.contains(&Lang::English), "got: {:?}", langs);
-        assert!(langs.contains(&Lang::French), "got: {:?}", langs);
-        assert!(
-            svc.files().iter().any(|f| {
-                f.path.ends_with("localisation.csv")
-                    && f.lang == Some(Lang::English)
-                    && f.entries
-                        .iter()
-                        .any(|e| e.key == "KEY_A" && e.desc == "Hello")
-            }),
-            "CSV should produce English LocFile with KEY_A: {:?}",
-            svc.files()
-        );
-    }
-
-    #[test]
     fn from_paths_merges_multiple_roots() {
         let a = tempfile::tempdir().unwrap();
         let b = tempfile::tempdir().unwrap();
@@ -547,14 +432,9 @@ mod tests {
         std::fs::create_dir_all(&loc).unwrap();
         std::fs::write(loc.join("en.yml"), "l_english:\n en:0 \"English\"\n").unwrap();
         std::fs::write(loc.join("fr.yml"), "l_french:\n fr:0 \"French\"\n").unwrap();
-        std::fs::write(loc.join("names.csv"), "key;english;french\nname;Name;Nom\n").unwrap();
 
         let service = LocService::from_paths(
-            vec![
-                loc.join("en.yml"),
-                loc.join("fr.yml"),
-                loc.join("names.csv"),
-            ],
+            vec![loc.join("en.yml"), loc.join("fr.yml")],
             ScanBudget::default(),
             Some(&[Lang::English]),
         );
@@ -570,12 +450,6 @@ mod tests {
                 .iter()
                 .any(|file| file.path.ends_with("fr.yml"))
         );
-        assert!(
-            service
-                .files()
-                .iter()
-                .any(|file| file.csv_dialect.is_some())
-        );
     }
 
     #[test]
@@ -586,14 +460,13 @@ mod tests {
         std::fs::write(loc.join("en.yml"), "l_english:\n en:0 \"English\"\n").unwrap();
         std::fs::write(loc.join("fr.yml"), "l_french:\n fr:0 \"French\"\n").unwrap();
         std::fs::write(loc.join("kl.yml"), "l_klingon:\n kl:0 \"Klingon\"\n").unwrap();
-        std::fs::write(loc.join("names.csv"), "key;english;french\nname;Name;Nom\n").unwrap();
-        let paths: Vec<PathBuf> = ["en.yml", "fr.yml", "kl.yml", "names.csv"]
+        let paths: Vec<PathBuf> = ["en.yml", "fr.yml", "kl.yml"]
             .iter()
             .map(|name| loc.join(name))
             .collect();
         let sorted = |service: &LocService| {
             let mut files: Vec<_> = service.files().to_vec();
-            files.sort_by(|a, b| (&a.path, &a.language_prefix).cmp(&(&b.path, &b.language_prefix)));
+            files.sort_by(|a, b| a.path.cmp(&b.path));
             files
         };
 

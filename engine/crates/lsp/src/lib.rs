@@ -260,9 +260,7 @@ pub mod bench_support {
             index,
         ))
     }
-    pub use crate::validate::{
-        collect_doc_tokens, export_name_tokens, loc_extra_valid_refs, parse_loc_buffer,
-    };
+    pub use crate::validate::{collect_doc_tokens, export_name_tokens, loc_extra_valid_refs};
 
     /// Replay script reference lookups against the real document store and read budget.
     pub struct LocScriptWorkspace(crate::Backend);
@@ -557,7 +555,7 @@ mod tests {
         Arc::new(LocDocumentCache {
             version,
             retained_bytes,
-            files: Vec::new(),
+            file: cwtools_localization::parse_loc_text("l_english:\n", "a_l_english.yml").unwrap(),
             references: HashSet::new(),
         })
     }

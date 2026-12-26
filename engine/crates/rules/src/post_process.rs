@@ -375,15 +375,6 @@ fn is_colour_marker(rt: &RuleType) -> bool {
         RuleType::LeafRule {
             right: NewField::MarkerField(Marker::ColourField),
             ..
-        } | RuleType::LeafRule {
-            left: NewField::MarkerField(Marker::IrCountryTag),
-            ..
-        } | RuleType::LeafRule {
-            right: NewField::MarkerField(Marker::IrCountryTag),
-            ..
-        } | RuleType::NodeRule {
-            left: NewField::MarkerField(Marker::IrCountryTag),
-            ..
         }
     )
 }
@@ -392,28 +383,11 @@ fn expand_colour_in_list(rules: &mut RuleBody, clean: &mut CleanCache) {
     if !clean.any_in_body(rules, &is_colour_marker) {
         return;
     }
-    if !rules.iter().any(|r| is_colour_marker(&r.0)) {
-        for rule in Arc::make_mut(rules) {
-            expand_colour_in_rule(rule, clean);
-        }
-        return;
-    }
-    let mut out: Vec<NewRule> = Vec::with_capacity(rules.len());
-    for rule in rules.iter() {
-        out.extend(expand_colour_rule(rule.clone(), clean));
-    }
-    *rules = out.into();
-}
-
-fn expand_colour_rule(mut rule: NewRule, clean: &mut CleanCache) -> Vec<NewRule> {
-    match &rule.0 {
-        RuleType::LeafRule {
-            right: NewField::MarkerField(Marker::ColourField),
-            ..
-        } => {
+    for rule in Arc::make_mut(rules) {
+        if is_colour_marker(&rule.0) {
             let left = extract_leaf_left(&rule.0);
             let opts = rule.1.clone();
-            let inner_rule = (
+            let channels = (
                 RuleType::LeafValueRule {
                     right: NewField::ValueField(ValueType::Float {
                         min: -256.0,
@@ -428,104 +402,16 @@ fn expand_colour_rule(mut rule: NewRule, clean: &mut CleanCache) -> Vec<NewRule>
                     ..Options::default()
                 },
             );
-            vec![(
+            *rule = (
                 RuleType::NodeRule {
                     left,
-                    rules: [inner_rule].into(),
+                    rules: [channels].into(),
                 },
                 opts,
-            )]
+            );
+        } else {
+            expand_colour_in_rule(rule, clean);
         }
-        RuleType::LeafRule {
-            right: NewField::MarkerField(Marker::IrCountryTag),
-            ..
-        } => {
-            let left = extract_leaf_left(&rule.0);
-            let opts = rule.1.clone();
-            vec![
-                (
-                    RuleType::LeafRule {
-                        left: left.clone(),
-                        right: NewField::ValueField(ValueType::Enum("country_tags".to_string())),
-                    },
-                    opts.clone(),
-                ),
-                (
-                    RuleType::LeafRule {
-                        left,
-                        right: NewField::VariableGetField("dynamic_country_tag".to_string()),
-                    },
-                    opts,
-                ),
-            ]
-        }
-        RuleType::LeafRule {
-            left: NewField::MarkerField(Marker::IrCountryTag),
-            ..
-        } => {
-            let right = extract_leaf_right(&rule.0);
-            let opts = rule.1.clone();
-            vec![
-                (
-                    RuleType::LeafRule {
-                        left: NewField::ValueField(ValueType::Enum("country_tags".to_string())),
-                        right: right.clone(),
-                    },
-                    opts.clone(),
-                ),
-                (
-                    RuleType::LeafRule {
-                        left: NewField::VariableGetField("dynamic_country_tag".to_string()),
-                        right,
-                    },
-                    opts,
-                ),
-            ]
-        }
-        RuleType::NodeRule {
-            left: NewField::MarkerField(Marker::IrCountryTag),
-            ..
-        } => {
-            if let RuleType::NodeRule { rules, .. } = rule.0 {
-                let opts = rule.1.clone();
-                let mut rules_a = rules.clone();
-                expand_colour_in_list(&mut rules_a, clean);
-                let mut rules_b = rules;
-                expand_colour_in_list(&mut rules_b, clean);
-                vec![
-                    (
-                        RuleType::NodeRule {
-                            left: NewField::ValueField(ValueType::Enum("country_tags".to_string())),
-                            rules: rules_a,
-                        },
-                        opts.clone(),
-                    ),
-                    (
-                        RuleType::NodeRule {
-                            left: NewField::VariableGetField("dynamic_country_tag".to_string()),
-                            rules: rules_b,
-                        },
-                        opts,
-                    ),
-                ]
-            } else {
-                vec![rule]
-            }
-        }
-        RuleType::NodeRule { .. }
-        | RuleType::ValueClauseRule { .. }
-        | RuleType::SubtypeRule { .. } => {
-            expand_colour_in_rule(&mut rule, clean);
-            vec![rule]
-        }
-        _ => vec![rule],
-    }
-}
-
-fn extract_leaf_right(rt: &RuleType) -> NewField {
-    match rt {
-        RuleType::LeafRule { right, .. } => right.clone(),
-        _ => NewField::ScalarField,
     }
 }
 

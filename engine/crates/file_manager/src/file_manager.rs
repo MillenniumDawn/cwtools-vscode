@@ -181,9 +181,7 @@ pub enum FileKind {
 pub const SCRIPT_EXTENSIONS: &[&str] = &["txt", "gui", "gfx", "sfx", "asset", "map"];
 
 pub fn is_loc_ext(ext: &str) -> bool {
-    ext.eq_ignore_ascii_case("yml")
-        || ext.eq_ignore_ascii_case("yaml")
-        || ext.eq_ignore_ascii_case("csv")
+    ext.eq_ignore_ascii_case("yml") || ext.eq_ignore_ascii_case("yaml")
 }
 
 /// Classify a file by its extension, matching F# FileManager.fs:215-273.
@@ -337,10 +335,9 @@ pub struct ModDescriptor {
     pub replace_paths: Vec<String>,
 }
 
-/// Directory classification mirroring F# `DirectoryType`.
+/// What a folder holds, by the folders directly in it. A game install reads as a `Mod`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DirectoryType {
-    Vanilla,
     Mod,
     MultipleMod,
     Unknown,
@@ -1431,28 +1428,14 @@ fn walk_dir_generic<T>(
     Ok(())
 }
 
-/// Classify a directory following F# FileManager.fs:80-147.
 pub fn classify_directory(dir: &Path) -> DirectoryType {
     classify_directory_with_failures(dir).0
 }
 
 pub fn classify_directory_with_failures(dir: &Path) -> (DirectoryType, Vec<DiscoveryFailure>) {
     let mut failures = Vec::new();
-    let looks_like_game_folder = |d: &Path| -> bool {
-        for sub in &["common", "events", "interface", "gfx", "localisation"] {
-            if d.join(sub).is_dir() {
-                return true;
-            }
-        }
-        false
-    };
-
-    let game_sub = dir.join("game");
-    if game_sub.is_dir() && looks_like_game_folder(&game_sub) {
-        return (DirectoryType::Vanilla, failures);
-    }
-
-    if looks_like_game_folder(dir) {
+    let game_folders = ["common", "events", "interface", "gfx", "localisation"];
+    if game_folders.iter().any(|sub| dir.join(sub).is_dir()) {
         return (DirectoryType::Mod, failures);
     }
 

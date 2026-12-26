@@ -603,12 +603,7 @@ pub(crate) fn field_matches_key(
         | NewField::IconField(_)
         | NewField::AliasValueKeysField(_) => true,
         NewField::ValueField(
-            ValueType::Bool
-            | ValueType::Ck2Dna
-            | ValueType::Ck2DnaProperty
-            | ValueType::IrFamilyName
-            | ValueType::StlNameFormat(_)
-            | ValueType::MathExpr,
+            ValueType::Bool | ValueType::StlNameFormat(_) | ValueType::MathExpr,
         ) => false,
         NewField::MarkerField(_) => false,
     }
@@ -728,12 +723,6 @@ mod tests {
         ));
         let cases = [
             (NewField::ValueField(ValueType::Bool), "yes"),
-            (
-                NewField::ValueField(ValueType::Ck2Dna),
-                "0123456789abcdef0123456789abcdef",
-            ),
-            (NewField::ValueField(ValueType::Ck2DnaProperty), "01234567"),
-            (NewField::ValueField(ValueType::IrFamilyName), "some_family"),
             (
                 NewField::ValueField(ValueType::StlNameFormat("format".to_string())),
                 "some_name",

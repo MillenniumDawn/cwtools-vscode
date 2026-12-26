@@ -205,37 +205,39 @@ async fn watched_batch_ignored_not_inserted_into_file_index() {
     );
 }
 
-/// #1718: the province map passes the stray-file filter so a rescan can be decided, but no
-/// scan indexes it, so the incremental path must not either.
+/// #1718: a running scan may have read the map already, so the change waits for the next batch.
 #[tokio::test(flavor = "multi_thread")]
-async fn watched_batch_province_map_stays_out_of_the_file_index() {
+async fn watched_batch_keeps_a_province_map_changed_during_a_scan() {
     let tmp = tempfile::TempDir::new().expect("tmpdir");
     let ws_uri = Url::from_file_path(tmp.path()).unwrap().to_string();
     let backend = backend_with_ignore(vec![], Some(&ws_uri));
+    let table = cwtools_string_table::string_table::StringTable::new();
+    let rules = cwtools_parser::parser::parse_string(
+        r#"enums = { complex_enum[provinces] = {
+            path = "game/map/strategicregions"
+            name = { provinces = { enum_name } }
+        } }"#,
+        &table,
+    );
+    let ruleset = cwtools_rules::rules_converter::ast_to_ruleset(&rules, &table);
+    backend.state.rules.write().ruleset = Some(Arc::new(ruleset));
+    {
+        let mut config = backend.state.config.write();
+        config.language = "hoi4".to_string();
+        config.workspace_uri = Some(ws_uri.into());
+    }
     let map = tmp.path().join("map/definition.csv");
     std::fs::create_dir_all(map.parent().unwrap()).unwrap();
     std::fs::write(&map, "1;0;0;0;land\n").unwrap();
     let uri = Url::from_file_path(&map).unwrap().to_string();
-    {
-        let mut info = backend.state.info_service.write();
-        Arc::make_mut(&mut info.type_index)
-            .file_index
-            .insert("dummy.txt");
-    }
+    *backend.state.province_map_stamp.lock() = Some(0);
+    backend.state.scan_in_progress.store(true, Ordering::SeqCst);
 
     backend
-        .process_watched_batch(std::collections::HashSet::from([uri]), vec![])
+        .process_watched_batch(std::collections::HashSet::from([uri.clone()]), vec![])
         .await;
 
-    assert!(
-        !backend
-            .state
-            .info_service
-            .read()
-            .type_index
-            .file_index
-            .contains("map/definition.csv")
-    );
+    assert!(backend.state.watched_pending.lock().contains(&uri));
 }
 
 #[tokio::test(flavor = "multi_thread")]

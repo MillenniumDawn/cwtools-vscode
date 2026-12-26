@@ -1789,9 +1789,6 @@ fn value_completions_with<'a>(
                 | ValueType::Percent
                 | ValueType::Date
                 | ValueType::DateTime
-                | ValueType::Ck2Dna
-                | ValueType::Ck2DnaProperty
-                | ValueType::IrFamilyName
                 | ValueType::StlNameFormat(_),
             )
             | NewField::MarkerField(_)

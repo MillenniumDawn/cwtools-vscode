@@ -3,8 +3,9 @@ use crate::loc_index::LocKeySet;
 use crate::scope_validation::{LocCommandDiagnostic, LocScopeData, validate_loc_commands};
 use crate::service::LocService;
 use crate::validation::{LocErrorKind, hardcoded_loc_set, validate_loc_file_with_hardcoded};
-use crate::yaml_parser::{LangHeaderDiagnostic, check_loc_file_lang, parse_loc_text};
+use crate::yaml_parser::{LangHeaderDiagnostic, check_loc_file_lang};
 use cwtools_error_codes::{ErrorCode, ErrorSeverity};
+use cwtools_file_manager::FileEncoding;
 use cwtools_game::scope_engine::{SCOPE_ANY, ScopeId};
 use cwtools_game::scope_registry::ScopeRegistry;
 use std::collections::HashSet;
@@ -97,9 +98,6 @@ fn lang_fsharp_name(lang: Lang) -> &'static str {
 }
 
 fn lang_header_diagnostic(file: &LocFile) -> Option<LocDiagnostic> {
-    if file.csv_dialect.is_some() {
-        return None;
-    }
     let (code, severity, message): (&'static str, ErrorSeverity, String) = match check_loc_file_lang(
         &file.path,
         &file.language_prefix,
@@ -141,14 +139,13 @@ fn lang_header_diagnostic(file: &LocFile) -> Option<LocDiagnostic> {
     })
 }
 
-fn build_diagnostics(
+/// What the scope-independent checks find in one parsed file. `union` and
+/// `additional_loc_keys` hold the keys a `$reference$` can name.
+pub fn validate_parsed_loc_file(
     file: &LocFile,
-    file_path: &str,
     union: &LocKeySet,
     additional_loc_keys: &HashSet<String>,
     extra_valid_refs: &HashSet<String>,
-    hardcoded: &HashSet<String>,
-    emit_cw254: bool,
 ) -> Vec<LocDiagnostic> {
     let lang = file.lang;
     let mut out: Vec<LocDiagnostic> = Vec::new();
@@ -158,10 +155,13 @@ fn build_diagnostics(
     }
 
     // CW254: loc files must be UTF-8 with BOM. Only enforced when the on-disk
-    // encoding is known (the directory-loading path); the caller resolves that into `emit_cw254`.
-    if emit_cw254 {
+    // encoding is known (the directory-loading path).
+    if matches!(
+        file.encoding,
+        Some(FileEncoding::Utf8NoBom | FileEncoding::NonUtf8)
+    ) {
         out.push(LocDiagnostic {
-            file: file_path.to_string(),
+            file: file.path.clone(),
             line: 1,
             col: 1,
             code: cwtools_error_codes::CW254_WRONG_ENCODING.id,
@@ -174,7 +174,7 @@ fn build_diagnostics(
     // CW001: line-level parse errors collected during lenient recovery.
     for pe in &file.parse_errors {
         out.push(LocDiagnostic {
-            file: file_path.to_string(),
+            file: file.path.clone(),
             line: pe.line,
             col: 1,
             code: cwtools_error_codes::CW001_PARSE_ERROR.id,
@@ -189,11 +189,11 @@ fn build_diagnostics(
         union,
         additional_loc_keys,
         extra_valid_refs,
-        hardcoded,
+        hardcoded_loc_set(),
     ) {
         let (code, severity, message) = loc_error_parts(&err.kind, &err.key, lang);
         out.push(LocDiagnostic {
-            file: file_path.to_string(),
+            file: file.path.clone(),
             line: err.line,
             col: err.col,
             code,
@@ -203,14 +203,6 @@ fn build_diagnostics(
         });
     }
     out
-}
-
-fn should_emit_cw254(file: &LocFile) -> bool {
-    matches!(
-        file.encoding,
-        Some(cwtools_file_manager::FileEncoding::Utf8NoBom)
-            | Some(cwtools_file_manager::FileEncoding::NonUtf8)
-    )
 }
 
 pub fn validate_loc_project(service: &LocService) -> Vec<LocDiagnostic> {
@@ -244,7 +236,7 @@ pub fn validate_loc_project_with_union(
 /// Like [`validate_loc_project_with_union`], but lints only the files whose path the
 /// `keep` predicate accepts, for callers that discard the rest of the report anyway.
 /// The `union` is still built from every file, so cross-file checks are unchanged.
-/// `keep` runs once per language-selected projection, in `files()` order.
+/// `keep` runs once per file in the selected languages, in `files()` order.
 pub fn validate_loc_project_where(
     service: &LocService,
     langs: Option<&[Lang]>,
@@ -254,41 +246,17 @@ pub fn validate_loc_project_where(
 ) -> Vec<LocDiagnostic> {
     use rayon::prelude::*;
 
-    let hardcoded = hardcoded_loc_set();
     let additional_loc_keys = HashSet::new();
-    // One physical file can parse into several `LocFile` projections (a CSV gets one
-    // per language), all sharing the same path and on-disk encoding. Emitting file-level
-    // diagnostics per projection would duplicate CW254 once per language, so a single
-    // emitter per physical path is decided here, sequentially and in `files()` order,
-    // before the parallel pass. Deciding it inside `par_iter` with a shared flag would
-    // be racy, and `files()` is a deterministic `Vec`, so nothing depends on HashMap or
-    // parallel collection order. Entry diagnostics stay per projection below.
-    // `keep` is decided here too, so it needs neither `Sync` nor a stable call order.
-    let mut claimed = HashSet::new();
-    let plan: Vec<Option<bool>> = service
+    // `keep` is asked before the parallel pass, so it does not have to be `Sync`.
+    let selected: Vec<&LocFile> = service
         .files()
         .iter()
-        .map(|file| {
-            (lang_selected(file, langs) && keep(&file.path))
-                .then(|| should_emit_cw254(file) && claimed.insert(file.path.clone()))
-        })
+        .filter(|file| lang_selected(file, langs) && keep(&file.path))
         .collect();
-    service
-        .files()
-        .par_iter()
-        .zip(plan)
-        .filter_map(|(file, emit_cw254)| Some((file, emit_cw254?)))
-        .flat_map_iter(|(file, emit_cw254)| {
-            build_diagnostics(
-                file,
-                &file.path,
-                union,
-                &additional_loc_keys,
-                extra_valid_refs,
-                hardcoded,
-                emit_cw254,
-            )
-            .into_iter()
+    selected
+        .into_par_iter()
+        .flat_map_iter(|file| {
+            validate_parsed_loc_file(file, union, &additional_loc_keys, extra_valid_refs)
         })
         .collect()
 }
@@ -375,69 +343,9 @@ fn lang_selected(file: &LocFile, langs: Option<&[Lang]>) -> bool {
     }
 }
 
-pub fn validate_loc_file_text(
-    text: &str,
-    path: &str,
-    union: &LocKeySet,
-    extra_valid_refs: &HashSet<String>,
-) -> Vec<LocDiagnostic> {
-    let Ok(file) = parse_loc_text(text, path) else {
-        return Vec::new();
-    };
-
-    build_diagnostics(
-        &file,
-        path,
-        union,
-        &HashSet::new(),
-        extra_valid_refs,
-        hardcoded_loc_set(),
-        false,
-    )
-}
-
-pub fn validate_parsed_loc_files(
-    files: &[LocFile],
-    path: &str,
-    union: &LocKeySet,
-    extra_valid_refs: &HashSet<String>,
-) -> Vec<LocDiagnostic> {
-    validate_parsed_loc_files_with_additional_keys(
-        files,
-        path,
-        union,
-        &HashSet::new(),
-        extra_valid_refs,
-    )
-}
-
-pub fn validate_parsed_loc_files_with_additional_keys<'a>(
-    files: impl IntoIterator<Item = &'a LocFile>,
-    path: &str,
-    union: &LocKeySet,
-    additional_loc_keys: &HashSet<String>,
-    extra_valid_refs: &HashSet<String>,
-) -> Vec<LocDiagnostic> {
-    files
-        .into_iter()
-        .flat_map(|file| {
-            build_diagnostics(
-                file,
-                path,
-                union,
-                additional_loc_keys,
-                extra_valid_refs,
-                hardcoded_loc_set(),
-                false,
-            )
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cwtools_file_manager::FileEncoding;
 
     fn service_from(files: &[(&str, &str)]) -> LocService {
         LocService::from_files(
@@ -446,26 +354,6 @@ mod tests {
                 .map(|(p, t)| (p.to_string(), t.to_string()))
                 .collect(),
         )
-    }
-
-    #[test]
-    fn parsed_and_text_entry_points_agree() {
-        let union = LocKeySet::default();
-        let extra = HashSet::new();
-        for (path, text) in [
-            (
-                "a_l_english.yml",
-                "l_english:\n key1: \"Hello $undefined_key$\"\n",
-            ),
-            ("events.yml", "l_english:\n key1: \"hi\"\n"),
-            ("names.csv", "key;english;french;x\nfoo;Foo;Fou;x\n"),
-        ] {
-            let from_text = validate_loc_file_text(text, path, &union, &extra);
-            let files = crate::parse_loc_files(path, text, None).unwrap_or_default();
-            let from_parsed = validate_parsed_loc_files(&files, path, &union, &extra);
-            let codes = |d: &[LocDiagnostic]| d.iter().map(|d| d.code).collect::<Vec<_>>();
-            assert_eq!(codes(&from_text), codes(&from_parsed), "path: {path}");
-        }
     }
 
     /// `cwtools loc` without `--rules` has no registry, so an unknown command must stay
@@ -599,37 +487,6 @@ mod tests {
     }
 
     #[test]
-    fn csv_dollar_reference_maps_to_cw225_and_defined_ref_stays_clean() {
-        let csv = "#CODE;English;French;German;;Spanish\n\
-                   KEY_A;Hello $missing_en$;Bonjour $missing_fr$;Hallo $missing_de$;;Hola $missing_es$\n\
-                   KEY_B;See $KEY_A$;Aussi $KEY_A$;Auch $KEY_A$;;$KEY_A$\n";
-        let svc = service_from(&[("mod/localisation/localisation.csv", csv)]);
-        let diags = validate_loc_project(&svc);
-        let cw225: Vec<_> = diags.iter().filter(|d| d.code == "CW225").collect();
-        assert_eq!(cw225.len(), 4, "got: {diags:?}");
-        for missing in ["missing_en", "missing_fr", "missing_de", "missing_es"] {
-            assert!(
-                cw225.iter().any(|diag| diag.message.contains(missing)),
-                "missing {missing}: {diags:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn csv_loc_file_skips_yaml_lang_header_check() {
-        let csv = "#CODE;English;French;German;;Spanish\nKEY_A;Hello;Bonjour;Hallo;;Hola\n";
-        let svc = service_from(&[("mod/localisation/localisation.csv", csv)]);
-        let diags = validate_loc_project(&svc);
-        assert!(
-            diags
-                .iter()
-                .all(|d| !matches!(d.code, "CW255" | "CW256" | "CW257")),
-            "CSV loc files must not trigger the YAML lang-header check: {:?}",
-            diags
-        );
-    }
-
-    #[test]
     fn replace_me_maps_to_cw234_info() {
         let svc = service_from(&[("a_l_english.yml", "l_english:\n key1: \"REPLACE_ME\"\n")]);
         let diags = validate_loc_project(&svc);
@@ -676,74 +533,6 @@ mod tests {
             .collect();
         assert_eq!(cw254.len(), 1, "missing-BOM file should warn CW254");
         assert_eq!(cw254[0].severity, ErrorSeverity::Error);
-    }
-
-    #[test]
-    fn multi_language_csv_emits_one_cw254_per_physical_file() {
-        // A CSV parses into one `LocFile` per language column, all sharing the
-        // physical path and encoding. The BOM error is a property of the file,
-        // not of a language projection, so full validation must report it once.
-        let csv = "#CODE;English;French;German;;Spanish\nKEY_A;Hello;Bonjour;Hallo;;Hola\n";
-        let svc = service_with_encoding(&[(
-            "mod/localisation/localisation.csv",
-            csv,
-            Some(FileEncoding::Utf8NoBom),
-        )]);
-        assert!(svc.files().len() > 1, "a CSV should parse per language");
-        let cw254: Vec<_> = validate_loc_project(&svc)
-            .into_iter()
-            .filter(|d| d.code == "CW254")
-            .collect();
-        assert_eq!(cw254.len(), 1, "one CW254 per physical file: {cw254:?}");
-        assert_eq!(cw254[0].file, "mod/localisation/localisation.csv");
-    }
-
-    #[test]
-    fn language_filtered_csv_still_emits_one_cw254() {
-        let csv = "#CODE;English;French;German;;Spanish\nKEY_A;Hello;Bonjour;Hallo;;Hola\n";
-        let svc = service_with_encoding(&[(
-            "mod/localisation/localisation.csv",
-            csv,
-            Some(FileEncoding::Utf8NoBom),
-        )]);
-        let langs = [Lang::English, Lang::French];
-        let cw254: Vec<_> = validate_loc_project_scoped(&svc, Some(&langs), &HashSet::new())
-            .into_iter()
-            .filter(|d| d.code == "CW254")
-            .collect();
-        assert_eq!(cw254.len(), 1, "one CW254 for two selected projections");
-    }
-
-    #[test]
-    fn csv_entry_diagnostics_stay_per_language() {
-        // The BOM dedupe must not collapse per-entry diagnostics: only the
-        // projection whose value is broken reports CW268, and a placeholder
-        // reports once per language, each with its own language label.
-        let csv = "#CODE;English;French\nKEY_A;\"unclosed;\"Bonjour\"\nKEY_B;\"REPLACE_ME\";\"REPLACE_ME\"\n";
-        let svc = service_with_encoding(&[("l.csv", csv, Some(FileEncoding::Utf8NoBom))]);
-        let diags = validate_loc_project(&svc);
-        let cw268: Vec<&LocDiagnostic> = diags.iter().filter(|d| d.code == "CW268").collect();
-        assert_eq!(
-            cw268.len(),
-            1,
-            "CW268 should fire only for the broken value: {diags:?}"
-        );
-        let cw234: Vec<&LocDiagnostic> = diags.iter().filter(|d| d.code == "CW234").collect();
-        assert_eq!(
-            cw234.len(),
-            2,
-            "one placeholder diagnostic per language: {diags:?}"
-        );
-        assert!(
-            cw234
-                .iter()
-                .any(|d| d.message.to_lowercase().contains("english"))
-        );
-        assert!(
-            cw234
-                .iter()
-                .any(|d| d.message.to_lowercase().contains("french"))
-        );
     }
 
     #[test]

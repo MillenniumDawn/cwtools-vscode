@@ -1,5 +1,4 @@
 pub mod commands;
-pub mod csv_parser;
 pub mod loc_index;
 pub mod loc_string;
 pub mod pipeline;
@@ -9,16 +8,15 @@ pub mod validation;
 pub mod yaml_parser;
 
 pub use commands::*;
-pub use csv_parser::*;
 pub use cwtools_error_codes::ErrorSeverity;
 pub use loc_index::{LocIndex, LocKey, LocKeySet};
 pub use loc_string::{
     JominiCommand, JominiParam, JominiParseError, LocElement, parse_loc_elements,
 };
 pub use pipeline::{
-    LocDiagnostic, loc_command_parts, loc_error_code, loc_error_severity, validate_loc_file_text,
-    validate_loc_project, validate_loc_project_commands, validate_loc_project_scoped,
-    validate_loc_project_where, validate_loc_project_with_union, validate_parsed_loc_files,
+    LocDiagnostic, loc_command_parts, loc_error_code, loc_error_severity, validate_loc_project,
+    validate_loc_project_commands, validate_loc_project_scoped, validate_loc_project_where,
+    validate_loc_project_with_union, validate_parsed_loc_file,
 };
 pub use scope_validation::{
     LocCommandDiagnostic, LocScopeData, ScriptedVariables, validate_loc_commands,

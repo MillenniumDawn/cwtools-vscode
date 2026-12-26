@@ -113,13 +113,7 @@ fn integrated_dlc_filepaths_resolve_live_and_from_cache() {
         if cached {
             config.vanilla_cache = Some(cwtools_index::vanilla_cache::VanillaCacheData {
                 per_type: Default::default(),
-                aux: build_vanilla_cache_aux(
-                    &vanilla,
-                    &Default::default(),
-                    Some(config.game),
-                    None,
-                )
-                .unwrap(),
+                aux: build_vanilla_cache_aux(&vanilla, &Default::default(), None).unwrap(),
             });
         } else {
             config.vanilla = Some(vanilla.clone());
@@ -156,8 +150,8 @@ fn vanilla_cache_aux_preserves_original_case_file_paths() {
     // The cache must store on-disk case so a later case-sensitive run can enforce
     // it against base-game files too.
     let tmp = write_tree(&[("gfx/test/Icon.DDS", "")]);
-    let aux = build_vanilla_cache_aux(tmp.path(), &cwtools_index::TypeIndex::default(), None, None)
-        .unwrap();
+    let aux =
+        build_vanilla_cache_aux(tmp.path(), &cwtools_index::TypeIndex::default(), None).unwrap();
     assert!(
         aux.file_paths.contains(&"gfx/test/Icon.DDS".to_string()),
         "cache must store original on-disk case, got: {:?}",
