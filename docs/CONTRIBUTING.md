@@ -54,6 +54,7 @@ You do not need to build, tag, or publish locally. After CI passes on the merged
 
 ### If publishing fails
 
+- **No macOS runner was free:** wait. GitHub cancels a macOS build after about 15 minutes without a runner, and Publish then re-runs it by itself, up to seven times. Only when the eighth attempt is red too, rerun the failed jobs by hand.
 - **One publisher failed:** rerun that job in the original Publish run. Successful publishers do not need a retry. If the GitHub release already exists and the original run is no longer usable, dispatch Publish against its existing tag, not `main`.
 - **CI did not start Publish:** rerun the failed dispatch job in the original CI run. Publish still requires successful CI for that exact commit.
 - **macOS tests failed:** Publish refuses the commit. macOS tests run in their own workflow on `main`. GitHub cancels them when no macOS runner is free; that does not block a release, and Publish shows a warning instead. Rerun the cancelled jobs when you want the result.
