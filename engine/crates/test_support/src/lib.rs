@@ -6,7 +6,7 @@
 //!   the sibling checkouts the benches read.
 //! - `scratch`: the environment that keeps a spawned binary out of the
 //!   developer's home.
-//! - `fixtures`: `write_tree` and the CW239 and alias branch-limit workspaces.
+//! - `fixtures`: `write_tree`, `write_zip` and the CW239 and alias branch-limit workspaces.
 
 mod cross_game;
 mod fixtures;
@@ -17,7 +17,7 @@ mod scratch;
 pub use cross_game::{CrossGameProfile, cross_game_profiles};
 pub use fixtures::{
     ALIAS_BRANCH_LIMIT_RULES, CAPPED_UNUSED_RULES, UNUSED_THINGS, UNUSED_USERS, capped_alias_file,
-    capped_alias_workspace, unused_rules, unused_workspace, write_tree,
+    capped_alias_workspace, unused_rules, unused_workspace, write_tree, write_zip, zip_bytes,
 };
 pub use paths::{abs, abs_path, checkout, projects_dir, rules_dir, testfiles};
 pub use rules::{ck3_config, eu5_config, hoi4_config, stellaris_config, vic3_config};

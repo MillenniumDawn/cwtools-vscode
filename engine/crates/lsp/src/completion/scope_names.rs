@@ -187,7 +187,7 @@ fn normalized_game(language: &str) -> Option<Game> {
     Game::from_str(language)
 }
 
-fn scope_prelude(language: &str) -> &'static [&'static str] {
+pub(super) fn scope_prelude(language: &str) -> &'static [&'static str] {
     match normalized_game(language) {
         Some(Game::Hoi4 | Game::Eu4) => &["THIS", "ROOT", "PREV", "FROM"],
         _ => &["this", "root", "prev", "from"],
@@ -373,11 +373,13 @@ mod tests {
             prefix: None,
             from_data: false,
             data_source: Vec::new(),
+            is_value: false,
         };
         let any_tag = LinkInput {
             name: "country".to_string(),
             from_data: true,
             data_source: vec!["enum[country_tags]".to_string()],
+            is_value: false,
             ..overlord.clone()
         };
         let reg = ScopeRegistry::from_config(

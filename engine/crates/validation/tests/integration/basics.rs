@@ -593,11 +593,7 @@ alias[ai_strategy_rule:ai_strategy] = {
         err.line,
         err.col
     );
-    assert!(
-        err.message.contains("ai_strategy_rule") && err.message.contains("oops"),
-        "CW267 message should name the alias category and offending value, got: {:?}",
-        err.message
-    );
+    assert_eq!(err.message, "Expected a block, got oops");
 }
 
 #[test]
@@ -636,6 +632,7 @@ types = {
 
     for (value, flagged) in [
         ("\"[GetSomeTech]\"", false),
+        ("\"my_[GetBranch]_tech\"", false),
         ("var:my_tech", false),
         ("not_a_tech", true),
     ] {

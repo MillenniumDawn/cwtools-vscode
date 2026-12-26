@@ -15,10 +15,15 @@ pub mod structural;
 /// is what stops this list from drifting as keywords are added.
 pub fn seed_comparison_literals(table: &cwtools_string_table::string_table::StringTable) {
     let _ = structural::Keywords::new(table);
+    let _ = hoi4::provinces::Keys::new(table);
     let _ = stellaris::Keys::new(table);
+    let _ = hoi4::branches::Keys::new(table);
     let _ = hoi4::redundant_block_defaults(table);
+    let _ = hoi4::variants::Keys::new(table);
     let _ = hoi4::equipment_icon_keys(table);
+    let _ = hoi4::leader_pictures::effects_and_fields(table);
     let _ = hoi4::prefixed_names::event_target_fields(table);
+    let _ = hoi4::unit_texts::keys(table);
 }
 
 /// `reported` holds what the rules found in the same file. What a check here says better is
@@ -63,13 +68,17 @@ pub(crate) fn run_game_validators(
                             && error.end <= known.end
                     })
             });
-            focus_anchors::check(ast, table, file_path, &mut errors);
+            focus_anchors::check(ctx, &mut errors);
             hoi4::provinces::check(ctx, &mut errors);
             hoi4::scripted_gui::check(ctx, &mut errors);
+            hoi4::branches::check(ctx, &mut errors);
             hoi4::outer_names::check(ctx, &mut errors);
+            hoi4::variants::check(ctx, &mut errors);
             hoi4::map_rows::check(ctx, &mut errors);
             hoi4::events::check(ctx, &mut errors);
+            hoi4::leader_pictures::check(ctx, &mut errors);
             hoi4::prefixed_names::check(ctx, reported, &mut errors);
+            hoi4::unit_texts::check(ctx, &mut errors);
         }
         _ => {}
     }

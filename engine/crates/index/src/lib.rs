@@ -7,7 +7,9 @@ pub mod vanilla_cache;
 
 mod collect;
 mod derived;
+mod equipment_variants;
 mod file_symbols;
+mod files;
 mod path_match;
 mod province_lists;
 mod provinces;
@@ -24,6 +26,7 @@ pub use collect::{
 };
 pub use derived::{DerivedNames, DuplicateArchetype, InheritedSubtype, NameOrigin};
 pub use file_symbols::FileSymbols;
+pub use files::FileIndex;
 pub use path_match::{
     NormalizedPath, check_path_dir, check_path_dir_norm, dir_matches_pattern,
     path_contains_segment, path_matcher,
@@ -33,7 +36,7 @@ pub use province_lists::{
     ProvinceSnapshot,
 };
 pub use provinces::{PROVINCES_ENUM, ProvinceKind, ProvinceTable};
-pub use type_index::{FileIndex, ScriptedNameIndex, TypeIndex, TypeInstance, VarIndex};
+pub use type_index::{ScriptedNameIndex, TypeIndex, TypeInstance, VarIndex};
 pub use variables::{
     DefinedVariable, VariableWrite, collect_defined_variables_from_rules, variable_defining_effects,
 };

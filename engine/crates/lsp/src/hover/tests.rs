@@ -430,7 +430,7 @@ fn loc_map_with(pairs: &[(&str, &str)]) -> LocText {
             std::sync::Arc::<str>::from(*k),
             "file:///test_l_english.yml",
             cwtools_localization::Lang::English,
-            (*v).to_string(),
+            (*v).into(),
         );
     }
     m
@@ -545,7 +545,7 @@ fn test_loc_ref_hover_escapes_markdown() {
         std::sync::Arc::from("my_idea"),
         "file:///test_l_english.yml",
         cwtools_localization::Lang::English,
-        MARKDOWN_LOCALISATION.to_string(),
+        MARKDOWN_LOCALISATION.into(),
     );
 
     let hover = service
@@ -628,9 +628,21 @@ fn loc_ref_hover_shows_live_winners_and_known_competitors() {
             "Texte français".into(),
         );
         loc.remove_file("file:///mod/third.yml");
-        loc.insert_fallback(&key, cwtools_localization::Lang::English, "Fallback text");
-        loc.insert_fallback(&key, cwtools_localization::Lang::German, "Nur Fallback");
-        loc.insert_fallback(&key, cwtools_localization::Lang::German, "Nur Fallback");
+        loc.insert_fallback(
+            &key,
+            cwtools_localization::Lang::English,
+            "Fallback text".into(),
+        );
+        loc.insert_fallback(
+            &key,
+            cwtools_localization::Lang::German,
+            "Nur Fallback".into(),
+        );
+        loc.insert_fallback(
+            &key,
+            cwtools_localization::Lang::German,
+            "Nur Fallback".into(),
+        );
     }
 
     let hover = service
@@ -900,7 +912,11 @@ goal = {
             Lang::English,
             "Mod text".into(),
         );
-        loc.insert_fallback(&Arc::from("my_goal_desc"), Lang::English, "Base text");
+        loc.insert_fallback(
+            &Arc::from("my_goal_desc"),
+            Lang::English,
+            "Base text".into(),
+        );
         let fr = "file:///mod/localisation/french/goals_l_french.yml";
         loc.insert(Arc::from("my_goal_desc"), fr, Lang::French, "Texte".into());
     }

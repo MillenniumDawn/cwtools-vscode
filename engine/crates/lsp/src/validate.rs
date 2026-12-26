@@ -17,7 +17,7 @@ use cwtools_rules::config_validation::validate_ruleset_references;
 use cwtools_rules::rules_types::{RequiredInstance, RuleSet};
 use cwtools_rules::ruleset_loader::{RuleParseError, validate_rules_file};
 use cwtools_string_table::string_table::StringId;
-use cwtools_validation::per_game::hoi4::scripted_gui_elements;
+use cwtools_validation::per_game::hoi4::gui_elements;
 use cwtools_validation::references::{UsedInstances, check_unused_instances, needs_use_tracking};
 use cwtools_validation::{
     CancelFlag, FilePaths, InlineScripts, Prepared, ValidationError, validate_prepared,
@@ -263,7 +263,11 @@ fn loc_keys_from(files: &[cwtools_localization::LocFile]) -> HashSet<String> {
 type LocOverlay = parking_lot::RwLock<std::collections::HashMap<String, HashSet<String>>>;
 
 /// One hover translation: the key, its language, and the display text.
-type LocTextEntry = (Arc<str>, cwtools_localization::Lang, String);
+type LocTextEntry = (
+    Arc<str>,
+    cwtools_localization::Lang,
+    cwtools_localization::TextSlice,
+);
 
 /// One definition site: the key, its zero-based line, and whether it is in the primary language.
 type LocSite = (Arc<str>, u32, bool);
@@ -298,7 +302,7 @@ fn loc_cache(
     let references: HashSet<String> = files
         .iter()
         .flat_map(|file| &file.entries)
-        .flat_map(|entry| &entry.refs)
+        .flat_map(|entry| &entry.elements().refs)
         .map(|reference| reference.to_lowercase())
         .collect();
     let reference_bytes = references.iter().fold(
@@ -732,7 +736,7 @@ pub fn collect_doc_tokens(
     table: &cwtools_string_table::string_table::StringTable,
     required_instances: &[(Option<String>, RequiredInstance)],
 ) -> HashSet<u64> {
-    use cwtools_parser::ast::Value;
+    use cwtools_parser::ast::{Child, Value};
     let arena = &ast.arena;
     let mut ids: HashSet<StringId> = arena.leaves.iter().map(|leaf| leaf.key.lower).collect();
     let mut numbers = HashSet::new();
@@ -752,21 +756,42 @@ pub fn collect_doc_tokens(
     // Dedupe as ids first, so this resolves once per distinct token. `with_string`
     // takes a single shard guard, not the 64 that `with_read` would.
     let mut tokens = HashSet::with_capacity(ids.len());
+    let mut flag = String::new();
     for &id in &ids {
         table.with_string(id, |token| {
             let token = cwtools_parser::unquote(token);
             tokens.insert(doc_token_hash(token));
+            if let Some(at) = token.find('@') {
+                tokens.insert(doc_token_hash(&token[..=at]));
+            }
             for name in token.split(NAME_ENDS) {
                 tokens.insert(doc_token_hash(name));
                 // `area_GER` reads what `area_@ROOT` sets, which is exported as `area_`.
                 if let Some(last) = name.rfind('_') {
                     tokens.insert(doc_token_hash(&name[..=last]));
                 }
+                // `areaGER` and `area12` read the flag that `area@ROOT` sets, which is exported as
+                // `area@`.
+                let tag = name.len().checked_sub(3).and_then(|tag| name.get(..tag));
+                let id = name.trim_end_matches(|c: char| c.is_ascii_digit());
+                for stem in tag.into_iter().chain((id != name).then_some(id)) {
+                    flag.clear();
+                    flag.push_str(stem);
+                    flag.push('@');
+                    tokens.insert(doc_token_hash(&flag));
+                }
             }
         });
     }
     // `transfer_state = 7` names the state 7.
     tokens.extend(numbers.iter().map(|n| doc_token_hash(&n.to_string())));
+    // The text of `create_unit` has names in quotes of their own.
+    for &id in &ids {
+        table.with_string(id, |text| {
+            let names = cwtools_parser::unquote(text).split('"').skip(1);
+            tokens.extend(names.map(doc_token_hash));
+        });
+    }
     // A name the game builds from a value or a key is not in the text, but the file depends on it.
     let built = |id, required: &RequiredInstance| {
         table.with_string(id, |value| {
@@ -783,15 +808,27 @@ pub fn collect_doc_tokens(
         };
         let key = table.intern(key).lower;
         for leaf in arena.leaves.iter().filter(|leaf| leaf.key.lower == key) {
-            if let Value::String(t) | Value::QString(t) = &leaf.value {
-                tokens.extend(built(t.lower, required));
+            let entries = match &leaf.value {
+                Value::Clause(children) => children.as_slice(),
+                _ => &[],
+            };
+            let entries = entries.iter().filter_map(|child| match child {
+                Child::LeafValue(idx) => Some(&arena.leaf_values[*idx as usize].value),
+                _ => None,
+            });
+            for value in std::iter::once(&leaf.value).chain(entries) {
+                if let Value::String(t) | Value::QString(t) = value {
+                    tokens.extend(built(t.lower, required));
+                }
             }
         }
     }
     // An event of a scripted GUI, such as `my_button_click`, depends on the button `my_button`.
     for &id in &ids {
         table.with_string(id, |name| {
-            tokens.extend(scripted_gui_elements(name).map(doc_token_hash));
+            for block in ["effects", "triggers"] {
+                tokens.extend(gui_elements(block, name).map(doc_token_hash));
+            }
         });
     }
     tokens
@@ -1986,7 +2023,7 @@ impl Backend {
                         .as_deref()
                         .and_then(|index| index.key(&entry.key))
                         .unwrap_or_else(|| Arc::from(entry.key.to_lowercase()));
-                    entries.push((key, lang, display.into_owned()));
+                    entries.push((key, lang, display));
                 }
             }
         }
@@ -2041,11 +2078,7 @@ impl Backend {
                     .as_deref()
                     .and_then(|index| index.key(&entry.key))
                     .unwrap_or_else(|| Arc::from(entry.key.to_lowercase()));
-                (
-                    key,
-                    (entry.position.line.saturating_sub(1)) as u32,
-                    lang == primary_lang,
-                )
+                (key, entry.line.saturating_sub(1), lang == primary_lang)
             }));
         }
         sites

@@ -37,7 +37,8 @@ pub fn collect_reference_candidates(
         let required = REQUIRED_INSTANCE_DIRECTIVES
             .iter()
             .filter_map(|name| parse_required_instances(name, find_directive(&text, name)?))
-            .flatten();
+            .flatten()
+            .filter(|required| !required.is_localisation());
         out.extend(required.map(|required| RefCandidate {
             file: path.to_path_buf(),
             line: comment.pos.start.line,
@@ -314,6 +315,7 @@ mod tests {
             )
         };
         assert!(check(&rules("thing")).is_empty());
+        assert!(check(&rules("localisation")).is_empty());
         let errors = check(&rules("thnig"));
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert!(errors[0].message.contains("thnig"), "{errors:?}");

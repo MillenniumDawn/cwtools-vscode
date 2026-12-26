@@ -937,7 +937,7 @@ async fn a_loc_key_edited_away_drops_its_text_without_a_rescan() {
         Arc::from("shared_key"),
         &other,
         cwtools_localization::Lang::English,
-        "Elsewhere".to_string(),
+        "Elsewhere".into(),
     );
     let open = |text: &str| {
         let text: Arc<str> = Arc::from(text);
@@ -1486,6 +1486,34 @@ fn export_tokens_equal_the_tokens_a_document_stores_for_the_name() {
     }
 }
 
+/// `my_flag@ROOT` sets what other scripts read as `my_flag@FROM` or `my_flagGER`.
+#[test]
+fn a_document_stores_the_token_of_each_scoped_flag_it_reads() {
+    let table = cwtools_string_table::string_table::StringTable::new();
+    for (in_document, flag) in [
+        ("my_flag@FROM", "my_flag@"),
+        ("my_event.1_seen@FROM", "my_event.1_seen@"),
+        ("My_FlagGER", "my_flag@"),
+        ("my_flag_GER", "my_flag_@"),
+        ("my_flag_12", "my_flag_@"),
+        ("my_flag1234", "my_flag@"),
+    ] {
+        let mut info = cwtools_info::InfoService::new();
+        let flags = [("country_flag".to_string(), vec![flag.to_string()])];
+        std::sync::Arc::make_mut(&mut info.type_index)
+            .value_set_values
+            .merge_file("f.txt", flags.into());
+        let parsed = parse_string(&format!("key = {{ ref = {in_document} }}"), &table);
+        let document = collect_doc_tokens(&parsed, &table, &[]);
+        let exported = export_name_tokens(&info, "f.txt");
+        assert_eq!(exported.len(), 1);
+        assert!(
+            exported.iter().all(|token| document.contains(token)),
+            "{flag} must be found in a document that spells it {in_document}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn reindexing_a_file_changes_exactly_the_names_that_were_edited() {
     let backend = idea_backend();
@@ -1571,18 +1599,21 @@ fn a_required_instance_makes_its_file_a_dependent() {
     let table = cwtools_string_table::string_table::StringTable::new();
     let rules = "types = { type[unit] = {\npath = \"game/common/units\"\n\
         ## required_instances = { sprite = GFX_$_key }\nsubtype[any] = { }\n} }\n\
-        unit = {\n## required_instances = { sprite = GFX_$_black }\nsprite = scalar\n}\n";
+        unit = {\n## required_instances = { sprite = GFX_$_black }\nsprite = scalar\n\
+        filters = {\n## required_any_instance = { sprite = GFX_$ }\nscalar\n}\n}\n";
     backend.state.rules.write().ruleset = Some(Arc::new(
         cwtools_rules::rules_converter::ast_to_ruleset(&parse_string(rules, &table), &table),
     ));
     let parsed = parse_string(
-        "a = { sprite = \"Stealth\" other = ship }",
+        "a = { sprite = \"Stealth\" other = ship filters = { Army x = y } }",
         &backend.state.string_table,
     );
     let tokens = backend.doc_tokens_of(&parsed);
     assert!(tokens.contains(&name_token_hash("GFX_stealth_black")));
     assert!(tokens.contains(&name_token_hash("GFX_a_key")));
     assert!(!tokens.contains(&name_token_hash("GFX_ship_black")));
+    assert!(tokens.contains(&name_token_hash("GFX_army")));
+    assert!(!tokens.contains(&name_token_hash("GFX_y")));
 }
 
 /// `idea_backend` with a `should_be_used` type, so validation tracks `<thing>` uses.
@@ -1758,4 +1789,13 @@ fn a_scripted_gui_stores_the_elements_its_events_belong_to() {
     for element in ["My_Button_right", "my_button"] {
         assert!(tokens.contains(&name_token_hash(element)), "{element}");
     }
+}
+
+/// A new division template has to reach the open files that name it in the text of `create_unit`.
+#[test]
+fn the_text_of_a_division_stores_the_names_in_it() {
+    let table = cwtools_string_table::string_table::StringTable::new();
+    let script = r#"division = "name = \"1st\" division_template = \"St. Cyr Brigade\"""#;
+    let tokens = collect_doc_tokens(&parse_string(script, &table), &table, &[]);
+    assert!(tokens.contains(&name_token_hash("St. Cyr Brigade")));
 }

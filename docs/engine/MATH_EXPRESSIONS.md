@@ -115,9 +115,7 @@ my_var = {
 }
 ```
 
-The vanilla docs describe `limit` as a math expression (true when non-zero). In
-practice mods also put ordinary triggers there (e.g. `check_variable`) to key off
-game state, so the validator permits both.
+`limit` takes no ordinary triggers such as `check_variable`.
 
 ### Iteration
 
@@ -144,12 +142,19 @@ because the config says so. Anything else is flagged:
 
 - `CW263`: unexpected leaf field (e.g. a mis-typed `subtrac = x`).
 - `CW262`: unexpected block.
+- `CW242`: a missing or second `value`.
+- `CW246`: a variable that nothing sets.
+
+The game replaces a math block that it cannot read with 0.
 
 This is enforced **strictly**: the variable-math effects also accept a plain
 `name = number` assignment, and that permissive form will not be used to excuse a
 mis-typed operator inside a block. So `set_variable = { v = { value = a  multply = 2 } }`
 reports `multply` rather than silently reading it as "assign a variable named
-`multply`".
+`multply`". A block without a `value` is no math block and gets `CW240`.
+
+A block with a `value` is checked this way in every HOI4 field that takes a number or a
+variable, also where the rules do not list a math block.
 
 Completion inside a math block offers `value`, the operator keys, and the
 variables defined in the project.
