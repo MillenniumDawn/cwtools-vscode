@@ -1,5 +1,5 @@
 //! HOI4 `swap_ideas` that does nothing, or that removes another idea than its condition asks for
-//! (CW302).
+//! (CW304).
 
 use cwtools_parser::ast::{Child, SourceRange, Value};
 use cwtools_string_table::string_table::{StringId, StringTable, StringTokens};
@@ -94,7 +94,7 @@ impl<'a> Walk<'a, '_> {
         };
         let related = branch.map(|branch| ("the condition of this branch", branch));
         self.report(
-            &error_codes::CW302_WRONG_IDEA_SWAP,
+            &error_codes::CW304_WRONG_IDEA_SWAP,
             &problem,
             range,
             related,

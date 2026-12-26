@@ -1,4 +1,4 @@
-//! HOI4 branches that never run (CW300) and conditions that are never or always true (CW301).
+//! HOI4 branches that never run (CW302) and conditions that are never or always true (CW303).
 
 mod logic;
 mod swap;
@@ -291,7 +291,7 @@ impl<'a> Walk<'a, '_> {
         } else {
             return false;
         };
-        let code = &error_codes::CW300_BRANCH_NEVER_RUNS;
+        let code = &error_codes::CW302_BRANCH_NEVER_RUNS;
         let related = Some(("this branch", cause.branch));
         self.report(code, reason, self.key_range(block), related);
         true
@@ -353,7 +353,7 @@ impl<'a> Walk<'a, '_> {
         if self.keys.counting.contains(&block.key_lower) {
             return;
         }
-        let code = &error_codes::CW301_CONTRADICTION;
+        let code = &error_codes::CW303_CONTRADICTION;
         let is_or = block.key_lower == self.keys.or;
         if is_or && let Some((trigger, range)) = self.temp_write(block.children) {
             let problem = format!("'{trigger}' counts as true, so this OR always is");

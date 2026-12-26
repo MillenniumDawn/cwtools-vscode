@@ -1,5 +1,5 @@
-//! HOI4 branches that never run (CW300), conditions that are never or always true (CW301), and
-//! `swap_ideas` that removes the wrong idea (CW302).
+//! HOI4 branches that never run (CW302), conditions that are never or always true (CW303), and
+//! `swap_ideas` that removes the wrong idea (CW304).
 
 use std::collections::HashMap;
 
@@ -57,7 +57,7 @@ fn errors(script: &str, path: &str, game: Game) -> Vec<ValidationError> {
         ..Opts::DEFAULT
     };
     let mut errors = validate_with(&table, &ruleset, script, &opts);
-    errors.retain(|e| matches!(e.code, Some("CW300" | "CW301" | "CW302")));
+    errors.retain(|e| matches!(e.code, Some("CW302" | "CW303" | "CW304")));
     errors
 }
 
