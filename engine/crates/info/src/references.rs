@@ -155,7 +155,8 @@ pub(crate) fn build_type_ref_keys(ruleset: &RuleSet) -> HashMap<String, Vec<Type
 
 /// Walk a file's AST recording every type-instance reference made by a value: a
 /// leaf's or a list entry's where the rules take a `<type>`, and any that starts
-/// with a link prefix, as `sp:my_project` does. Keys that are references go through
+/// with a link prefix, as `sp:my_project` does, and by an outermost block that is named
+/// after an instance. Other keys that are references go through
 /// [`collect_key_uses`]. Records the KEY location and the position of the
 /// referenced name itself, so callers never have to re-read the file to recover the
 /// value column (#472).
@@ -220,6 +221,41 @@ pub(crate) fn collect_type_ref_uses(
         contextual,
     };
     collector.collect(&ast.root_children, None, needs_context, out);
+    if let Some(kind) = outermost_block_type(ruleset, logical_path) {
+        collect_outermost_blocks(ast, table, kind, out);
+    }
+}
+
+/// The type whose instances give the outermost blocks of a file their names. A block
+/// around decisions has the name of their category, which no rule says, because the
+/// rules of decisions skip that block.
+pub fn outermost_block_type(ruleset: &RuleSet, logical_path: &str) -> Option<&'static str> {
+    const CATEGORY: &str = "decision_category";
+    let types = ruleset.type_by_name();
+    let decision = &ruleset.types[*types.get("decision")?];
+    (types.contains_key(CATEGORY) && path_matcher(logical_path)(&decision.path_options))
+        .then_some(CATEGORY)
+}
+
+/// Record every outermost block as a use of the instance of `kind` that it is named after.
+fn collect_outermost_blocks(
+    ast: &ParsedFile,
+    table: &StringTable,
+    kind: &str,
+    out: &mut UseCollector,
+) {
+    for child in &ast.root_children {
+        let Child::Leaf(idx) = child else { continue };
+        let leaf = &ast.arena.leaves[*idx as usize];
+        if !matches!(leaf.value, Value::Clause(_)) {
+            continue;
+        }
+        table.with_string(leaf.key.normal, |raw| {
+            let name = cwtools_parser::unquote(raw);
+            let start = value_location(&leaf.pos, usize::from(name.len() != raw.len()));
+            out.add_value(leaf.key.normal, kind, name, &leaf.pos, start);
+        });
+    }
 }
 
 /// Where `ast` references `instance_name` as `ref_type`, as the key and value
@@ -1154,6 +1190,42 @@ alias[effect:log] = scalar
             );
         }
         svc
+    }
+
+    #[test]
+    fn the_block_around_decisions_is_a_use_of_their_category() {
+        let table = StringTable::new();
+        let schema = r#"
+            types = {
+                type[decision_category] = { path = "common/decisions/categories" }
+                type[decision] = { path = "common/decisions" path_strict = yes skip_root_key = any }
+                type[idea] = { path = "common/ideas" }
+            }
+            decision = { unlock = <decision_category> }
+        "#;
+        let rules = ast_to_ruleset(&parse_string(schema, &table), &table);
+        let mut service = InfoService::new();
+        for (path, source) in [
+            ("common/decisions/categories/a.txt", "economy = { }\n"),
+            (
+                "common/decisions/a.txt",
+                "economy = {\n\
+                 a_decision = { unlock = economy }\n\
+                 economy = { }\n\
+                 }\n\
+                 economy = { }\n\
+                 economy_two = { }\n\
+                 \"economy\" = { }\n",
+            ),
+            ("common/ideas/a.txt", "economy = { }\n"),
+        ] {
+            let ast = parse_string(source, &table);
+            service.index_file_with_path(path, &ast, &table, &rules, path);
+        }
+        assert_eq!(
+            uses(&service, "decision_category", "economy"),
+            [1, 2, 5, 7].map(|line| ("common/decisions/a.txt".to_string(), line))
+        );
     }
 
     #[test]

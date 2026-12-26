@@ -155,7 +155,8 @@ impl TypeRefSearch<'_> {
     /// The key and name location of every use in the file, in file order.
     fn locations(&self) -> Vec<(SourceLocation, SourceLocation)> {
         let mut keys = Vec::new();
-        let mut sites = if self.walk(&self.ast.root_children, &mut keys) {
+        let named = self.walk(&self.ast.root_children, &mut keys) || self.names_outermost_block();
+        let mut sites = if named {
             #[cfg(test)]
             CLASSIFIED_FILES.set(CLASSIFIED_FILES.get() + 1);
             cwtools_info::type_ref_locations(
@@ -172,6 +173,21 @@ impl TypeRefSearch<'_> {
         sites.append(&mut keys);
         sites.sort_by_key(|(key, _)| (key.line, key.col));
         sites
+    }
+
+    /// Whether an outermost block of the file is named after the target.
+    fn names_outermost_block(&self) -> bool {
+        let kind = cwtools_info::outermost_block_type(self.ruleset, self.logical_path);
+        kind == Some(self.type_name)
+            && self.ast.root_children.iter().any(|child| {
+                let Child::Leaf(idx) = child else {
+                    return false;
+                };
+                let key = self.ast.arena.leaves[*idx as usize].key.normal;
+                self.table
+                    .with_string(key, |raw| unquote(raw) == self.instance_name)
+                    .unwrap_or(false)
+            })
     }
 
     fn use_sites(

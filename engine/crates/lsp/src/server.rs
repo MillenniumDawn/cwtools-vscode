@@ -21,7 +21,8 @@ use cwtools_validation::position::rules_at_pos;
 
 use crate::cursor::{
     CursorResolution, RuleCursorInfo, enum_has_value, hint_from_rule_left, hint_from_rule_right,
-    linked_type_ref, scope_link_key_hint, scope_value_type_ref, value_sets_at,
+    linked_type_ref, outermost_block_rule, scope_link_key_hint, scope_value_type_ref,
+    value_sets_at,
 };
 use crate::paths::{canonicalize_uri_string, canonicalize_url, logical_path_from_uri};
 use crate::state::{
@@ -548,7 +549,8 @@ impl Backend {
             scope_checks,
             var_checks,
         );
-        let rctx = rules_at_pos(&ast, logical_path, &prepared, line, col, false)?;
+        let rctx = rules_at_pos(&ast, logical_path, &prepared, line, col, false)
+            .or_else(|| outermost_block_rule(&ast, &table, &ruleset, logical_path, (line, col)))?;
         drop(inline_guard);
         drop(info_guard);
         Some(CursorResolution { rctx, ruleset })

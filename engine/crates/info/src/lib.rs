@@ -21,7 +21,7 @@ pub use position::{
 };
 pub use references::{
     IndexedUseSite, TypePatternAlias, UseSite, build_type_patterns, name_in_type_pattern,
-    type_ref_locations,
+    outermost_block_type, type_ref_locations,
 };
 use references::{
     TypeRefRule, build_schema_keys, build_type_ref_keys, collect_key_uses, collect_type_ref_uses,

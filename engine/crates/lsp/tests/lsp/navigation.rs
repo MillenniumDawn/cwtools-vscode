@@ -2116,6 +2116,8 @@ types = {
     type[trait] = { path = "game/common/traits" }
     type[building] = { path = "game/common/buildings" }
     type[scripted_trigger] = { path = "game/common/scripted_triggers" }
+    type[decision_category] = { path = "game/common/decisions/categories" }
+    type[decision] = { path = "game/common/decisions" path_strict = yes skip_root_key = any }
 }
 links = { character = { output_scope = character from_data = yes data_source = <character> } }
 event = {
@@ -2127,6 +2129,8 @@ character = { name = scalar }
 trait = { }
 building = { }
 scripted_trigger = { alias_name[trigger] = alias_match_left[trigger] }
+decision_category = { }
+decision = { available = { alias_name[trigger] = alias_match_left[trigger] } }
 alias[trigger:<scripted_trigger>] = bool
 alias[trigger:always] = bool
 alias[effect:country_event] = <event.country_event>
@@ -2134,6 +2138,7 @@ alias[effect:country_event] = { id = <event.country_event> days = int }
 alias[effect:news_event] = { id = <event.news_event> }
 alias[effect:any_event] = <event>
 alias[effect:add_trait] = <trait>
+alias[effect:unlock_category] = <decision_category>
 alias[effect:add_modifier] = { alias_name[modifier] = alias_match_left[modifier] }
 alias[modifier:<building>_max_level] = int
 alias[modifier:repair_<building>_speed] = int
@@ -2295,6 +2300,28 @@ fn names_inside_a_characters_block_are_found() {
              \t\tmy_general = { add_trait = |brave }\n\
              \t}\n\
              }\n",
+        ),
+    ]);
+}
+
+#[test]
+fn a_decision_category_is_found_around_its_decisions() {
+    assert_every_use_is_found(&[
+        (
+            "common/decisions/categories/a.txt",
+            "|economy = { }\neconomy_two = { }\n",
+        ),
+        (
+            "common/decisions/a.txt",
+            "|economy = {\n\
+             \ta_decision = { available = { always = yes } }\n\
+             }\n\
+             economy_two = { economy = { available = { always = yes } } }\n\
+             |economy = { another = { available = { always = yes } } }\n",
+        ),
+        (
+            "events/a.txt",
+            "country_event = { id = my.1 immediate = { unlock_category = |economy } }\n",
         ),
     ]);
 }

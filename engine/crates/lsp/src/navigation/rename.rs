@@ -1468,14 +1468,18 @@ impl Backend {
                         resolved.push((uri.clone(), line, col, false));
                         continue;
                     }
-                    let Some(context) = rules_at_pos_with_resolver(
-                        &ast,
-                        &resolver,
-                        &prepared,
-                        site.value.line,
-                        site.value.col,
-                        false,
-                    ) else {
+                    let Some(context) =
+                        rules_at_pos_with_resolver(&ast, &resolver, &prepared, at.0, at.1, false)
+                            .or_else(|| {
+                                crate::cursor::outermost_block_rule(
+                                    &ast,
+                                    &table,
+                                    ruleset,
+                                    &logical_path,
+                                    at,
+                                )
+                            })
+                    else {
                         continue;
                     };
                     let Some(leaf) = &context.leaf else { continue };
