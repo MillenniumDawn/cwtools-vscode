@@ -33,6 +33,7 @@ alias[effect:set_owner] = enum[country_tags]
 alias[effect:transfer_state] = <state>
 alias[effect:transfer_state] = scope[state]
 alias[effect:transfer_state] = value[variable]
+alias[effect:set_capital] = { state = scope[state] }
 alias[effect:recruit_character] = value[event_target]
 alias[effect:recruit_character] = <character>
 alias[effect:recruit_character] = value[uncollected]
@@ -212,6 +213,45 @@ fn unknown_tags_and_states_are_reported() {
     );
 }
 
+const UNKNOWN_STATES: &str = "999 = { set_owner = GER }
+set_capital = { state = 999 }
+set_capital = { state = PERV }
+set_capital = { state = nobody }";
+
+#[test]
+fn a_state_that_nothing_defines_is_reported_wherever_a_state_can_go() {
+    assert_eq!(
+        findings(UNKNOWN_STATES, Game::Hoi4, &index()),
+        ["1 CW500", "2 CW500", "3 CW244", "4 CW244"]
+    );
+    let known = "5 = { set_owner = GER }
+set_capital = { state = 5 }
+set_capital = { state = PREV }
+set_capital = { state = my_state }
+set_capital = { state = var:my_state }
+set_capital = { state = $STATE$ }";
+    assert_eq!(findings(known, Game::Hoi4, &index()), Vec::<String>::new());
+}
+
+#[test]
+fn an_unknown_state_is_underlined_in_the_name_of_its_block() {
+    let opts = Opts {
+        path: "common/scripted_effects/a.txt",
+        game: Some(Game::Hoi4),
+        type_index: Some(&index()),
+        ..Opts::DEFAULT
+    };
+    let found = validate(RULES, "e = { 999 = { set_owner = GER } }", &opts);
+    let [error] = &found[..] else {
+        panic!("{found:?}")
+    };
+    assert_eq!(
+        error.message,
+        "Block references '999' which is not a known instance of type 'state'"
+    );
+    assert_eq!((error.line, error.col, error.end), (1, 6, Some((1, 9))));
+}
+
 #[test]
 fn known_names_scopes_and_variables_pass() {
     let known = "set_owner = GER
@@ -366,6 +406,7 @@ fn nothing_is_reported_without_the_base_game_or_the_tag_list() {
     let mut idx = index();
     idx.complete = false;
     assert!(findings(UNKNOWN, Game::Hoi4, &idx).is_empty());
+    assert_eq!(findings(UNKNOWN_STATES, Game::Hoi4, &idx), ["4 CW244"]);
     let mut idx = index();
     idx.complex_enum_values.remove_file("file://tags.txt");
     assert!(
@@ -376,7 +417,12 @@ fn nothing_is_reported_without_the_base_game_or_the_tag_list() {
 
 #[test]
 fn other_games_keep_their_behaviour() {
-    let unknown = "set_owner = ZZZ\nZZZ = { set_owner = GER }\ntransfer_state = 999";
+    let unknown = "set_owner = ZZZ
+ZZZ = { set_owner = GER }
+transfer_state = 999
+999 = { set_owner = GER }
+set_capital = { state = 999 }
+set_capital = { state = PERV }";
     assert!(findings(unknown, Game::Eu4, &index()).is_empty());
 }
 
