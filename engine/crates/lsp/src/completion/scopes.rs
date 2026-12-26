@@ -38,6 +38,22 @@ pub(super) fn data_links(ruleset: &RuleSet) -> impl Iterator<Item = &LinkInput> 
     links.chain((!is_known).then(|| &*EVENT_TARGET))
 }
 
+/// The links whose names stand behind `prefix`, as those of `mio:` do.
+pub(super) fn links_with<'a>(
+    ruleset: &'a RuleSet,
+    prefix: &'a str,
+) -> impl Iterator<Item = &'a LinkInput> {
+    let is_typed = |known: &str| known.eq_ignore_ascii_case(prefix);
+    data_links(ruleset).filter(move |link| link.prefix.as_deref().is_some_and(is_typed))
+}
+
+/// Whether the names of `link` are variables, as those of `var:` are.
+pub(super) fn finds_variables(link: &LinkInput) -> bool {
+    link.data_source
+        .iter()
+        .any(|source| source == "value[variable]")
+}
+
 /// What the scopes at the cursor are looked up in.
 #[derive(Clone, Copy)]
 pub(super) struct Scopes<'a, 'r> {
@@ -177,9 +193,7 @@ impl<'a> Scopes<'a, '_> {
                 let collected = self.info.type_index.complex_enum_members(e);
                 Box::new(listed.chain(collected).map(Cow::Borrowed))
             }
-            DataSource::ValueSet(set) => {
-                Box::new(value_set_names(self.ruleset, self.info, set, false).map(Cow::Borrowed))
-            }
+            DataSource::ValueSet(set) => value_set_names(self.ruleset, self.info, set, false),
         }
     }
 
@@ -253,18 +267,15 @@ impl<'a> Scopes<'a, '_> {
         if !typed.is_empty() {
             return typed.eq_ignore_ascii_case(prefix).then_some(prefix);
         }
-        let finds_in = |set: &str| {
-            link.data_source
-                .iter()
-                .any(|source| source.starts_with(set))
-        };
         if place.follows_scope {
             // `var:ROOT.target` is a variable of ROOT.
-            return (finds_in("value[variable]") && flt.agrees_with(prefix)).then_some("");
+            return (finds_variables(link) && flt.agrees_with(prefix)).then_some("");
         }
         // Scripts make up a great many names, and names that lead anywhere can stand everywhere, so
         // both wait for their prefix.
-        let waits = finds_in("value[") || self.output(link).is_none();
+        let mut sources = link.data_source.iter();
+        let is_made_up = sources.any(|source| source.starts_with("value["));
+        let waits = is_made_up || self.output(link).is_none();
         (place.takes_names && (!waits || flt.agrees_with(prefix))).then_some(prefix)
     }
 }
@@ -549,6 +560,35 @@ mod tests {
         }
         // An organization is no country.
         assert!(hoi4.as_value("country", "mio:").is_empty());
+    }
+
+    #[test]
+    fn an_index_follows_an_array() {
+        let variables = ["fund", "global.host", "holders^0", "holders^fund"];
+        let mut hoi4 = Fixture::new("hoi4", HOI4, &variables, &[]);
+        let filled = ["ROOT.queue", "global.orgs"].map(String::from).to_vec();
+        let filled = [("array".to_string(), filled)].into();
+        let index = Arc::make_mut(&mut hoi4.info.type_index);
+        index.value_set_values.merge_file("effects.txt", filled);
+
+        // One name for all entries, whichever scope the array was filled in.
+        let entries = ["global.orgs^", "holders^", "queue^"];
+        for entry in entries {
+            let typed = &entry[..entry.len() - 2];
+            assert_eq!(labels(&hoi4.as_value("amount", typed)), [entry]);
+            let typed = format!("var:{typed}");
+            assert_eq!(labels(&hoi4.in_block(&typed)), [format!("var:{entry}")]);
+        }
+
+        let words = ["FROM", "PREV", "ROOT", "THIS", "capital_scope"];
+        let numbers = ["global", "fund", "global.host"];
+        let index = [&["num"][..], &words, &numbers, &["owner"]].concat();
+        for array in ["queue^", "ROOT.queue^", "var:queue^", "PREV.var:queue^"] {
+            assert_eq!(labels(&hoi4.as_value("amount", array)), index, "{array}");
+        }
+        assert_eq!(labels(&hoi4.in_block("var:queue^")), index);
+        assert_eq!(labels(&hoi4.as_value("country", "var:queue^fu")), ["fund"]);
+        assert_eq!(labels(&hoi4.as_value("amount", "queue^PREV.fu")), ["fund"]);
     }
 
     #[test]

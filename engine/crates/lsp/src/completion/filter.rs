@@ -84,13 +84,13 @@ pub(crate) fn subsequence_match(haystack: &str, needle: &str) -> bool {
     needle_it.peek().is_none()
 }
 
-/// The part of the `typed` name that a label completes: what follows the last `.`, `:` or `@` that
-/// the label does not have itself. `treasury` completes the `trea` of `ROOT.trea`, while
+/// The part of the `typed` name that a label completes: what follows the last `.`, `:`, `@` or `^`
+/// that the label does not have itself. `treasury` completes the `trea` of `ROOT.trea`, while
 /// `belarus.1` completes all of `belarus.`.
 pub(crate) fn after_scope(typed: &str, label_has: impl Fn(char) -> bool) -> &str {
     let scope_end = typed
         .bytes()
-        .rposition(|b| matches!(b, b'.' | b':' | b'@') && !label_has(b.into()));
+        .rposition(|b| matches!(b, b'.' | b':' | b'@' | b'^') && !label_has(b.into()));
     match scope_end {
         // The `@` in front of a constant belongs to its name.
         Some(at) if at > 0 && !is_global(&typed[..at]) => &typed[at + 1..],
@@ -280,6 +280,8 @@ mod tests {
             ("opinion@GE", "GER", "GE"),
             ("opinion@GE", "opinion@GER", "opinion@GE"),
             ("ROOT.opinion@GE", "opinion@GER", "opinion@GE"),
+            ("my_array^i", "index", "i"),
+            ("my_arr", "my_array^", "my_arr"),
             ("@cap", "capital", "@cap"),
             ("global.trea", "treasury", "global.trea"),
             ("var:global.trea", "treasury", "var:global.trea"),

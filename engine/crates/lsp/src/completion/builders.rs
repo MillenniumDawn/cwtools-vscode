@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value;
@@ -22,7 +22,7 @@ use cwtools_validation::scope_matches_required;
 
 use super::filter::{after_scope, is_global, item_rank_key, kind_prefix, rank_key};
 use super::generate_node_snippet;
-use super::scopes::{Scopes, data_links};
+use super::scopes::{Scopes, finds_variables, links_with};
 use super::snippets::{
     alias_completion_snippet, generate_named_snippet, leaf_right_placeholder, quote_if_needed,
 };
@@ -65,8 +65,8 @@ pub(crate) struct BuildFilter<'a> {
     pruned: FxHashSet<Cow<'a, str>>,
     /// The prefix of a link in the typed name, as `mio:` in `mio:ORG` and in `ROOT.mio:ORG`.
     prefix: &'a str,
-    /// Whether this follows the `@` of another name.
-    behind_at: bool,
+    /// The `@` or `^` of another name that this follows.
+    behind: Option<char>,
 }
 
 /// A completion that is not built into an item yet.
@@ -90,7 +90,7 @@ impl<'a> BuildFilter<'a> {
             keep: super::CONTEXT_CAP,
             pruned: FxHashSet::default(),
             prefix: "",
-            behind_at: false,
+            behind: None,
         }
     }
 
@@ -137,46 +137,58 @@ impl<'a> BuildFilter<'a> {
             return;
         };
         let prefix = &self.name()[..=prefix.len()];
-        let is_typed = |known: &str| known.eq_ignore_ascii_case(prefix);
-        if data_links(ruleset).any(|link| link.prefix.as_deref().is_some_and(is_typed)) {
+        if links_with(ruleset, prefix).next().is_some() {
             self.prefix = prefix;
         }
     }
 
     pub(super) fn is_behind_at(&self) -> bool {
-        self.behind_at
+        self.behind == Some('@')
     }
 
-    /// What can follow the `@` that is typed after a name from one of `sets`, and the filter for
-    /// that: the resources for `resource_produced@st`, and a scope for a flag or a variable that
-    /// is not the game's own.
-    fn after_at(&mut self, ruleset: &RuleSet, sets: &[&str]) -> Option<(Vec<NewRule>, Self)> {
-        if sets.is_empty() {
-            return None;
-        }
-        let Some((name, target)) = self.typed.rsplit_once('@') else {
-            // Until an `@` is typed, nothing shows what can follow it.
-            self.skip();
+    /// What can follow the `@` or `^` that is typed after a name, and the filter for that: the
+    /// resources for `resource_produced@st`, a scope for a flag or a variable that is not the
+    /// game's own, and a variable for the entry of an array, as in `my_array^in`. The name is from
+    /// one of `sets`, unless it follows `var:`.
+    fn after_name(&mut self, ruleset: &RuleSet, sets: &[&str]) -> Option<(Vec<NewRule>, Self)> {
+        let mut signs = self.typed.char_indices();
+        let Some((at, sign)) = signs.rfind(|(_, c)| matches!(c, '@' | '^')) else {
+            if !sets.is_empty() {
+                // Until one is typed, nothing shows what can follow it.
+                self.skip();
+            }
             return None;
         };
-        let name = name
-            .rsplit(['.', ':'])
-            .next()
-            .filter(|name| !name.is_empty())?;
-        let mut fields = Vec::new();
-        if sets.iter().any(|set| matches!(*set, "variable" | "array")) {
-            fields = ruleset.variable_targets(name);
+        let (name, target) = (&self.typed[..at], &self.typed[at + 1..]);
+        let name = after_scope(name, |separator| separator == ':');
+        let (prefix, name) = name.split_at(name.rfind(':').map_or(0, |colon| colon + 1));
+        let sets: &[&str] = if links_with(ruleset, prefix).any(finds_variables) {
+            &["variable"]
+        } else {
+            sets
+        };
+        if name.is_empty() || sets.is_empty() {
+            return None;
         }
-        // `party_popularity@var:ideology` leads to a name as well.
-        if fields.is_empty() || target.contains(['.', ':']) {
-            fields.push(NewField::ScopeField(vec!["any".to_string()]));
+        let mut fields = Vec::new();
+        if sign == '^' {
+            fields.push(NewField::VariableGetField("variable".to_string()));
+            fields.push(NewField::SpecificField("num".to_string()));
+        } else {
+            if sets.iter().any(|set| matches!(*set, "variable" | "array")) {
+                fields = ruleset.variable_targets(name);
+            }
+            // `party_popularity@var:ideology` leads to a name as well.
+            if fields.is_empty() || target.contains(['.', ':']) {
+                fields.push(NewField::ScopeField(vec!["any".to_string()]));
+            }
         }
         let rules = fields.into_iter().map(|right| {
             let rule = RuleType::LeafValueRule { right };
             (rule, Options::default())
         });
         let flt = Self {
-            behind_at: true,
+            behind: Some(sign),
             keep: self.keep,
             ..Self::new(target)
         };
@@ -348,6 +360,10 @@ impl<'a> BuildFilter<'a> {
 
     /// The part of the typed name that a label completes, if it can.
     fn part(&self, label_has: impl Fn(char) -> bool) -> Option<&'a str> {
+        // `other_array^` is no index, nor `opinion@` a target.
+        if self.behind.is_some_and(&label_has) {
+            return None;
+        }
         let part = after_scope(self.typed, label_has);
         (self.prefix.is_empty() || part.len() >= self.name().len()).then_some(part)
     }
@@ -472,10 +488,24 @@ pub(crate) fn apply_label_details(items: &mut [CompletionItem]) {
 }
 
 /// The names of the variables that the files set. One written as `ROOT.treasury` is `treasury` in
-/// any scope, while `global.treasury` is a variable of its own.
+/// any scope, while `global.treasury` is a variable of its own. All entries of an array are one
+/// name, without the index: `my_array^`.
 pub(crate) fn variable_names(info: &InfoService) -> impl Iterator<Item = &str> {
-    let names = info.variable_counts.keys().map(|written| unscoped(written));
+    let names = info.variable_counts.keys().map(|written| {
+        let name = unscoped(written);
+        &name[..name.find('^').map_or(name.len(), |index| index + 1)]
+    });
     names.filter(|name| !name.is_empty())
+}
+
+/// The arrays that the game or the files fill, as the variables that their entries are:
+/// `my_array^`.
+fn array_entries<'a>(
+    ruleset: &'a RuleSet,
+    info: &'a InfoService,
+) -> impl Iterator<Item = Cow<'a, str>> {
+    let arrays = value_set_names(ruleset, info, "array", false);
+    arrays.map(|name| format!("{}^", unscoped(&name)).into())
 }
 
 /// [`variable_names`], and those the game sets itself. One with a placeholder ends where that
@@ -483,15 +513,17 @@ pub(crate) fn variable_names(info: &InfoService) -> impl Iterator<Item = &str> {
 fn readable_variables<'a>(
     ruleset: &'a RuleSet,
     info: &'a InfoService,
-) -> impl Iterator<Item = &'a str> {
+) -> impl Iterator<Item = Cow<'a, str>> {
     let built_in = ruleset.values.get("variable").into_iter().flatten();
-    variable_names(info).chain(built_in.map(|name| {
+    let built_in = built_in.map(|name| {
         let placeholder = ["<", "enum[", "scope[", "value["]
             .into_iter()
             .filter_map(|open| name.find(open))
             .min();
         &name[..placeholder.unwrap_or(name.len())]
-    }))
+    });
+    let names = variable_names(info).chain(built_in).map(Cow::Borrowed);
+    names.chain(array_entries(ruleset, info))
 }
 
 /// The `@` constants that the script `ast` can use, with their values.
@@ -538,19 +570,27 @@ pub(super) fn value_set_names<'n, 'a: 'n>(
     info: &'a InfoService,
     namespace: &'n str,
     sets: bool,
-) -> Box<dyn Iterator<Item = &'a str> + 'n> {
+) -> Box<dyn Iterator<Item = Cow<'a, str>> + 'n> {
     let collected = info.type_index.value_set_values.values(namespace);
     match namespace {
         // The count is of `save_event_target_as`, but CK3 saves them with `save_scope_as`.
         "event_target" => {
             let saved = info.event_target_counts.keys().map(String::as_str);
-            Box::new(saved.chain(collected))
+            Box::new(saved.chain(collected).map(Cow::Borrowed))
         }
-        "variable" if sets => Box::new(variable_names(info)),
+        "variable" if sets => {
+            let names = variable_names(info).map(Cow::Borrowed);
+            Box::new(names.chain(array_entries(ruleset, info)))
+        }
         "variable" => Box::new(readable_variables(ruleset, info)),
         other => {
             let listed = ruleset.values.get(other).into_iter().flatten();
-            Box::new(listed.map(String::as_str).chain(collected))
+            Box::new(
+                listed
+                    .map(String::as_str)
+                    .chain(collected)
+                    .map(Cow::Borrowed),
+            )
         }
     }
 }
@@ -605,17 +645,17 @@ pub(crate) fn completions_from_rules_with<'a>(
     current_scope: Option<ScopeId>,
     mut flt: BuildFilter<'a>,
 ) -> (Vec<CompletionItem>, usize) {
-    let keys = rules.iter().filter_map(|(rule, _)| match rule {
+    let sets = ValueCompletionSets {
+        modifier_keys,
+        modifier_scopes,
+        loc_keys: &NO_LOC_KEYS,
+        constants: &[],
+    };
+    let names = rules.iter().filter_map(|(rule, _)| match rule {
         RuleType::LeafRule { left, .. } | RuleType::NodeRule { left, .. } => value_set_of(left),
         _ => None,
     });
-    if let Some((targets, flt)) = flt.after_at(ruleset, &keys.collect::<Vec<_>>()) {
-        let sets = ValueCompletionSets {
-            modifier_keys,
-            modifier_scopes,
-            loc_keys: &HashSet::new(),
-            constants: &[],
-        };
+    if let Some((targets, flt)) = flt.after_name(ruleset, &names.collect::<Vec<_>>()) {
         return value_completions_with(
             &targets,
             ruleset,
@@ -651,7 +691,6 @@ pub(crate) fn completions_from_rules_with<'a>(
     let mut seen_value_sets: HashSet<&str> = HashSet::new();
 
     for (rule_type, opts) in rules {
-        let start = items.len();
         match rule_type {
             RuleType::LeafRule {
                 left: NewField::SpecificField(k),
@@ -700,7 +739,7 @@ pub(crate) fn completions_from_rules_with<'a>(
             }
             RuleType::LeafRule {
                 left: NewField::TypeField(TypeType::Simple(t)),
-                right: NewField::AliasField(_) | NewField::ValueField(_) | NewField::ScalarField,
+                ..
             }
             | RuleType::NodeRule {
                 left: NewField::TypeField(TypeType::Simple(t)),
@@ -735,31 +774,9 @@ pub(crate) fn completions_from_rules_with<'a>(
                     push_value_set_keys(&mut items, ruleset, info, ns, sets, opens_block, &mut flt);
                 }
             }
-            RuleType::LeafValueRule {
-                right: NewField::ValueField(ValueType::Enum(e)),
-            } => {
-                if seen_enums.insert(e) {
-                    push_enum_leaf_values(&mut items, &mut enum_cache, ruleset, info, e, &mut flt);
-                }
-            }
-            RuleType::LeafValueRule {
-                right: NewField::TypeField(TypeType::Simple(t)),
-            }
-            | RuleType::LeafRule {
-                right: NewField::TypeField(TypeType::Simple(t)),
-                ..
-            } => {
-                if seen_types.insert(t) {
-                    let style = TypeInstanceStyle::Reference;
-                    push_type_instances(&mut items, info, t, style, &mut flt);
-                }
-            }
             RuleType::LeafRule {
                 right: NewField::AliasField(cat),
                 ..
-            }
-            | RuleType::LeafValueRule {
-                right: NewField::AliasField(cat),
             }
             | RuleType::NodeRule {
                 left: NewField::AliasField(cat),
@@ -802,22 +819,15 @@ pub(crate) fn completions_from_rules_with<'a>(
                 &mut flt,
                 &mut enum_cache,
             ),
-            RuleType::LeafRule {
-                right: field @ (NewField::ScopeField(_) | NewField::ScopeGroupField(_)),
-                ..
-            }
-            | RuleType::LeafValueRule {
-                right: field @ (NewField::ScopeField(_) | NewField::ScopeGroupField(_)),
-            } => scopes.push(&mut items, Some(field), &mut flt),
-            RuleType::LeafValueRule {
-                right: NewField::ValueField(ValueType::Bool),
-            } => push_bool_leaf_values(&mut items, &mut flt),
             _ => {}
         }
-        if opts.value_required_quotes && matches!(rule_type, RuleType::LeafValueRule { .. }) {
-            quote_values(&mut items[start..]);
-        }
     }
+    // The words of a list stand alone, like a value.
+    let words = rules.iter().filter_map(|(rule, opts)| match rule {
+        RuleType::LeafValueRule { right } => Some((right, opts)),
+        _ => None,
+    });
+    push_values(&mut items, words, scopes, sets, &mut flt);
 
     // Dedup by label: subtype flattening can repeat a field across subtypes. Keep the
     // first occurrence, which carries the most specific snippet (cwtools-vscode#66).
@@ -920,27 +930,6 @@ fn push_enum_keyed_node<'a>(
     }
 }
 
-fn push_enum_leaf_values<'a>(
-    items: &mut Vec<CompletionItem>,
-    enum_cache: &mut HashMap<String, Vec<&'a str>>,
-    ruleset: &'a RuleSet,
-    info: &'a InfoService,
-    e: &str,
-    flt: &mut BuildFilter<'a>,
-) {
-    let names = all_enum_values_cached(enum_cache, ruleset, info, e, flt);
-    let names = names.iter().copied();
-    for v in flt.admit_best(CompletionItemKind::ENUM_MEMBER, names, items) {
-        items.push(CompletionItem {
-            kind: Some(CompletionItemKind::ENUM_MEMBER),
-            data: ResolveData::Enum { id: e.to_string() }.into_value(),
-            sort_text: sort_for_kind(Some(CompletionItemKind::ENUM_MEMBER), &v),
-            label: v.into_owned(),
-            ..Default::default()
-        });
-    }
-}
-
 /// The names of a value set as keys, such as `treasury` in `check_variable = { treasury > 1 }`.
 /// No operator follows the name, since `<` and `>` can be as right as `=`.
 fn push_value_set_keys<'a>(
@@ -971,7 +960,6 @@ fn push_value_set_keys<'a>(
 enum TypeInstanceStyle {
     NodeKey,
     LeafKey { quoted: bool },
-    Reference,
 }
 
 fn find_subtype<'a>(ruleset: &'a RuleSet, t: &str) -> Option<&'a SubTypeDefinition> {
@@ -1000,24 +988,18 @@ fn push_type_instances<'a>(
     style: TypeInstanceStyle,
     flt: &mut BuildFilter<'a>,
 ) {
-    let kind = match style {
-        TypeInstanceStyle::NodeKey | TypeInstanceStyle::LeafKey { .. } => {
-            CompletionItemKind::STRUCT
-        }
-        TypeInstanceStyle::Reference => CompletionItemKind::REFERENCE,
-    };
+    let kind = CompletionItemKind::STRUCT;
     for name in flt.admit_best(kind, instance_names(info, t), items) {
         let insert_text = match style {
-            TypeInstanceStyle::NodeKey => Some(format!("{name} = {{\n\t$0\n}}")),
-            TypeInstanceStyle::LeafKey { quoted: true } => Some(format!("{name} = \"${{1}}\"")),
-            TypeInstanceStyle::LeafKey { quoted: false } => Some(format!("{name} = ${{1}}")),
-            TypeInstanceStyle::Reference => None,
+            TypeInstanceStyle::NodeKey => format!("{name} = {{\n\t$0\n}}"),
+            TypeInstanceStyle::LeafKey { quoted: true } => format!("{name} = \"${{1}}\""),
+            TypeInstanceStyle::LeafKey { quoted: false } => format!("{name} = ${{1}}"),
         };
         items.push(CompletionItem {
             kind: Some(kind),
             data: ResolveData::Type { t: t.to_string() }.into_value(),
-            insert_text_format: insert_text.as_ref().map(|_| InsertTextFormat::SNIPPET),
-            insert_text,
+            insert_text_format: Some(InsertTextFormat::SNIPPET),
+            insert_text: Some(insert_text),
             sort_text: sort_for_kind(Some(kind), &name),
             label: name.into_owned(),
             ..Default::default()
@@ -1369,20 +1351,6 @@ fn alias_has_description(ruleset: &RuleSet, cat: &str, name: &str) -> bool {
         })
 }
 
-fn push_bool_leaf_values(items: &mut Vec<CompletionItem>, flt: &mut BuildFilter) {
-    for v in ["yes", "no"] {
-        if flt.admit_word(v) {
-            items.push(CompletionItem {
-                label: v.to_string(),
-                kind: Some(CompletionItemKind::KEYWORD),
-                detail: Some("bool".to_string()),
-                sort_text: sort_for_kind(Some(CompletionItemKind::KEYWORD), v),
-                ..Default::default()
-            });
-        }
-    }
-}
-
 pub(crate) fn enum_values_for<'a>(ruleset: &'a RuleSet, enum_name: &str) -> &'a [String] {
     if let Some(&idx) = ruleset.enum_by_name().get(enum_name) {
         return &ruleset.enums[idx].values;
@@ -1520,6 +1488,8 @@ fn icon_values<'a>(
     values
 }
 
+static NO_LOC_KEYS: LazyLock<HashSet<String>> = LazyLock::new(HashSet::new);
+
 #[derive(Clone, Copy)]
 pub struct ValueCompletionSets<'a> {
     pub modifier_keys: &'a HashSet<String>,
@@ -1591,11 +1561,12 @@ fn value_completions_with<'a>(
     current_scope: Option<ScopeId>,
     mut flt: BuildFilter<'a>,
 ) -> (Vec<CompletionItem>, usize) {
-    let fields = value_rules.iter().filter_map(|(rule, _)| match rule {
-        RuleType::LeafRule { right, .. } | RuleType::LeafValueRule { right } => value_set_of(right),
+    let fields = value_rules.iter().filter_map(|(rule, opts)| match rule {
+        RuleType::LeafRule { right, .. } | RuleType::LeafValueRule { right } => Some((right, opts)),
         _ => None,
     });
-    if let Some((targets, flt)) = flt.after_at(ruleset, &fields.collect::<Vec<_>>()) {
+    let names = fields.clone().filter_map(|(field, _)| value_set_of(field));
+    if let Some((targets, flt)) = flt.after_name(ruleset, &names.collect::<Vec<_>>()) {
         return value_completions_with(
             &targets,
             ruleset,
@@ -1616,6 +1587,28 @@ fn value_completions_with<'a>(
         current: current_scope,
     };
     flt.find_prefix(ruleset);
+    push_values(&mut items, fields, scopes, sets, &mut flt);
+
+    let mut final_seen = HashSet::new();
+    items.retain(|item| flt.keeps(&item.label) && final_seen.insert(item.label.clone()));
+    (items, flt.dropped())
+}
+
+/// Offer what can stand in each of `fields`, the value of a key or a word in a list.
+fn push_values<'a, 'f>(
+    items: &mut Vec<CompletionItem>,
+    fields: impl Iterator<Item = (&'f NewField, &'f Options)> + Clone,
+    scopes: Scopes<'a, '_>,
+    sets: ValueCompletionSets<'a>,
+    flt: &mut BuildFilter<'a>,
+) {
+    let Scopes {
+        ruleset,
+        info,
+        registry,
+        current,
+        ..
+    } = scopes;
     let mut seen: HashSet<String> = HashSet::new();
     let mut seen_alias_cats: HashSet<&str> = HashSet::new();
     let mut seen_fields: Vec<&NewField> = Vec::new();
@@ -1642,18 +1635,12 @@ fn value_completions_with<'a>(
     };
 
     // Dedup keeps the first spelling, so offer permissive overloads first.
-    let rules = value_rules.iter();
-    for (rule_type, opts) in rules
+    for (right, opts) in fields
         .clone()
         .filter(|(_, opts)| !opts.value_required_quotes)
-        .chain(rules.filter(|(_, opts)| opts.value_required_quotes))
+        .chain(fields.filter(|(_, opts)| opts.value_required_quotes))
     {
         let start = items.len();
-        let right = match rule_type {
-            RuleType::LeafRule { right, .. } => right,
-            RuleType::LeafValueRule { right } => right,
-            _ => continue,
-        };
         // Overloads repeat a field, and a repeat has no label left to offer.
         if seen_fields.contains(&right) {
             continue;
@@ -1669,20 +1656,20 @@ fn value_completions_with<'a>(
                         Some("literal".to_string()),
                         None,
                         (quoted != *value).then_some(quoted),
-                        &mut items,
+                        items,
                     );
                 }
             }
             NewField::TypeField(TypeType::Simple(t)) => {
                 let names = instance_names(info, t);
-                for name in flt.admit_best(CompletionItemKind::REFERENCE, names, &items) {
+                for name in flt.admit_best(CompletionItemKind::REFERENCE, names, items) {
                     push(
                         name.into_owned(),
                         CompletionItemKind::REFERENCE,
                         None,
                         ResolveData::Type { t: t.to_string() }.into_value(),
                         None,
-                        &mut items,
+                        items,
                     );
                 }
             }
@@ -1693,21 +1680,21 @@ fn value_completions_with<'a>(
             }) => {
                 let kind = CompletionItemKind::REFERENCE;
                 let names = instance_names(info, name);
-                for label in flt.admit_best_affixed(kind, prefix, names, suffix, &items) {
+                for label in flt.admit_best_affixed(kind, prefix, names, suffix, items) {
                     push(
                         label.into_owned(),
                         kind,
                         Some(format!("{} instance", name)),
                         None,
                         None,
-                        &mut items,
+                        items,
                     );
                 }
             }
             NewField::ValueField(ValueType::Enum(e)) => {
-                let names = all_enum_values_cached(&mut enum_cache, ruleset, info, e, &mut flt);
+                let names = all_enum_values_cached(&mut enum_cache, ruleset, info, e, flt);
                 let names = names.iter().copied();
-                for v in flt.admit_best(CompletionItemKind::ENUM_MEMBER, names, &items) {
+                for v in flt.admit_best(CompletionItemKind::ENUM_MEMBER, names, items) {
                     let quoted = quote_if_needed(&v);
                     let insert_text = (quoted != *v).then_some(quoted);
                     push(
@@ -1716,7 +1703,7 @@ fn value_completions_with<'a>(
                         None,
                         ResolveData::Enum { id: e.to_string() }.into_value(),
                         insert_text,
-                        &mut items,
+                        items,
                     );
                 }
             }
@@ -1734,7 +1721,7 @@ fn value_completions_with<'a>(
                         Some("loc key".to_string()),
                         None,
                         None,
-                        &mut items,
+                        items,
                     );
                 }
             }
@@ -1743,9 +1730,9 @@ fn value_completions_with<'a>(
                     &info.type_index.file_index,
                     prefix.as_deref(),
                     extension.as_deref(),
-                    &mut flt,
+                    flt,
                 );
-                for value in flt.admit_best(CompletionItemKind::FILE, values, &items) {
+                for value in flt.admit_best(CompletionItemKind::FILE, values, items) {
                     let quoted = quote_if_needed(&value);
                     let insert_text = (quoted != *value).then_some(quoted);
                     push(
@@ -1754,13 +1741,13 @@ fn value_completions_with<'a>(
                         Some("file path".to_string()),
                         None,
                         insert_text,
-                        &mut items,
+                        items,
                     );
                 }
             }
             NewField::IconField(folder) => {
-                let values = icon_values(&info.type_index.file_index, folder, &mut flt);
-                for value in flt.admit_best(CompletionItemKind::FILE, values, &items) {
+                let values = icon_values(&info.type_index.file_index, folder, flt);
+                for value in flt.admit_best(CompletionItemKind::FILE, values, items) {
                     let quoted = quote_if_needed(&value);
                     let insert_text = (quoted != *value).then_some(quoted);
                     push(
@@ -1769,7 +1756,7 @@ fn value_completions_with<'a>(
                         Some("icon".to_string()),
                         None,
                         insert_text,
-                        &mut items,
+                        items,
                     );
                 }
             }
@@ -1782,7 +1769,7 @@ fn value_completions_with<'a>(
                             Some("bool".to_string()),
                             None,
                             None,
-                            &mut items,
+                            items,
                         );
                     }
                 }
@@ -1790,23 +1777,24 @@ fn value_completions_with<'a>(
             NewField::ScopeField(_)
             | NewField::ScopeGroupField(_)
             | NewField::ValueScopeField { .. }
-            | NewField::ValueScopeMarkerField { .. } => {
-                scopes.push(&mut items, Some(right), &mut flt)
-            }
+            | NewField::ValueScopeMarkerField { .. } => scopes.push(items, Some(right), flt),
             NewField::VariableGetField(ns) | NewField::VariableSetField(ns) => {
                 if matches!(ns.as_str(), "variable" | "array") {
-                    scopes.push(&mut items, Some(right), &mut flt);
+                    scopes.push(items, Some(right), flt);
                 }
                 let sets = matches!(right, NewField::VariableSetField(_));
                 let names = value_set_names(ruleset, info, ns, sets);
-                for v in flt.admit_best(CompletionItemKind::CONSTANT, names, &items) {
+                for v in flt.admit_best(CompletionItemKind::CONSTANT, names, items) {
+                    // `T-62 M` needs quotes, but not every sign does: `my_flag@ROOT`.
+                    let is_split = v.contains(char::is_whitespace);
+                    let insert_text = is_split.then(|| format!("\"{v}\""));
                     push(
                         v.into_owned(),
                         CompletionItemKind::CONSTANT,
                         Some(format!("value[{}]", ns)),
                         None,
-                        None,
-                        &mut items,
+                        insert_text,
+                        items,
                     );
                 }
             }
@@ -1814,20 +1802,20 @@ fn value_completions_with<'a>(
                 if !seen_alias_cats.insert(cat.as_str()) {
                     continue;
                 }
-                let scope_ctx = match (current_scope, registry) {
+                let scope_ctx = match (current, registry) {
                     (Some(scope), Some(reg)) if scope != SCOPE_ANY => Some((scope, reg)),
                     _ => None,
                 };
                 let from = items.len();
                 push_alias_keys(
-                    &mut items,
+                    items,
                     ruleset,
                     info,
                     sets.modifier_keys,
                     sets.modifier_scopes,
                     cat,
                     scope_ctx,
-                    &mut flt,
+                    flt,
                     &mut enum_cache,
                 );
                 for item in &mut items[from..] {
@@ -1837,65 +1825,48 @@ fn value_completions_with<'a>(
                 }
             }
             NewField::VariableField { .. } => {
-                scopes.push(&mut items, Some(right), &mut flt);
+                scopes.push(items, Some(right), flt);
                 let names = readable_variables(ruleset, info);
-                for v in flt.admit_best(CompletionItemKind::CONSTANT, names, &items) {
+                for v in flt.admit_best(CompletionItemKind::CONSTANT, names, items) {
                     push(
                         v.into_owned(),
                         CompletionItemKind::CONSTANT,
                         Some("variable".to_string()),
                         None,
                         None,
-                        &mut items,
+                        items,
                     );
                 }
             }
             NewField::ValueField(ValueType::MathExpr) => {
-                scopes.push(&mut items, Some(right), &mut flt);
+                scopes.push(items, Some(right), flt);
                 let names = readable_variables(ruleset, info);
-                for v in flt.admit_best(CompletionItemKind::CONSTANT, names, &items) {
+                for v in flt.admit_best(CompletionItemKind::CONSTANT, names, items) {
                     push(
                         v.into_owned(),
                         CompletionItemKind::CONSTANT,
                         Some("variable".to_string()),
                         None,
                         None,
-                        &mut items,
+                        items,
                     );
                 }
                 let kind = CompletionItemKind::VARIABLE;
                 let names = info.event_target_counts.keys().map(String::as_str);
-                for label in flt.admit_best_affixed(kind, "event_target:", names, "", &items) {
+                for label in flt.admit_best_affixed(kind, "event_target:", names, "", items) {
                     push(
                         label.into_owned(),
                         kind,
                         Some("event target".to_string()),
                         None,
                         None,
-                        &mut items,
+                        items,
                     );
                 }
             }
             NewField::IgnoreField(inner) => {
-                let nested_rules = vec![(
-                    RuleType::LeafValueRule {
-                        right: (**inner).clone(),
-                    },
-                    cwtools_rules::rules_types::Options::default(),
-                )];
-                // Uncapped: the nested list cannot see the labels already in `items`.
-                let (nested, nested_dropped) = value_completions_with(
-                    &nested_rules,
-                    ruleset,
-                    info,
-                    registry,
-                    language,
-                    sets,
-                    current_scope,
-                    BuildFilter::uncapped(flt.typed),
-                );
-                flt.dropped += nested_dropped;
-                items.extend(nested);
+                let inner = std::iter::once((&**inner, opts));
+                push_values(items, inner, scopes, sets, flt);
             }
             NewField::SingleAliasField(_)
             | NewField::ScalarField
@@ -1920,10 +1891,6 @@ fn value_completions_with<'a>(
             items.extend_from_slice(sets.constants);
         }
     }
-
-    let mut final_seen = HashSet::new();
-    items.retain(|item| flt.keeps(&item.label) && final_seen.insert(item.label.clone()));
-    (items, flt.dropped())
 }
 
 /// The keys of the blocks around `cursor`, outermost first. `None` where a value is due, so
@@ -2579,10 +2546,14 @@ mod resolve_data_tests {
         assert_completion_items(&items, &[("GFX_flame_tank_chassis_1_medium", kind, None)]);
 
         let mut keys = Vec::new();
-        let style = TypeInstanceStyle::Reference;
+        let style = TypeInstanceStyle::NodeKey;
         let mut filter = BuildFilter::new("flame");
         push_type_instances(&mut keys, &info, "equipment", style, &mut filter);
-        assert_completion_items(&keys, &[("flame_tank_chassis_1", kind, None)]);
+        let block = Some("flame_tank_chassis_1 = {\n\t$0\n}");
+        assert_completion_items(
+            &keys,
+            &[("flame_tank_chassis_1", CompletionItemKind::STRUCT, block)],
+        );
         let detail = type_instance_detail(None, &info, "equipment", "flame_tank_chassis_1");
         assert_eq!(detail.as_deref(), Some("equipment instance"));
     }
@@ -3133,7 +3104,7 @@ mod resolve_data_tests {
             &mut items,
             &info,
             "state",
-            TypeInstanceStyle::Reference,
+            TypeInstanceStyle::NodeKey,
             &mut BuildFilter::new(""),
         );
         let item = items.first().expect("one item");
@@ -3232,16 +3203,8 @@ mod resolve_data_tests {
         rs.reindex();
         let info = InfoService::new();
 
-        let mut items = Vec::new();
-        let mut cache = HashMap::new();
-        push_enum_leaf_values(
-            &mut items,
-            &mut cache,
-            &rs,
-            &info,
-            "my_enum",
-            &mut BuildFilter::new(""),
-        );
+        let field = NewField::ValueField(ValueType::Enum("my_enum".to_string()));
+        let (items, _) = field_value_items(field, &rs, &info, "");
         let item = items.first().expect("one item");
         assert!(
             item.detail.is_none(),
@@ -3369,6 +3332,13 @@ mod cap_tests {
 
     fn value_rule(right: NewField) -> NewRule {
         (RuleType::LeafValueRule { right }, Options::default())
+    }
+
+    /// `alias_name[category] = alias_match_left[category]`.
+    fn alias_rule(category: &str) -> NewRule {
+        let alias = || NewField::AliasField(category.into());
+        let (left, right) = (alias(), alias());
+        (RuleType::LeafRule { left, right }, Options::default())
     }
 
     fn flag_set_field() -> NewField {
@@ -3833,7 +3803,6 @@ mod cap_tests {
         let modifier_keys = cwtools_validation::build_modifier_keys(&ruleset, &info.type_index);
         let modifier_scopes = expanded_modifier_scopes(&ruleset, &info.type_index);
 
-        let usage = |cat: &str| value_rule(NewField::AliasField(cat.into()));
         // Keys that repeat a candidate the cap cuts, from a bucket that ranks ahead of it.
         let key = |name: &str| {
             (
@@ -3844,9 +3813,9 @@ mod cap_tests {
                 Options::default(),
             )
         };
-        let effects = vec![usage("effect"), key("se_01499"), key("token:00299")];
+        let effects = vec![alias_rule("effect"), key("se_01499"), key("token:00299")];
         let mut both = effects.clone();
-        both.extend([usage("modifier"), key("mod_01499")]);
+        both.extend([alias_rule("modifier"), key("mod_01499")]);
 
         // With no token, the most items each rule list may build and the fewest it holds whole.
         // Sources built one after another cannot take back what an earlier one built.
@@ -3930,7 +3899,7 @@ mod cap_tests {
         );
         let modifier_keys = cwtools_validation::build_modifier_keys(&ruleset, &info.type_index);
         let modifier_scopes = expanded_modifier_scopes(&ruleset, &info.type_index);
-        let rules = vec![value_rule(NewField::AliasField("modifier".into()))];
+        let rules = vec![alias_rule("modifier")];
         let offered = |token: &str| {
             let mut sort_texts: Vec<_> = completions_from_rules(
                 &rules,

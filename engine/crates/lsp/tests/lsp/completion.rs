@@ -1461,6 +1461,79 @@ fn test_completion_label_details_absent_without_support() {
     );
 }
 
+const WORDS_RULES: &str = r#"
+types = {
+    type[focus] = { path = "game/common/national_focus" }
+    type[ideology] = { path = "game/common/ideologies" }
+}
+modifiers = { stability = politics war_support = politics }
+values = { value[filter] = { FILTER_WAR } }
+enums = { enum[game] = { base_game "extra pack" } }
+focus = {
+    filters = { value_set[filter] }
+    games = { enum[game] }
+    risk_modifiers = { alias_keys_field[modifier] }
+    states = { int variable_field }
+    shares = { <ideology> = variable_field }
+    variant = value[variant]
+    variants = { value[variant] }
+    alias_name[effect] = alias_match_left[effect]
+}
+alias[effect:create_variant] = { name = value_set[variant] }
+alias[effect:add_to_array] = { value_set[array] = variable_field }
+alias[effect:for_each] = { array = value[array] index = value_set[variable] }
+alias[effect:set_variable] = { value_set[variable] = variable_field }
+"#;
+
+#[test]
+fn names_are_inserted_the_way_they_are_written() {
+    let mut server = completion_server(
+        WORDS_RULES,
+        "common/national_focus/seed.txt",
+        "seed = {
+            filters = { FILTER_PEACE }
+            create_variant = { name = \"T-62 M\" }
+            create_variant = { name = T-80 }
+            add_to_array = { queue = 1 }
+            for_each = { array = queue index = slot }
+        }",
+        &[(
+            "common/ideologies/all.txt",
+            "communism = { } neutrality = { }",
+        )],
+    );
+    let cases: &[(&str, &[&str])] = &[
+        ("filters = { | }", &["FILTER_PEACE", "FILTER_WAR"]),
+        ("games = { | }", &["\"extra pack\"", "base_game"]),
+        ("games = { \"ext| }", &["extra pack\""]),
+        ("risk_modifiers = { | }", &["stability", "war_support"]),
+        ("shares = { | }", &["communism = ${1}", "neutrality = ${1}"]),
+        ("variant = |", &["\"T-62 M\"", "T-80"]),
+        ("variant = \"|\"", &["T-62 M", "T-80"]),
+        ("variant = \"T-62 |", &["T-62 M\""]),
+        ("variants = { T-80 \"T-6| }", &["T-62 M\""]),
+        // What is typed is a new name by now.
+        ("set_variable = { queu| = 1 }", &["queu", "queue", "queue^"]),
+        ("set_variable = { queue^sl| = 1 }", &["slot"]),
+        ("states = { 1 queue^sl| }", &["slot"]),
+    ];
+    for (i, (marked, wanted)) in cases.iter().enumerate() {
+        let (before, after) = marked.split_once('|').expect("a cursor");
+        let rel_path = format!("common/national_focus/case_{i}.txt");
+        let text = format!("my_focus = {{\n{before}{after}\n}}\n");
+        server.open_and_wait(&rel_path, &text);
+        let response = request_completion(&mut server, &rel_path, 1, before.len() as u32);
+        let items = completion_items(&response).iter();
+        let mut texts: Vec<_> = items
+            .filter(|item| item["detail"] != "scope")
+            .map(|item| item["textEdit"]["newText"].as_str().unwrap())
+            .collect();
+        texts.sort_unstable();
+        assert_eq!(&texts, wanted, "{marked}");
+    }
+    server.stop();
+}
+
 /// Types whose blocks a file wraps, opens with fixed words, or names freely.
 const OPENER_RULES: &str = r#"
 types = {
