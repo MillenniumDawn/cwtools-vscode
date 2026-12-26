@@ -387,6 +387,9 @@ impl Backend {
     ) -> Result<Option<PrepareRenameResponse>> {
         let uri = params.text_document.uri.to_string();
         let pos = params.position;
+        if let Some(name) = tokio::task::block_in_place(|| self.meta_name_at(&uri, pos)) {
+            return Ok(Some(PrepareRenameResponse::Range(name.here)));
+        }
         let ws_prefix = self.state.config.read().workspace_prefix.clone();
         let logical_path = logical_path_from_uri(&uri, &ws_prefix);
 
@@ -1217,6 +1220,10 @@ impl Backend {
         let uri = params.text_document_position.text_document.uri.to_string();
         let pos = params.text_document_position.position;
         let new_name = params.new_name.clone();
+        if let Some(name) = tokio::task::block_in_place(|| self.meta_name_at(&uri, pos)) {
+            let edits = name.renamed(&new_name).map_err(rename_error)?;
+            return (self.build_workspace_edit(vec![(uri, edits)], &snapshot)).map(Some);
+        }
         let ws_prefix = self.state.config.read().workspace_prefix.clone();
         let logical_path = logical_path_from_uri(&uri, &ws_prefix);
 

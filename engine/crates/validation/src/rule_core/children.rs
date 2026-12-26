@@ -5,6 +5,7 @@ use cwtools_parser::{
     unquote,
 };
 use cwtools_rules::rules_types::*;
+use cwtools_string_table::string_table::StringTokens;
 use smallvec::SmallVec;
 use std::cell::LazyCell;
 use std::sync::{Arc, LazyLock};
@@ -43,6 +44,19 @@ fn rule_left_is_ignore(rule_type: &RuleType) -> bool {
             ..
         }
     )
+}
+
+/// Whether a `[NAME]` that the game fills in is part of this key or value of a meta text.
+fn is_filled_in(ctx: &ValidationCtx, text: &StringTokens) -> bool {
+    ctx.in_meta_text.get()
+        && ctx
+            .table
+            .with_string(text.normal, |text| text.contains('['))
+            == Some(true)
+}
+
+fn value_is_filled_in(ctx: &ValidationCtx, value: &Value) -> bool {
+    matches!(value, Value::String(text) | Value::QString(text) if is_filled_in(ctx, text))
 }
 
 /// Whether a failed overload knows the name in it, only with another subtype. That says more
@@ -179,6 +193,8 @@ fn validate_leaf_against_rule<'a>(
                 if let Some(sc) = scope_context.as_mut() {
                     enter_block_scope(sc, key, BlockKey::of(left), opts, ctx.game, ctx.type_index);
                 }
+                let outside = ctx.in_meta_text.get();
+                ctx.in_meta_text.set(outside || opts.meta_text);
                 validate_children(
                     ctx,
                     clause_children,
@@ -187,6 +203,7 @@ fn validate_leaf_against_rule<'a>(
                     (leaf.pos.start.line, leaf.pos.start.col),
                     errors,
                 );
+                ctx.in_meta_text.set(outside);
                 if let (Some(saved), Some(ref mut sc)) = (saved, scope_context.as_mut()) {
                     sc.restore(saved);
                 }
@@ -306,11 +323,31 @@ pub(crate) fn validate_children(
     let flattened = flattened_subtype_rules(rules, ctx.ruleset);
     let rules: &[(RuleType, Options)] = &flattened;
 
+    let mut unknown_field = false;
+    if ctx.in_meta_text.get() {
+        let arena = &ctx.ast.arena;
+        for child in children {
+            match child {
+                // A lone `[NAME]` can become anything, even the operator between its neighbors.
+                Child::LeafValue(idx)
+                    if value_is_filled_in(ctx, &arena.leaf_values[*idx as usize].value) =>
+                {
+                    return;
+                }
+                Child::Leaf(idx) => {
+                    unknown_field |= is_filled_in(ctx, &arena.leaves[*idx as usize].key);
+                }
+                _ => {}
+            }
+        }
+    }
+
     let mut block = BlockRules::of(rules, ctx.ruleset, ctx.merged_body_index(rules));
 
     let (leafvalue_counts, valueclause_counts) =
         count_and_validate_children(ctx, children, rules, &mut block, scope_context, errors);
-    if ctx.stop_traversal() {
+    // The `[NAME]` in a key can stand for the field that seems to be missing.
+    if ctx.stop_traversal() || unknown_field {
         return;
     }
 
@@ -684,6 +721,9 @@ fn count_and_validate_children<'r>(
                     );
                     continue;
                 }
+                if is_filled_in(ctx, &leaf.key) {
+                    continue;
+                }
                 if any_keyed && let Some(i) = block.card_index(rules, key) {
                     block.counts[i] += 1;
                 }
@@ -732,7 +772,7 @@ fn count_and_validate_children<'r>(
                         );
                         errors.push(unexpected_property(ctx, leaf, key, suggestion));
                     }
-                } else {
+                } else if !value_is_filled_in(ctx, &leaf.value) {
                     if value_is_zero(&leaf.value)
                         && candidates_are_modifier_alias_only(&candidates)
                         && *is_modifier

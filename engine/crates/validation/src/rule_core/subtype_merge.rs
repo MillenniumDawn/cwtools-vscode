@@ -539,6 +539,7 @@ mod tests {
             scope_checks: false,
             var_checks: false,
             loop_vars: RefCell::new(Vec::new()),
+            in_meta_text: Default::default(),
             alias_branch_budget: &alias_branch_budget,
             inline_script_expansion_budget: &inline_script_expansion_budget,
             inline_stack: &inline_stack,

@@ -83,6 +83,7 @@ impl Backend {
                 };
                 self.append_hover_localisation(&mut md, &uri, pos, &element, type_ref);
                 self.append_constant_value(&mut md, &uri, &element);
+                self.append_meta_value(&mut md, &uri, pos);
                 let documented = match (&element, category.as_deref()) {
                     (PositionElement::Leaf { key, .. }, Some("effect" | "trigger")) => {
                         self.scripted_definition(key)
@@ -111,6 +112,7 @@ impl Backend {
                 };
                 self.append_hover_localisation(&mut contents, &uri, pos, &element, None);
                 self.append_constant_value(&mut contents, &uri, &element);
+                self.append_meta_value(&mut contents, &uri, pos);
                 if !contents.trim().is_empty() {
                     return Ok(Some((contents, None)));
                 }
@@ -287,6 +289,18 @@ impl Backend {
             .find(|(name, _)| name.eq_ignore_ascii_case(value));
         if let Some((name, Some(value))) = constant {
             md.push_str(&format!("\n\n`{name}` = `{value}`"));
+        }
+    }
+
+    /// Adds what a meta effect puts in the place of the `[NAME]` under the cursor.
+    fn append_meta_value(&self, md: &mut String, uri: &str, pos: Position) {
+        let Some(name) = self.meta_name_at(uri, pos) else {
+            return;
+        };
+        if name.uses.contains(&name.here) {
+            for (_, value) in &name.fields {
+                md.push_str(&format!("\n\n`{}` = `{value}`", name.name));
+            }
         }
     }
 

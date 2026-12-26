@@ -34,6 +34,7 @@ mod inlay;
 mod lines;
 mod loc_locations;
 mod loc_text;
+mod meta_names;
 mod navigation;
 mod paths;
 mod scan;

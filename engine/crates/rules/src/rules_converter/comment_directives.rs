@@ -191,6 +191,7 @@ pub(crate) fn options_from_comments(comments: &[String], is_comparison: bool) ->
         error_if_only_match,
         default_bool,
         required_instances,
+        meta_text: false,
     }
 }
 
