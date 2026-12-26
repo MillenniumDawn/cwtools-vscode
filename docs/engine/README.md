@@ -135,12 +135,13 @@ The rule applies to **values**, not field keys or text in comment directives.
 
 The [upstream `.cwt` guidance](https://github.com/cwtools/cwtools/wiki/.cwt-config-file-guidance)
 covers the rules format. This engine reads three more options. They need 4.2.1
-or later, `required_any_instance` a release after 4.2.2.
+or later. `required_any_instance`, `localisation` and an option on a value in a
+list need a release after 4.2.2.
 
-`## required_instances = { <type> = <prefix>$<suffix> }` goes above a field or
-a `subtype[...]`. It names instances the game looks up by a name it builds. `$`
-is the field's value, or the definition's own key on a subtype. A name that
-nothing defines is reported as CW500 on the value, at the rule's
+`## required_instances = { <type> = <prefix>$<suffix> }` goes above a field, a
+value in a list or a `subtype[...]`. It names instances the game looks up by a
+name it builds. `$` is the value, or the definition's own key on a subtype. A
+name that nothing defines is reported as CW500 on the value, at the rule's
 `## severity` if it has one. The check needs the base game, because a missing
 name could be defined there. An older engine ignores the option.
 
@@ -157,6 +158,16 @@ of the names:
 
 ```
 ## required_any_instance = { spriteType = GFX_EMI_$ spriteType = GFX_SMI_$ }
+```
+
+In both, `localisation` in place of a type asks for a localisation key. Here a
+filter needs an icon or a text:
+
+```
+search_filters = {
+	## required_any_instance = { spriteType = GFX_$ localisation = $ }
+	value_set[focus_filter]
+}
 ```
 
 `name_prefix = <prefix>` goes inside a `type[...]` definition, for values the

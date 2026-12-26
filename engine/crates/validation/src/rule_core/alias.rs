@@ -394,7 +394,8 @@ fn validate_alias_usage_uncached<'a>(
 
     if let Some(leaf) = leaf {
         for ((rule_type, opts), _) in &overloads_conf {
-            check_required_instances(ctx, leaf, rule_type, opts, errors);
+            let key = Some(leaf.key.normal);
+            check_required_instances(ctx, key, &leaf.value, leaf.pos, rule_type, opts, errors);
         }
     }
 
