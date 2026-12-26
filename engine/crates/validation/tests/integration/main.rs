@@ -8,6 +8,7 @@ mod alias_recursion_budget;
 mod alias_value_set_case;
 mod at_constants;
 mod basics;
+mod branches;
 mod cardinality_keys;
 mod cardinality_position;
 mod clause_single_alias;
