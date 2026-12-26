@@ -1757,3 +1757,14 @@ async fn watched_loc_validation_is_profiled_once_and_only_as_a_loc_stage() {
     assert!(log.named("index_parsed_file").is_empty());
     assert!(log.named("validate_prepared").is_empty());
 }
+
+/// A button added to a `.gui` file has to reach the open scripted GUI that handles its click.
+#[test]
+fn a_scripted_gui_stores_the_elements_its_events_belong_to() {
+    let table = cwtools_string_table::string_table::StringTable::new();
+    let script = "scripted_gui = { my_gui = { effects = { My_Button_right_click = { } } } }";
+    let tokens = collect_doc_tokens(&parse_string(script, &table), &table, &[]);
+    for element in ["My_Button_right", "my_button"] {
+        assert!(tokens.contains(&name_token_hash(element)), "{element}");
+    }
+}

@@ -16,6 +16,7 @@ use cwtools_rules::config_validation::validate_ruleset_references;
 use cwtools_rules::rules_types::{RequiredInstance, RuleSet};
 use cwtools_rules::ruleset_loader::{RuleParseError, validate_rules_file};
 use cwtools_string_table::string_table::StringId;
+use cwtools_validation::per_game::hoi4::scripted_gui_elements;
 use cwtools_validation::references::{UsedInstances, check_unused_instances, needs_use_tracking};
 use cwtools_validation::{
     CancelFlag, FilePaths, InlineScripts, Prepared, ValidationError, validate_prepared,
@@ -785,6 +786,12 @@ pub fn collect_doc_tokens(
                 tokens.extend(built(t.lower, required));
             }
         }
+    }
+    // An event of a scripted GUI, such as `my_button_click`, depends on the button `my_button`.
+    for &id in &ids {
+        table.with_string(id, |name| {
+            tokens.extend(scripted_gui_elements(name).map(doc_token_hash));
+        });
     }
     tokens
 }

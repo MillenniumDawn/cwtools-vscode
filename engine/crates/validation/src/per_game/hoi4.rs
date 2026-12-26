@@ -3,9 +3,11 @@ mod bop;
 pub(super) mod map_rows;
 mod mio;
 pub(super) mod provinces;
+pub(super) mod scripted_gui;
 mod unknown_operators;
 
 pub use provinces::{check_province_coverage, collect_province_list};
+pub use scripted_gui::scripted_gui_elements;
 
 use super::common::{Block, as_block, child_key_eq, walk_blocks};
 use crate::{ValidationError, error_codes};

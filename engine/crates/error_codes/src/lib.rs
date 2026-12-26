@@ -372,6 +372,13 @@ pub const CW278_UNKNOWN_OPERATOR: ErrorCode = ErrorCode {
     message_template: "Hearts of Iron IV has no '{}' operator, use {}",
 };
 
+/// A name in a HOI4 scripted GUI that no interface element has. Rust-only.
+pub const CW279_UNKNOWN_GUI_ELEMENT: ErrorCode = ErrorCode {
+    id: "CW279",
+    severity: ErrorSeverity::Warning,
+    message_template: "No interface element is named '{}'",
+};
+
 /// Event may fire every tick (performance hint). F# `EventEveryTick`.
 ///
 /// Reconciliation: cwtools-rs originally emitted this as the Rust-invented
@@ -918,6 +925,7 @@ catalog![
     CW276_LOC_KEY_INVALID_CHARS,
     CW277_ALIAS_BRANCH_LIMIT,
     CW278_UNKNOWN_OPERATOR,
+    CW279_UNKNOWN_GUI_ELEMENT,
     CW280_REDUNDANT_DEFAULT_FIELD,
     CW281_EMPTY_LIMIT,
     CW282_REDUNDANT_DEFAULT_BOOL,
