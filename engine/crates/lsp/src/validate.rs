@@ -751,15 +751,26 @@ pub fn collect_doc_tokens(
     // Dedupe as ids first, so this resolves once per distinct token. `with_string`
     // takes a single shard guard, not the 64 that `with_read` would.
     let mut tokens = HashSet::with_capacity(ids.len());
+    let mut flag = String::new();
     for &id in &ids {
         table.with_string(id, |token| {
             let token = cwtools_parser::unquote(token);
             tokens.insert(doc_token_hash(token));
+            if let Some(at) = token.find('@') {
+                tokens.insert(doc_token_hash(&token[..=at]));
+            }
             for name in token.split(NAME_ENDS) {
                 tokens.insert(doc_token_hash(name));
                 // `area_GER` reads what `area_@ROOT` sets, which is exported as `area_`.
                 if let Some(last) = name.rfind('_') {
                     tokens.insert(doc_token_hash(&name[..=last]));
+                }
+                // `areaGER` reads the flag that `area@ROOT` sets, which is exported as `area@`.
+                if let Some(stem) = name.len().checked_sub(3).and_then(|tag| name.get(..tag)) {
+                    flag.clear();
+                    flag.push_str(stem);
+                    flag.push('@');
+                    tokens.insert(doc_token_hash(&flag));
                 }
             }
         });

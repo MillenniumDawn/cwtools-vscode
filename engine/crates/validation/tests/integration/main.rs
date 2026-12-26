@@ -36,6 +36,7 @@ mod position_resolver;
 mod prefixed_names;
 mod required_instances;
 mod rules_engine_codes;
+mod scoped_flags;
 mod scripted_effect_params;
 mod scripted_gui_names;
 mod seg_codes;

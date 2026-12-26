@@ -1,8 +1,10 @@
 use cwtools_game::constants::Game;
 use cwtools_game::scope_engine::ScopeContext;
+use cwtools_index::TypeIndex;
 use cwtools_index::dynamic_values::member_name;
 use cwtools_parser::{
     ast::{SourcePos, SourceRange, Value},
+    fix::SuggestedFix,
     unquote,
 };
 use cwtools_rules::rules_types::*;
@@ -311,7 +313,7 @@ pub(super) fn validate_leaf(
             }
             with_leaf_value_str(&leaf.value, table, |raw| {
                 if !matches!(leaf.value, Value::Clause(_)) {
-                    check_never_set(ctx, ns, unquote(raw), leaf.pos, errors);
+                    check_never_set(ctx, ns, raw, leaf.pos, leaf.value_pos, errors);
                 }
                 check_variable_get(
                     ctx,
@@ -359,7 +361,7 @@ pub(super) fn check_key_is_set(
 ) {
     let (start, end) = (leaf.pos.start, key_token_end(leaf, key, ctx.table));
     let range = SourceRange { start, end };
-    check_never_set(ctx, namespace, key, range, errors);
+    check_never_set(ctx, namespace, key, range, range, errors);
     errors.extend(undefined_name_error(
         ctx,
         namespace,
@@ -374,12 +376,14 @@ pub(super) fn check_key_is_set(
     }
 }
 
-/// Reports a HOI4 flag that no loaded file sets, or an array that none fills.
+/// Reports a HOI4 flag that no loaded file sets, or an array that none fills. `text_pos` covers
+/// `raw`.
 fn check_never_set(
     ctx: &ValidationCtx,
     namespace: &str,
-    name: &str,
+    raw: &str,
     pos: SourceRange,
+    text_pos: SourceRange,
     errors: &mut Vec<ValidationError>,
 ) {
     let code = if namespace == "array" {
@@ -389,11 +393,23 @@ fn check_never_set(
     } else {
         return;
     };
-    if !may_be_set(ctx, namespace, name) {
-        let start = pos.start;
-        let error = ValidationError::from_code(code, ctx.file_path, start.line, start.col, &[name]);
-        errors.push(error.with_end(pos.end));
+    if may_be_set(ctx, namespace, raw) {
+        return;
     }
+    let start = pos.start;
+    let mut error =
+        ValidationError::from_code(code, ctx.file_path, start.line, start.col, &[unquote(raw)])
+            .with_end(pos.end);
+    // `my_flag@ROOT` sets `my_flagGER`, but the game reads `my_flag@GER` as written.
+    let kept = member_name(namespace, raw).split_once('@');
+    let fixed = raw.replacen('@', "", 1);
+    if kept.is_some_and(|(_, target)| !target.is_empty()) && may_be_set(ctx, namespace, &fixed) {
+        let name = unquote(&fixed);
+        error.message += &format!(". The game does not replace a tag after the @: write {name}");
+        let title = cwtools_i18n::format(cwtools_i18n::Key::ActionDidYouMean, &[name]);
+        error = error.with_fix(SuggestedFix::replace(title, text_pos, fixed.as_str()));
+    }
+    errors.push(error);
 }
 
 /// Whether something sets a flag or fills an array that could have the name `raw`. Also true
@@ -408,30 +424,38 @@ pub(crate) fn may_be_set(ctx: &ValidationCtx, namespace: &str, raw: &str) -> boo
         return true;
     }
     let set = &index.value_set_values;
-    // `my_flag@ROOT`, indexed as `my_flag`, sets `my_flagGER`.
-    let without_tag = name
-        .len()
-        .checked_sub(3)
-        .and_then(|at| name.split_at_checked(at))
-        .filter(|(_, tag)| index.complex_enum_values.contains(COUNTRY_TAGS, tag))
-        .map(|(stem, _)| stem);
     let mut names = set.values(namespace).peekable();
     names.peek().is_none()
         || set.contains(namespace, name)
         || ctx.ruleset.value_set_lookup(namespace, name) == Some(true)
         // `set_variable = { my_array^0 = 1 }` fills an array as well.
         || (namespace == "array" && is_known_variable(ctx, name))
-        // `my_flag_@FROM`, indexed as `my_flag_`, sets `my_flag_GER`. A literal may likewise be
-        // read as `my_flag_@FROM`.
-        || names.any(|known| {
-            let known = without_global(known);
-            let known = known.split('[').next().unwrap_or(known);
-            name.eq_ignore_ascii_case(known)
-                || without_tag.is_some_and(|stem| stem.eq_ignore_ascii_case(known))
-                || (known.ends_with('_') && starts_with_ci(name, known))
-                || (name.ends_with('_') && starts_with_ci(known, name))
-                || known.is_empty()
-        })
+        || names.any(|known| can_be_one_name(index, namespace, without_global(known), name))
+}
+
+/// Whether `known` and `name` can be the same name of the set `namespace` in the game.
+fn can_be_one_name(index: &TypeIndex, namespace: &str, known: &str, name: &str) -> bool {
+    if let Some((start, _)) = known.split_once('[') {
+        return starts_with_ci(name, start);
+    }
+    // `my_flag@ROOT`, indexed as `my_flag@`, can be `my_flagGER`. Other names have lost their `@`.
+    let covers = |scoped: &str, text: &str| {
+        let stem = if namespace.ends_with("_flag") {
+            scoped.strip_suffix('@')
+        } else {
+            Some(scoped)
+        };
+        stem.filter(|stem| starts_with_ci(text, stem))
+            .is_some_and(|stem| is_tag_or_id(index, &text[stem.len()..]))
+    };
+    name.eq_ignore_ascii_case(known) || covers(known, name) || covers(name, known)
+}
+
+/// Whether `text` is what the game puts in place of a scope after an `@`: a country tag or an ID.
+fn is_tag_or_id(index: &TypeIndex, text: &str) -> bool {
+    let tags = &index.complex_enum_values;
+    tags.contains(COUNTRY_TAGS, &text.to_ascii_uppercase())
+        || (!text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn without_global(array: &str) -> &str {

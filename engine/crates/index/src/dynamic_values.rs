@@ -275,9 +275,19 @@ fn push_param_names(text: &str, out: &mut Vec<String>) {
 
 /// The name that `raw` sets or reads in the value set `ns`: the part before an `@`, and of an
 /// array neither its index nor the scope that holds it. A `global.` stays, because every
-/// reader writes it too.
+/// reader writes it too. The flag `my_flag@ROOT` is `my_flag@`, and one whose `@` the game
+/// leaves alone keeps all of its text.
 pub fn member_name<'a>(ns: &str, raw: &'a str) -> &'a str {
-    let name = unquote(raw).split('@').next().unwrap_or_default();
+    let raw = unquote(raw);
+    let (name, target) = raw.split_once('@').unwrap_or((raw, ""));
+    let is_date = target.starts_with(|c: char| c.is_ascii_digit());
+    if ns.ends_with("_flag") && !is_date {
+        return if target.is_empty() || stays_in_flag(target) {
+            raw
+        } else {
+            &raw[..=name.len()]
+        };
+    }
     if ns != "array" {
         return name;
     }
@@ -290,6 +300,19 @@ pub fn member_name<'a>(ns: &str, raw: &'a str) -> &'a str {
     } else {
         &name[scope.len()..]
     }
+}
+
+/// Whether HOI4 keeps the `target` of `my_flag@target` as text. It replaces a scope that ends the
+/// name, but neither a tag, as in `my_flag@GER`, nor a scope in the middle, as in
+/// `my_flag@ROOT_done`.
+fn stays_in_flag(target: &str) -> bool {
+    let (word, rest) = target.split_at(target.find('_').unwrap_or(target.len()));
+    let is_capital_or_digit = |b: u8| b.is_ascii_uppercase() || b.is_ascii_digit();
+    let is_tag = word.len() == 3 && word.bytes().all(is_capital_or_digit);
+    let is_scope = ["ROOT", "THIS", "FROM", "PREV"]
+        .iter()
+        .any(|scope| word.eq_ignore_ascii_case(scope));
+    is_tag || (is_scope && !rest.is_empty())
 }
 
 pub(crate) fn push_member(out: &mut HashMap<String, Vec<String>>, ns: String, raw: &str) {
