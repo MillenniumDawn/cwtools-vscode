@@ -29,6 +29,30 @@ pub(super) struct NameAtCursor {
     names: Vec<(String, String)>,
 }
 
+/// What can stand in front of a name.
+struct Links<'a> {
+    /// The prefixes in the rules, such as `var:`.
+    inputs: &'a [LinkInput],
+    /// Knows the script constants.
+    index: &'a cwtools_info::TypeIndex,
+}
+
+impl Links<'_> {
+    /// The value sets that a name after `prefix` is in, or None for an unknown prefix.
+    fn sets(&self, prefix: &str) -> Option<Vec<&str>> {
+        let is_named = |link: &&LinkInput| link.prefix.as_deref() == Some(prefix);
+        let mut links = self.inputs.iter().filter(is_named).peekable();
+        if links.peek().is_none() {
+            // The rules of Stellaris and EU4 do not describe it.
+            let is_target = prefix.eq_ignore_ascii_case("event_target:");
+            return is_target.then(|| vec!["event_target", "global_event_target"]);
+        }
+        let sources = links.flat_map(|link| &link.data_source);
+        let sets = sources.filter_map(|source| source.strip_prefix("value[")?.strip_suffix(']'));
+        Some(sets.collect())
+    }
+}
+
 impl Backend {
     /// What script could set under the cursor. `info` is what the rules say there.
     pub(super) async fn set_name_at_cursor(
@@ -42,7 +66,11 @@ impl Backend {
         let at = crate::paths::position_byte_index(line, pos.character, &self.position_encoding());
         let ruleset = self.state.rules.read().ruleset.clone()?;
         let index = std::sync::Arc::clone(&self.state.info_service.read().type_index);
-        name_at(line, at, &ruleset.link_inputs, &index, info)
+        let links = Links {
+            inputs: &ruleset.link_inputs,
+            index: &index,
+        };
+        name_at(line, at, &links, info)
     }
 
     /// Where script sets the name under the cursor.
@@ -145,8 +173,7 @@ impl Backend {
 fn name_at(
     line: &str,
     at: usize,
-    links: &[LinkInput],
-    index: &cwtools_info::TypeIndex,
+    links: &Links,
     info: Option<&RuleCursorInfo>,
 ) -> Option<NameAtCursor> {
     let in_word = |c: char| c.is_alphanumeric() || c == '_';
@@ -164,10 +191,10 @@ fn name_at(
         let array = start
             .checked_sub(1)
             .filter(|_| line[..start].ends_with('^'))?;
-        return name_at(line, array, links, index, info);
+        return name_at(line, array, links, info);
     }
     if word.eq_ignore_ascii_case("global") && line[end..].starts_with('.') {
-        return name_at(line, end + 1, links, index, info);
+        return name_at(line, end + 1, links, info);
     }
     let token_start = line[..start].trim_end_matches(in_token).len();
     let after = line[end..].trim_start_matches(|c| in_token(c) || matches!(c, '?' | '-'));
@@ -205,10 +232,15 @@ fn name_at(
         });
     let head = before.split(['.', ':']).next().unwrap_or(before);
     let is_constant =
-        head.eq_ignore_ascii_case("constant") || index.contains("script_constant", head);
+        head.eq_ignore_ascii_case("constant") || links.index.contains("script_constant", head);
 
     let mut names: Vec<(String, String)> = Vec::new();
-    let mut add = |set: &str, name: &str| names.push((set.to_string(), name.to_string()));
+    let mut add = |set: &str, name: &str| {
+        // Only the game knows what `seen.1[TYPE]` becomes.
+        if !name.contains('[') {
+            names.push((set.to_string(), name.to_string()));
+        }
+    };
     match before.chars().next_back() {
         // How long ago script set a flag: `[?my_flag:days]` or `[?ROOT.my_flag:days_left]`.
         None | Some('.') if command == Some("[?") && line[end..].starts_with(":days") => {
@@ -221,9 +253,9 @@ fn name_at(
         Some('@') if before == "@" => add("variable", &line[token_start..end]),
         Some(':') => {
             let prefix = before.rsplit(['.', '^', '@']).next().unwrap_or(before);
-            if let Some(sets) = linked_sets(links, prefix) {
+            if let Some(sets) = links.sets(prefix) {
                 sets.iter().for_each(|set| add(set, variable));
-            } else if takes_chains && linked_sets(links, "var:").is_some() {
+            } else if takes_chains && links.sets("var:").is_some() {
                 // `my_country:x`, where the variable `my_country` holds a scope.
                 add("variable", variable);
             }
@@ -231,7 +263,7 @@ fn name_at(
         None if command == Some("[?") => add("variable", variable),
         // `[my_target.GetName]` needs no `event_target:`.
         None if command == Some("[") => {
-            let sets = linked_sets(links, "event_target:").unwrap_or_default();
+            let sets = links.sets("event_target:").unwrap_or_default();
             sets.iter().for_each(|set| add(set, word));
         }
         _ => {}
@@ -242,12 +274,7 @@ fn name_at(
                 "variable" | "array" if before.is_empty() => add(set, variable),
                 "variable" | "array" => {}
                 // A flag keeps its dots: `my_event.1_seen@ROOT`.
-                _ => {
-                    let flag = token.split('@').next().unwrap_or(token);
-                    if !flag.contains('[') {
-                        add(set, flag);
-                    }
-                }
+                _ => add(set, token.split('@').next().unwrap_or(token)),
             }
         }
     }
@@ -256,20 +283,6 @@ fn name_at(
         in_command: command.is_some(),
         names,
     })
-}
-
-/// The value sets that a name after `prefix` is in, or None for an unknown prefix.
-fn linked_sets<'a>(links: &'a [LinkInput], prefix: &str) -> Option<Vec<&'a str>> {
-    let is_named = |link: &&LinkInput| link.prefix.as_deref() == Some(prefix);
-    let mut links = links.iter().filter(is_named).peekable();
-    if links.peek().is_none() {
-        // The rules of Stellaris and EU4 do not describe it.
-        let is_target = prefix.eq_ignore_ascii_case("event_target:");
-        return is_target.then(|| vec!["event_target", "global_event_target"]);
-    }
-    let sources = links.flat_map(|link| &link.data_source);
-    let sets = sources.filter_map(|source| source.strip_prefix("value[")?.strip_suffix(']'));
-    Some(sets.collect())
 }
 
 /// The clauses around a position, innermost first.

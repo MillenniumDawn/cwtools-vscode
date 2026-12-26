@@ -11,7 +11,7 @@ use cwtools_validation::position::{FilePositionResolver, RuleContext, rules_at_p
 use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::*;
 
-use super::{NameAtCursor, name_at};
+use super::{Links, NameAtCursor, name_at};
 use crate::cursor::value_sets_at;
 use crate::lines::DocLines;
 use crate::navigation::goto::is_localization_key_field;
@@ -292,7 +292,11 @@ impl Finder {
         let after = &line[at + self.name.name.len()..];
         let has_rule = rules.as_ref().is_none_or(|(_, has_rule)| *has_rule);
         let info = rules.as_ref().map(|(info, _)| info);
-        let Some(found) = name_at(line, at, &self.ruleset.link_inputs, index, info) else {
+        let links = Links {
+            inputs: &self.ruleset.link_inputs,
+            index,
+        };
+        let Some(found) = name_at(line, at, &links, info) else {
             // The key of a block at the top of a file defines a name of another kind.
             let is_key = line[..at].trim_start().is_empty() && after.trim_start().starts_with('=');
             return is_key.then_some(PlaceKind::Other);
