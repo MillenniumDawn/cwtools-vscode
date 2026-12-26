@@ -111,7 +111,11 @@ fn one_of(ctx: &ValidationCtx, enum_name: &str) -> String {
 }
 
 /// The names that the rules list for an enum, or else those from the game files, in no order.
+/// None for provinces: a similar ID is another place, not a correction.
 pub(super) fn enum_names<'a>(ctx: &'a ValidationCtx, enum_name: &str) -> Vec<&'a str> {
+    if enum_name == PROVINCES_ENUM {
+        return Vec::new();
+    }
     let listed = listed_names(ctx, enum_name);
     match ctx.type_index {
         Some(index) if listed.is_empty() => index.complex_enum_values.values(enum_name).collect(),

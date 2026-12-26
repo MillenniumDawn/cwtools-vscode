@@ -1,8 +1,9 @@
 //! What a message says that a field or a list takes, and the blocks that a field takes.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
-use cwtools_index::TypeIndex;
+use cwtools_index::{ProvinceTable, TypeIndex};
 use cwtools_parser::fix::apply_edits;
 use cwtools_validation::{Game, ValidationError};
 
@@ -41,11 +42,12 @@ fn errors(rule: &str, script: &str) -> Vec<ValidationError> {
             "project".to_string(),
             (1..=12).map(|n| format!("project_{n:02}")).collect(),
         ),
-        ("provinces".to_string(), vec!["12".to_string()]),
+        ("provinces".to_string(), vec!["111".to_string()]),
     ]);
     index
         .complex_enum_values
         .merge_file("file://categories.txt", enums);
+    index.provinces = ProvinceTable::parse("111;0;0;0;land").map(Arc::new);
     index.complete = true;
     let opts = Opts {
         path: "common/things/a.txt",
@@ -236,7 +238,10 @@ fn a_similar_name_is_suggested_whether_the_rules_or_the_mod_list_it() {
         ("key = enum[provinces]", "key = 112"),
     ] {
         let found = errors(&format!("## cardinality = 0..1\n{rule}"), script);
-        assert!(found.iter().all(|error| error.fix.is_none()), "{found:?}");
+        assert!(
+            matches!(found.as_slice(), [error] if error.fix.is_none()),
+            "{rule} with {script}: {found:?}"
+        );
     }
 }
 
@@ -307,6 +312,31 @@ fn a_formula_stands_for_a_number_and_its_mistakes_are_reported() {
     ] {
         assert_eq!(formula(script), [expected], "{script}");
     }
+}
+
+/// Both rules for `min` read a formula, so each level doubles the work unless it is remembered.
+#[test]
+fn a_deep_formula_is_checked_once_per_level() {
+    let rule = "key = variable_field
+        }
+        alias[mathexpr:clamp] = {
+            min = variable_field
+            min = {
+                value = variable_field
+                ## cardinality = 0..inf
+                alias_name[mathexpr] = alias_match_left[mathexpr]
+            }";
+    let depth = 40;
+    let nested = |innermost: &str| {
+        let open = "{ value = 1 clamp = { min = ".repeat(depth);
+        let close = " } }".repeat(depth);
+        codes_and_messages(rule, &format!("key = {open}{innermost}{close}"), Game::Hoi4)
+    };
+    assert_eq!(nested("2"), Vec::<String>::new());
+    assert_eq!(
+        nested("num_unit"),
+        ["CW246 The variable num_unit has not been set"]
+    );
 }
 
 #[test]
