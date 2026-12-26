@@ -441,8 +441,9 @@ fn collected_enum_match(
     }
 }
 
-/// Whether `value` is not among what the game files give the enum `field` names, so the
-/// rule cannot take it. HOI4 only; country tags and provinces have their own checks.
+/// Whether `value` is not among the names `field` asks for, so the rule cannot take it: what the
+/// game files give an enum, or the names that `alias_keys_field[...]` takes. HOI4 only; country
+/// tags and provinces have their own checks.
 pub(super) fn is_uncollected_enum_value(
     ctx: &ValidationCtx,
     field: &NewField,
@@ -458,6 +459,9 @@ pub(super) fn is_uncollected_enum_value(
 
 /// [`is_uncollected_enum_value`] for a name, which may be a key.
 pub(super) fn is_uncollected_enum_name(ctx: &ValidationCtx, field: &NewField, name: &str) -> bool {
+    if let NewField::AliasValueKeysField(category) = field {
+        return is_unknown_alias_key(ctx, category, name);
+    }
     let NewField::ValueField(ValueType::Enum(enum_name)) = field else {
         return false;
     };
@@ -484,6 +488,16 @@ pub(super) fn is_uncollected_enum_name(ctx: &ValidationCtx, field: &NewField, na
     ctx.type_index
         .filter(|idx| idx.complete)
         .is_some_and(|idx| collected_enum_match(idx, enum_name, name) == PatternMatch::No)
+}
+
+/// Whether no block with `alias_name[category]` can have the key `name`.
+fn is_unknown_alias_key(ctx: &ValidationCtx, category: &str, name: &str) -> bool {
+    // The rules keep most modifiers in a list of their own.
+    let is_modifier = category == "modifier"
+        && (ctx.modifier_keys).is_none_or(|names| names.contains(&name.to_ascii_lowercase()));
+    ctx.game == Some(Game::Hoi4)
+        && !is_modifier
+        && match_alias(category, name, ctx.ruleset, ctx.type_index).is_none()
 }
 
 fn strip_affix_ci<'a>(key: &'a str, prefix: &str, suffix: &str) -> Option<&'a str> {
