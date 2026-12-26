@@ -75,9 +75,9 @@ impl LocService {
         Self::from_paths_with_source(paths, budget, langs, game, |_, _, _| None::<()>).0
     }
 
-    /// Inspect the same bounded decoded source used for parsing without retaining text.
-    /// The callback runs once per accepted source on a worker thread. Callers should
-    /// return compact metadata, not a copy of the source.
+    /// Inspect the same bounded decoded source used for parsing. The callback runs once
+    /// per accepted source on a worker thread. Callers should return compact metadata,
+    /// not a copy of the source.
     pub fn from_paths_with_source<T: Send>(
         paths: Vec<PathBuf>,
         budget: ScanBudget,
