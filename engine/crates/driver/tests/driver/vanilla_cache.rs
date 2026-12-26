@@ -1,9 +1,12 @@
 use std::path::PathBuf;
 
-use cwtools_driver::{Session, VanillaCacheAuto, build_vanilla_cache_aux, index_game_dir};
+use cwtools_driver::{
+    Session, VanillaCacheAuto, build_vanilla_cache_aux, index_game_dir, index_game_dir_with_shadow,
+};
 use cwtools_index::variable_defining_effects;
 use cwtools_rules::ruleset_loader::load_ruleset_from_dir;
 use cwtools_string_table::string_table::StringTable;
+use cwtools_test_support::write_zip;
 
 use crate::common::{
     FILEPATH_RULES, THING_RULES, parse_cache_entries, workspace_config, write_tree,
@@ -390,6 +393,98 @@ replace_path = "COMMON\THINGS"
             .contains("thing", "sibling_thing")
     );
     assert_eq!(cache_files(&ws.path().join("cache")).len(), 2);
+}
+
+#[test]
+fn packed_dlc_files_count_as_base_game_files() {
+    let ws = cache_workspace();
+    std::fs::write(ws.path().join("rules/things.cwt"), COMMON_ROOT_RULES).unwrap();
+    std::fs::write(
+        ws.path().join("mod/descriptor.mod"),
+        "replace_path = \"common/replaced\"",
+    )
+    .unwrap();
+    let vanilla = ws.path().join("vanilla");
+    write_zip(
+        &vanilla.join("dlc/dlc001/dlc001.zip"),
+        &[
+            ("common/things/packed.txt", "packed_thing = { }\n"),
+            ("common/replaced/gone.txt", "replaced_thing = { }\n"),
+            ("gfx/packed.dds", ""),
+            (
+                "localisation/english/packed_l_english.yml",
+                "\u{feff}l_english:\n packed_key:0 \"Text\"\n",
+            ),
+        ],
+    );
+    write_zip(
+        &vanilla.join("integrated_dlc/dlc002/dlc002.zip"),
+        &[("gfx/integrated.dds", "")],
+    );
+    std::fs::write(vanilla.join("dlc/dlc001/broken.zip"), "not an archive").unwrap();
+    // The game mounts the archives of its install only.
+    write_zip(
+        &ws.path().join("mod/dlc/own/own.zip"),
+        &[("gfx/own.dds", "")],
+    );
+
+    for source in ["install", "cache"] {
+        let session = load_cached(ws.path(), false);
+        let index = session.type_index();
+        for (name, known) in [
+            ("vanilla_thing", true),
+            ("packed_thing", true),
+            ("replaced_thing", false),
+        ] {
+            assert_eq!(index.contains("thing", name), known, "{source}: {name}");
+        }
+        for file in ["gfx/packed.dds", "gfx/integrated.dds"] {
+            assert!(index.file_index.contains(file), "{source}: {file}");
+        }
+        assert!(!index.file_index.contains("gfx/own.dds"), "{source}");
+        assert!(session.loc_index().exists_any("packed_key"), "{source}");
+        assert!(!session.is_incomplete(), "{source}");
+    }
+    assert_eq!(cache_files(&ws.path().join("cache")).len(), 1);
+}
+
+#[test]
+fn replace_path_hides_files_in_dlc_archives() {
+    let ws = cache_workspace();
+    std::fs::write(ws.path().join("rules/things.cwt"), COMMON_ROOT_RULES).unwrap();
+    std::fs::write(
+        ws.path().join("mod/descriptor.mod"),
+        "replace_path = \"common/replaced\"",
+    )
+    .unwrap();
+    let vanilla = ws.path().join("vanilla");
+    let archive = vanilla.join("dlc/dlc001/dlc001.zip");
+    write_zip(
+        &archive,
+        &[
+            ("common/things/packed.txt", "packed_thing = { }\n"),
+            ("common/replaced/gone.txt", "replaced_thing = { }\n"),
+        ],
+    );
+    let table = StringTable::new();
+    let (ruleset, _) = load_ruleset_from_dir(
+        &ws.path().join("rules"),
+        &table,
+        cwtools_file_manager::file_manager::ScanBudget::default(),
+    );
+    let var_effects = variable_defining_effects(&ruleset);
+    let shadow = cwtools_driver::vanilla_replacement_shadow(&ws.path().join("mod"), &[]);
+
+    let index =
+        index_game_dir_with_shadow(&vanilla, &ruleset, &table, &var_effects, &shadow).unwrap();
+    for (name, file, hidden) in [
+        ("packed_thing", "common/things/packed.txt", false),
+        ("replaced_thing", "common/replaced/gone.txt", true),
+    ] {
+        assert_eq!(index.contains("thing", name), !hidden, "{name}");
+        let path = archive.join(file);
+        assert_eq!(shadow.hides_file_under(&vanilla, &path), hidden, "{file}");
+    }
 }
 
 #[test]

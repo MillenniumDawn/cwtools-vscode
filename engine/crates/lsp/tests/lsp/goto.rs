@@ -1,8 +1,9 @@
+use cwtools_test_support::{write_zip, zip_bytes};
 use serde_json::json;
 
 use crate::common::{
     GOTO_RULES, TestServer, bom, definition_locations, feature_request, feature_request_once,
-    locations,
+    locations, path_uri,
 };
 
 /// Spawn a server with `rules`, write the loc `.yml` files under `localisation/`
@@ -376,6 +377,73 @@ fn test_goto_vanilla_definition_resolves_to_vanilla_file() {
         "goto must NOT fall back to the request document (the #62 bug), got: {:?}",
         out
     );
+}
+
+#[test]
+fn a_definition_in_a_dlc_archive_opens_through_the_server() {
+    let script = "my_dec = {\n    has_focus = PACKED_FOCUS\n}\n";
+    let packed_script = "# from a DLC\nPACKED_FOCUS = { x = yes }\n";
+    let text = "\u{feff}l_english:\n A:0 \"$PACKED_KEY$\"\n";
+    let packed_text = "l_english:\n PACKED_KEY:0 \"From a DLC\"\n";
+    for (doc_rel, doc_text, character, packed_rel, packed_text) in [
+        (
+            "common/decisions/d.txt",
+            script,
+            16,
+            "common/national_focus/packed focus.txt",
+            packed_script,
+        ),
+        (
+            "localisation/english/use_l_english.yml",
+            text,
+            10,
+            "localisation/english/packed l_english.yml",
+            packed_text,
+        ),
+    ] {
+        let cache = tempfile::tempdir().unwrap();
+        let mut server = TestServer::builder()
+            .rules(GOTO_RULES)
+            .vanilla_file(
+                "dlc/dlc001/dlc001.zip",
+                zip_bytes(&[(packed_rel, packed_text)]),
+            )
+            .file(doc_rel, doc_text)
+            .init_opts(json!({ "cacheDir": cache.path().to_string_lossy() }))
+            .spawn();
+        server.initialized();
+        server.open_and_wait(doc_rel, doc_text);
+
+        let locations = definition_locations(&mut server, doc_rel, 1, character, 50);
+        let [(uri, line)] = locations.as_slice() else {
+            panic!("{doc_rel}: one definition expected, got {locations:?}");
+        };
+        assert!(uri.starts_with("cwtools-dlc:///"), "{uri}");
+        let name = packed_rel.replace(' ', "%20");
+        assert!(uri.ends_with(&format!("dlc001.zip/{name}")), "{uri}");
+        assert_eq!(*line, 1);
+
+        let mut text_of = |uri: &str| {
+            server.request(
+                "workspace/executeCommand",
+                json!({ "command": "getPackedText", "arguments": [uri] }),
+            )
+        };
+        assert_eq!(text_of(uri), packed_text);
+        // VS Code writes a URI without an authority with one slash.
+        assert_eq!(text_of(&uri.replace(":///", ":/")), packed_text);
+        // An archive that is no part of the game or the workspace.
+        let foreign = cache.path().join("dlc/x/x.zip");
+        write_zip(&foreign, &[(packed_rel, packed_text)]);
+        for refused in [
+            uri.replace("packed", "other"),
+            uri.replace("cwtools-dlc:", "file:"),
+            path_uri(foreign.join(packed_rel)).replace("file:", "cwtools-dlc:"),
+        ] {
+            assert!(text_of(&refused).is_null(), "{refused}");
+        }
+        server.stop();
+    }
 }
 
 #[cfg(unix)]

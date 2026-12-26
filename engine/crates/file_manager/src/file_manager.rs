@@ -8,6 +8,8 @@ use cwtools_string_table::string_table::StringTable;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
+use crate::dlc::{dlc_archives, packed_files, packed_path, read_packed, split_packed_path};
+
 /// A lossless, injective string key for a native filesystem path.
 ///
 /// Ordinary UTF-8 paths retain their existing spelling. A path that cannot be
@@ -106,6 +108,7 @@ pub fn read_text_with_encoding(path: &Path) -> Result<(String, FileEncoding), Fi
 /// Read a file as text through a hard byte cap, returning the raw byte count. An over-cap
 /// file is refused, not truncated, since a truncated script would parse into garbage.
 /// Bulk discovery uses this; the unbounded [`read_text`] is for a file opened by name.
+/// Also reads a file in a DLC archive.
 /// Zero is a literal cap; use [`ScanBudget::read_cap`] to normalize unlimited budgets.
 pub fn read_text_capped(path: &Path, max_bytes: u64) -> Result<(String, u64), FileError> {
     read_text_capped_with_encoding(path, max_bytes).map(|(s, _, n)| (s, n))
@@ -129,12 +132,17 @@ pub fn read_text_capped_with_encoding(
     max_bytes: u64,
 ) -> Result<(String, FileEncoding, u64), FileError> {
     use std::io::Read as _;
-    let file = std::fs::File::open(path)?;
-    let mut bytes = Vec::new();
-    // `take` bounds the allocation as well as the read, so a file that grows under
+    // `limit` bounds the allocation as well as the read, so a file that grows under
     // us or misreports its length still can't outrun the cap.
-    file.take(max_bytes.saturating_add(1))
-        .read_to_end(&mut bytes)?;
+    let limit = max_bytes.saturating_add(1);
+    let bytes = match std::fs::File::open(path) {
+        Ok(file) => {
+            let mut bytes = Vec::new();
+            file.take(limit).read_to_end(&mut bytes)?;
+            bytes
+        }
+        Err(error) => read_packed(path, limit).unwrap_or(Err(error))?,
+    };
     let n = bytes.len() as u64;
     if n > max_bytes {
         return Err(FileError::OverLimit {
@@ -740,6 +748,42 @@ pub fn discover_paths(
     Ok(report)
 }
 
+/// The files in the DLC archives of the install at `config.root`, by the path the game mounts
+/// them at. An archive that cannot be read is a failure and does not stop the others. The file
+/// limit counts them apart from the loose files, so `examined` stays zero.
+pub fn discover_packed_paths(config: &FileManagerConfig, kinds: &[FileKind]) -> DiscoveryReport {
+    let mut report = DiscoveryReport::default();
+    for archive in dlc_archives(&config.root) {
+        let files = match packed_files(&archive) {
+            Ok(files) => files,
+            Err(error) => {
+                report.failures.push(DiscoveryFailure {
+                    path: archive,
+                    error: error.to_string(),
+                });
+                continue;
+            }
+        };
+        for file in files {
+            let path = packed_path(&archive, &file.name);
+            let Some(found) = accept_discovered_path(config, kinds, &path, file.name) else {
+                continue;
+            };
+            if found.kind == FileKind::Script && file.size > config.read_cap() {
+                continue;
+            }
+            if report.files.len() == config.scan_budget.files_remaining() {
+                report
+                    .failures
+                    .push(DiscoveryFailure::file_count_budget(archive));
+                return report;
+            }
+            report.files.push(found);
+        }
+    }
+    report
+}
+
 pub fn discover_paths_multi_mod(config: &FileManagerConfig, kinds: &[FileKind]) -> DiscoveryReport {
     let include_dirs = [".".to_string()];
     let (mods, mut failures) = expand_multiple_mods_with_failures(&config.root);
@@ -1202,6 +1246,9 @@ impl LayerShadow {
 
     /// Whether `path` is hidden by a claimed `replace_path` relative to `root`.
     pub fn hides_file_under(&self, root: &Path, path: &Path) -> bool {
+        if let Some((_, name)) = split_packed_path(path) {
+            return self.hides(&name);
+        }
         let relative = path
             .strip_prefix(root)
             .ok()

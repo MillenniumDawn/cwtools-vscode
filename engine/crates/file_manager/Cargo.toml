@@ -17,8 +17,11 @@ cwtools_parser = { workspace = true }
 cwtools_string_table = { workspace = true }
 thiserror = { workspace = true }
 rayon = { workspace = true }
+rawzip = { workspace = true }
+flate2 = { workspace = true }
 
 [dev-dependencies]
+cwtools_test_support = { workspace = true }
 tempfile = { workspace = true }
 criterion = { workspace = true }
 

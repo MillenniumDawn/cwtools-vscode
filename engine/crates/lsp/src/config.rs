@@ -699,6 +699,7 @@ impl Backend {
                         "getGraphData".to_string(),
                         "getGraphEntityAtPosition".to_string(),
                         "getSetupReport".to_string(),
+                        "getPackedText".to_string(),
                     ],
                     work_done_progress_options: WorkDoneProgressOptions {
                         work_done_progress: Some(true),
@@ -1354,6 +1355,14 @@ impl Backend {
             "getSetupReport" => Ok(Some(tokio::task::block_in_place(|| {
                 self.get_setup_report()
             }))),
+            "getPackedText" => {
+                let uri = params.arguments.first().and_then(Value::as_str);
+                let roots = self.state.config.read().authorized_roots.clone();
+                Ok(tokio::task::block_in_place(|| {
+                    crate::access::read_packed_text(uri?, &roots, crate::access::MAX_URI_READ_BYTES)
+                })
+                .map(Value::String))
+            }
             other => Err(tower_lsp::jsonrpc::Error::invalid_params(format!(
                 "unknown command: {other}"
             ))),

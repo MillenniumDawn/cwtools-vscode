@@ -10,7 +10,7 @@ use cwtools_game::constants::Game;
 use cwtools_localization::Lang;
 
 use crate::lines::DocLines;
-use crate::paths::{loc_entry_display, path_to_uri};
+use crate::paths::{base_game_uri, loc_entry_display, path_to_uri};
 use crate::validate::{loc_diag_to_validation_error, validation_error_to_diagnostic};
 use crate::{Backend, LocLocations, LocText};
 
@@ -175,7 +175,7 @@ pub(crate) fn collect_loc_display_with(
     for file in service.files() {
         let lang = file.lang.unwrap_or(Lang::English);
         let lang_included = hover_all || lang == primary_lang;
-        let file_uri: Arc<str> = path_to_uri(std::path::Path::new(&file.path)).into();
+        let file_uri: Arc<str> = base_game_uri(std::path::Path::new(&file.path)).into();
         for entry in &file.entries {
             let key = lookup(&entry.key).unwrap_or_else(|| Arc::from(entry.key.to_lowercase()));
             let line0 = (entry.position.line.saturating_sub(1)) as u32;

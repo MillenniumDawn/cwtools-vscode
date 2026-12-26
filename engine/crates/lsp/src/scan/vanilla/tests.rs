@@ -6,6 +6,7 @@ use std::sync::atomic::Ordering;
 use cwtools_info::vanilla_cache::{VanillaCacheAux, VanillaCacheData};
 use cwtools_info::{SourceLocation, TypeInstance};
 
+use crate::paths::path_to_uri;
 use crate::testing::test_backend;
 
 fn vanilla_data(var_names: Vec<&str>) -> VanillaCacheData {
