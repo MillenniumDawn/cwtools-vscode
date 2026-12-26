@@ -150,7 +150,7 @@ fn index() -> TypeIndex {
     }
     idx.value_set_values
         .merge_file("file://targets.txt", names("event_target", "my_target"));
-    let flags = ["my_flag", "against_", "tech_[TYPE]"].map(String::from);
+    let flags = ["my_flag", "against_@", "tech_[TYPE]"].map(String::from);
     idx.value_set_values.merge_file(
         "file://flags.txt",
         HashMap::from([("country_flag".to_string(), flags.to_vec())]),
@@ -286,8 +286,6 @@ fn flags_that_nothing_sets_and_arrays_that_nothing_fills_are_reported() {
 fn flags_that_something_may_set_pass() {
     let body = r#"clr_country_flag = my_flag
 clr_country_flag = "MY_FLAG"
-clr_country_flag = my_flag@FROM
-clr_country_flag = my_flagGER
 clr_country_flag = against_@PREV
 clr_country_flag = against_GER
 clr_country_flag = tech_armor

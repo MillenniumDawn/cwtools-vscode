@@ -77,6 +77,7 @@ define_effect = {
 	set_country_flag = plain_flag
 	set_country_flag = { flag = timed_flag days = 10 }
 	set_country_flag = per_country_flag@ROOT # per_country_flag
+	set_country_flag = one_country_flag@GER
 	set_country_flag = dotted.1_flag
 	set_country_flag = upper_flag
 	save_event_target_as = my_target
@@ -113,6 +114,8 @@ use_effect = {
 	}
 	for_each_loop = { value = in_loop index = i add_political_power = in_loop }
 	if = { limit = { has_country_flag = timed_flag has_country_flag = per_country_flag@FROM } }
+	if = { limit = { has_country_flag = per_country_flag@GER has_country_flag = one_country_flag@GER } }
+	if = { limit = { has_country_flag = plain_flag@FROM } }
 	if = { limit = { has_country_flag = dotted.1_flag has_rule = loud } }
 	event_target:my_target = { add_political_power = 1 }
 	if = { limit = { has_country_flag = Upper_Flag } annex = FROM }
@@ -272,6 +275,16 @@ fn flags_and_event_targets_open_the_effect_that_sets_them() {
         opens("per_country|_flag@FROM"),
         ["set_country_flag = per_country_flag@ROOT # per_country_flag"]
     );
+    assert_eq!(
+        opens("one_country|_flag@GER"),
+        ["set_country_flag = one_country_flag@GER"]
+    );
+    // Nothing sets these two, but the other flag may be the one that is meant.
+    assert_eq!(
+        opens("per_country|_flag@GER"),
+        ["set_country_flag = per_country_flag@ROOT # per_country_flag"]
+    );
+    assert_eq!(opens("plain|_flag@FROM"), ["set_country_flag = plain_flag"]);
     assert_eq!(
         opens("dotted.1|_flag"),
         ["set_country_flag = dotted.1_flag"]
