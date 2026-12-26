@@ -851,6 +851,20 @@ alias[gui:iconType] = {
         );
     }
 
+    /// Stellaris gives a planet its flags in `planet = { flags = { ... } }`, but `planet = prev`
+    /// elsewhere names no flag.
+    #[test]
+    fn a_block_outside_effects_does_not_make_its_key_fill_a_set() {
+        let table = StringTable::new();
+        let rs = ruleset_from(
+            "alias[planet_initializer:planet] = { flags = { value_set[planet_flag] } }\n",
+            &table,
+        );
+        let file = parse_string("e = { planet = prev }\n", &table);
+        let got = crate::collect_variables_and_value_sets(&file, &rs, &table, None).value_sets;
+        assert_eq!(got, HashMap::new());
+    }
+
     #[test]
     fn value_set_member_in_a_block_nested_in_an_effect() {
         let table = StringTable::new();

@@ -54,7 +54,9 @@ fn index() -> TypeIndex {
         HashMap::from([
             (
                 "gui_element_name".to_string(),
-                vec!["my_button".to_string()],
+                ["my_button", "arrow_right", "arrows"]
+                    .map(String::from)
+                    .to_vec(),
             ),
             (
                 "containerWindowTypeChild".to_string(),
@@ -108,8 +110,24 @@ fn the_fix_puts_in_the_closest_element() {
     assert_eq!(apply_edits(SCRIPT, &edits), fixed);
 }
 
+/// `_right` can be a part of the name or say which click it is.
+#[test]
+fn the_fix_prefers_an_element_whose_name_has_the_modifier() {
+    let script = SCRIPT.replace("my_buton_shift_click", "arow_right_click");
+    let error = findings(&script, "common/scripted_guis/a.txt", Game::Hoi4).remove(0);
+    assert_eq!(error.message, "No interface element is named 'arow_right'");
+    assert_eq!(error.fix.unwrap().edits[0].replacement, "arrow_right_click");
+}
+
 #[test]
 fn a_window_that_is_not_loaded_and_other_files_are_left_alone() {
+    for entry_container in ["my_window", "base_game_entry"] {
+        let list =
+            format!("dynamic_lists = {{ inner_box = {{ entry_container = {entry_container} }} }}");
+        let script = SCRIPT.replace("visible = { has_war = yes }", &list);
+        let found = findings(&script, "common/scripted_guis/a.txt", Game::Hoi4);
+        assert_eq!(found.is_empty(), entry_container != "my_window", "{list}");
+    }
     let unknown_window = SCRIPT.replace("my_window", "base_game_window");
     let path = "common/scripted_guis/a.txt";
     assert!(findings(&unknown_window, path, Game::Hoi4).is_empty());
