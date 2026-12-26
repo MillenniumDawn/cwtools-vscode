@@ -6,9 +6,7 @@ use cwtools_error_codes::{CATALOG, ErrorCode};
 // Codes defined in `error_codes` but not yet wired. Kept in step with the
 // reference's Status column by `pending_codes_match_the_reference_status`: a
 // code listed here after its check lands loses its SARIF rule metadata.
-const PENDING_CODES: &[&str] = &[
-    "CW220", "CW221", "CW228", "CW230", "CW233", "CW269", "CW273",
-];
+const PENDING_CODES: &[&str] = &["CW220", "CW221", "CW228", "CW230", "CW233", "CW269"];
 
 /// Whether the check behind `id` is still unwired. `list-codes` says so, since
 /// a code that never fires is otherwise indistinguishable from a clean run.

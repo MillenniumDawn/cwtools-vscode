@@ -1,4 +1,4 @@
-//! `loc`: the standalone localisation lint over a directory of YAML or CSV files.
+//! `loc`: the standalone localisation lint over a directory of YAML files.
 
 use std::borrow::Cow;
 use std::path::Path;
@@ -80,7 +80,7 @@ pub(super) fn run(args: LocArgs) {
     // has always been; with --game and --rules the ruleset's scope registry
     // comes up too and the command checks (CW226/CW260/CW266) run alongside it.
     // Only the ruleset is read — no game files are discovered or indexed.
-    let scope_data = loc_scope_data(game.as_deref(), rules.as_deref());
+    let scope_data = loc_scope_data(game.as_deref().map(parse_game), rules.as_deref());
 
     let divert = report_owns_stdout(report_type, output_file.as_ref());
     status(
@@ -88,17 +88,12 @@ pub(super) fn run(args: LocArgs) {
         divert,
     );
     let langs = (!loc_language.is_empty()).then_some(loc_language.as_slice());
-    let service = cwtools_driver::load_loc_service(
-        &[&directory],
-        langs,
-        &ignore_files,
-        &ignore_dirs,
-        game.as_deref().and_then(Game::from_str),
-    )
-    .unwrap_or_else(|error| {
-        eprintln!("error: localisation discovery incomplete: {error}");
-        std::process::exit(EXIT_DISCOVERY_FAILED);
-    });
+    let service =
+        cwtools_driver::load_loc_service(&[&directory], langs, &ignore_files, &ignore_dirs)
+            .unwrap_or_else(|error| {
+                eprintln!("error: localisation discovery incomplete: {error}");
+                std::process::exit(EXIT_DISCOVERY_FAILED);
+            });
     exit_if_empty(
         service.files().len(),
         allow_empty,
@@ -287,7 +282,7 @@ pub(super) fn run(args: LocArgs) {
 /// A half-built registry would report every mod-set variable as undefined, so
 /// the probe is withheld and multi-segment chains stay lenient, the same way an
 /// unscanned workspace behaves in `validate`. Hence `'static`: nothing borrowed.
-fn loc_scope_data(game: Option<&str>, rules: Option<&Path>) -> Option<LocScopeData<'static>> {
+fn loc_scope_data(game: Option<Game>, rules: Option<&Path>) -> Option<LocScopeData<'static>> {
     let (game, rules) = match (game, rules) {
         (Some(game), Some(rules)) => (game, rules),
         (None, None) => return None,
@@ -300,7 +295,6 @@ fn loc_scope_data(game: Option<&str>, rules: Option<&Path>) -> Option<LocScopeDa
             return None;
         }
     };
-    let game = parse_game(game);
 
     let table = StringTable::new();
     let (ruleset, problems) =

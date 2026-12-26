@@ -759,12 +759,8 @@ mod tests {
             "unknown.yml",
             "l_unknown:\n key_1: \"[Ignored]\"\n only_unknown: \"x\"\n",
         );
-        let csv = (
-            "names.csv",
-            "#CODE;English;French;German\nKey_1;Hello [GetName];Bonjour [GetName];Hallo\nCSV_ONLY;a;b;c\n",
-        );
         files.extend(
-            [header_only, unknown, csv].map(|(path, text)| (path.to_string(), text.to_string())),
+            [header_only, unknown].map(|(path, text)| (path.to_string(), text.to_string())),
         );
         files
     }

@@ -1,0 +1,6 @@
+opinion_modifiers = {
+    smoke_opinion = {
+        value = 10
+        unexpected = 1
+    }
+}

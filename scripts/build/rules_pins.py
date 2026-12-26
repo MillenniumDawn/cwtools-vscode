@@ -8,34 +8,21 @@ import sys
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 from paths import EXTENSION_HOST_ROOT, REPO_ROOT
 
 GAMES_FILE = EXTENSION_HOST_ROOT / "games.ts"
+# Versions up to 4.2.0 read rules-pins.json instead, which stays as it is. They fetch
+# Stellaris and EU4 from their old repos, which do not have the commits made in ours,
+# and they cannot read the HOI4 rules from 5b29d97 on: those name idea pictures with
+# `name_prefix`, added in 4.2.1.
 MANIFEST_FILE = REPO_ROOT / "rules-pins-v2.json"
-
-# Versions up to 4.2.0 read this file. They fetch Stellaris and EU4 from their old
-# repos, which do not have the commits made in ours, and they cannot read the HOI4
-# rules from 5b29d97 on: those name idea pictures with `name_prefix`, added in 4.2.1.
-LEGACY_MANIFEST_FILE = REPO_ROOT / "rules-pins.json"
-LEGACY_FROZEN = frozenset({"stellaris", "eu4", "hoi4"})
 
 REVISION_RE = re.compile(r"export const RULES_MANIFEST_REVISION = (\d+);")
 REVISION_LINE_RE = re.compile(r"export const RULES_MANIFEST_REVISION = \d+;")
 ID_RE = re.compile(r'id:\s*"([^"]+)"')
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
-
-
-# Upstream commits the engine tests reject, and why. A refresh skips a game while its
-# head is one of these, so one broken upstream does not stop every other game's rules
-# from shipping. The skip ends by itself once that upstream moves on.
-REJECTED_HEADS = {
-    "bec10017635de6dac01525210b4c932db0ce1c40": (
-        "buildings.cwt names `terrain_manipulator`, whose declaration is commented out"
-    ),
-}
 
 
 @dataclass(frozen=True)
@@ -126,15 +113,13 @@ def load_and_check(
             f"games.ts revision {revision}"
         )
     pins = manifest["pins"]
-    pin_ids = sorted(str(key) for key in pins)
-    game_ids = sorted(game.game_id for game in games)
-    if pin_ids != game_ids:
-        raise RuntimeError("Rules manifest pins do not match the supported games.")
-    for game in games:
-        ref = pins.get(game.game_id)
+    # The manifest also pins games that games.ts no longer has: 4.2.1 and 4.2.2 refuse
+    # one without all nine games they know.
+    for game_id, ref in pins.items():
         if not isinstance(ref, str) or not SHA_RE.fullmatch(ref):
-            raise RuntimeError(f"Rules manifest has an invalid {game.game_id} ref.")
-        if ref != game.repo_ref:
+            raise RuntimeError(f"Rules manifest has an invalid {game_id} ref.")
+    for game in games:
+        if pins.get(game.game_id) != game.repo_ref:
             raise RuntimeError(f"{game.game_id}: manifest pin does not match games.ts")
     return revision, games, manifest
 
@@ -185,7 +170,6 @@ def refresh_pins(
         "pins": pins,
     }
     bumped: list[str] = []
-    held: list[str] = []
     for game in games:
         if only and game.game_id not in only:
             continue
@@ -197,11 +181,6 @@ def refresh_pins(
             )
         if head == game.repo_ref:
             continue
-        if head in REJECTED_HEADS:
-            held.append(
-                f"- `{game.game_id}` held at {game.repo_ref}: {REJECTED_HEADS[head]}"
-            )
-            continue
         next_source = replace_pin(next_source, game.repo_ref, head, today)
         pins[game.game_id] = head
         bumped.append(
@@ -209,7 +188,7 @@ def refresh_pins(
         )
 
     if not bumped:
-        return None, None, ["rules pins are already current", *held]
+        return None, None, ["rules pins are already current"]
 
     next_revision = revision + 1
     if REVISION_LINE_RE.search(next_source) is None:
@@ -220,27 +199,7 @@ def refresh_pins(
         count=1,
     )
     next_manifest["revision"] = next_revision
-    return next_source, next_manifest, bumped + held
-
-
-def refresh_legacy(legacy_raw: object, pins: dict[str, str]) -> dict[str, Any] | None:
-    legacy = parse_manifest(legacy_raw)
-    moved = {
-        game_id: pins[game_id]
-        for game_id, ref in legacy["pins"].items()
-        if game_id not in LEGACY_FROZEN and pins.get(game_id, ref) != ref
-    }
-    if not moved:
-        return None
-    return {
-        "schema": 1,
-        "revision": legacy["revision"] + 1,
-        "pins": legacy["pins"] | moved,
-    }
-
-
-def _write_manifest(path: Path, manifest: dict[str, Any]) -> None:
-    path.write_text(json.dumps(manifest, indent="\t") + "\n", encoding="utf-8")
+    return next_source, next_manifest, bumped
 
 
 def git_ls_remote(repo: str) -> str:
@@ -267,7 +226,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         games_source = GAMES_FILE.read_text(encoding="utf-8")
         manifest_raw = json.loads(MANIFEST_FILE.read_text(encoding="utf-8"))
-        legacy_raw = json.loads(LEGACY_MANIFEST_FILE.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
         raise RuntimeError(f"could not read pin inputs: {error}") from error
 
@@ -278,11 +236,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     if new_source is None or new_manifest is None:
         print("\n".join(lines))
         return 0
-    new_legacy = refresh_legacy(legacy_raw, new_manifest["pins"])
     GAMES_FILE.write_text(new_source, encoding="utf-8")
-    _write_manifest(MANIFEST_FILE, new_manifest)
-    if new_legacy is not None:
-        _write_manifest(LEGACY_MANIFEST_FILE, new_legacy)
+    MANIFEST_FILE.write_text(
+        json.dumps(new_manifest, indent="\t") + "\n", encoding="utf-8"
+    )
     for line in lines:
         print(line)
     return 0

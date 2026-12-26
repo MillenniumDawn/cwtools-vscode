@@ -667,7 +667,6 @@ impl Backend {
             return Ok(Vec::new());
         }
         let encoding = self.position_encoding();
-        let game = self.state.config.read().game();
         let destinations: HashSet<String> = target_to_new
             .values()
             .map(|key| key.to_ascii_lowercase())
@@ -687,11 +686,10 @@ impl Backend {
                 return Vec::new();
             }
             let path = crate::paths::uri_to_path_str(uri);
-            let files = cwtools_localization::parse_loc_files_for_game(&path, text, None, game)
-                .unwrap_or_default();
+            let file = cwtools_localization::parse_loc_text(text, &path).ok();
             let lines = DocLines::new(text, encoding.clone());
             let mut edits = Vec::new();
-            for entry in files.iter().flat_map(|file| &file.entries) {
+            for entry in file.iter().flat_map(|file| &file.entries) {
                 let lower = entry.key.to_lowercase();
                 let Some(new_text) = target_to_new.get(&lower) else {
                     if destinations.contains(&lower) {

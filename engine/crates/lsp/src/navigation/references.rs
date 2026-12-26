@@ -303,20 +303,22 @@ impl Backend {
                     }
                 }
             }
-            let game = self.state.config.read().game();
             for (uri, text, cache) in &open_loc {
                 let parsed;
-                let files = match cache {
-                    Some(cache) => cache.files.as_slice(),
+                let file = match cache {
+                    Some(cache) => &cache.file,
                     None => {
                         let path = crate::paths::uri_to_path_str(uri);
-                        parsed =
-                            cwtools_localization::parse_loc_files_for_game(&path, text, None, game)
-                                .unwrap_or_default();
-                        parsed.as_slice()
+                        match cwtools_localization::parse_loc_text(text, &path) {
+                            Ok(file) => {
+                                parsed = file;
+                                &parsed
+                            }
+                            Err(_) => continue,
+                        }
                     }
                 };
-                for entry in files.iter().flat_map(|file| &file.entries) {
+                for entry in &file.entries {
                     let lower = entry.key.to_lowercase();
                     if keys.contains(&lower) {
                         let line0 = (entry.position.line.saturating_sub(1)) as u32;

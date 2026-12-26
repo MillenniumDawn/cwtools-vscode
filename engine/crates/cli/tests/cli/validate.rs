@@ -59,20 +59,23 @@ fn test_validate_with_rules() {
 fn test_validate_bad_game_name_fails() {
     let discover_dir = fixtures_dir().join("discover").join("mod_a");
     let rules_dir = fixtures_dir().join("rules");
-    cwtools()
-        .args([
-            "validate",
-            "--game",
-            "not_a_real_game",
-            "--directory",
-            discover_dir.to_str().unwrap(),
-            "--rules",
-            rules_dir.to_str().unwrap(),
-        ])
-        .assert()
-        .failure()
-        .code(2)
-        .stderr(predicate::str::contains("Unknown game: not_a_real_game"));
+    // Besides a name that never existed, the six games 4.2 still accepted.
+    for game in ["not_a_real_game", "ck2", "ck3", "vic2", "vic3", "ir", "eu5"] {
+        cwtools()
+            .args([
+                "validate",
+                "--game",
+                game,
+                "--directory",
+                discover_dir.to_str().unwrap(),
+                "--rules",
+                rules_dir.to_str().unwrap(),
+            ])
+            .assert()
+            .failure()
+            .code(2)
+            .stderr(predicate::str::contains(format!("Unknown game: {game}")));
+    }
 }
 
 /// A broken `.cwt` degrades every check that runs against it, so `validate`

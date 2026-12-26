@@ -4,8 +4,8 @@ import { spawn } from "child_process";
 import type { ExtensionContext } from "vscode";
 import { existsSync as fsExistsSync, statSync } from "fs";
 import { logInfo, logWarn, logError } from "./logger";
-import { GAMES, FOLDER_HINTS, CONTENT_HINTS } from "./games";
-import type { RulesRepo } from "./games";
+import { GAMES } from "./games";
+import type { GameDef, RulesRepo } from "./games";
 
 export { LANGUAGE_REPOS } from "./games";
 export type { RulesRepo } from "./games";
@@ -28,38 +28,42 @@ function isSpawnNotFound(e: unknown): boolean {
 	);
 }
 
+// The folder names of a path, lowercased, innermost first.
+function foldersOf(root: string): string[] {
+	return root.toLowerCase().split(/[\\/]+/).filter(Boolean).reverse();
+}
+
+function gameNamedBy(folder: string): GameDef | undefined {
+	return GAMES.find((game) => game.folderHint.test(folder));
+}
+
+// Whether a mod lies where the launcher keeps the mods of a game without rules
+// here, such as Paradox Interactive/Crusader Kings III/mod/my_mod.
+export function isOtherGamesMod(root: string): boolean {
+	const [, mod, game, launcher] = foldersOf(root);
+	return (
+		launcher === "paradox interactive" && mod === "mod" && !gameNamedBy(game)
+	);
+}
+
 export async function detectFromFolder(
 	root: string,
 	fileExists: (p: string) => boolean | Promise<boolean>,
 ): Promise<string | null> {
-	const parts = root.toLowerCase().split(/[\\/]+/).filter(Boolean);
-	const name = parts[parts.length - 1] ?? "";
-	const rootHint = FOLDER_HINTS.find(([pattern]) =>
-		typeof pattern === "string" ? name.includes(pattern) : pattern.test(name),
-	)?.[1];
-	// The root name is relevant. Ancestors count only in the conventional
-	// <vanilla>/game and <game>/mod/<mod> layouts, with exact game folder names.
-	// That exact game beats a keyword in the mod's own name.
-	const layoutGame =
-		name === "game"
-			? parts[parts.length - 2]
-			: parts[parts.length - 2] === "mod"
-				? parts[parts.length - 3]
-				: undefined;
-	const vanilla = GAMES.find((game) =>
-		game.vanillaFolders.includes(layoutGame ?? ""),
-	);
-	const nameHint = vanilla?.id ?? rootHint;
-
 	// Inspect only the fixed set of content markers, never the whole tree.
-	// Content is stronger than names; mixed trees use GAMES order. Dynasties
-	// are shared by CK2 and CK3, so a recognized CK2 root/layout resolves them.
-	for (const [sub, id] of CONTENT_HINTS) {
-		if (await fileExists(path.join(root, sub))) {
-			return sub === "common/dynasties" && nameHint === "ck2" ? "ck2" : id;
-		}
+	// Content is stronger than names; mixed trees use GAMES order.
+	for (const { contentHint, id } of GAMES) {
+		if (await fileExists(path.join(root, contentHint))) return id;
 	}
-	return nameHint ?? null;
+	// The root name is relevant. Ancestors count only in the conventional
+	// <game>/mod/<mod> layout, with an exact game folder name. That exact game
+	// beats a keyword in the mod's own name.
+	const [name = "", mod, game] = foldersOf(root);
+	const layoutGame =
+		mod === "mod"
+			? GAMES.find(({ vanillaFolders }) => vanillaFolders.includes(game))
+			: undefined;
+	return (layoutGame ?? gameNamedBy(name))?.id ?? null;
 }
 
 function serverPlatformDir(): string {

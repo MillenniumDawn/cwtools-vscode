@@ -938,68 +938,66 @@ mod tests {
         );
     }
 
-    fn ck2_registry() -> ScopeRegistry {
+    fn stellaris_registry() -> ScopeRegistry {
         use cwtools_game::scope_registry::{LinkInput, ScopeInput};
         ScopeRegistry::from_config(
             &[
                 ScopeInput {
-                    name: "Character".to_string(),
-                    aliases: vec!["character".to_string()],
+                    name: "Country".to_string(),
+                    aliases: vec!["country".to_string()],
                     is_subscope_of: Vec::new(),
                 },
                 ScopeInput {
-                    name: "Title".to_string(),
-                    aliases: vec!["title".to_string()],
+                    name: "Planet".to_string(),
+                    aliases: vec!["planet".to_string()],
                     is_subscope_of: Vec::new(),
                 },
             ],
             &[LinkInput {
-                name: "primary_title".to_string(),
-                output_scope: Some("title".to_string()),
-                input_scopes: vec!["character".to_string()],
+                name: "capital_scope".to_string(),
+                output_scope: Some("planet".to_string()),
+                input_scopes: vec!["country".to_string()],
                 prefix: None,
                 from_data: false,
                 data_source: Vec::new(),
             }],
-            EngineGame::Ck2,
+            EngineGame::Stellaris,
         )
     }
 
     #[test]
-    fn ck2_config_registry_chain_valid_from_character_scope() {
-        let reg = ck2_registry();
-        let character = reg
-            .id_of("character")
-            .expect("character scope in test registry");
-        let entry = make_entry_with_commands(vec!["primary_title.GetName".into()]);
+    fn config_registry_chain_valid_from_the_links_input_scope() {
+        let reg = stellaris_registry();
+        let country = reg.id_of("country").expect("country scope in the registry");
+        let entry = make_entry_with_commands(vec!["capital_scope.GetName".into()]);
         let data = LocScopeData {
-            game: Some(EngineGame::Ck2),
+            game: Some(EngineGame::Stellaris),
             registry: Some(Arc::new(reg)),
             ..LocScopeData::default()
         };
 
-        let diags = validate_loc_commands(&entry, character, &data);
+        let diags = validate_loc_commands(&entry, country, &data);
         assert!(
             diags.is_empty(),
-            "primary_title.GetName from Character scope should be valid, got: {diags:?}"
+            "capital_scope.GetName from Country scope should be valid, got: {diags:?}"
         );
     }
 
     #[test]
-    fn ck2_config_registry_chain_rejected_from_title_scope() {
-        let reg = ck2_registry();
-        let title = reg.id_of("title").expect("title scope in test registry");
-        let entry = make_entry_with_commands(vec!["primary_title.GetName".into()]);
+    fn config_registry_chain_rejected_from_another_scope() {
+        let reg = stellaris_registry();
+        let planet = reg.id_of("planet").expect("planet scope in the registry");
+        let entry = make_entry_with_commands(vec!["capital_scope.GetName".into()]);
         let data = LocScopeData {
-            game: Some(EngineGame::Ck2),
+            game: Some(EngineGame::Stellaris),
             registry: Some(Arc::new(reg)),
             ..LocScopeData::default()
         };
 
-        let diags = validate_loc_commands(&entry, title, &data);
+        let diags = validate_loc_commands(&entry, planet, &data);
         assert!(
             matches!(diags.as_slice(), [LocCommandDiagnostic::WrongScope { .. }]),
-            "primary_title from Title scope must be rejected, got: {diags:?}"
+            "capital_scope from Planet scope must be rejected, got: {diags:?}"
         );
     }
 }

@@ -1,8 +1,6 @@
 //! Conversions between URIs, file paths and mod-relative paths, and between character columns
 //! and the position encoding agreed with the client.
 
-use std::borrow::Cow;
-
 use tower_lsp::lsp_types::Url;
 
 use crate::state::LineIndex;
@@ -353,13 +351,6 @@ pub(crate) fn is_resource_file(uri: &str) -> bool {
     !is_script_file(uri) && !has_loc_ext(uri) && !is_cwt_file(uri)
 }
 
-/// A `map/definition.csv`, which the province map reads and no scan indexes. One under a
-/// localisation folder is localisation.
-pub(crate) fn is_province_map(uri: &str) -> bool {
-    let path = normalize_separators(uri_to_path_str(uri)).to_ascii_lowercase();
-    path.ends_with("/map/definition.csv") && is_stray_loc_file(uri)
-}
-
 /// A localisation extension outside a localisation folder: discovery skips it, so a watched event for it is noise.
 pub(crate) fn is_stray_loc_file(uri: &str) -> bool {
     has_loc_ext(uri) && !is_loc_file(uri)
@@ -454,12 +445,6 @@ pub(crate) fn discover_vanilla_dir(game: &str) -> Option<std::path::PathBuf> {
         "hoi4" => "Hearts of Iron IV",
         "stellaris" => "Stellaris",
         "eu4" => "Europa Universalis IV",
-        "ck2" => "Crusader Kings II",
-        "ck3" => "Crusader Kings III",
-        "vic2" => "Victoria 2",
-        "vic3" => "Victoria 3",
-        "ir" => "ImperatorRome",
-        "eu5" => "Europa Universalis V",
         _ => return None,
     };
 
@@ -478,24 +463,10 @@ pub(crate) fn discover_vanilla_dir(game: &str) -> Option<std::path::PathBuf> {
         "C:/Program Files/Steam/steamapps/common",
     ));
 
-    let install_dir = roots
+    roots
         .into_iter()
         .map(|r| r.join(folder))
-        .find(|p| p.is_dir())?;
-
-    // These games keep their script data under `game/`, while the converted
-    // rules paths are relative to that data root (the converter strips a
-    // leading `game/` from paths in the upstream configs).
-    if matches!(game, "ck3" | "vic3" | "ir" | "eu5") {
-        let game_dir = install_dir.join("game");
-        if cwtools_file_manager::classify_directory(&game_dir)
-            == cwtools_file_manager::DirectoryType::Mod
-        {
-            return Some(game_dir);
-        }
-    }
-
-    Some(install_dir)
+        .find(|p| p.is_dir())
 }
 
 pub(crate) fn strip_loc_comment(s: &str) -> &str {
@@ -526,18 +497,6 @@ pub(crate) fn loc_display_text(desc: &str) -> &str {
         return strip_loc_comment(rest).trim_end();
     }
     strip_loc_comment(desc).trim_end()
-}
-
-pub(crate) fn loc_entry_display<'a>(
-    file: &cwtools_localization::LocFile,
-    entry: &'a cwtools_localization::LocEntry,
-) -> Cow<'a, str> {
-    match file.csv_dialect {
-        Some(dialect) if dialect != cwtools_localization::CsvDialect::Plain => {
-            dialect.value(&entry.desc)
-        }
-        _ => Cow::Borrowed(loc_display_text(&entry.desc)),
-    }
 }
 
 pub(crate) fn lang_display_name(lang: cwtools_localization::Lang) -> &'static str {
@@ -591,7 +550,6 @@ mod tests {
         // Hover/goto, completion, and validate must agree (#2/#217).
         assert!(is_loc_file("file:///mod/localisation/foo_l_english.yml"));
         assert!(is_loc_file("file:///mod/localisation/foo_l_english.yaml"));
-        assert!(is_loc_file("file:///mod/localisation/names.csv"));
         // Case-insensitive (Windows), extension and directory alike.
         assert!(is_loc_file("file:///MOD/LOCALISATION/FOO.YML"));
         assert!(is_loc_file("file:///MOD/Localisation/FOO.YAML"));
@@ -622,7 +580,6 @@ mod tests {
     fn is_loc_file_requires_a_localisation_directory() {
         assert!(!is_loc_file("file:///repo/.github/workflows/ci.yml"));
         assert!(!is_loc_file("file:///repo/docker-compose.yaml"));
-        assert!(!is_loc_file("file:///repo/data/export.csv"));
         assert!(is_loc_file("file:///mod/localization/foo_l_english.yml"));
         assert!(is_loc_file(
             "file:///mod/localisation/replace/foo_l_english.yml"
@@ -681,6 +638,7 @@ mod tests {
             "file:///mod/gfx/icon.png",
             "file:///mod/gfx/models/ship.mesh",
             "file:///mod/sound/boom.wav",
+            "file:///mod/map/definition.csv",
         ] {
             assert!(is_resource_file(uri), "{uri}");
         }
@@ -698,7 +656,7 @@ mod tests {
     #[test]
     fn is_stray_loc_file_is_a_loc_extension_outside_a_localisation_folder() {
         assert!(is_stray_loc_file("file:///repo/.github/workflows/ci.yml"));
-        assert!(is_stray_loc_file("file:///mod/map/definition.csv"));
+        assert!(!is_stray_loc_file("file:///mod/map/definition.csv"));
         assert!(!is_stray_loc_file(
             "file:///mod/localisation/foo_l_english.yml"
         ));

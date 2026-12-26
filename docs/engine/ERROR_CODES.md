@@ -27,14 +27,15 @@ and keeps working when the headings around it change. The editor's "open
 documentation" link on a diagnostic and the SARIF `helpUri` both point here that
 way.
 
-64 of F#'s 71 codes (after the experimental/dead cleanup) have a Rust
+63 of F#'s 71 codes (after the experimental/dead cleanup) have a Rust
 definition. Codes with no emission site in either engine were removed from
 both; see [Removed](#removed-experimental--dead-deleted-from-both-engines).
 
-The other 7 F# codes were superseded placeholders, dropped rather than kept
-as unwired consts: CW002, CW249, CW998, CW999 had no path to emission;
-CW102/103 are covered by the rules-engine structural codes CW262/263,
-and CW241 by CW262-265.
+Seven of the other 8 F# codes were superseded placeholders, dropped rather
+than kept as unwired consts: CW002, CW249, CW998, CW999 had no path to
+emission; CW102/103 are covered by the rules-engine structural codes
+CW262/263, and CW241 by CW262-265. The last one, CW273, checked the modifier
+types of Europa Universalis V and Victoria 3, which are not supported.
 
 ## Suppressing a diagnostic
 
@@ -256,7 +257,6 @@ updates at once when that file is open, and at the next workspace scan otherwise
 | <a id="cw270"></a>CW270 | Warning | Value too small, only 3 decimal places are supported in this context | A numeric value has more decimal places than the engine supports here. | Emitted (32-bit `variable_field` with >3 decimal places) |
 | <a id="cw271"></a>CW271 | Warning | Expected an integer | A field that requires an integer received a float or non-numeric value. | Emitted (`int_variable_field` given a fractional value) |
 | <a id="cw272"></a>CW272 | Error | {} | A custom message attached to a rule via `## error_if_only_match = ...`, or a missing quote required by a quoted CWT value field. `## severity` can override Error for custom messages. | Emitted |
-| <a id="cw273"></a>CW273 | Warning | Modifier type {} is not defined but is used | A modifier's type reference points to a modifier-type that isn't defined. | Defined, emission pending (modifier-type registry) |
 | <a id="cw274"></a>CW274 | Error | {} | An `inline_script` call whose body could not be pulled in: the named script doesn't exist, the call names none, its value isn't a `{ ... }` block, or the chain calls itself or nests more than 5 levels deep. A body that does resolve is validated against the rules and scope in force at the call site; its own diagnostics keep their own codes and are reported on the call site, each message naming the script line it came from. | Emitted (needs the mod's `common/inline_scripts`; the CLI loads them at startup, the LSP keeps them current as they change) |
 | <a id="cw275"></a>CW275 | Warning | Localisation value for {} contains unexpected characters, and may not render correctly | A loc value contains characters outside the expected set for that game. | Emitted |
 | <a id="cw276"></a>CW276 | Warning | Localisation key {} contains invalid characters (spaces or special characters are not allowed) | A loc key contains a space or character not valid in a loc key (only alphanumeric, `_`, `.`, `-` are allowed). Rust-only (no F# equivalent). | Emitted |
@@ -323,7 +323,6 @@ corpus to validate.
 | Event-target dataflow + cross-file event index | CW220, CW221 |
 | Per-template field data (slots/sizes) + asset index | CW228, CW230, CW233 |
 | List-merge optimisation hint | CW269 |
-| Modifier-type registry | CW273 |
 
 ### Where the loc command checks run
 

@@ -255,7 +255,7 @@ impl ScopeRegistry {
 
 #[cfg(test)]
 mod tests {
-    use super::{DataSource, LinkInput, ScopeInput, ScopeRegistry};
+    use super::{DataSource, LinkInput, SCOPE_ANY, ScopeInput, ScopeRegistry};
     use crate::constants::Game;
 
     fn country_only() -> Vec<ScopeInput> {
@@ -328,6 +328,20 @@ mod tests {
                 (DataSource::ValueSet("tokens".to_string()), country),
             ]
         );
+    }
+
+    #[test]
+    fn an_input_scope_nothing_declares_counts_as_any() {
+        let link = LinkInput {
+            name: "owner".to_string(),
+            output_scope: Some("country".to_string()),
+            input_scopes: vec!["planet".to_string()],
+            prefix: None,
+            from_data: false,
+            data_source: Vec::new(),
+        };
+        let reg = ScopeRegistry::from_config(&country_only(), &[link], Game::Stellaris);
+        assert_eq!(reg.links["owner"].valid_scopes, [SCOPE_ANY]);
     }
 
     #[test]

@@ -84,10 +84,6 @@ fn user_data_dir(language: &str) -> Option<PathBuf> {
         "hoi4" => "Hearts of Iron IV",
         "stellaris" => "Stellaris",
         "eu4" => "Europa Universalis IV",
-        "eu5" => "Europa Universalis V",
-        "ck2" => "Crusader Kings II",
-        "ck3" => "Crusader Kings III",
-        "vic3" => "Victoria 3",
         _ => return None,
     };
     let home = std::env::var_os("USERPROFILE")

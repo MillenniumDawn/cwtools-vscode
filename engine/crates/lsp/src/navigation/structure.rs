@@ -242,10 +242,8 @@ impl Backend {
                 return None;
             }
             let path = crate::paths::uri_to_path_str(&uri);
-            let game = self.state.config.read().game();
-            let files = cwtools_localization::parse_loc_files_for_game(&path, &text, None, game)
-                .unwrap_or_default();
-            if files.iter().all(|f| f.entries.is_empty()) {
+            let file = cwtools_localization::parse_loc_text(&text, &path).ok()?;
+            if file.entries.is_empty() {
                 return None;
             }
             let lines = DocLines::new(&text, self.position_encoding());
@@ -253,7 +251,7 @@ impl Backend {
                 .state
                 .hierarchical_symbols
                 .load(std::sync::atomic::Ordering::Relaxed);
-            let entries = loc_symbol_ranges(&files, &lines);
+            let entries = loc_symbol_ranges(&file, &lines);
             let response = if hierarchical {
                 #[allow(deprecated)]
                 let syms: Vec<DocumentSymbol> = entries
@@ -291,13 +289,13 @@ impl Backend {
 }
 
 /// Each localisation entry's key with its range: the key's first occurrence
-/// on its line (column 0 when the line does not contain it), in file and
-/// entry order. Shared by the flat and hierarchical outlines.
+/// on its line (column 0 when the line does not contain it), in entry order.
+/// Shared by the flat and hierarchical outlines.
 fn loc_symbol_ranges<'a>(
-    files: &'a [cwtools_localization::LocFile],
+    file: &'a cwtools_localization::LocFile,
     lines: &'a DocLines,
 ) -> impl Iterator<Item = (&'a str, Range)> + 'a {
-    files.iter().flat_map(|file| &file.entries).map(|entry| {
+    file.entries.iter().map(|entry| {
         let line0 = entry.position.line.saturating_sub(1) as u32;
         let line_text = lines.line(line0);
         let col = line_text
@@ -315,10 +313,10 @@ fn loc_symbol_ranges<'a>(
 mod tests {
     use super::*;
 
-    fn ranges(path: &str, text: &str, encoding: PositionEncodingKind) -> Vec<(String, Range)> {
-        let files = cwtools_localization::parse_loc_files(path, text, None).unwrap_or_default();
+    fn ranges(text: &str, encoding: PositionEncodingKind) -> Vec<(String, Range)> {
+        let file = cwtools_localization::parse_loc_text(text, "x_l_english.yml").unwrap();
         let lines = DocLines::new(text, encoding);
-        loc_symbol_ranges(&files, &lines)
+        loc_symbol_ranges(&file, &lines)
             .map(|(key, range)| (key.to_string(), range))
             .collect()
     }
@@ -331,11 +329,7 @@ mod tests {
     fn yml_keys_keep_order_and_indentation() {
         let text = "l_english:\n first:0 \"a\"\n\t  second:1 \"b\"\n";
         assert_eq!(
-            ranges(
-                "localisation/x_l_english.yml",
-                text,
-                PositionEncodingKind::UTF16
-            ),
+            ranges(text, PositionEncodingKind::UTF16),
             [
                 ("first".to_string(), range(1, 1, 6)),
                 ("second".to_string(), range(2, 3, 9)),
@@ -351,7 +345,7 @@ mod tests {
             (PositionEncodingKind::UTF32, 6),
         ] {
             assert_eq!(
-                ranges("localisation/x_l_english.yml", text, encoding.clone()),
+                ranges(text, encoding.clone()),
                 [("cl\u{e9}_\u{1F600}".to_string(), range(1, 1, end))],
                 "{encoding:?}"
             );
@@ -359,26 +353,7 @@ mod tests {
     }
 
     #[test]
-    fn csv_projection_finds_keys_on_their_rows() {
-        let text = "key;english;french\nalpha;A;Aa\nbeta;B;Bb\n";
-        let found = ranges("localisation/x.csv", text, PositionEncodingKind::UTF16);
-        let keys: Vec<(&str, u32, u32)> = found
-            .iter()
-            .map(|(k, r)| (k.as_str(), r.start.line, r.start.character))
-            .collect();
-        assert!(keys.contains(&("alpha", 1, 0)), "got: {keys:?}");
-        assert!(keys.contains(&("beta", 2, 0)), "got: {keys:?}");
-    }
-
-    #[test]
-    fn empty_text_has_no_symbols() {
-        assert!(
-            ranges(
-                "localisation/x_l_english.yml",
-                "",
-                PositionEncodingKind::UTF16
-            )
-            .is_empty()
-        );
+    fn a_header_alone_has_no_symbols() {
+        assert!(ranges("l_english:\n", PositionEncodingKind::UTF16).is_empty());
     }
 }

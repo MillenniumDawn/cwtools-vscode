@@ -1,0 +1,4 @@
+smoke_opinion = {
+    opinion = 10
+    yearly_decay = 1
+}

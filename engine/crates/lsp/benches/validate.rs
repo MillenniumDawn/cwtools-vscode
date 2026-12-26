@@ -23,9 +23,10 @@ use std::hint::black_box;
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use cwtools_info::{IndexedUseSite, InfoService, SourceLocation, UseSite};
+use cwtools_localization::parse_loc_text;
 use cwtools_lsp::bench_support::{
     UseSiteReplay, collect_doc_tokens, export_name_tokens, loc_extra_valid_refs,
-    logical_path_from_uri, parse_loc_buffer, resolve_source_uris, source_uri, workspace_prefix_of,
+    logical_path_from_uri, resolve_source_uris, source_uri, workspace_prefix_of,
 };
 use cwtools_parser::parser::parse_string;
 use cwtools_rules::rules_types::{
@@ -119,16 +120,16 @@ fn bench_loc_edit_parse(c: &mut Criterion) {
 
     let mut group = c.benchmark_group("loc_edit_parse");
     group.bench_function("after_x1", |b| {
-        b.iter(|| parse_loc_buffer(black_box(&text), path).len())
+        b.iter(|| parse_loc_text(black_box(&text), path))
     });
     group.bench_function("before_x3_with_2_copies", |b| {
         b.iter(|| {
             let owned = text.to_string();
-            let first = parse_loc_buffer(&owned, path);
-            let second = parse_loc_buffer(black_box(&text), path);
+            let first = parse_loc_text(&owned, path);
+            let second = parse_loc_text(black_box(&text), path);
             let owned = text.to_string();
-            let third = parse_loc_buffer(&owned, path);
-            first.len() + second.len() + third.len()
+            let third = parse_loc_text(&owned, path);
+            (first, second, third)
         })
     });
     group.finish();

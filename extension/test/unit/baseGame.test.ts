@@ -23,7 +23,7 @@ suite("Steam base game discovery", () => {
 		]);
 	});
 
-	test("finds installs in a secondary library and appends the game subfolder", async () => {
+	test("finds installs in a secondary library", async () => {
 		const temp = fs.mkdtempSync(path.join(os.tmpdir(), "cwtools-steam-"));
 		try {
 			const steam = path.join(temp, "steam");
@@ -31,10 +31,7 @@ suite("Steam base game discovery", () => {
 			const common = path.join(library, "steamapps", "common");
 			fs.mkdirSync(path.join(steam, "steamapps"), { recursive: true });
 			fs.mkdirSync(path.join(common, "Hearts of Iron IV"), { recursive: true });
-			fs.mkdirSync(path.join(common, "Europa Universalis V", "game"), {
-				recursive: true,
-			});
-			fs.mkdirSync(path.join(common, "Crusader Kings III"), { recursive: true });
+			fs.mkdirSync(path.join(common, "Europa Universalis V"), { recursive: true });
 			fs.writeFileSync(
 				path.join(steam, "steamapps", "libraryfolders.vdf"),
 				`"libraryfolders"\n{\n\t"0"\n\t{\n\t\t"path"\t\t"${library.replace(/\\/g, "\\\\")}"\n\t}\n}\n`,
@@ -43,10 +40,7 @@ suite("Steam base game discovery", () => {
 			assert.deepStrictEqual(await findVanillaInstallations(game("hoi4"), [steam]), [
 				path.join(common, "Hearts of Iron IV"),
 			]);
-			assert.deepStrictEqual(await findVanillaInstallations(game("eu5"), [steam]), [
-				path.join(common, "Europa Universalis V", "game"),
-			]);
-			assert.deepStrictEqual(await findVanillaInstallations(game("ck3"), [steam]), []);
+			assert.deepStrictEqual(await findVanillaInstallations(game("eu4"), [steam]), []);
 		} finally {
 			fs.rmSync(temp, { recursive: true, force: true });
 		}

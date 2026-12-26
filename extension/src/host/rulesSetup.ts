@@ -14,6 +14,7 @@ import {
 	GitNotFoundError,
 } from "./engine";
 import type { RulesRepo } from "./engine";
+import { GAMES } from "./games";
 import {
 	parseRulesManifest,
 	parseRulesManifestText,
@@ -95,11 +96,6 @@ export async function resolveRulesCache(
 	workspaceRoot: string,
 ): Promise<RulesSetup> {
 	const rules = LANGUAGE_REPOS[language];
-	if (!rules) {
-		logWarn(
-			`No config repository for language "${language}"; rule cloning skipped.`,
-		);
-	}
 	logInfo(
 		`${language} ${rules ? `${rules.repo}@${rules.ref}` : "(no remote)"}`,
 	);
@@ -131,6 +127,15 @@ export async function resolveRulesCache(
 				'CWTools: the rules_folder "{0}" could not be found (tried "{1}"). Falling back to the bundled/upstream rules.',
 				rawManualRules,
 				manualRules.path!,
+			),
+		);
+	}
+	if (!rules && !manualRules.existed) {
+		logWarn("The game was not recognized; only syntax and localisation errors are reported.");
+		void window.showWarningMessage(
+			l10n.t(
+				"CWTools: this mod was not recognized as one for a supported game ({0}), so only syntax and localisation errors are reported. If it is for one of them, add the game to the folder's name, such as my_mod_hoi4, and reload the window.",
+				GAMES.map((game) => game.display).join(", "),
 			),
 		);
 	}

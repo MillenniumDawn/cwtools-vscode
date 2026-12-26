@@ -41,8 +41,6 @@
   "keywords": [
     "paradox",
     "stellaris",
-    "victoria",
-    "crusader kings",
     "hearts of iron"
   ],
   "main": "./bin/client/extension/extension.js",
@@ -492,36 +490,6 @@
             "scope": "application",
             "type": "string",
             "markdownDescription": "%configuration.cwtools.cache.stellaris.description%"
-          },
-          "cwtools.cache.ck2": {
-            "scope": "application",
-            "type": "string",
-            "markdownDescription": "%configuration.cwtools.cache.ck2.description%"
-          },
-          "cwtools.cache.imperator": {
-            "scope": "application",
-            "type": "string",
-            "markdownDescription": "%configuration.cwtools.cache.imperator.description%"
-          },
-          "cwtools.cache.vic2": {
-            "scope": "application",
-            "type": "string",
-            "markdownDescription": "%configuration.cwtools.cache.vic2.description%"
-          },
-          "cwtools.cache.ck3": {
-            "scope": "application",
-            "type": "string",
-            "markdownDescription": "%configuration.cwtools.cache.ck3.description%"
-          },
-          "cwtools.cache.vic3": {
-            "scope": "application",
-            "type": "string",
-            "markdownDescription": "%configuration.cwtools.cache.vic3.description%"
-          },
-          "cwtools.cache.eu5": {
-            "scope": "application",
-            "type": "string",
-            "markdownDescription": "%configuration.cwtools.cache.eu5.description%"
           },
           "cwtools.parentMods": {
             "scope": "window",

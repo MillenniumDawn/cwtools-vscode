@@ -102,10 +102,7 @@ pub(crate) fn validate_loc_file_with_hardcoded(
 
         validate_invalid_chars(entry, &mut errors);
 
-        let csv = file.csv_dialect;
-        if csv.is_none_or(|dialect| dialect.checks_double_quotes(&entry.desc))
-            && !validate_quotes(entry)
-        {
+        if !validate_quotes(entry) {
             errors.push(LocValidationError {
                 line: entry.position.line,
                 col: entry.position.column,
@@ -115,9 +112,6 @@ pub(crate) fn validate_loc_file_with_hardcoded(
             });
         }
 
-        // On a CSV row the value can be several columns after its key.
-        // Use the raw field start, not a column in its unescaped display text.
-        let reference_col = csv.map_or(entry.position.column, |_| entry.desc_column + 1);
         for r in &entry.refs {
             let lowercase = r.to_lowercase();
             // The game fills in names written in capitals: `AGE: "Age: $AGE$"`.
@@ -129,7 +123,7 @@ pub(crate) fn validate_loc_file_with_hardcoded(
                 {
                     errors.push(LocValidationError {
                         line: entry.position.line,
-                        col: reference_col,
+                        col: entry.position.column,
                         key: entry.key.clone(),
                         kind: LocErrorKind::RecursiveLocRef,
                         fix: None,
@@ -146,7 +140,7 @@ pub(crate) fn validate_loc_file_with_hardcoded(
                 {
                     errors.push(LocValidationError {
                         line: entry.position.line,
-                        col: reference_col,
+                        col: entry.position.column,
                         key: entry.key.clone(),
                         kind: LocErrorKind::UndefinedLocReference {
                             other_key: r.clone(),
@@ -157,10 +151,7 @@ pub(crate) fn validate_loc_file_with_hardcoded(
             }
         }
 
-        if csv.map_or_else(
-            || is_replace_me(entry),
-            |dialect| is_placeholder(dialect.value(&entry.desc).trim().trim_matches('"')),
-        ) {
+        if is_replace_me(entry) {
             errors.push(LocValidationError {
                 line: entry.position.line,
                 col: entry.position.column,
@@ -235,12 +226,10 @@ pub(crate) fn validate_quotes(entry: &LocEntry) -> bool {
 
 /// Check for `REPLACE_ME` / `TODO_CD` placeholder values, quoted or not.
 pub fn is_replace_me(entry: &LocEntry) -> bool {
-    let inner = entry.desc.trim().trim_matches('"');
-    is_placeholder(inner)
-}
-
-fn is_placeholder(text: &str) -> bool {
-    text == "REPLACE_ME" || text == "TODO_CD"
+    matches!(
+        entry.desc.trim().trim_matches('"'),
+        "REPLACE_ME" | "TODO_CD"
+    )
 }
 
 pub const HARDCODED_LOC: &[&str] = &[

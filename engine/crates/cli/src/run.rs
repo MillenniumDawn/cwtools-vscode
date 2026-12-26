@@ -30,9 +30,7 @@ pub(crate) const EXIT_USAGE: i32 = 2;
 /// Parse a supported game identifier, failing as a usage error when it is unknown.
 pub(crate) fn parse_game(game: &str) -> Game {
     Game::from_str(game).unwrap_or_else(|| {
-        eprintln!(
-            "Unknown game: {game}. Supported: hoi4, stellaris, eu4, ck2, ck3, vic2, vic3, ir, eu5, custom"
-        );
+        eprintln!("Unknown game: {game}. Supported: hoi4, stellaris, eu4, custom");
         std::process::exit(EXIT_USAGE);
     })
 }
@@ -361,18 +359,14 @@ pub(crate) fn rebuild_vanilla_cache_if_stale(
     };
     match index {
         Ok(index) => {
-            let aux = match cwtools_driver::build_vanilla_cache_aux(
-                vanilla_dir,
-                &index,
-                Some(game),
-                Some(&shadow),
-            ) {
-                Ok(aux) => aux,
-                Err(error) => {
-                    eprintln!("  warn: could not discover base-game auxiliary data: {error}");
-                    return true;
-                }
-            };
+            let aux =
+                match cwtools_driver::build_vanilla_cache_aux(vanilla_dir, &index, Some(&shadow)) {
+                    Ok(aux) => aux,
+                    Err(error) => {
+                        eprintln!("  warn: could not discover base-game auxiliary data: {error}");
+                        return true;
+                    }
+                };
             match vanilla_cache::save(
                 &index,
                 &game.to_string(),

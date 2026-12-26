@@ -144,9 +144,6 @@ pub struct LocFile {
     pub path: String,
     pub language_prefix: String,
     pub lang: Option<Lang>,
-    /// Quote convention for a CSV localisation file, or `None` for YAML.
-    /// CSV files have no `l_xxx:` header (CW255/256/257).
-    pub csv_dialect: Option<crate::csv_parser::CsvDialect>,
     pub entries: Vec<LocEntry>,
     /// Line-level parse errors collected during lenient recovery (CW001).
     /// Empty for well-formed files.
@@ -204,6 +201,21 @@ mod tests {
     #[test]
     fn test_lang_display() {
         assert_eq!(format!("{}", Lang::Default), "default");
-        assert_eq!(format!("{}", Lang::BrazPor), "braz_por");
+        for name in [
+            "english",
+            "french",
+            "german",
+            "spanish",
+            "russian",
+            "polish",
+            "braz_por",
+            "simp_chinese",
+            "japanese",
+            "korean",
+            "turkish",
+        ] {
+            let lang = Lang::from_name(name).expect(name);
+            assert_eq!(lang.to_string(), name);
+        }
     }
 }

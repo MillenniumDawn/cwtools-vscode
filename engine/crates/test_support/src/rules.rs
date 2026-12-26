@@ -25,23 +25,11 @@ pub fn hoi4_config() -> &'static Path {
     DIR.get_or_init(|| checkout("hoi4", "MillenniumDawn/cwtools-hoi4-config").join("Config"))
 }
 
-/// The `config` directory of `cwtools-vic3-config` at the pinned commit.
+/// The root of `cwtools-eu4-config` at the pinned commit, which has no rules folder.
 /// Panics like [`stellaris_config`].
-pub fn vic3_config() -> &'static Path {
+pub fn eu4_config() -> &'static Path {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
-    DIR.get_or_init(|| checkout("vic3", "cwtools/cwtools-vic3-config").join("config"))
-}
-
-/// The `config` directory of `cwtools-ck3-config` at the pinned commit.
-pub fn ck3_config() -> &'static Path {
-    static DIR: OnceLock<PathBuf> = OnceLock::new();
-    DIR.get_or_init(|| checkout("ck3", "cwtools/cwtools-ck3-config").join("config"))
-}
-
-/// The `config` directory of `cwtools-eu5-config` at the pinned commit.
-pub fn eu5_config() -> &'static Path {
-    static DIR: OnceLock<PathBuf> = OnceLock::new();
-    DIR.get_or_init(|| checkout("eu5", "kaiser-chris/cwtools-eu5-config").join("config"))
+    DIR.get_or_init(|| checkout("eu4", "MillenniumDawn/cwtools-eu4-config"))
 }
 
 // Read at run time, so a bumped pin takes effect without a rebuild.

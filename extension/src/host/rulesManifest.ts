@@ -66,14 +66,9 @@ export function parseRulesManifest(value: unknown): RulesManifest {
 		throw new Error("Rules manifest pins must be an object.");
 	}
 
-	const ids = Object.keys(LANGUAGE_REPOS);
-	const pinIds = sorted(Object.keys(value.pins));
-	if (!sameStrings(pinIds, sorted(ids))) {
-		throw new Error("Rules manifest pins do not match the supported games.");
-	}
-
+	// The manifest can pin games this version doesn't know, which are left out.
 	const pins: Record<string, string> = {};
-	for (const id of ids) {
+	for (const id of Object.keys(LANGUAGE_REPOS)) {
 		const ref = value.pins[id];
 		if (typeof ref !== "string" || !/^[0-9a-f]{40}$/.test(ref)) {
 			throw new Error(`Rules manifest has an invalid ${id} ref.`);

@@ -1020,23 +1020,6 @@ pub(crate) fn field_matches_value(
             with_match_text(table, t, is_datetime_shape)
         }
 
-        (NewField::ValueField(ValueType::Ck2Dna), Value::String(t))
-        | (NewField::ValueField(ValueType::Ck2Dna), Value::QString(t)) => {
-            with_match_text(table, t, |text| {
-                text.len() == 32 && text.chars().all(|c| c.is_ascii_hexdigit())
-            })
-        }
-
-        (NewField::ValueField(ValueType::Ck2DnaProperty), Value::String(t))
-        | (NewField::ValueField(ValueType::Ck2DnaProperty), Value::QString(t)) => {
-            with_match_text(table, t, |text| {
-                (text.len() == 8 || text.len() == 32) && text.chars().all(|c| c.is_ascii_hexdigit())
-            })
-        }
-
-        (NewField::ValueField(ValueType::IrFamilyName), Value::String(_) | Value::QString(_)) => {
-            true
-        }
         (
             NewField::ValueField(ValueType::StlNameFormat(_)),
             Value::String(_) | Value::QString(_),
@@ -1123,9 +1106,6 @@ pub(crate) fn field_matches_value(
                 | ValueType::Percent
                 | ValueType::Date
                 | ValueType::DateTime
-                | ValueType::Ck2Dna
-                | ValueType::Ck2DnaProperty
-                | ValueType::IrFamilyName
                 | ValueType::StlNameFormat(_),
             ),
             _,
@@ -1196,12 +1176,6 @@ mod tests {
             (
                 NewField::ValueField(ValueType::DateTime),
                 Value::Float(2000.1),
-            ),
-            (NewField::ValueField(ValueType::Ck2Dna), Value::Int(0)),
-            (NewField::ValueField(ValueType::Ck2DnaProperty), clause()),
-            (
-                NewField::ValueField(ValueType::IrFamilyName),
-                Value::Bool(true),
             ),
             (
                 NewField::ValueField(ValueType::StlNameFormat("f".to_string())),

@@ -6,11 +6,10 @@ use tower_lsp::lsp_types::*;
 use cwtools_file_manager::file_manager::{
     DiscoveredPath, DiscoveryReport, FileError, FileManagerConfig, ScanBudget,
 };
-use cwtools_game::constants::Game;
 use cwtools_localization::Lang;
 
 use crate::lines::DocLines;
-use crate::paths::{loc_entry_display, path_to_uri};
+use crate::paths::{loc_display_text, path_to_uri};
 use crate::validate::{loc_diag_to_validation_error, validation_error_to_diagnostic};
 use crate::{Backend, LocLocations, LocText};
 
@@ -128,14 +127,7 @@ impl LocDiscovery {
     }
 }
 
-pub(crate) type ParentLocKey = (
-    Vec<std::path::PathBuf>,
-    Option<Vec<Lang>>,
-    Lang,
-    bool,
-    u64,
-    Option<Game>,
-);
+pub(crate) type ParentLocKey = (Vec<std::path::PathBuf>, Option<Vec<Lang>>, Lang, bool, u64);
 
 type LocCache<K> = Option<(K, Arc<VanillaLoc>)>;
 
@@ -187,9 +179,9 @@ pub(crate) fn collect_loc_display_with(
             if !lang_included {
                 continue;
             }
-            let display = loc_entry_display(file, entry);
+            let display = loc_display_text(&entry.desc);
             if !display.is_empty() {
-                text.insert(key, &file_uri, lang, display.into_owned());
+                text.insert(key, &file_uri, lang, display.to_owned());
             }
         }
     }
@@ -250,7 +242,6 @@ impl Backend {
         loc_languages: Option<&[Lang]>,
         primary_lang: Lang,
         hover_all: bool,
-        game: Option<Game>,
         cached: &mut LocCache<ParentLocKey>,
     ) -> Result<Option<Arc<VanillaLoc>>, FileError> {
         let parent_roots = discovery.parent_roots.clone();
@@ -265,18 +256,16 @@ impl Backend {
             primary_lang,
             hover_all,
             stat_signature_for(paths),
-            game,
         );
         if let Some((cached_key, loc)) = cached.as_ref()
             && *cached_key == key
         {
             return Ok(Some(Arc::clone(loc)));
         }
-        let service = cwtools_localization::LocService::from_paths_for_game(
+        let service = cwtools_localization::LocService::from_paths(
             paths.to_vec(),
             cwtools_file_manager::file_manager::ScanBudget::default(),
             loc_languages,
-            game,
         );
         let index = cwtools_localization::LocIndex::build(&service);
         let built = Arc::new(VanillaLoc::build(&service, index, primary_lang, hover_all));
@@ -297,7 +286,6 @@ impl Backend {
         loc_languages: Option<&[Lang]>,
         primary_lang: Lang,
         hover_all: bool,
-        game: Option<Game>,
         cached: &mut LocCache<VanillaLocKey>,
         budget: ScanBudget,
     ) -> Result<Option<Arc<VanillaLoc>>, FileError> {
@@ -321,7 +309,6 @@ impl Backend {
             loc_languages.map(<[_]>::to_vec),
             primary_lang,
             hover_all,
-            game,
         );
         if let Some((cached_key, loc)) = cached.as_ref()
             && *cached_key == key
@@ -342,11 +329,10 @@ impl Backend {
                 .is_some_and(|shadow| shadow.hides_file_under(&key.0, path))
         })
         .collect();
-        let service = cwtools_localization::LocService::from_paths_for_game(
+        let service = cwtools_localization::LocService::from_paths(
             vanilla_paths,
             cwtools_file_manager::file_manager::ScanBudget::default(),
             key.2.as_deref(),
-            game,
         );
         if service.files().is_empty() {
             tracing::warn!(dir = %key.0.display(), "base-game dir holds no localisation files");
@@ -389,10 +375,7 @@ impl Backend {
         discovery: &LocDiscovery,
         budget: ScanBudget,
     ) -> bool {
-        let (loc_languages, game) = {
-            let config = self.state.config.read();
-            (config.loc_languages.clone(), config.game())
-        };
+        let loc_languages = self.state.config.read().loc_languages.clone();
 
         let hover_all = self
             .state
@@ -433,14 +416,12 @@ impl Backend {
                 parsed_languages,
                 primary_lang,
                 hover_all,
-                game,
                 &mut parent_cache,
             )?;
             let vanilla = self.vanilla_loc(
                 parsed_languages,
                 primary_lang,
                 hover_all,
-                game,
                 &mut vanilla_cache,
                 budget,
             )?;
@@ -462,7 +443,6 @@ impl Backend {
                         .collect(),
                     cwtools_file_manager::file_manager::ScanBudget::default(),
                     parsed_languages,
-                    game,
                     |_, text, bytes| {
                         // Match the cap formerly used for each closed-file reread.
                         (bytes <= crate::access::MAX_URI_READ_BYTES).then(|| {

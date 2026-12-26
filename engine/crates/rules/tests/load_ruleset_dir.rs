@@ -2,7 +2,7 @@ use cwtools_error_codes::ErrorSeverity;
 use cwtools_rules::rules_types::RootRule;
 use cwtools_rules::ruleset_loader::load_ruleset_from_dir;
 use cwtools_string_table::string_table::StringTable;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn fixture_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ruleset")
@@ -188,77 +188,46 @@ fn load_ruleset_dir_merges_cwt_files_in_sorted_order() {
     assert_eq!(names, vec!["alpha_only", "zebra_only"], "got {names:?}");
 }
 
-/// End-to-end load of the real HOI4 config: `cwtools-hoi4-config` at the commit
-/// `rules-pins-v2.json` pins, the one installed extensions fetch.
+/// End-to-end load of every supported game's rules at the commit `rules-pins-v2.json`
+/// pins, the one installed extensions fetch.
 #[test]
-fn load_hoi4_config_dir() {
-    let table = StringTable::new();
-    let (ruleset, errors) = load_ruleset_from_dir(
-        cwtools_test_support::hoi4_config(),
-        &table,
-        cwtools_file_manager::file_manager::ScanBudget::default(),
-    );
+fn load_pinned_config_dirs() {
+    // The game, its rules, and the problems its pin already had.
+    let pinned: [(&str, &Path, &[&str]); 3] = [
+        ("eu4", cwtools_test_support::eu4_config(), &[]),
+        ("hoi4", cwtools_test_support::hoi4_config(), &[]),
+        (
+            "stellaris",
+            cwtools_test_support::stellaris_config(),
+            &["malformed `cardinality` bound `0.inf`"],
+        ),
+    ];
+    for (game, config, known) in pinned {
+        let table = StringTable::new();
+        let (ruleset, errors) = load_ruleset_from_dir(
+            config,
+            &table,
+            cwtools_file_manager::file_manager::ScanBudget::default(),
+        );
 
-    // Every install shows these as an error toast at startup, so the pin has to be clean.
-    assert!(errors.is_empty(), "pinned HOI4 rules: {errors:#?}");
+        // Every install shows an error here as a toast at startup, so the pin has to be clean.
+        let unexpected: Vec<_> = errors
+            .iter()
+            .filter(|error| !known.contains(&error.message.as_str()))
+            .collect();
+        assert!(
+            unexpected.is_empty(),
+            "pinned {game} rules: {unexpected:#?}"
+        );
 
-    assert!(
-        ruleset.types.len() > 20,
-        "expected > 20 types, got {}",
-        ruleset.types.len()
-    );
-    assert!(
-        !ruleset.enums.is_empty(),
-        "expected at least one enum, got {}",
-        ruleset.enums.len()
-    );
-}
-
-/// Undefined names already present in the Victoria 3 pin this repo ships.
-/// A later pin may resolve one. It may not add another. `bec10017` adds
-/// `terrain_manipulator` by commenting out its declaration while `buildings.cwt`
-/// still names it.
-fn is_known_vic3_undefined(name: &str) -> bool {
-    matches!(
-        name,
-        "animation"
-            | "country"
-            | "named_colors"
-            | "scripted_color_clause"
-            | "strata"
-            | "template_special_selection_clause"
-    )
-}
-
-fn referenced_name(message: &str) -> &str {
-    let (head, _) = message.rsplit_once('`').unwrap_or((message, ""));
-    head.rsplit_once('`').map(|(_, name)| name).unwrap_or(head)
-}
-
-/// Loading the pinned Victoria 3 rules must not publish a new CW601. The error
-/// is raised when the rules load, before any game file is opened.
-#[test]
-fn load_vic3_config_dir_has_no_new_undefined_references() {
-    let table = StringTable::new();
-    let (ruleset, errors) = load_ruleset_from_dir(
-        cwtools_test_support::vic3_config(),
-        &table,
-        cwtools_file_manager::file_manager::ScanBudget::default(),
-    );
-
-    let unexpected: Vec<_> = errors
-        .iter()
-        .filter(|error| error.code == "CW601")
-        .filter(|error| !is_known_vic3_undefined(referenced_name(&error.message)))
-        .map(|error| format!("{}:{} {}", error.file.display(), error.line, error.message))
-        .collect();
-    assert!(
-        unexpected.is_empty(),
-        "pinned Victoria 3 rules add undefined references: {unexpected:?}"
-    );
-    assert!(
-        ruleset.types.len() > 20,
-        "expected > 20 types, got {}",
-        ruleset.types.len()
-    );
+        assert!(
+            ruleset.types.len() > 20,
+            "{game}: expected > 20 types, got {}",
+            ruleset.types.len()
+        );
+        assert!(
+            !ruleset.enums.is_empty(),
+            "{game}: expected at least one enum"
+        );
+    }
 }

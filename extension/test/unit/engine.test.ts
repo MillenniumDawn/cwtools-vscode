@@ -16,6 +16,7 @@ import type { ExtensionContext } from "vscode";
 import {
 	LANGUAGE_REPOS,
 	detectFromFolder,
+	isOtherGamesMod,
 	resolveRulesFolder,
 	serverExe,
 	runGit,
@@ -48,8 +49,6 @@ suite("engine — detectFromFolder", () => {
 	const assertDetects = async (folder: string, expected: string | null) =>
 		assert.strictEqual(await detectFromFolder(folder, noopExists), expected);
 
-	// Newer games share a prefix with their predecessors, so the pairs are here
-	// together: a hint table in the wrong order sends CK3 to ck2.
 	test.each([
 		["/home/user/mymod", null],
 		["", null],
@@ -58,19 +57,10 @@ suite("engine — detectFromFolder", () => {
 		["/mods/Hearts of Iron", "hoi4"],
 		["/mods/Europa Universalis IV", "eu4"],
 		["/mods/eu4", "eu4"],
-		["/mods/EU5", "eu5"],
-		["/x/Documents/Paradox Interactive/Europa Universalis V/mod/m", "eu5"],
-		["/mods/CK2_whatever", "ck2"],
-		["/x/Crusader Kings II", "ck2"],
-		["/mods/ck3_mod", "ck3"],
-		["/x/Crusader Kings III", "ck3"],
-		["/mods/Vic2", "vic2"],
-		["/mods/Victoria 2", "vic2"],
-		["/x/Victoria II", "vic2"],
-		["/mods/Vic3", "vic3"],
-		["/x/Victoria III", "vic3"],
-		["/mods/Imperator", "imperator"],
-		["/mods/Rome Total War", "imperator"],
+		["/mods/Europa Expanded", "eu4"],
+		["/x/Europa Universalis V", null],
+		["/x/Crusader Kings III", null],
+		["/mods/Vic3", null],
 	])("folder name %s detects %s", async (folder, expected) => {
 		await assertDetects(folder, expected);
 	});
@@ -79,7 +69,6 @@ suite("engine — detectFromFolder", () => {
 		["common/ai_strategy", "hoi4"],
 		["common/species_classes", "stellaris"],
 		["common/great_projects", "eu4"],
-		["common/dynasties", "ck3"],
 	])("content marker %s detects %s under an opaque name", async (marker, expected) => {
 		assert.strictEqual(
 			await detectFromFolder("/opaque", (p) => p === path.join("/opaque", ...marker.split("/"))),
@@ -96,44 +85,9 @@ suite("engine — detectFromFolder", () => {
 	});
 
 	test.each([
-		"/games/Crusader Kings II",
-		"C:\\games\\Crusader Kings II\\",
-		"/mods/CK2_dynasty_mod",
-		"C:\\mods\\CK2_dynasty_mod",
-		"/games/Crusader Kings II/mod/opaque",
-		"C:\\games\\Crusader Kings II\\mod\\opaque",
-		"/games/Crusader Kings II/game",
-		"C:\\games\\Crusader Kings II\\game",
-	])("shared dynasties content preserves the recognized CK2 root or layout: %s", async (root) => {
-		assert.strictEqual(await detectFromFolder(root, (p) =>
-			p === path.join(root, "common", "dynasties")), "ck2");
-	});
-
-	test.each([
-		"/games/Crusader Kings II",
-		"/games/Crusader Kings II/mod/opaque",
-		"/home/ck2/projects/opaque",
-		"C:\\Users\\Crusader Kings II\\projects\\opaque",
-	])("HOI4 content keeps priority over CK2 names and unrelated ancestors: %s", async (root) => {
-		assert.strictEqual(await detectFromFolder(root, (p) =>
-			p === path.join(root, "common", "dynasties") ||
-			p === path.join(root, "common", "ai_strategy")), "hoi4");
-	});
-
-	test.each([
-		"/home/ck2/projects/opaque",
-		"C:\\Users\\Crusader Kings II\\projects\\opaque",
-		"/games/Crusader Kings III",
-		"/games/Crusader Kings III/mod/opaque",
-	])("shared dynasties default to CK3 without a recognized CK2 root or layout: %s", async (root) => {
-		assert.strictEqual(await detectFromFolder(root, (p) =>
-			p === path.join(root, "common", "dynasties")), "ck3");
-	});
-
-	test.each([
 		["common/species_classes", 1],
-		["common/dynasties", 4],
-		[null, 4],
+		["common/great_projects", 3],
+		[null, 3],
 	])("marker probes stop at the first hit: %s costs %i exists calls", async (marker, calls) => {
 		const probed: string[] = [];
 		await detectFromFolder("/opaque", (p) => {
@@ -159,18 +113,30 @@ suite("engine — detectFromFolder", () => {
 	});
 
 	test.each([
-		["/games/Crusader Kings III/game", "ck3"],
-		["C:\\games\\Crusader Kings III\\game\\", "ck3"],
-		["/projects/stellaris/game", "stellaris"],
 		["/projects/stellaris-project/mod/opaque", null],
 		["C:\\Documents\\Paradox Interactive\\Hearts of Iron IV\\mod\\opaque", "hoi4"],
 		// The layout's game wins over another game's keyword in the mod name.
 		["/Documents/Paradox Interactive/Hearts of Iron IV/mod/Fall of Rome", "hoi4"],
 		["C:\\Documents\\Paradox Interactive\\Hearts of Iron IV\\mod\\Europa Reborn", "hoi4"],
-		["/Documents/Paradox Interactive/Crusader Kings III/mod/ck2_conversion", "ck3"],
-		["/Documents/Paradox Interactive/Stellaris/mod/Victoria 3 flags", "stellaris"],
-	])("canonical mod and game-subdirectory layout %s detects %s", async (root, expected) => {
+		["/Documents/Paradox Interactive/Stellaris/mod/hoi4_flags", "stellaris"],
+	])("the canonical mod layout %s detects %s", async (root, expected) => {
 		await assertDetects(root, expected);
+	});
+
+	test.each([
+		["C:\\Documents\\Paradox Interactive\\Crusader Kings III\\mod\\opaque", true],
+		["/Documents/Paradox Interactive/Crusader Kings III/mod/hoi4_tanks/", true],
+		["/Documents/Paradox Interactive/Europa Universalis V/mod/opaque", true],
+		["/Documents/Paradox Interactive/Hearts of Iron IV/mod/opaque", false],
+		["/Documents/Paradox Interactive/Europa Universalis IV/mod/opaque", false],
+		// The launcher of the Microsoft Store edition uses its own folder.
+		["/Documents/Paradox Interactive/Stellaris Plaza/mod/opaque", false],
+		// Only the launcher's folder is sure to name a game.
+		["/projects/Crusader Kings III/mod/opaque", false],
+		["/Paradox Interactive/Crusader Kings III/opaque", false],
+		["", false],
+	])("the launcher folder %s holds the mod of an unsupported game: %s", (root, expected) => {
+		assert.strictEqual(isOtherGamesMod(root), expected);
 	});
 
 	// The host label's workspace has no game name in its path, so it must carry

@@ -1574,7 +1574,8 @@ mod semantic_line_index_tests {
             Arc::new(LocDocumentCache {
                 version: 2,
                 retained_bytes: 10,
-                files: Vec::new(),
+                file: cwtools_localization::parse_loc_text("l_english:\n", "a_l_english.yml")
+                    .unwrap(),
                 references: HashSet::new(),
             }),
         )
@@ -1799,7 +1800,7 @@ fn entry_bytes(entry: &SemanticCacheEntry) -> usize {
 pub(crate) struct LocDocumentCache {
     pub(crate) version: i32,
     pub(crate) retained_bytes: usize,
-    pub(crate) files: Vec<cwtools_localization::LocFile>,
+    pub(crate) file: cwtools_localization::LocFile,
     pub(crate) references: HashSet<String>,
 }
 

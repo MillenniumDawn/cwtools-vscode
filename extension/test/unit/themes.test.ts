@@ -9,9 +9,7 @@ import * as path from "path";
 // painted by every registered theme, or that token renders as plain text.
 //
 // Coverage is anchored on the two grammars the LSP server actually serves:
-// paradox (game scripts, `source.mod`) and cwt (rule files, `source.cwt`). The
-// per-game `stellaris`/`hoi4`/`eu4`/`ck2` grammars are intermediate and on the
-// way out, so their extra scopes are not required here.
+// paradox (game scripts, `source.mod`) and cwt (rule files, `source.cwt`).
 
 const packageDir = path.resolve(__dirname, "../../package");
 const LSP_GRAMMARS = ["paradox.tmLanguage.json", "cwt.tmLanguage.json"];
