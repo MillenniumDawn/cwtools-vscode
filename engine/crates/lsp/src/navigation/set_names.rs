@@ -1,6 +1,7 @@
 //! Go to Definition for the names that script sets while it runs: variables,
 //! `@` constants, flags, event targets and the members of other value sets.
 
+use cwtools_info::dynamic_values::member_name;
 use cwtools_info::{PositionElement, VariableDef};
 use cwtools_parser::ast::{Child, ParsedFile, SourceRange, Value};
 use cwtools_parser::unquote;
@@ -152,10 +153,10 @@ fn name_at(
     let word = &line[start..end];
     // The index in `x^2` and the `global` in `global.x` belong to the name next to them.
     if word.bytes().all(|byte| byte.is_ascii_digit()) {
-        let array = start
-            .checked_sub(1)
-            .filter(|_| line[..start].ends_with('^'))?;
-        return name_at(line, array, links, info);
+        return match line[..start].strip_suffix('^') {
+            Some(array) => name_at(line, array.len(), links, info),
+            None => quoted_name_at(line, at, info?),
+        };
     }
     if word.eq_ignore_ascii_case("global") && line[end..].starts_with('.') {
         return name_at(line, end + 1, links, info);
@@ -175,7 +176,7 @@ fn name_at(
         PositionElement::LeafValue { value } => unquote(value) == token,
     });
     if !alone && command.is_none() {
-        return None;
+        return quoted_name_at(line, at, info?);
     }
 
     // `x^2` is one entry of the array `x`.
@@ -215,6 +216,20 @@ fn name_at(
         word: word.to_string(),
         in_command: command.is_some(),
         names,
+    })
+}
+
+/// The name in quotes around byte `at` of `line`, which can hold spaces and
+/// other characters: `has_template = "1st Division (Mot.)"`.
+fn quoted_name_at(line: &str, at: usize, info: &RuleCursorInfo) -> Option<NameAtCursor> {
+    let word = info.quoted_value(line, at)?;
+    let sets = info.value_sets.iter();
+    Some(NameAtCursor {
+        word: word.to_string(),
+        in_command: false,
+        names: sets
+            .map(|set| (set.clone(), member_name(set, word).to_string()))
+            .collect(),
     })
 }
 
