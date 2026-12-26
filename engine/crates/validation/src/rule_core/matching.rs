@@ -385,10 +385,6 @@ pub(super) fn classify_pattern_match(
     }
 }
 
-/// The enum of `$PARAM$` keys in scripted effects and triggers. Configs use it
-/// without defining it.
-const DOLLAR_PARAMS: &str = "scripted_effect_params_dollar";
-
 /// An enum the config leaves undefined is collected from the workspace as a
 /// complex enum. A key outside the collected values is only refused once the
 /// base game is loaded: without it, the key may be a vanilla value or any other

@@ -13,8 +13,8 @@ use crate::rules_converter::{
     parse_only_if_not_from_comments, value_to_string, with_hint,
 };
 use crate::rules_types::{
-    CwtDefKind, CwtDefPosition, NameUses, NewField, ParsedAliasPattern, PatternKind, RuleSet,
-    TypeType, ValueType,
+    CwtDefKind, CwtDefPosition, DOLLAR_PARAMS, NameUses, NewField, ParsedAliasPattern, PatternKind,
+    RuleSet, SCRIPTED_EFFECT_PARAMS, TypeType, ValueType,
 };
 use crate::ruleset_loader::RuleParseError;
 
@@ -483,7 +483,7 @@ impl<'a> KnownNames<'a> {
     fn is_enum(&self, name: &str) -> bool {
         self.ruleset.enum_by_name().contains_key(name)
             || self.ruleset.complex_enums.iter().any(|c| c.name == name)
-            || name == "scripted_effect_params"
+            || [SCRIPTED_EFFECT_PARAMS, DOLLAR_PARAMS].contains(&name)
     }
 
     fn scope_group_problem(&self, name: &str) -> Option<String> {
@@ -683,9 +683,11 @@ mod tests {
         let src = "rules = {\n\
             modifier = <modifier>\n\
             params = enum[scripted_effect_params]\n\
+            alias_name[effect] = alias_match_left[effect]\n\
             missing_type = <missing_type>\n\
             missing_enum = enum[missing_enum]\n\
-        }\n";
+        }\n\
+        alias[effect:enum[scripted_effect_params_dollar]] = scalar\n";
         let errors = check(src);
 
         assert_eq!(errors.len(), 2, "only unknown refs should fire: {errors:?}");
