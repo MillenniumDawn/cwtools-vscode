@@ -24,6 +24,7 @@ pub(crate) struct Keys {
     /// Blocks that don't need all of their conditions.
     counting: [StringId; 2],
     hidden_effect: StringId,
+    effect_tooltip: StringId,
     swap_ideas: StringId,
     /// Effects that only show or log something.
     quiet: [StringId; 6],
@@ -44,6 +45,7 @@ impl Keys {
             or: key("or"),
             counting: ["not", "count_triggers"].map(key),
             hidden_effect: key("hidden_effect"),
+            effect_tooltip: key("effect_tooltip"),
             swap_ideas: key("swap_ideas"),
             quiet: [
                 "limit",
@@ -200,7 +202,8 @@ impl<'a> Walk<'a, '_> {
                 self.lines(block.children, place, known);
                 continue;
             }
-            if key == self.keys.swap_ideas {
+            // A tooltip may show a swap that is already done.
+            if key == self.keys.swap_ideas && !self.is_inside(self.keys.effect_tooltip) {
                 self.swap(&block, known, place.own.as_ref());
             }
             let place = Place {
@@ -217,6 +220,13 @@ impl<'a> Walk<'a, '_> {
             make_stale(known);
         }
         self.path.pop();
+    }
+
+    /// Whether the current line stands in a block with this key, at any depth.
+    fn is_inside(&self, key: StringId) -> bool {
+        self.path.iter().any(|(children, position)| {
+            (self.leaf(&children[*position])).is_some_and(|leaf| leaf.key.lower == key)
+        })
     }
 
     /// What an `else_if` or `else` knows that follows no other branch. Inside of an `if` it
@@ -337,15 +347,18 @@ impl<'a> Walk<'a, '_> {
 
     /// Whether no effect can change the answer.
     fn is_fixed(&self, condition: Condition<'a>) -> bool {
-        let trigger = match condition {
+        let is_fixed = |trigger| self.keys.fixed.contains(&trigger);
+        let with_value = |(trigger, value)| is_fixed(trigger) && !self.logic.is_script_scope(value);
+        match condition {
             Condition::All(parts) | Condition::Any(parts) => {
-                return self.logic.parts(parts).all(|part| self.is_fixed(part));
+                self.logic.parts(parts).all(|part| self.is_fixed(part))
             }
-            Condition::Is { trigger, .. } => Some(trigger),
-            Condition::Compares(comparison) => comparison.trigger(),
-            Condition::Block { child, .. } => self.leaf(child).map(|leaf| leaf.key.lower),
-        };
-        trigger.is_some_and(|trigger| self.keys.fixed.contains(&trigger))
+            Condition::Is { trigger, value, .. } => with_value((trigger, value)),
+            Condition::Compares(comparison) => comparison.trigger().is_some_and(with_value),
+            Condition::Block { child, .. } => self
+                .leaf(child)
+                .is_some_and(|leaf| is_fixed(leaf.key.lower)),
+        }
     }
 
     /// Reports two conditions of a block that can't both be true, and an `OR` that always is.
@@ -452,8 +465,8 @@ impl<'a> Walk<'a, '_> {
     }
 
     /// Whether `condition` may get another answer the second time: it reads a variable that a
-    /// trigger writes in the meantime, or `random`. Scripted triggers may write variables, too,
-    /// but no script relies on what those of other branches write.
+    /// trigger writes in the meantime, or `random`. Scripted triggers may read and write
+    /// variables, too, but no script relies on what those of other branches write.
     fn may_change(
         &self,
         condition: Condition<'a>,
@@ -465,15 +478,36 @@ impl<'a> Walk<'a, '_> {
             let is_search = name.starts_with("find_") || name.starts_with("get_");
             is_search || name.contains("_temp_") || name.contains("random")
         };
-        let is_script = |name: &str| {
-            let index = self.logic.index;
-            index.is_some_and(|index| index.contains("scripted_trigger", name))
-        };
-        self.logic.reads_variable(condition)
-            && (others.iter().any(|fact| self.mentions(fact.limit, &writes))
-                || limits
-                    .iter()
-                    .any(|limit| self.mentions(limit, &|name| writes(name) || is_script(name))))
+        let reads = self.logic.reads_variable(condition);
+        let calls = |limit: &&[Child]| self.mentions(limit, &|name| self.is_script(name));
+        if reads && limits.iter().any(calls) {
+            return true;
+        }
+        let others = others.iter().map(|fact| fact.limit);
+        let mut limits = limits.iter().copied().chain(others);
+        (reads || self.asks_script(condition)) && limits.any(|limit| self.mentions(limit, &writes))
+    }
+
+    fn is_script(&self, name: &str) -> bool {
+        let index = self.logic.index;
+        index.is_some_and(|index| index.contains("scripted_trigger", name))
+    }
+
+    /// Whether the answer to `condition` depends on a scripted trigger.
+    fn asks_script(&self, condition: Condition<'a>) -> bool {
+        let is_script = |name: &str| self.is_script(name);
+        match condition {
+            Condition::All(parts) | Condition::Any(parts) => {
+                self.logic.parts(parts).any(|part| self.asks_script(part))
+            }
+            Condition::Is { trigger, .. } => {
+                self.logic.table.with_string(trigger, is_script) == Some(true)
+            }
+            Condition::Compares(_) => false,
+            Condition::Block { child, .. } => {
+                self.mentions(std::slice::from_ref(child), &is_script)
+            }
+        }
     }
 
     /// Whether a line in `children` has a key or a value that passes `test`.

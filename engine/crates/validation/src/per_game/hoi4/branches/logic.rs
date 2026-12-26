@@ -1,10 +1,15 @@
 //! What a HOI4 condition says about another one, judged by their text alone.
 
+use std::cell::Cell;
 use std::cmp::Ordering;
 
 use cwtools_index::TypeIndex;
 use cwtools_parser::ast::{Child, Operator, ParsedFile, Value};
 use cwtools_string_table::string_table::{StringId, StringTable};
+
+/// How many conditions [`Logic::implies`] compares at most. Each level of nested blocks can double
+/// the work, so a few lines could keep it busy for hours.
+const MAX_STEPS: u32 = 100_000;
 
 pub(super) struct Keys {
     and: StringId,
@@ -105,9 +110,9 @@ pub(super) struct Comparison {
 }
 
 impl Comparison {
-    /// The trigger, when it is not `check_variable`.
-    pub(super) fn trigger(self) -> Option<StringId> {
-        (!self.is_variable).then_some(self.subject)
+    /// The trigger and what it compares with, when it is not `check_variable`.
+    pub(super) fn trigger(self) -> Option<(StringId, Operand)> {
+        (!self.is_variable).then_some((self.subject, self.value))
     }
 
     fn implies(self, goal: Self) -> bool {
@@ -343,20 +348,29 @@ impl<'a> Logic<'a> {
         })
     }
 
-    /// Whether `goal` is true whenever `fact` is.
+    /// Whether `goal` is true whenever `fact` is. `false` also when that takes too long to find out.
     pub(super) fn implies(&self, fact: Condition<'a>, goal: Condition<'a>) -> bool {
+        self.implies_in(&Cell::new(MAX_STEPS), fact, goal)
+    }
+
+    fn implies_in(&self, steps: &Cell<u32>, fact: Condition<'a>, goal: Condition<'a>) -> bool {
+        let Some(left) = steps.get().checked_sub(1) else {
+            return false;
+        };
+        steps.set(left);
+        let implies = |fact, goal| self.implies_in(steps, fact, goal);
         match goal {
             Condition::All(goals) => {
-                return self.parts(goals).all(|goal| self.implies(fact, goal));
+                return self.parts(goals).all(|goal| implies(fact, goal));
             }
-            Condition::Any(goals) if self.parts(goals).any(|goal| self.implies(fact, goal)) => {
+            Condition::Any(goals) if self.parts(goals).any(|goal| implies(fact, goal)) => {
                 return true;
             }
             _ => {}
         }
         match (fact, goal) {
-            (Condition::All(facts), _) => self.parts(facts).any(|fact| self.implies(fact, goal)),
-            (Condition::Any(facts), _) => self.parts(facts).all(|fact| self.implies(fact, goal)),
+            (Condition::All(facts), _) => self.parts(facts).any(|fact| implies(fact, goal)),
+            (Condition::Any(facts), _) => self.parts(facts).all(|fact| implies(fact, goal)),
             (Condition::Compares(fact), Condition::Compares(goal)) => fact.implies(goal),
             (
                 Condition::Is {
@@ -404,9 +418,10 @@ impl<'a> Logic<'a> {
         };
         let excludes = |name: &str| {
             if self.keys.one_country.contains(&trigger) {
-                // Not for an alias, which stands for another country.
+                // Not for an alias, which the rules list as a tag. It stands for another country.
                 let tags = &index.complex_enum_values;
                 tags.contains("country_tags", &name.to_ascii_uppercase())
+                    && !index.contains("country_tag_alias", name)
             } else {
                 trigger == self.keys.has_government && index.contains("ideology", name)
             }
@@ -414,16 +429,26 @@ impl<'a> Logic<'a> {
         self.table.with_string(value, excludes) == Some(true)
     }
 
+    /// Whether this is a name that script gives to a scope, such as `event_target:my_target`.
+    pub(super) fn is_script_scope(&self, value: Operand) -> bool {
+        let is_scope = |name: &str| name.contains(':');
+        matches!(value, Operand::Text(name) if self.table.with_string(name, is_scope) == Some(true))
+    }
+
     pub(super) fn reads_variable(&self, condition: Condition<'a>) -> bool {
-        let is_array = |key: StringId| {
-            let names_array = |key: &str| key.contains("array");
-            self.table.with_string(key, names_array) == Some(true)
+        let reads = |key: StringId| {
+            let reads = |key: &str| {
+                key.contains("array")
+                    || key.starts_with("var:")
+                    || matches!(key, "check_expr" | "meta_trigger")
+            };
+            self.table.with_string(key, reads) == Some(true)
         };
         match condition {
             Condition::All(parts) | Condition::Any(parts) => {
                 self.parts(parts).any(|part| self.reads_variable(part))
             }
-            Condition::Is { trigger, .. } => is_array(trigger),
+            Condition::Is { trigger, value, .. } => reads(trigger) || self.is_script_scope(value),
             Condition::Compares(Comparison {
                 is_variable, value, ..
             }) => is_variable || matches!(value, Operand::Text(_)),
@@ -437,7 +462,7 @@ impl<'a> Logic<'a> {
                 };
                 let mut inside = children.iter().filter_map(|child| self.condition(child));
                 leaf.key.lower == self.keys.check_variable
-                    || is_array(leaf.key.lower)
+                    || reads(leaf.key.lower)
                     || inside.any(|condition| self.reads_variable(condition))
             }
         }

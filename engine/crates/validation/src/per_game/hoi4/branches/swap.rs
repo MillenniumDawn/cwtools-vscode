@@ -111,7 +111,12 @@ impl<'a> Walk<'a, '_> {
         {
             return None;
         }
+        let mut in_branch = true;
         for (depth, (children, position)) in self.path.iter().rev().enumerate() {
+            // `hidden_effect` is a part of the branch around it.
+            in_branch &= depth == 0
+                || (self.leaf(&children[*position]))
+                    .is_some_and(|leaf| leaf.key.lower == self.keys.hidden_effect);
             for (i, child) in children.iter().enumerate() {
                 let Some(leaf) = self.leaf(child).filter(|_| i != *position) else {
                     continue;
@@ -119,7 +124,7 @@ impl<'a> Walk<'a, '_> {
                 let key = leaf.key.lower;
                 let tells = self.keys.swap.tells.contains(&key);
                 // The rest of the branch may be what the condition is for.
-                let is_rest = depth == 0 && key != self.keys.limit;
+                let is_rest = in_branch && key != self.keys.limit;
                 if (is_rest && self.names_one_of(child, &asked).is_some())
                     || ((is_rest || tells) && self.names_one_of(child, &[removed]).is_some())
                 {
