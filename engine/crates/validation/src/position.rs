@@ -162,6 +162,9 @@ impl<'a> RuleBodyMatcher<'a> {
     }
 }
 
+/// Whether a node's range holds the position, both ends included. A leaf ends where
+/// the next token starts, so of two neighbors on one line that both hold a position,
+/// the later one is there.
 fn pos_in_range(line: u32, col: u16, range: &SourceRange) -> bool {
     let target = SourcePos { line, col };
     let (s, e) = (&range.start, &range.end);
@@ -391,13 +394,14 @@ fn root_child_at_pos(ast: &ParsedFile, line: u32, col: u16) -> Option<&Child> {
     children[start..]
         .iter()
         .take_while(|child| child_source_range(child, &ast.arena).start.line <= line)
-        .find(|child| match child {
+        .filter(|child| match child {
             Child::Leaf(idx) => pos_in_leaf(line, col, &ast.arena.leaves[*idx as usize]),
             Child::LeafValue(idx) => {
                 pos_in_range(line, col, &ast.arena.leaf_values[*idx as usize].pos)
             }
             Child::Comment(_) | Child::ConditionalParam(_) => false,
         })
+        .last()
 }
 
 fn child_source_range(child: &Child, arena: &cwtools_parser::ast::Arena) -> SourceRange {
@@ -861,7 +865,7 @@ fn descend_wrapper(
     for_completion: bool,
 ) -> Option<RuleContext> {
     let candidates = grandchild_candidates_for_wrapper(path_candidates, wrapper_root_key);
-    for grandchild in grandchildren {
+    for grandchild in grandchildren.iter().rev() {
         let Child::Leaf(gc_idx) = grandchild else {
             continue;
         };
@@ -953,7 +957,7 @@ fn descend(
     let rules: &[(RuleType, Options)] = &flattened;
     let matcher = RuleBodyMatcher::new(rules, ctx.ruleset);
 
-    for child in children {
+    for child in children.iter().rev() {
         match child {
             Child::Leaf(idx) => {
                 let leaf = &ctx.ast.arena.leaves[*idx as usize];
@@ -1633,5 +1637,49 @@ mod tests {
             root_key.is_none(),
             "root key itself is not inside an entity"
         );
+    }
+
+    #[test]
+    fn rules_at_pos_takes_the_later_of_two_neighbors_where_they_meet() {
+        use cwtools_parser::parser::parse_string;
+        use cwtools_rules::rules_converter::ast_to_ruleset;
+        use cwtools_string_table::string_table::StringTable;
+        let table = StringTable::new();
+        for (options, text) in [
+            ("", "one = { id = a x = 1 } two = { x = 2 id = b }"),
+            (
+                "skip_root_key = all",
+                "all = { one = { id = a x = 1 } two = { x = 2 id = b } }",
+            ),
+        ] {
+            let schema = format!(
+                "types = {{ type[focus] = {{ path = \"common/focus\" {options} }} }}\n\
+                 focus = {{ id = scalar x = int }}"
+            );
+            let ruleset = ast_to_ruleset(&parse_string(&schema, &table), &table);
+            let prepared = crate::Prepared {
+                ruleset: &ruleset,
+                table: &table,
+                game: None,
+                type_index: None,
+                modifier_keys: None,
+                loc_index: None,
+                extra_loc_keys: None,
+                inline_scripts: None,
+                registry: None,
+                scope_checks: false,
+                var_checks: false,
+            };
+            let ast = parse_string(text, &table);
+            let at = |needle: &str| {
+                let col = text.find(needle).expect("needle") as u16;
+                rules_at_pos(&ast, "common/focus/a.txt", &prepared, 1, col, false)
+            };
+            let leaf = at("x = 1").expect("in the first entity").leaf.unwrap();
+            assert_eq!((&*leaf.key, leaf.in_value), ("x", false), "{text}");
+            let leaf = at("id = b").expect("in the second entity").leaf.unwrap();
+            assert_eq!((&*leaf.key, leaf.in_value), ("id", false), "{text}");
+            assert!(at("two").is_none(), "on the second entity's key: {text}");
+        }
     }
 }

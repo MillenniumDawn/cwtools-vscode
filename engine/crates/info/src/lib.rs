@@ -15,7 +15,9 @@ pub use cwtools_index::*;
 mod position;
 mod references;
 
-pub use position::{PositionElement, ReferenceHint, element_at_position, position_is_on_key};
+pub use position::{
+    PositionElement, ReferenceHint, element_at_position, leaf_at_position, position_is_on_key,
+};
 use references::{
     AliasKeyCache, CollectedRef, FileAliasSites, TypeRefRule, build_schema_keys,
     build_type_ref_keys, candidate_ref, classify_alias_key_sites, collect_alias_key_candidates,
@@ -23,7 +25,7 @@ use references::{
 };
 pub use references::{
     IndexedUseSite, ReferenceIndex, TypePatternAlias, UseSite, build_type_patterns,
-    key_matches_type_pattern, type_ref_key_locations, value_location,
+    name_in_type_pattern, type_ref_locations,
 };
 
 /// Entry points for this crate's `benches/`, which link it as an external crate
@@ -351,16 +353,14 @@ impl FileCollector {
         );
 
         let mut type_refs = Vec::new();
-        if !self.type_ref_keys.is_empty() {
-            collect_type_ref_uses(
-                ast,
-                table,
-                &self.type_ref_keys,
-                ruleset,
-                logical_path,
-                &mut type_refs,
-            );
-        }
+        collect_type_ref_uses(
+            ast,
+            table,
+            &self.type_ref_keys,
+            ruleset,
+            logical_path,
+            &mut type_refs,
+        );
 
         let mut candidates = Vec::new();
         collect_alias_key_candidates(
@@ -1372,6 +1372,33 @@ effect = {
         assert_eq!(at(2, 1), Some(true));
         assert_eq!(at(2, 11), Some(true), "the nested key");
         assert_eq!(at(2, 19), Some(false), "the nested value");
+    }
+
+    #[test]
+    fn a_position_where_two_neighbors_meet_belongs_to_the_later_one() {
+        let table = StringTable::new();
+        let parsed = parse_string("a = 1 b = 2\nc = { d = 3 e }\nf = 4\n", &table);
+        let at = |line, col| match element_at_position(&parsed, line, col, &table) {
+            Some(PositionElement::Leaf { key, .. }) => key,
+            Some(PositionElement::LeafValue { value }) => value,
+            None => "nothing".to_string(),
+        };
+        for (line, col, name) in [
+            (1, 0, "a"),
+            (1, 6, "b"),
+            (2, 0, "c"),
+            (2, 12, "e"),
+            (3, 0, "f"),
+        ] {
+            assert_eq!(at(line, col), name, "{line}:{col}");
+        }
+        assert_eq!(crate::position_is_on_key(&parsed, 1, 6), Some(true));
+        assert_eq!(crate::position_is_on_key(&parsed, 3, 0), Some(true));
+        let (inner, outer) = crate::leaf_at_position(&parsed, 2, 6).expect("on `d`");
+        assert_eq!(
+            (inner.pos.start.col, outer.map(|leaf| leaf.pos.start.col)),
+            (6, Some(0))
+        );
     }
 
     #[test]

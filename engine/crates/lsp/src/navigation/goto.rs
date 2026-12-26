@@ -10,6 +10,7 @@ use crate::lines::DocLines;
 use crate::paths::{logical_path_from_uri, parse_uri};
 use crate::{Backend, RuleCursorInfo};
 
+use super::rename::definition_span;
 use super::{cwt_ref_at, dedup_locations, locations_at, member_pos_in_block, resolve_file_ref};
 
 impl Backend {
@@ -23,33 +24,48 @@ impl Backend {
             Some(RuleCursorInfo {
                 hint: ReferenceHint::TypeRef { type_name, value },
                 ..
-            }) => Some((type_name, unquote(&value).to_string())),
-            _ => self.definition_key_at_cursor(uri, pos),
+            }) => Some((
+                cwtools_info::base_type_name(&type_name).to_string(),
+                unquote(&value).to_string(),
+            )),
+            _ => self.defined_name_at_cursor(uri, pos),
         }
     }
 
-    /// The instance whose own key is under the cursor, such as
-    /// `my_effect = { ... }` in `common/scripted_effects`. Its rule names the
-    /// type, not a reference to it, so the rules give no type hint there.
-    fn definition_key_at_cursor(
+    /// The instance whose definition gives its name under the cursor: as the key, as
+    /// `my_effect = { ... }` in `common/scripted_effects` does, or in a field, as
+    /// `id = my.1` of an event does. Its rule names the type or takes any word, not a
+    /// reference, so the rules give no type hint there.
+    fn defined_name_at_cursor(
         &self,
         uri: &str,
         pos: tower_lsp::lsp_types::Position,
     ) -> Option<(String, String)> {
-        let Some(PositionElement::Leaf { key, .. }) = self.element_at_cursor(uri, pos) else {
-            return None;
-        };
-        if key.is_empty() || self.cursor_on_key(uri, pos) != Some(true) {
-            return None;
-        }
+        let (ast, line, col) = self.ast_at_cursor(uri, pos)?;
+        let (leaf, parent) = cwtools_info::leaf_at_position(&ast, line, col)?;
+        let value = leaf.value_pos;
+        let on_key = (line, col) < (value.start.line, value.start.col);
+        let node = if on_key { leaf } else { parent? };
+        let ruleset = self.state.rules.read().ruleset.clone()?;
         let info = self.state.info_service.read();
         info.type_index
             .instances_in_file(uri)
             .into_iter()
-            .find(|(_, instance)| {
-                instance.name == key && instance.location.line == pos.line.saturating_add(1)
+            .filter(|(_, instance)| {
+                (instance.location.line, instance.location.col)
+                    == (node.pos.start.line, node.pos.start.col)
             })
-            .map(|(type_name, _)| (type_name.to_string(), key))
+            .find_map(|(type_name, instance)| {
+                let td = &ruleset.types[*ruleset.type_by_name().get(type_name)?];
+                let name =
+                    definition_span(&ast, Some(node), &self.state.string_table, td, instance)?;
+                let is_here = if on_key {
+                    td.name_field.is_none()
+                } else {
+                    name.end == value.end
+                };
+                is_here.then(|| (type_name.to_string(), instance.name.clone()))
+            })
     }
 
     async fn loc_ref_goto(

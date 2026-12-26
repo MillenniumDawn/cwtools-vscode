@@ -1951,3 +1951,350 @@ fn test_a_prefixed_sprite_written_in_full_is_found_and_renamed() {
         "{result}"
     );
 }
+
+const LISTED_AND_LINKED_RULES: &str = r#"
+types = {
+    type[idea] = { path = "game/common/ideas" }
+    type[technology] = { path = "game/common/technologies" }
+    type[project] = { path = "game/common/projects" }
+    type[scripted_effect] = { path = "game/common/scripted_effects" }
+}
+idea = { }
+technology = { }
+project = { }
+scripted_effect = { alias_name[effect] = alias_match_left[effect] }
+links = {
+    owner = { output_scope = country }
+    project = { from_data = yes prefix = project: data_source = <project> }
+    token = { from_data = yes prefix = token: data_source = <technology> data_source = <idea> }
+}
+scopes = { Country = { aliases = { country } } Project = { aliases = { project } } }
+alias[effect:add_ideas] = <idea>
+alias[effect:add_ideas] = { <idea> }
+alias[effect:complete_project] = scope[project]
+alias[effect:set_variable] = { scalar = variable_field }
+alias[effect:scope_field] = { alias_name[effect] = alias_match_left[effect] }
+alias[effect:add_progress] = float
+"#;
+
+/// Two names, each used in every way the rules allow, in one open and one closed
+/// file.
+fn listed_and_linked_files() -> Vec<(&'static str, String)> {
+    let uses = |effect: &str| {
+        format!(
+            "{effect} = {{\n\
+             \tadd_ideas = {{ other_idea my_idea \"my_idea\" }} # my_idea\n\
+             \tadd_ideas = my_idea\n\
+             \tset_variable = {{ x = token:my_idea }}\n\
+             \tcomplete_project = project:my_project\n\
+             \tproject:my_project = {{ add_progress = 1 }}\n\
+             \tcomplete_project = project:my_project_two\n\
+             }}\n"
+        )
+    };
+    vec![
+        (
+            "common/ideas/ideas.txt",
+            "my_idea = { }\nother_idea = { }\n".to_string(),
+        ),
+        (
+            "common/projects/projects.txt",
+            "my_project = { }\nmy_project_two = { }\n".to_string(),
+        ),
+        ("common/scripted_effects/open.txt", uses("open_effect")),
+        ("common/scripted_effects/closed.txt", uses("closed_effect")),
+    ]
+}
+
+/// The answer to `method` at the first `needle` of `file`, two characters in.
+fn at_listed_and_linked(file: &str, needle: &str, method: &str, mut params: Value) -> Value {
+    let files = listed_and_linked_files();
+    let files: Vec<(&str, &str)> = files.iter().map(|(path, text)| (*path, &**text)).collect();
+    let text = files.iter().find(|(path, _)| *path == file).unwrap().1;
+    let at = text.find(needle).expect("needle") + 2;
+    let line = text[..at].matches('\n').count();
+    let character = at - text[..at].rfind('\n').map_or(0, |newline| newline + 1);
+    params["position"] = json!({ "line": line, "character": character });
+    feature_request_once(
+        LISTED_AND_LINKED_RULES,
+        &files,
+        &[file, "common/scripted_effects/open.txt"],
+        json!({}),
+        file,
+        method,
+        params,
+    )
+}
+
+#[test]
+fn a_name_in_a_list_or_behind_a_prefix_is_renamed_from_everywhere() {
+    let files = listed_and_linked_files();
+    let files: Vec<(&str, &str)> = files.iter().map(|(path, text)| (*path, &**text)).collect();
+    let open = "common/scripted_effects/open.txt";
+    for (file, needle, name) in [
+        ("common/ideas/ideas.txt", "my_idea", "my_idea"),
+        (open, "my_idea \"", "my_idea"),
+        (open, "my_idea }\n", "my_idea"),
+        ("common/projects/projects.txt", "my_project", "my_project"),
+        (open, "my_project\n", "my_project"),
+        (open, "my_project = ", "my_project"),
+    ] {
+        let result = at_listed_and_linked(
+            file,
+            needle,
+            "textDocument/rename",
+            json!({ "newName": "new" }),
+        );
+        let rewritten = apply_rename_changes(&result, &files);
+        for (path, text) in &files {
+            // Every whole word but the one in the comment. A quoted name loses its
+            // quotes, because the replacement has none.
+            let expected: String = text
+                .split_inclusive('\n')
+                .map(|line| {
+                    let (code, comment) = line.split_at(line.find('#').unwrap_or(line.len()));
+                    let code = code
+                        .replace(&format!("\"{name}\""), "new")
+                        .replace(name, "new")
+                        .replace("new_two", &format!("{name}_two"));
+                    code + comment
+                })
+                .collect();
+            let actual = rewritten.get(*path).map_or(*text, |text| text);
+            assert_eq!(actual, expected, "from {needle:?} in {file}");
+        }
+    }
+}
+
+#[test]
+fn references_and_goto_cover_names_in_lists_and_behind_prefixes() {
+    let open = "common/scripted_effects/open.txt";
+    for (file, needle, uses) in [
+        ("common/ideas/ideas.txt", "my_idea", 8),
+        (open, "my_idea }\n", 8),
+        ("common/projects/projects.txt", "my_project", 4),
+        (open, "my_project = ", 4),
+    ] {
+        let params = json!({ "context": { "includeDeclaration": false } });
+        let result = at_listed_and_linked(file, needle, "textDocument/references", params);
+        assert_eq!(
+            result.as_array().map(Vec::len),
+            Some(uses),
+            "from {needle:?} in {file}: {result}"
+        );
+        let result = at_listed_and_linked(file, needle, "textDocument/definition", json!({}));
+        let definition = format!(
+            "{}.txt",
+            if needle.contains("idea") {
+                "ideas"
+            } else {
+                "projects"
+            }
+        );
+        assert!(
+            result.as_array().is_some_and(|found| found.len() == 1)
+                && result[0]["uri"]
+                    .as_str()
+                    .is_some_and(|uri| uri.ends_with(&definition))
+                && result[0]["range"]["start"]["line"] == 0,
+            "from {needle:?} in {file}: {result}"
+        );
+    }
+}
+
+const EVENT_AND_TRIGGER_RULES: &str = r#"
+types = {
+    type[event] = {
+        path = "game/events"
+        name_field = id
+        ## type_key_filter = country_event
+        subtype[country_event] = { }
+        ## type_key_filter = news_event
+        subtype[news_event] = { }
+    }
+    type[character] = { path = "game/common/characters" }
+    type[trait] = { path = "game/common/traits" }
+    type[building] = { path = "game/common/buildings" }
+    type[scripted_trigger] = { path = "game/common/scripted_triggers" }
+}
+links = { character = { output_scope = character from_data = yes data_source = <character> } }
+event = {
+    id = scalar
+    trigger = { alias_name[trigger] = alias_match_left[trigger] }
+    immediate = { alias_name[effect] = alias_match_left[effect] }
+}
+character = { name = scalar }
+trait = { }
+building = { }
+scripted_trigger = { alias_name[trigger] = alias_match_left[trigger] }
+alias[trigger:<scripted_trigger>] = bool
+alias[trigger:always] = bool
+alias[effect:country_event] = <event.country_event>
+alias[effect:country_event] = { id = <event.country_event> days = int }
+alias[effect:news_event] = { id = <event.news_event> }
+alias[effect:any_event] = <event>
+alias[effect:add_trait] = <trait>
+alias[effect:add_modifier] = { alias_name[modifier] = alias_match_left[modifier] }
+alias[modifier:<building>_max_level] = int
+alias[modifier:repair_<building>_speed] = int
+alias[effect:scope_field] = { alias_name[effect] = alias_match_left[effect] }
+"#;
+
+/// Each file with `|` before every place the name the test asks about stands,
+/// and the same files without the marks.
+fn assert_every_use_is_found(marked: &[(&str, &str)]) {
+    let files: Vec<(&str, String)> = marked
+        .iter()
+        .map(|(path, text)| (*path, text.replace('|', "")))
+        .collect();
+    let files: Vec<(&str, &str)> = files.iter().map(|(path, text)| (*path, &**text)).collect();
+    let mut uses = Vec::new();
+    for (path, text) in marked {
+        for (line, text) in text.lines().enumerate() {
+            for (nth, (at, _)) in text.match_indices('|').enumerate() {
+                uses.push((*path, line, at - nth));
+            }
+        }
+    }
+    uses.sort_unstable();
+    let positions = |found: &Value| {
+        let mut found: Vec<_> = found
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|place| {
+                let uri = place["uri"].as_str().unwrap();
+                let (path, _) = files.iter().find(|(path, _)| uri.ends_with(path)).unwrap();
+                let start = &place["range"]["start"];
+                (
+                    *path,
+                    start["line"].as_u64().unwrap() as usize,
+                    start["character"].as_u64().unwrap() as usize,
+                )
+            })
+            .collect();
+        found.sort_unstable();
+        found
+    };
+    // The cursor before the first letter, which on a line of several entries is
+    // also where the entry before it ends.
+    for &(path, line, character) in &uses {
+        let ask = |method: &str, mut params: Value| {
+            params["position"] = json!({ "line": line, "character": character });
+            feature_request_once(
+                EVENT_AND_TRIGGER_RULES,
+                &files,
+                &[path],
+                json!({}),
+                path,
+                method,
+                params,
+            )
+        };
+        let at = format!("{path}:{}:{}", line + 1, character + 1);
+        let offered =
+            json!([{ "uri": path, "range": ask("textDocument/prepareRename", json!({})) }]);
+        assert_eq!(
+            positions(&offered),
+            [(path, line, character)],
+            "offered at {at}"
+        );
+        let renamed = ask("textDocument/rename", json!({ "newName": "new.9" }));
+        let mut edits = Vec::new();
+        let changes = renamed["changes"].as_object();
+        for (uri, changes) in changes.unwrap_or_else(|| panic!("no edits at {at}: {renamed}")) {
+            for change in changes.as_array().unwrap() {
+                edits.push(json!({ "uri": uri, "range": change["range"] }));
+            }
+        }
+        assert_eq!(positions(&Value::Array(edits)), uses, "rename at {at}");
+        let found = ask(
+            "textDocument/references",
+            json!({ "context": { "includeDeclaration": false } }),
+        );
+        let found = positions(&found);
+        let missing: Vec<_> = uses.iter().filter(|at| !found.contains(at)).collect();
+        assert!(
+            // Every place but the definition.
+            found.len() + 1 == uses.len() && missing.len() == 1,
+            "references at {at}: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn an_event_is_found_from_its_id_and_from_every_kind_of_call() {
+    assert_every_use_is_found(&[
+        (
+            "events/a.txt",
+            "country_event = {\n\
+             \tid = |my.1\n\
+             \timmediate = { country_event = my.10 country_event = |my.1 }\n\
+             }\n\
+             country_event = {\n\
+             \tid = my.10\n\
+             \timmediate = { country_event = { id = |my.1 days = 2 } any_event = |my.1 }\n\
+             }\n",
+        ),
+        (
+            "events/b.txt",
+            "news_event = {\n\
+             \tid = other.1\n\
+             \timmediate = { my_general = { country_event = |my.1 } }\n\
+             }\n",
+        ),
+        ("common/characters/a.txt", "my_general = { name = a }\n"),
+    ]);
+}
+
+#[test]
+fn names_next_to_each_other_on_a_line_are_all_found() {
+    assert_every_use_is_found(&[
+        (
+            "common/scripted_triggers/a.txt",
+            "one = { always = yes }\n|two = { one = yes }\nthree = { always = yes |two = yes }\n",
+        ),
+        (
+            "events/a.txt",
+            "country_event = { id = my.1 trigger = { one = yes |two = yes three = no |two = no } }\n",
+        ),
+    ]);
+}
+
+#[test]
+fn names_inside_a_longer_key_are_found() {
+    assert_every_use_is_found(&[
+        (
+            "common/buildings/a.txt",
+            "|bunker = { }\nbunker_max_level_two = { }\n",
+        ),
+        (
+            "events/a.txt",
+            "country_event = {\n\
+             \tid = my.1\n\
+             \timmediate = {\n\
+             \t\tadd_modifier = { |bunker_max_level = 1 repair_|bunker_speed = 2 }\n\
+             \t\tadd_modifier = { bunker_max_level_two_max_level = 1 }\n\
+             \t}\n\
+             }\n",
+        ),
+    ]);
+}
+
+#[test]
+fn names_inside_a_characters_block_are_found() {
+    assert_every_use_is_found(&[
+        ("common/traits/a.txt", "|brave = { }\ncalm = { }\n"),
+        ("common/characters/a.txt", "my_general = { name = a }\n"),
+        (
+            "events/a.txt",
+            "country_event = {\n\
+             \tid = my.1\n\
+             \timmediate = {\n\
+             \t\tmy_general = { add_trait = calm add_trait = |brave }\n\
+             \t\tmy_general = { add_trait = |brave }\n\
+             \t}\n\
+             }\n",
+        ),
+    ]);
+}
