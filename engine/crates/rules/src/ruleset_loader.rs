@@ -2,8 +2,8 @@ use crate::post_process::post_process;
 #[cfg(test)]
 use crate::rules_converter::ast_to_ruleset;
 use crate::rules_converter::{
-    ast_to_ruleset_raw, validate_comment_directives, validate_root_alias_directives,
-    validate_rule_fields,
+    ast_to_ruleset_raw, validate_comment_directives, validate_option_names,
+    validate_root_alias_directives, validate_rule_fields,
 };
 use crate::rules_types::{CwtDefKind, CwtDefPosition, RuleSet};
 use cwtools_error_codes::{
@@ -310,7 +310,8 @@ fn load_cwt_file(
 }
 
 /// What a rules file gets wrong on its own, whatever the other files define: syntax, `##`
-/// directives, alias keys and fields it cannot read. The names it refers to need the merged ruleset, see
+/// directives, alias keys, fields it cannot read and misspelled options. The names it refers to
+/// need the merged ruleset, see
 /// [`validate_ruleset_references`](crate::config_validation::validate_ruleset_references).
 pub fn validate_rules_file(
     path: &Path,
@@ -325,6 +326,7 @@ pub fn validate_rules_file(
     errors.extend(validate_comment_directives(parsed, path));
     errors.extend(validate_root_alias_directives(parsed, table, path));
     errors.extend(validate_rule_fields(parsed, table, path));
+    errors.extend(validate_option_names(parsed, table, path));
     errors
 }
 
@@ -402,6 +404,7 @@ fn combine_file_rules(
 
     combined.reindex();
 
+    combined.name_uses = crate::config_validation::name_uses(&ref_candidates);
     errors.extend(crate::config_validation::resolve_reference_candidates(
         &ref_candidates,
         &combined,
@@ -685,6 +688,52 @@ thing = { second = any }
     }
 
     #[test]
+    fn a_file_checked_alone_has_the_same_name_problems_as_in_the_load() {
+        let tmp = tempfile::tempdir().unwrap();
+        for (name, rules) in [
+            (
+                "definitions.cwt",
+                "types = { type[focus] = { path = \"game/common\" subtype[joint] = { } } }\n\
+                 scopes = { Country = { } }\nvalues = { value[day] = { monday } }\n",
+            ),
+            (
+                "effects.cwt",
+                "alias[effect:set_flag] = value_set[flag]\nalias[efect:set_day] = value[day]\n",
+            ),
+            (
+                "focus.cwt",
+                "focus = {\n\ta = <focus.joint>\n\t## push_scope = country\n\
+                 \talias_name[effect] = value[flag]\n\tb = value[flga]\n}\n",
+            ),
+        ] {
+            std::fs::write(tmp.path().join(name), rules).unwrap();
+        }
+        let table = StringTable::new();
+        let (ruleset, errors) = load_ruleset_from_dir(tmp.path(), &table, ScanBudget::default());
+        let messages: Vec<_> = errors.iter().map(|e| e.message.as_str()).collect();
+        assert_eq!(
+            messages,
+            [
+                "no rule uses aliases of the category `efect`. Did you mean `effect`?",
+                "no rule fills the value set `flga`. Did you mean `flag`?",
+            ]
+        );
+
+        for name in ["definitions.cwt", "effects.cwt", "focus.cwt"] {
+            let path = tmp.path().join(name);
+            let ast = parse_string(&std::fs::read_to_string(&path).unwrap(), &table);
+            let alone = crate::config_validation::validate_ruleset_references(
+                &[(path.clone(), ast)],
+                &ruleset,
+                &table,
+            );
+            let describe = |e: &RuleParseError| (e.line, e.col, e.message.clone());
+            let loaded = errors.iter().filter(|e| e.file == path).map(describe);
+            assert!(alone.iter().map(describe).eq(loaded), "{name}: {alone:?}");
+        }
+    }
+
+    #[test]
     fn load_ruleset_from_dir_reports_unexpanded_single_alias() {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::write(
@@ -961,7 +1010,7 @@ mod malformed_alias_tests {
     fn ordinary_root_type_names_and_valid_aliases_still_load() {
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("valid.cwt");
-        std::fs::write(&file, "ordinary_type = { field = scalar }\nalias_type = { field = scalar }\nsingle_alias_type = { field = scalar }\nenums = { enum[names] = { foo } }\nalias[effect:enum[names]] = scalar\nalias[effect:name] = scalar\nsingle_alias[name] = scalar\n").unwrap();
+        std::fs::write(&file, "ordinary_type = { alias_name[effect] = alias_match_left[effect] }\nalias_type = { field = scalar }\nsingle_alias_type = { field = scalar }\nenums = { enum[names] = { foo } }\nalias[effect:enum[names]] = scalar\nalias[effect:name] = scalar\nsingle_alias[name] = scalar\n").unwrap();
         let (rules, errors) =
             load_ruleset_from_file(&file, &StringTable::new(), ScanBudget::default()).unwrap();
         assert!(errors.is_empty(), "{errors:?}");
