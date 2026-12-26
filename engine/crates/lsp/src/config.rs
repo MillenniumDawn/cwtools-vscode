@@ -9,10 +9,12 @@ use serde_json::Value;
 use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::*;
 
+use cwtools_error_codes::ErrorSeverity;
 use cwtools_info::path_matcher;
 use cwtools_rules::rules_types::RuleSet;
-use cwtools_rules::ruleset_loader::load_ruleset_from_dir;
+use cwtools_rules::ruleset_loader::{RuleParseError, load_ruleset_from_dir};
 use cwtools_validation::build_scope_registry_arc;
+use cwtools_validation::inline_ignore::{extract_inline_ignored_codes, inline_suppressed};
 
 use crate::Backend;
 use crate::cache_purge::purge_caches;
@@ -231,6 +233,30 @@ fn locale_tag(params: &InitializeParams) -> Option<&str> {
             .and_then(|opts| opts.get("locale"))
             .and_then(|v| v.as_str())
     })
+}
+
+/// Drops the problems that a `# cwtools-ignore` comment on their line covers.
+fn drop_inline_suppressed(problems: Vec<RuleParseError>) -> Vec<RuleParseError> {
+    let mut ignored = std::collections::HashMap::new();
+    problems
+        .into_iter()
+        .filter(|problem| {
+            let codes = ignored.entry(problem.file.clone()).or_insert_with(|| {
+                cwtools_file_manager::read_text(&problem.file)
+                    .map(|text| extract_inline_ignored_codes(&text))
+                    .unwrap_or_default()
+            });
+            !inline_suppressed(codes, problem.line, problem.code)
+        })
+        .collect()
+}
+
+fn message_type(severity: ErrorSeverity) -> MessageType {
+    match severity {
+        ErrorSeverity::Error => MessageType::ERROR,
+        ErrorSeverity::Warning => MessageType::WARNING,
+        ErrorSeverity::Information | ErrorSeverity::Hint => MessageType::INFO,
+    }
 }
 
 /// The user-visible `reloadrulesconfig` status. The client toasts this string verbatim,
@@ -794,8 +820,11 @@ impl Backend {
         }
         let dir = cache_path.to_path_buf();
         let table = self.state.string_table.clone();
-        let loaded =
-            tokio::task::spawn_blocking(move || load_ruleset_from_dir(&dir, &table, budget)).await;
+        let loaded = tokio::task::spawn_blocking(move || {
+            let (ruleset, problems) = load_ruleset_from_dir(&dir, &table, budget);
+            (ruleset, drop_inline_suppressed(problems))
+        })
+        .await;
         let (combined_ruleset, parse_errors) = match loaded {
             Ok(result) => result,
             Err(error) => {
@@ -823,15 +852,16 @@ impl Backend {
         if handshake_complete {
             for err in &parse_errors {
                 self.client
-                    .log_message(MessageType::ERROR, err.to_string())
+                    .log_message(message_type(err.severity), err.to_string())
                     .await;
             }
         } else {
-            self.state.deferred_rules_messages.lock().extend(
-                parse_errors
-                    .iter()
-                    .map(|err| crate::DeferredRulesMessage::Log(err.to_string())),
-            );
+            self.state
+                .deferred_rules_messages
+                .lock()
+                .extend(parse_errors.iter().map(|err| {
+                    crate::DeferredRulesMessage::Log(message_type(err.severity), err.to_string())
+                }));
         }
         let mut diags_by_file: std::collections::HashMap<String, Vec<Diagnostic>> =
             std::collections::HashMap::new();
@@ -849,19 +879,18 @@ impl Backend {
         for diags in diags_by_file.values_mut() {
             crate::validate::truncate_diagnostics(diags, &crate::lines::DocLines::none());
         }
-        let mut to_publish: Vec<(String, Vec<Diagnostic>)> = diags_by_file.into_iter().collect();
+        let mut to_publish: Vec<(String, Vec<Diagnostic>)> =
+            diags_by_file.clone().into_iter().collect();
         {
-            let current: std::collections::HashSet<String> =
-                to_publish.iter().map(|(uri, _)| uri.clone()).collect();
-            let mut previous = self.state.published_rule_uris.lock();
+            let mut current = self.state.rule_diagnostics.lock();
+            let previous = std::mem::replace(&mut *current, diags_by_file);
             let open = self.state.documents.lock();
             to_publish.extend(
                 previous
-                    .difference(&current)
-                    .filter(|uri| !open.contains_key(*uri))
-                    .map(|uri| (uri.clone(), Vec::new())),
+                    .into_keys()
+                    .filter(|uri| !current.contains_key(uri) && !open.contains_key(uri))
+                    .map(|uri| (uri, Vec::new())),
             );
-            *previous = current;
         }
 
         // Dropped on the floor before `initialized`, so park them for the handshake to
@@ -878,13 +907,18 @@ impl Backend {
                 .lock()
                 .extend(to_publish);
         }
-        if let Some(first) = parse_errors.first() {
+        // Most users only load the rules, so a mere warning in them stays out of the toast.
+        let errors: Vec<_> = parse_errors
+            .iter()
+            .filter(|err| err.severity == ErrorSeverity::Error)
+            .collect();
+        if let Some(first) = errors.first() {
             let summary = format!(
                 "CWTools: {} rules-config error(s), first: {first}",
-                parse_errors.len()
+                errors.len()
             );
             let dedupe_key = {
-                let mut errs: Vec<String> = parse_errors.iter().map(|e| e.to_string()).collect();
+                let mut errs: Vec<String> = errors.iter().map(|e| e.to_string()).collect();
                 errs.sort_unstable();
                 errs.join("\n")
             };

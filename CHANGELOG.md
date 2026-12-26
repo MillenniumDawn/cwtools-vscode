@@ -4,6 +4,9 @@
 * The commands inside a base-game localisation text are no longer checked where a mod uses the text (CW226, CW260, CW266, CW283). A mod cannot fix them. The editor checked them, `cwtools validate --vanilla` only did on its first run, so the results changed once the base game was cached.
 * Checking a whole mod is about 9% faster on Millennium Dawn, with the same results.
 * Code examples in hover texts keep their indentation.
+* The Problems panel keeps the problems of a `.cwt` rules file when you open or close it. Opening one used to hide problems in `##` comments and alias names, so a mistake in them never showed while you were writing the rule, and closing it hid the rest. (#1907)
+* A warning in the rules no longer raises the "rules-config error(s)" message at startup. It is still listed in the Problems panel and in the log. (#1907)
+* `cwtools rules` and the startup check of the editor respect a `# cwtools-ignore` comment in a `.cwt` file, as `cwtools validate` does. (#1907)
 
 ### 4.2.2
 

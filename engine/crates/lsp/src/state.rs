@@ -471,7 +471,9 @@ pub(crate) struct DocumentState {
     /// Document open/change refusals already warned about, keyed by URI and reason, so one
     /// refusal toasts once (#1137). An entry is dropped when the URI is admitted or closed.
     pub(crate) document_refusal_toasts: parking_lot::Mutex<HashSet<(String, &'static str)>>,
-    pub(crate) published_rule_uris: parking_lot::Mutex<HashSet<String>>,
+    /// What the last rules load found wrong, by file. An open file shows its live lint instead,
+    /// and gets these back when it closes.
+    pub(crate) rule_diagnostics: parking_lot::Mutex<HashMap<String, Vec<Diagnostic>>>,
     pub(crate) published_loc_uris: parking_lot::Mutex<HashSet<String>>,
     pub(crate) edit_generation: AtomicU64,
     /// Case-folded content hashes, not `StringId`s: a token interned into a
@@ -1881,7 +1883,7 @@ pub(crate) struct AstSnapshot {
 
 /// A user-visible rules-load message parked until `initialized` (#98): `Log`
 pub(crate) enum DeferredRulesMessage {
-    Log(String),
+    Log(MessageType, String),
     Toast(String),
 }
 
@@ -2313,7 +2315,7 @@ impl DocumentState {
             last_rules_toast: parking_lot::Mutex::new(None),
             format_refusal_toasts: parking_lot::Mutex::new(HashSet::new()),
             document_refusal_toasts: parking_lot::Mutex::new(HashSet::new()),
-            published_rule_uris: parking_lot::Mutex::new(HashSet::new()),
+            rule_diagnostics: parking_lot::Mutex::new(HashMap::new()),
             published_loc_uris: parking_lot::Mutex::new(HashSet::new()),
             edit_generation: AtomicU64::new(0),
             doc_tokens: parking_lot::RwLock::new(HashMap::new()),
