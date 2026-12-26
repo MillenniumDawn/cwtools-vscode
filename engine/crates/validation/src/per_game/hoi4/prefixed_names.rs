@@ -11,7 +11,8 @@ use rustc_hash::FxHashSet;
 
 use crate::common::{key_token_end, starts_with_ci};
 use crate::ctx::ValidationCtx;
-use crate::rule_core::{may_be_set, missing_instance_error, unknown_target};
+use crate::rule_core::variable_target::unknown_target;
+use crate::rule_core::{may_be_set, missing_instance_error};
 use crate::{ValidationError, error_codes};
 
 #[derive(Clone, Copy)]

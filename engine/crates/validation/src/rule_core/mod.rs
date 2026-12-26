@@ -1,10 +1,11 @@
 mod alias;
 mod children;
+mod definitions;
 mod leaf;
 mod matching;
 mod subtype_merge;
 mod suggest;
-mod variable_target;
+pub(crate) mod variable_target;
 
 pub(crate) use alias::{alias_overloads, alias_overloads_with_confidence};
 pub(crate) use children::{math_clause_rules, rule_right_is_math_expr};
@@ -17,7 +18,6 @@ pub(crate) use matching::{
 pub(crate) use subtype_merge::{
     flattened_subtype_rules, merged_rules_for_type, validate_with_type,
 };
-pub(crate) use variable_target::unknown_target;
 
 #[cfg(test)]
 mod tests {
