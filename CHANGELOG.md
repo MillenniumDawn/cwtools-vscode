@@ -36,6 +36,8 @@
 * HOI4: warn about a name that nothing defines (CW504), such as a misspelled `slot = polticial_advisor` or `division_template = "Armored Divison"`. This covers MIO traits, division templates, equipment variants, fonts, advisor and idea slots, cosmetic tags, game rule options, building tags, AI roles, and the sides and ranges of a balance of power. Most warnings offer the closest name as a quick fix. This needs the base game loaded.
 * HOI4: report decisions under a category that does not exist, such as a misspelled `GER_econmy_category = { ... }` in `common/decisions` (CW500). Every decision needs a category from `common/decisions/categories`. This needs the base game loaded.
 * HOI4: warn about a block for a country tag that does not exist in `common/countries/colors.txt`, `portraits`, `common/names`, `common/units/names` and the icon lists of the equipment designer (CW292). This needs the base game loaded.
+* Completion in an empty file, or between two blocks, lists the words the game reads there, such as `characters`, `technologies` or `country_event`, and in a decisions file the names of the categories. It used to list names from the rules, such as `decision`, or the fields of the block above.
+* Completion fits the block you are typing in, even while a brace or a quote is still open and right after `=`. It used to go by the file as it was before the last edits, so it often listed unrelated names.
 
 ### 4.2.2
 

@@ -166,11 +166,10 @@ pub fn prepare_context_items(
     built_dropped: usize,
     token: &str,
     ast_clean: bool,
-    ast_current: bool,
     complete_threshold: usize,
     cap: usize,
 ) -> (Vec<CompletionItem>, bool, &'static str) {
-    if built_dropped == 0 && ast_clean && ast_current && items.len() <= complete_threshold {
+    if built_dropped == 0 && ast_clean && items.len() <= complete_threshold {
         return (items, false, "complete");
     }
     let (items, _) = filter_and_cap(items, token, cap);
@@ -263,26 +262,18 @@ mod tests {
     }
 
     #[test]
-    fn prepare_context_items_marks_small_current_clean_list_complete() {
+    fn prepare_context_items_marks_small_clean_list_complete() {
         let items = vec![item("a"), item("b")];
-        let (out, incomplete, strategy) = prepare_context_items(items, 0, "a", true, true, 10, 10);
+        let (out, incomplete, strategy) = prepare_context_items(items, 0, "a", true, 10, 10);
         assert!(!incomplete);
         assert_eq!(strategy, "complete");
         assert_eq!(out.len(), 2);
     }
 
     #[test]
-    fn prepare_context_items_marks_small_stale_list_incomplete() {
-        let items = vec![item("a")];
-        let (_, incomplete, strategy) = prepare_context_items(items, 0, "a", true, false, 10, 10);
-        assert!(incomplete);
-        assert_eq!(strategy, "filtered");
-    }
-
-    #[test]
     fn prepare_context_items_marks_dirty_list_incomplete() {
         let items = vec![item("a")];
-        let (_, incomplete, strategy) = prepare_context_items(items, 0, "a", false, true, 10, 10);
+        let (_, incomplete, strategy) = prepare_context_items(items, 0, "a", false, 10, 10);
         assert!(incomplete);
         assert_eq!(strategy, "filtered");
     }
@@ -290,7 +281,7 @@ mod tests {
     #[test]
     fn prepare_context_items_filters_and_caps_large_list() {
         let items = (0..20).map(|i| item(&format!("a{i}"))).collect();
-        let (out, incomplete, strategy) = prepare_context_items(items, 0, "a", true, true, 5, 3);
+        let (out, incomplete, strategy) = prepare_context_items(items, 0, "a", true, 5, 3);
         assert!(incomplete);
         assert_eq!(strategy, "filtered");
         assert_eq!(out.len(), 3);

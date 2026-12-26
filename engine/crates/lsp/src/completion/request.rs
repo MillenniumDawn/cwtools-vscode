@@ -358,7 +358,7 @@ impl Backend {
 
         let t_ast = Instant::now();
         let mut ast_source = AstSource::None;
-        let effective_ast: Option<Arc<ParsedFile>> = self.ast_snapshot_for(&uri).map(|snapshot| {
+        let effective_ast: Option<Arc<ParsedFile>> = self.ast_snapshot(&uri).map(|snapshot| {
             ast_source = snapshot.source;
             snapshot.ast
         });
@@ -394,7 +394,19 @@ impl Backend {
                     timings.rules = t_rules.elapsed();
                     let t_build = Instant::now();
                     let items = match rctx_opt {
-                        None => Some((root_type_snippets(rs, &logical_path), 0, false)),
+                        None => root_type_snippets(
+                            rs,
+                            &info_guard,
+                            &self.state.string_table,
+                            &ast,
+                            &logical_path,
+                            (lsp_line, lsp_col),
+                            &token,
+                        )
+                        .map(|(items, dropped)| {
+                            let nothing_fits = items.is_empty();
+                            (items, dropped, nothing_fits)
+                        }),
                         Some(rctx) => {
                             let ((items, built_dropped), resolved_value_pos) = if rctx
                                 .leaf
@@ -511,7 +523,6 @@ impl Backend {
                     built_dropped,
                     &token,
                     context_is_clean,
-                    ast_source.is_current(),
                     CONTEXT_COMPLETE_THRESHOLD,
                     CONTEXT_CAP,
                 );
@@ -531,8 +542,8 @@ impl Backend {
                 })));
             }
             // A concretely matched value position with no items must not fall back to the
-            // flat variable dump (the #74/#75/#79 bug); key positions and unresolved
-            // contexts still fall back.
+            // flat variable dump (the #74/#75/#79 bug), nor must one that only takes blocks.
+            // Key positions and unresolved contexts still fall back.
             if resolved_value_pos {
                 timings.log(0, "none", "none", ast_source.as_str());
                 return Ok(None);

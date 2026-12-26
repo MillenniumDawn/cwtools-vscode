@@ -7,8 +7,26 @@ pub(crate) fn generate_node_snippet(
     child_rules: &[(RuleType, cwtools_rules::rules_types::Options)],
     ruleset: &RuleSet,
 ) -> String {
+    node_snippet(key, 1, child_rules, ruleset)
+}
+
+/// A block whose key is a name still to be made up, so `placeholder` is typed over first.
+pub(super) fn generate_named_snippet(
+    placeholder: &str,
+    child_rules: &[(RuleType, cwtools_rules::rules_types::Options)],
+    ruleset: &RuleSet,
+) -> String {
+    let key = format!("${{1:{placeholder}}}");
+    node_snippet(&key, 2, child_rules, ruleset)
+}
+
+fn node_snippet(
+    key: &str,
+    mut tab_stop: u32,
+    child_rules: &[(RuleType, cwtools_rules::rules_types::Options)],
+    ruleset: &RuleSet,
+) -> String {
     let mut required_parts: Vec<String> = Vec::new();
-    let mut tab_stop = 1u32;
 
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
 

@@ -412,17 +412,9 @@ impl Backend {
         });
     }
 
-    pub(crate) fn ast_snapshot_for(&self, uri: &str) -> Option<AstSnapshot> {
-        self.ast_snapshot(uri, true)
-    }
-
-    /// `allow_stale` hands back the AST of the last validated version when the current
-    /// text does not parse cleanly. Completion wants that, since text being typed is
-    /// often malformed. A clean parse still wins, because the older tree lacks any
-    /// block opened since (#1794). Everything else maps positions with the current
-    /// text, so it needs the tree of that same text.
-    fn ast_snapshot(&self, uri: &str, allow_stale: bool) -> Option<AstSnapshot> {
-        let (text, version, stored) = {
+    /// The tree of the document's current text, and where it comes from.
+    pub(crate) fn ast_snapshot(&self, uri: &str) -> Option<AstSnapshot> {
+        let (text, version) = {
             let docs = self.state.documents.lock();
             let doc = docs.get(uri)?;
             if let Some(ast) = &doc.ast
@@ -433,20 +425,10 @@ impl Backend {
                     source: AstSource::StoredCurrent,
                 });
             }
-            (doc.text.clone(), doc.version, doc.ast.clone())
+            (doc.text.clone(), doc.version)
         };
-        let fresh = self.parse_current(uri, version, &text);
-        if allow_stale
-            && !fresh.errors.is_empty()
-            && let Some(ast) = stored
-        {
-            return Some(AstSnapshot {
-                ast,
-                source: AstSource::StoredStale,
-            });
-        }
         Some(AstSnapshot {
-            ast: fresh,
+            ast: self.parse_current(uri, version, &text),
             source: AstSource::FreshParse,
         })
     }
@@ -473,7 +455,7 @@ impl Backend {
     /// under new positions resolves the wrong element, and semantic tokens built
     /// from one are cached against the new text until the next edit.
     pub(crate) fn ast_for(&self, uri: &str) -> Option<Arc<ParsedFile>> {
-        self.ast_snapshot(uri, false).map(|snapshot| snapshot.ast)
+        self.ast_snapshot(uri).map(|snapshot| snapshot.ast)
     }
 
     pub(crate) fn element_at_cursor(
