@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Completion offers the `@` constants of the open file with their values, after `@` and wherever a number can stand, such as after `cost = `. It used to offer none there, or only those of other files, which the game does not read. Stellaris also gets the shared ones from `common/scripted_variables`. (#1934)
+* Hover on a value such as `cost = @focus_cost` shows what the constant is set to. (#1934)
 * Completion treats a name with a dot, colon, dash, slash or `@` as one name. After `country_event = { id = belarus_LTB.` it lists the events of that namespace instead of 1,000 events of other files, and picking one no longer adds it behind the text that is already there. The same goes for event texts, `global.` variables and arrays, `mio:` names, names such as `GER_hans-peter_von_kirchbach`, constants such as `@my_const`, and file paths. A decimal such as `0.` no longer opens a list. (#1899)
 * Completion offers a variable that is only set as `ROOT.my_var` by its own name, so it also completes after `THIS.` or a country tag. (#1899)
 * Completion offers variables and arrays in the short forms, such as `check_variable = { treasury > 5 }`, `set_variable = { treasury = 5 }`, `add_to_array = { members = THIS }` and `random_list = { my_chance = { ... } }`. It used to list only `var`, `value` and `tooltip` there. Some Hearts of Iron IV effects need the next rules update as well. (#1902)

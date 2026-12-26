@@ -370,8 +370,16 @@ impl Backend {
         });
         timings.ast = t_ast.elapsed();
         let mut context_is_clean = false;
+        let constants = |ast: &_, info: &_| {
+            super::constant_items(ast, &self.state.string_table, info, &language)
+        };
         let context_items: Option<(Vec<CompletionItem>, usize, bool)> =
             match (effective_ast, ruleset_arc.as_ref()) {
+                // Only a constant starts with `@`.
+                (Some(ast), _) if token.starts_with('@') => {
+                    let info = self.state.info_service.read();
+                    Some((constants(&ast, &info), 0, true))
+                }
                 (Some(ast), Some(rs)) => {
                     if is_stale() {
                         timings.log(0, "none", "none", ast_source.as_str());
@@ -442,6 +450,7 @@ impl Backend {
                                                 modifier_keys: &modifier_keys_arc,
                                                 modifier_scopes: &modifier_scopes_arc,
                                                 loc_keys: &loc_keys,
+                                                constants: &constants(&ast, &info_guard),
                                             },
                                             rctx.scope.as_ref().map(|s| s.current()),
                                             &token,
@@ -479,6 +488,7 @@ impl Backend {
                                             modifier_keys: &modifier_keys_arc,
                                             modifier_scopes: &modifier_scopes_arc,
                                             loc_keys: &loc_keys,
+                                            constants: &constants(&ast, &info_guard),
                                         },
                                         rctx.scope.as_ref().map(|s| s.current()),
                                         &token,
@@ -962,8 +972,7 @@ mod tests {
             );
             let pictures = names(["gfx/flags/big one.dds", "gfx/flags/bigger.dds", "gfx/x.dds"]);
             index.file_index.add_paths(pictures);
-            let mut variables = names(["ROOT.treasury", "global.treasury", "GER_two-plus-four"]);
-            variables.push("@cap".to_string());
+            let variables = names(["ROOT.treasury", "global.treasury", "GER_two-plus-four"]);
             info.variable_counts = variables.into_iter().map(|name| (name, 1)).collect();
         }
         let texts = ["armenia.1.t", "belarus.1.d", "belarus.1.t"];
@@ -990,11 +999,69 @@ mod tests {
                 "check = { FRA.trea| > 5 }",
                 &["check = { FRA.treasury > 5 }"],
             ),
-            ("amount = @c|", &["amount = @cap"]),
             ("amount = 0.|", &[]),
         ] {
             assert_eq!(completed_lines(&backend, tmp.path(), line), want, "{line}");
         }
+    }
+
+    #[test]
+    fn a_constant_completes_where_a_number_can_stand_in_the_file_that_defines_it() {
+        let tmp = tempfile::TempDir::new().expect("tmpdir");
+        let ws_uri = Url::from_file_path(tmp.path())
+            .expect("workspace url")
+            .to_string();
+        let backend = crate::testing::test_backend();
+        backend.state.config.write().workspace_prefix =
+            Some(crate::paths::workspace_prefix_of(&ws_uri));
+        let rules_text = "types = {\n\ttype[idea] = {\n\t\tpath = \"common/ideas\"\n\t}\n}\n\
+            idea = {\n\
+            \tcost = int\n\
+            \tfactor = float\n\
+            \tshare = percentage_field\n\
+            \tamount = variable_field\n\
+            \tweight = value_field\n\
+            \tactive = bool\n\
+            \tname = scalar\n\
+            }\n";
+        let table = &backend.state.string_table;
+        let rules =
+            cwtools_rules::rules_converter::ast_to_ruleset(&parse_string(rules_text, table), table);
+        for (path, constant) in [
+            ("common/ideas/other.txt", "@other = 7"),
+            ("common/scripted_variables/shared.txt", "@shared = 9"),
+        ] {
+            let file = parse_string(constant, table);
+            let mut info = backend.state.info_service.write();
+            info.index_file_with_path(&format!("{ws_uri}/{path}"), &file, table, &rules, path);
+        }
+        backend.state.rules.write().ruleset = Some(Arc::new(rules));
+        let complete = |language: &str, line: &str| {
+            backend.state.config.write().language = language.to_string();
+            completed_lines(&backend, tmp.path(), &format!("@cap = 5 {line}"))
+        };
+
+        for key in ["cost", "factor", "share", "amount"] {
+            for typed in ["", "@", "@c", "ca"] {
+                let line = format!("{key} = {typed}|");
+                let want = [format!("@cap = 5 {key} = @cap")];
+                assert_eq!(complete("hoi4", &line), want, "{line}");
+            }
+        }
+        let weight = complete("hoi4", "weight = |");
+        assert!(weight.contains(&"@cap = 5 weight = @cap".to_string()));
+        assert_eq!(
+            complete("hoi4", "active = |"),
+            ["@cap = 5 active = no", "@cap = 5 active = yes"]
+        );
+        assert!(complete("hoi4", "name = |").is_empty());
+        assert!(complete("hoi4", "cost = @oth|").is_empty());
+
+        assert_eq!(
+            complete("stellaris", "cost = |"),
+            ["@cap = 5 cost = @cap", "@cap = 5 cost = @shared"]
+        );
+        assert!(complete("stellaris", "cost = @oth|").is_empty());
     }
 
     const IDEA_RULES: &str = "types = {\n    type[idea] = {\n        path = \"common/ideas\"\n    }\n}\n\

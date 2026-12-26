@@ -8,8 +8,8 @@ mod scope_names;
 mod snippets;
 
 pub(crate) use builders::{
-    BuildFilter, apply_label_details, completions_from_rules_with, root_type_snippets,
-    value_rules_need_loc_keys, variable_names,
+    BuildFilter, apply_label_details, completions_from_rules_with, constant_items,
+    root_type_snippets, value_rules_need_loc_keys, variable_names,
 };
 pub use builders::{
     ValueCompletionSets, completions_from_rules, expanded_modifier_scopes, value_completions,
@@ -788,6 +788,7 @@ mod tests {
                 modifier_keys: &HashSet::new(),
                 modifier_scopes: &Default::default(),
                 loc_keys: &HashSet::new(),
+                constants: &[],
             },
             None,
             "",

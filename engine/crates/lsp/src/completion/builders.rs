@@ -12,6 +12,7 @@ use cwtools_info::InfoService;
 use cwtools_rules::rules_types::{
     NewField, PatternKind, RootRule, RuleSet, RuleType, SubTypeDefinition, TypeType, ValueType,
 };
+use cwtools_string_table::string_table::StringTable;
 use cwtools_validation::scope_matches_required;
 
 use super::filter::{after_scope, is_global, item_rank_key, kind_prefix, rank_key};
@@ -342,6 +343,42 @@ fn readable_variables<'a>(
             .min();
         &name[..placeholder.unwrap_or(name.len())]
     }))
+}
+
+/// The `@` constants that the script `ast` can use, with their values.
+pub(crate) fn constant_items(
+    ast: &cwtools_parser::ast::ParsedFile,
+    table: &StringTable,
+    info: &InfoService,
+    language: &str,
+) -> Vec<CompletionItem> {
+    let mut seen = HashSet::new();
+    crate::constants::usable_constants(ast, table, info, language)
+        .filter(|(name, _)| seen.insert(name.clone()))
+        .map(|(name, value)| CompletionItem {
+            // Few and close at hand, so ahead of the names of the whole mod.
+            sort_text: Some(format!("0_{name}")),
+            label: name,
+            kind: Some(CompletionItemKind::CONSTANT),
+            detail: value,
+            ..Default::default()
+        })
+        .collect()
+}
+
+/// Whether a number can stand in `field`, and so a constant.
+fn takes_a_number(field: &NewField) -> bool {
+    matches!(
+        field,
+        NewField::ValueField(
+            ValueType::Float { .. }
+                | ValueType::Int { .. }
+                | ValueType::Percent
+                | ValueType::MathExpr
+        ) | NewField::VariableField { .. }
+            | NewField::ValueScopeField { .. }
+            | NewField::ValueScopeMarkerField { .. }
+    )
 }
 
 /// The names that a `value[namespace]` field takes, or a `value_set[namespace]` one if `sets`.
@@ -1375,6 +1412,8 @@ pub struct ValueCompletionSets<'a> {
     pub modifier_keys: &'a HashSet<String>,
     pub modifier_scopes: &'a ModifierScopes,
     pub loc_keys: &'a HashSet<String>,
+    /// The `@` constants of the open file, for a field that takes a number.
+    pub constants: &'a [CompletionItem],
 }
 
 pub(crate) fn value_rules_need_loc_keys(
@@ -1746,6 +1785,9 @@ fn value_completions_with<'a>(
         }
         if opts.value_required_quotes {
             quote_values(&mut items[start..]);
+        }
+        if takes_a_number(right) {
+            items.extend_from_slice(sets.constants);
         }
     }
 
@@ -2153,6 +2195,7 @@ mod resolve_data_tests {
                     modifier_keys: &HashSet::new(),
                     modifier_scopes: &Default::default(),
                     loc_keys: &HashSet::new(),
+                    constants: &[],
                 },
                 None,
                 "",
@@ -2191,6 +2234,7 @@ mod resolve_data_tests {
                 modifier_keys: &HashSet::new(),
                 modifier_scopes: &Default::default(),
                 loc_keys: &loc_keys,
+                constants: &[],
             },
             None,
             "",
@@ -2222,6 +2266,7 @@ mod resolve_data_tests {
                 modifier_keys: &HashSet::new(),
                 modifier_scopes: &Default::default(),
                 loc_keys: &loc_keys,
+                constants: &[],
             },
             None,
             "focus",
@@ -2646,6 +2691,7 @@ mod resolve_data_tests {
                     modifier_keys: &HashSet::new(),
                     modifier_scopes: &HashMap::new(),
                     loc_keys: &HashSet::new(),
+                    constants: &[],
                 },
                 None,
                 "",
@@ -2702,6 +2748,7 @@ mod resolve_data_tests {
                 modifier_keys: &HashSet::new(),
                 modifier_scopes: &HashMap::new(),
                 loc_keys: &HashSet::new(),
+                constants: &[],
             },
             None,
             token,
@@ -3030,6 +3077,7 @@ mod cap_tests {
             modifier_keys: &modifier_keys,
             modifier_scopes: &modifier_scopes,
             loc_keys: &loc_keys,
+            constants: &[],
         };
         assert_same_answer(
             value_completions(rules, ruleset, info, None, "hoi4", sets, None, token),
@@ -3070,6 +3118,19 @@ mod cap_tests {
         "zzz_none",
         "eff_",
     ];
+
+    #[test]
+    fn a_constant_shows_its_value() {
+        let table = StringTable::new();
+        let text = "@cap = 5\nidea = {\n\t@inner = 0.25\n}\n";
+        let ast = cwtools_parser::parser::parse_string(text, &table);
+        let items = constant_items(&ast, &table, &InfoService::new(), "hoi4");
+        let values: Vec<_> = items
+            .iter()
+            .map(|item| (item.label.as_str(), item.detail.as_deref()))
+            .collect();
+        assert_eq!(values, [("@cap", Some("5")), ("@inner", Some("0.25"))]);
+    }
 
     #[test]
     fn value_set_answers_match_around_and_past_the_cap() {
@@ -3136,6 +3197,7 @@ mod cap_tests {
             modifier_keys: &cwtools_validation::build_modifier_keys(&ruleset, &info.type_index),
             modifier_scopes: &expanded_modifier_scopes(&ruleset, &info.type_index),
             loc_keys: &HashSet::new(),
+            constants: &[],
         };
 
         let values = |field| {
@@ -3204,6 +3266,7 @@ mod cap_tests {
             modifier_keys: &HashSet::new(),
             modifier_scopes: &Default::default(),
             loc_keys: &HashSet::new(),
+            constants: &[],
         };
         let built = value_completions(&rules, &RuleSet::new(), &info, None, "hoi4", sets, None, "");
         let (offered, _) = respond(built, "");
@@ -3223,6 +3286,7 @@ mod cap_tests {
                 modifier_keys: &HashSet::new(),
                 modifier_scopes: &Default::default(),
                 loc_keys: &HashSet::new(),
+                constants: &[],
             };
             value_completions(rules, &RuleSet::new(), &info, None, "hoi4", sets, None, "").1
         };

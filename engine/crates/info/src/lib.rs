@@ -180,12 +180,6 @@ pub struct FileInfo {
     pub export_instance_names: HashSet<String>,
 }
 
-/// Whether a namespace of `defined_variables_ns` holds variables or `@` constants. The others hold
-/// the rest of the names a file defines for a `value[...]` rule, such as MIO trait tokens.
-fn is_variable_namespace(namespace: &str) -> bool {
-    matches!(namespace, "variable" | "@")
-}
-
 /// One definition of a variable, as `find_variable_definitions` answers it:
 /// the file and where in it. The value stays in that file's
 /// `defined_variables_ns`, so it is stored once; `variable_values` reads it
@@ -566,9 +560,6 @@ impl InfoService {
         let uri_arc: Arc<str> = Arc::from(uri);
         for (ns, vars) in &info.defined_variables_ns {
             for v in vars {
-                if is_variable_namespace(ns) {
-                    *self.variable_counts.entry(v.name.clone()).or_insert(0) += 1;
-                }
                 self.variable_defs
                     .entry(v.name.to_ascii_lowercase())
                     .or_default()
@@ -577,6 +568,7 @@ impl InfoService {
                         location: v.location,
                     });
                 if ns == "variable" {
+                    *self.variable_counts.entry(v.name.clone()).or_insert(0) += 1;
                     Arc::make_mut(&mut self.type_index)
                         .var_index
                         .add_name(&v.name);
@@ -824,14 +816,6 @@ impl InfoService {
             let mut cleared_defs: HashSet<String> = HashSet::new();
             for (ns, vars) in &info.defined_variables_ns {
                 for v in vars {
-                    if is_variable_namespace(ns)
-                        && let Some(count) = self.variable_counts.get_mut(&v.name)
-                    {
-                        *count -= 1;
-                        if *count == 0 {
-                            self.variable_counts.remove(&v.name);
-                        }
-                    }
                     let lower = v.name.to_ascii_lowercase();
                     if cleared_defs.insert(lower.clone())
                         && let Some(defs) = self.variable_defs.get_mut(&lower)
@@ -842,6 +826,12 @@ impl InfoService {
                         }
                     }
                     if ns == "variable" {
+                        if let Some(count) = self.variable_counts.get_mut(&v.name) {
+                            *count -= 1;
+                            if *count == 0 {
+                                self.variable_counts.remove(&v.name);
+                            }
+                        }
                         Arc::make_mut(&mut self.type_index)
                             .var_index
                             .remove_name(&v.name);
@@ -1921,47 +1911,40 @@ second = {
     fn value_set_var_cleared_on_file_clear() {
         let mut svc = InfoService::new();
         let uri = "file://test.txt";
-
+        let location = cwtools_index::SourceLocation {
+            line: 1,
+            col: 0,
+            end: (1, 0),
+        };
         let mut file_info = FileInfo::default();
-        file_info.defined_variables.insert(
-            "my_var".to_string(),
-            cwtools_index::SourceLocation {
-                line: 1,
-                col: 0,
-                end: (1, 0),
-            },
-        );
-        file_info.defined_variables_ns.insert(
-            "@".to_string(),
-            vec![cwtools_index::DefinedVariable {
-                name: "my_var".to_string(),
+        file_info
+            .defined_variables
+            .insert("my_var".to_string(), location);
+        for (namespace, name) in [("variable", "my_var"), ("@", "unrelated")] {
+            let defined = cwtools_index::DefinedVariable {
+                name: name.to_string(),
                 namespace: None,
-                location: cwtools_index::SourceLocation {
-                    line: 1,
-                    col: 0,
-                    end: (1, 0),
-                },
+                location,
                 value: None,
-            }],
-        );
+            };
+            file_info
+                .defined_variables_ns
+                .insert(namespace.to_string(), vec![defined]);
+            svc.variable_counts.insert(name.to_string(), 1);
+            Arc::make_mut(&mut svc.type_index).var_index.add_name(name);
+        }
         svc.files.insert(uri.to_string(), file_info);
-        svc.variable_counts.insert("my_var".to_string(), 1);
-        Arc::make_mut(&mut svc.type_index)
-            .var_index
-            .add_name("unrelated");
-
-        assert!(svc.variable_counts.contains_key("my_var"));
-        assert!(svc.type_index.var_index.contains("unrelated"));
-        assert!(!svc.type_index.var_index.contains("my_var"));
 
         svc.clear_file(uri);
         assert!(
-            !svc.variable_counts.contains_key("my_var"),
+            !svc.variable_counts.contains_key("my_var")
+                && !svc.type_index.var_index.contains("my_var"),
             "my_var should be gone after clear_file"
         );
         assert!(
-            svc.type_index.var_index.contains("unrelated"),
-            "@-namespace clear must not strip an unrelated var_index name"
+            svc.variable_counts.contains_key("unrelated")
+                && svc.type_index.var_index.contains("unrelated"),
+            "@-namespace clear must not strip an unrelated variable name"
         );
     }
 
@@ -2155,7 +2138,7 @@ alias[effect:set_variable] = {
     }
 
     #[test]
-    fn only_variables_and_constants_count_as_variables() {
+    fn only_variables_count_as_variables() {
         let table = StringTable::new();
         let rules = "types = { type[org] = { path = \"game/common/foo\" } }\n\
             org = {\n\ttoken = value_set[trait_token]\n\tsize = value_set[variable]\n}\n";
@@ -2172,7 +2155,7 @@ alias[effect:set_variable] = {
         );
         let mut names: Vec<_> = svc.variable_counts.keys().collect();
         names.sort_unstable();
-        assert_eq!(names, ["@cap", "a_size"]);
+        assert_eq!(names, ["a_size"]);
         assert!(svc.type_index.var_index.contains("a_size"));
         assert!(!svc.type_index.var_index.contains("a_trait"));
         assert_eq!(svc.find_variable_definitions("a_trait").len(), 1);
