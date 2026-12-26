@@ -3,6 +3,7 @@ mod bop;
 pub(super) mod map_rows;
 mod mio;
 pub(super) mod provinces;
+mod unknown_operators;
 
 pub use provinces::{check_province_coverage, collect_province_list};
 
@@ -77,6 +78,7 @@ pub fn validate_hoi4(
     at_constants::check(ast, table, file_path, errors);
     bop::check(ast, table, file_path, errors);
     mio::check(ast, table, file_path, logical_path, errors);
+    unknown_operators::check(ast, table, file_path, errors);
 }
 
 fn is_designer_file(file_path: &str) -> bool {

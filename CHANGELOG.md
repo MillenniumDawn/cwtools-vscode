@@ -15,6 +15,7 @@
 * An effect or trigger with several forms is checked against the ones for the scope it is used in. A form for another scope used to hide mistakes: `add_resource = { type = steel amount = 5 }` passed on a country, where `state` is needed, because on a state it is right. `capital_scope = { ... }` on a state is reported as well.
 * A value that is the wrong kind of scope is reported (CW243): `owns_state = GER`, `is_owned_by = 25`, or `every_owned_state = { limit = { is_core_of = THIS } }`, where `THIS` is the state and not the country. Country tags, numbers and scope words in capitals such as `THIS`, `ROOT`, `FROM` and `PREV` were never checked.
 * `PREV` inside `PREV = { ... }` is the scope around that block, as in the game: in `random_owned_state = { PREV = { transfer_state = PREV } }` the second one is the state. It counted as one level further up, so checks and hover had the wrong scope there. A chain such as `owner.capital_scope = { ... }` counts as one level too, not as two.
+* HOI4: report operators the game does not have, such as `num_of_factories >= 10` or `tag == GER`, and say what to write instead (CW278). Only `=`, `<` and `>` exist in Hearts of Iron IV scripts, and cwtools accepted the others without a word.
 
 ### 4.2.2
 

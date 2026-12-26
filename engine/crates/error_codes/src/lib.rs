@@ -365,6 +365,13 @@ pub const CW277_ALIAS_BRANCH_LIMIT: ErrorCode = ErrorCode {
     message_template: "Validation stopped after reaching the alias branch limit",
 };
 
+/// An operator HOI4 script does not have, such as `>=`. Rust-only.
+pub const CW278_UNKNOWN_OPERATOR: ErrorCode = ErrorCode {
+    id: "CW278",
+    severity: ErrorSeverity::Error,
+    message_template: "Hearts of Iron IV has no '{}' operator, use {}",
+};
+
 /// Event may fire every tick (performance hint). F# `EventEveryTick`.
 ///
 /// Reconciliation: cwtools-rs originally emitted this as the Rust-invented
@@ -910,6 +917,7 @@ catalog![
     CW275_LOC_INVALID_CHARS,
     CW276_LOC_KEY_INVALID_CHARS,
     CW277_ALIAS_BRANCH_LIMIT,
+    CW278_UNKNOWN_OPERATOR,
     CW280_REDUNDANT_DEFAULT_FIELD,
     CW281_EMPTY_LIMIT,
     CW282_REDUNDANT_DEFAULT_BOOL,
