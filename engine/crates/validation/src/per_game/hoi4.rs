@@ -1,6 +1,7 @@
 mod bop;
 pub(super) mod map_rows;
 mod mio;
+pub(super) mod outer_names;
 pub(super) mod provinces;
 
 pub use provinces::{check_province_coverage, collect_province_list};

@@ -49,6 +49,7 @@ pub(crate) fn run_game_validators(ctx: &ValidationCtx, game: Game) -> Vec<Valida
             hoi4::validate_hoi4(ast, ruleset, table, file_path, logical_path, &mut errors);
             focus_anchors::check(ast, table, file_path, &mut errors);
             hoi4::provinces::check(ctx, &mut errors);
+            hoi4::outer_names::check(ctx, &mut errors);
             hoi4::map_rows::check(ctx, &mut errors);
         }
         _ => {}

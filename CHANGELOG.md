@@ -1,5 +1,8 @@
 ### Unreleased
 
+* HOI4: report decisions under a category that does not exist, such as a misspelled `GER_econmy_category = { ... }` in `common/decisions` (CW500). Every decision needs a category from `common/decisions/categories`. This needs the base game loaded.
+* HOI4: warn about a block for a country tag that does not exist in `common/countries/colors.txt`, `portraits`, `common/names`, `common/units/names` and the icon lists of the equipment designer (CW292). This needs the base game loaded.
+
 ### 4.2.2
 
 * Versions 4.2.0 and older stay on the Hearts of Iron IV rules from before idea pictures were checked. Those rules need 4.2.1, and on 4.2.0 they reported every idea `picture` as unknown, about 10,000 false errors on Millennium Dawn with a base game. Update to 4.2.1 or later for newer HOI4 rules.
