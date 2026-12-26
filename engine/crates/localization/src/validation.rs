@@ -41,12 +41,12 @@ fn cw268_quote_fix(entry: &LocEntry) -> Option<SuggestedFix> {
     if inner.contains('"') || trimmed.contains('#') {
         return None;
     }
-    let start_col = entry.desc_column + lead;
+    let start_col = entry.desc_column as usize + lead;
     let end_col = start_col + trimmed.chars().count();
     if start_col > u16::MAX as usize || end_col > u16::MAX as usize {
         return None;
     }
-    let line = entry.position.line as u32;
+    let line = entry.line;
     let range = SourceRange {
         start: SourcePos {
             line,
@@ -104,15 +104,15 @@ pub(crate) fn validate_loc_file_with_hardcoded(
 
         if !validate_quotes(entry) {
             errors.push(LocValidationError {
-                line: entry.position.line,
-                col: entry.position.column,
-                key: entry.key.clone(),
+                line: entry.line as usize,
+                col: 1,
+                key: entry.key.to_string(),
                 kind: LocErrorKind::LocMissingQuote,
                 fix: cw268_quote_fix(entry),
             });
         }
 
-        for r in &entry.refs {
+        for r in &entry.elements().refs {
             let lowercase = r.to_lowercase();
             // The game fills in names written in capitals: `AGE: "Age: $AGE$"`.
             let has_lower = r.chars().any(|c| c.is_lowercase());
@@ -122,9 +122,9 @@ pub(crate) fn validate_loc_file_with_hardcoded(
                     && !hardcoded.contains(&lowercase)
                 {
                     errors.push(LocValidationError {
-                        line: entry.position.line,
-                        col: entry.position.column,
-                        key: entry.key.clone(),
+                        line: entry.line as usize,
+                        col: 1,
+                        key: entry.key.to_string(),
                         kind: LocErrorKind::RecursiveLocRef,
                         fix: None,
                     });
@@ -139,9 +139,9 @@ pub(crate) fn validate_loc_file_with_hardcoded(
                     && !(first_space.is_some() && last_space.is_some() && first_space != last_space)
                 {
                     errors.push(LocValidationError {
-                        line: entry.position.line,
-                        col: entry.position.column,
-                        key: entry.key.clone(),
+                        line: entry.line as usize,
+                        col: 1,
+                        key: entry.key.to_string(),
                         kind: LocErrorKind::UndefinedLocReference {
                             other_key: r.clone(),
                         },
@@ -153,9 +153,9 @@ pub(crate) fn validate_loc_file_with_hardcoded(
 
         if is_replace_me(entry) {
             errors.push(LocValidationError {
-                line: entry.position.line,
-                col: entry.position.column,
-                key: entry.key.clone(),
+                line: entry.line as usize,
+                col: 1,
+                key: entry.key.to_string(),
                 kind: LocErrorKind::ReplaceMe,
                 fix: None,
             });
@@ -166,11 +166,11 @@ pub(crate) fn validate_loc_file_with_hardcoded(
 }
 
 pub fn validate_invalid_chars(entry: &LocEntry, errors: &mut Vec<LocValidationError>) {
-    if let Some(range) = &entry.error_range {
+    if let Some(column) = entry.invalid_char_column {
         errors.push(LocValidationError {
-            line: range.line,
-            col: range.column,
-            key: entry.key.clone(),
+            line: entry.line as usize,
+            col: column.get() as usize,
+            key: entry.key.to_string(),
             kind: LocErrorKind::LocInvalidChars,
             fix: None,
         });
@@ -180,9 +180,9 @@ pub fn validate_invalid_chars(entry: &LocEntry, errors: &mut Vec<LocValidationEr
 pub fn validate_key_chars(entry: &LocEntry, errors: &mut Vec<LocValidationError>) {
     if entry.key.chars().any(|c| !is_valid_loc_key_char(c)) {
         errors.push(LocValidationError {
-            line: entry.position.line,
-            col: entry.position.column,
-            key: entry.key.clone(),
+            line: entry.line as usize,
+            col: 1,
+            key: entry.key.to_string(),
             kind: LocErrorKind::LocKeyInvalidChars,
             fix: None,
         });
@@ -355,8 +355,8 @@ mod tests {
         let file = parse_loc_text(&text, "test.yml").unwrap();
 
         assert!(
-            file.entries[0].error_range.is_some(),
-            "parser should have set error_range for out-of-range char"
+            file.entries[0].invalid_char_column.is_some(),
+            "the parser should note the column of an out-of-range char"
         );
 
         let keys = LocKeySet::default();
@@ -379,8 +379,8 @@ mod tests {
         let file = parse_loc_text(text, "test.yml").unwrap();
 
         assert!(
-            file.entries[0].error_range.is_none(),
-            "valid chars should not set error_range"
+            file.entries[0].invalid_char_column.is_none(),
+            "valid chars should note no column"
         );
 
         let keys = LocKeySet::default();

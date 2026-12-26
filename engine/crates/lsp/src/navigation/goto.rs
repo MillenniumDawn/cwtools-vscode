@@ -127,8 +127,20 @@ impl Backend {
             return Ok(goto_response(named));
         }
 
+        if let Some(name) = tokio::task::block_in_place(|| self.meta_name_at(&uri, pos)) {
+            let location = |(range, _): &_| Location::new(fallback.clone(), *range);
+            return Ok(goto_response(name.fields.iter().map(location).collect()));
+        }
+
         if crate::paths::is_cwt_file(&uri) {
             return Ok(self.cwt_goto(&uri, pos, fallback).await);
+        }
+
+        let elements = tokio::task::block_in_place(|| {
+            self.gui_element_locations(&uri, pos, &logical_path, fallback)
+        });
+        if let Some(elements) = elements {
+            return Ok(goto_response(elements));
         }
 
         let (info, on_key) = tokio::task::block_in_place(|| {
@@ -178,7 +190,6 @@ impl Backend {
             // `no` and the scope words: a mod that defines scripted effects
             // called `yes` and `from` would otherwise open them from every
             // `= yes` and `FROM = {`.
-            const NOT_NAMES: [&str; 6] = ["yes", "no", "this", "root", "prev", "from"];
             let candidates: Vec<String> = match &element {
                 PositionElement::Leaf { key, value } if on_key => {
                     vec![key.clone(), unquote(value).to_string()]
@@ -189,13 +200,7 @@ impl Backend {
                 PositionElement::LeafValue { value } => vec![unquote(value).to_string()],
             }
             .into_iter()
-            .filter(|symbol| {
-                !symbol.is_empty()
-                    && !is_plain_number(symbol)
-                    && !NOT_NAMES
-                        .iter()
-                        .any(|word| symbol.eq_ignore_ascii_case(word))
-            })
+            .filter(|symbol| !symbol.is_empty() && !is_plain_number(symbol) && !is_no_name(symbol))
             .collect();
             let response = tokio::task::block_in_place(|| {
                 candidates.iter().find_map(|symbol| {
@@ -508,7 +513,14 @@ fn is_plain_number(token: &str) -> bool {
         && fraction.is_none_or(all_digits)
 }
 
-fn is_localization_key_field(key: &str) -> bool {
+/// Whether every script knows `word`, so it names nothing that a script defines.
+pub(super) fn is_no_name(word: &str) -> bool {
+    ["yes", "no", "this", "root", "prev", "from"]
+        .iter()
+        .any(|known| word.eq_ignore_ascii_case(known))
+}
+
+pub(super) fn is_localization_key_field(key: &str) -> bool {
     key.eq_ignore_ascii_case("localization_key") || key.eq_ignore_ascii_case("localisation_key")
 }
 

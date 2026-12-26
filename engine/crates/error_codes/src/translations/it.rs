@@ -148,7 +148,7 @@ pub(crate) static TEMPLATES: &[(&str, &str)] = &[
         "CW266",
         "La chiave di localizzazione {} usa il comando {}, che non esiste nel tipo di dati {}.",
     ),
-    ("CW267", "Era atteso un valore di tipo {}, trovato {}"),
+    ("CW267", "Atteso: {}, trovato: {}"),
     (
         "CW268",
         "La chiave di localizzazione {} non inizia e non finisce con virgolette doppie",

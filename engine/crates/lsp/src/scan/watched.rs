@@ -290,6 +290,7 @@ impl Backend {
                     continue;
                 }
                 if self.state.documents.lock().contains_key(&uri) {
+                    self.validate_saved(uri);
                     continue;
                 }
                 let path = uri_to_path_str(&uri);

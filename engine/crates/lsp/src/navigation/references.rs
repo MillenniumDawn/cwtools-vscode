@@ -161,8 +161,8 @@ impl Backend {
             self.hold(crate::state::HoldPoint::LocCursorRuleWalk);
             self.rule_info_at_cursor(uri, pos, logical_path)
         });
-        if let Some(info) = info
-            && let ReferenceHint::LocRef { key } = info.hint
+        if let Some(info) = &info
+            && let ReferenceHint::LocRef { key } = &info.hint
         {
             return Some(key.trim_matches('"').to_lowercase());
         }
@@ -176,12 +176,13 @@ impl Backend {
             let byte = crate::paths::position_byte_index(line, pos.character, &encoding);
             let col = line[..byte].chars().count().min(u16::MAX as usize) as u32;
             let word = word_in_line(line, col)?;
+            // `Division` in `has_template = "1st Division"` is only a part of the name.
+            let in_longer_name = info.is_some_and(|info| {
+                !matches!(info.hint, ReferenceHint::Unknown)
+                    && (info.quoted_value(line, byte)).is_some_and(|name| name.contains(' '))
+            });
             let lower = word.to_lowercase();
-            if self.is_known_loc_key(&lower) {
-                Some(lower)
-            } else {
-                None
-            }
+            (!in_longer_name && self.is_known_loc_key(&lower)).then_some(lower)
         })
     }
 
@@ -321,7 +322,7 @@ impl Backend {
                 for entry in &file.entries {
                     let lower = entry.key.to_lowercase();
                     if keys.contains(&lower) {
-                        let line0 = (entry.position.line.saturating_sub(1)) as u32;
+                        let line0 = entry.line.saturating_sub(1);
                         sites.push((uri.clone(), line0, lower));
                     }
                 }
@@ -394,7 +395,7 @@ impl Backend {
 
     /// Filter only the closed half of this snapshot. A second document lookup
     /// could otherwise cache an unsaved buffer under a disk stamp (#1432).
-    async fn scan_workspace_filtered<T, F>(
+    pub(super) async fn scan_workspace_filtered<T, F>(
         &self,
         uris: Vec<String>,
         keys: Option<Arc<[String]>>,
@@ -595,8 +596,30 @@ impl Backend {
         let pos = params.text_document_position.position;
         let uri = params.text_document_position.text_document.uri.to_string();
 
+        if let Some(name) = tokio::task::block_in_place(|| self.meta_name_at(&uri, pos)) {
+            let url = &params.text_document_position.text_document.uri;
+            let places: Vec<Range> = if params.context.include_declaration {
+                name.places().collect()
+            } else {
+                name.uses
+            };
+            let locations = places
+                .into_iter()
+                .map(|range| Location::new(url.clone(), range));
+            return Ok(Some(locations.collect()));
+        }
+
         let ws_prefix = self.state.config.read().workspace_prefix.clone();
         let logical_path = logical_path_from_uri(&uri, &ws_prefix);
+
+        let mut set_name = self.set_name_target(&uri, pos, &logical_path).await;
+        if let Some((name, _)) = set_name.take_if(|(_, first)| *first) {
+            let fallback = &params.text_document_position.text_document.uri;
+            let uses = self.set_name_uses(name, fallback).await?;
+            if !uses.is_empty() {
+                return Ok(Some(uses));
+            }
+        }
 
         if let Some(key_lower) = self.loc_key_at_cursor(&uri, pos, &logical_path).await {
             let include_declaration = params.context.include_declaration;
@@ -648,7 +671,11 @@ impl Backend {
             }
         }
 
-        Ok(None)
+        let Some((name, _)) = set_name else {
+            return Ok(None);
+        };
+        let uses = self.set_name_uses(name, fallback).await?;
+        Ok((!uses.is_empty()).then_some(uses))
     }
 
     /// `sites` as ranges over `name`, converted with each file's current text.

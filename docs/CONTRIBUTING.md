@@ -83,8 +83,8 @@ tracks a branch. A fresh cache is a `git init` plus a shallow fetch of that one
 commit, and a cache already holding the selected pin is left alone.
 
 `rules-pins.json` is the same thing for versions up to 4.2.0 and stays as it is. They
-cannot read the current HOI4 rules, and they fetch Stellaris and EU4 from the old
-`cwtools` repos, which do not have our commits.
+cannot read the HOI4 rules from `5b29d97` on, and they fetch Stellaris and EU4 from the
+old `cwtools` repos, which do not have our commits.
 
 Both files also pin six games that `games.ts` no longer has. Versions that still have
 them reject a manifest with any other list of games, so keep all nine pins.
@@ -110,6 +110,10 @@ on their next activation. Nothing auto-merges here.
 
 Pass `--game hoi4`, or fill in the workflow's **game** input, to refresh one game. Use
 it to ship a merged `cwtools-hoi4-config` change without waiting for the Monday run.
+
+Before you move the HOI4 pin, validate a mod and the base game's own files with the old
+and the new rules, using the latest released `cwtools` and `--vanilla`. CI has no base
+game, so it cannot notice rules that report script the game itself uses.
 
 The workflow opens no PR when the engine tests reject the new rules, and one game's bad
 commit holds back all of them. Fix the rules in that game's repo, or refresh the other

@@ -1,5 +1,5 @@
 use crate::commands::{Lang, LocFile};
-use crate::yaml_parser::parse_loc_text;
+use crate::yaml_parser::{parse_loc_text, parse_shared_loc_text};
 use cwtools_file_manager::{FileEncoding, ScanBudget, ScanBytes, read_text_capped_with_encoding};
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use std::hash::Hasher;
@@ -36,7 +36,7 @@ impl LocService {
 
         let results: Vec<Result<LocFile, (String, String)>> = files
             .into_par_iter()
-            .map(|(path, text, encoding)| parse_loc_file_entry(path, &text, encoding))
+            .map(|(path, text, encoding)| parse_loc_file_entry(path, text, encoding))
             .collect();
         Self::from_results(results)
     }
@@ -61,9 +61,9 @@ impl LocService {
         Self::from_paths_with_source(paths, budget, langs, |_, _, _| None::<()>).0
     }
 
-    /// Inspect the same bounded decoded source used for parsing without retaining text.
-    /// The callback runs once per accepted source on a worker thread. Callers should
-    /// return compact metadata, not a copy of the source.
+    /// Inspect the same bounded decoded source used for parsing. The callback runs once
+    /// per accepted source on a worker thread. Callers should return compact metadata,
+    /// not a copy of the source.
     pub fn from_paths_with_source<T: Send>(
         paths: Vec<PathBuf>,
         budget: ScanBudget,
@@ -99,7 +99,7 @@ impl LocService {
                         let metadata =
                             inspect(&path_str, &text, n).map(|value| (path_str.clone(), value));
                         (
-                            Some(parse_loc_file_entry(path_str, &text, Some(enc))),
+                            Some(parse_loc_file_entry(path_str, text, Some(enc))),
                             Some(fingerprint),
                             metadata,
                         )
@@ -190,10 +190,10 @@ impl LocService {
 
 fn parse_loc_file_entry(
     path: String,
-    text: &str,
+    text: String,
     encoding: Option<FileEncoding>,
 ) -> Result<LocFile, (String, String)> {
-    match parse_loc_text(text, &path) {
+    match parse_shared_loc_text(&text.into(), &path) {
         Ok(mut file) => {
             file.encoding = encoding;
             Ok(file)

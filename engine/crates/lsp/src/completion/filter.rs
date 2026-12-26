@@ -84,15 +84,16 @@ pub(crate) fn subsequence_match(haystack: &str, needle: &str) -> bool {
     needle_it.peek().is_none()
 }
 
-/// The part of the `typed` name that a label completes: what follows the last `.` or `:` that the
-/// label does not have itself. `treasury` completes the `trea` of `ROOT.trea`, while `belarus.1`
-/// completes all of `belarus.`.
+/// The part of the `typed` name that a label completes: what follows the last `.`, `:`, `@` or `^`
+/// that the label does not have itself. `treasury` completes the `trea` of `ROOT.trea`, while
+/// `belarus.1` completes all of `belarus.`.
 pub(crate) fn after_scope(typed: &str, label_has: impl Fn(char) -> bool) -> &str {
     let scope_end = typed
         .bytes()
-        .rposition(|b| matches!(b, b'.' | b':') && !label_has(b.into()));
+        .rposition(|b| matches!(b, b'.' | b':' | b'@' | b'^') && !label_has(b.into()));
     match scope_end {
-        Some(at) if !is_global(&typed[..at]) => &typed[at + 1..],
+        // The `@` in front of a constant belongs to its name.
+        Some(at) if at > 0 && !is_global(&typed[..at]) => &typed[at + 1..],
         _ => typed,
     }
 }
@@ -100,21 +101,56 @@ pub(crate) fn after_scope(typed: &str, label_has: impl Fn(char) -> bool) -> &str
 /// Whether what follows `scope` keeps it in its name: `global.treasury` is not the `treasury` that
 /// every country has.
 pub(crate) fn is_global(scope: &str) -> bool {
-    let last = scope.rsplit(':').next().unwrap_or(scope);
+    let last = scope.rsplit([':', '@']).next().unwrap_or(scope);
     last.eq_ignore_ascii_case("global")
 }
 
-/// How a label matches, best first: one that starts with what is typed before one that only has
-/// the letters in order, then the one that completes more of the typed name, then an exact match.
-pub(crate) type MatchRank = (bool, usize, bool);
+/// How well a label fits what is typed, best first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Fit {
+    /// The label starts with it.
+    Start,
+    /// A later word of the label does: `olenga` in `leaders/Francois_Olenga.dds`.
+    Word,
+    /// The label has it in the middle of a word.
+    Inside,
+    /// The label only has the letters in that order.
+    Letters,
+}
+
+impl Fit {
+    /// The fit of a `label` that has the letters of `part` in order.
+    pub(crate) fn of(label: &str, part: &str) -> Self {
+        let part = part.as_bytes();
+        let Some(first) = part.first() else {
+            return Self::Start;
+        };
+        let mut fit = Self::Letters;
+        for (at, text) in label.as_bytes().windows(part.len()).enumerate() {
+            if !text[0].eq_ignore_ascii_case(first) || !text.eq_ignore_ascii_case(part) {
+                continue;
+            }
+            if at == 0 {
+                return Self::Start;
+            }
+            if !label[..at].ends_with(char::is_alphanumeric) {
+                return Self::Word;
+            }
+            fit = Self::Inside;
+        }
+        fit
+    }
+}
+
+/// How a label matches, best first: the one that fits better, then the one that completes more of
+/// the typed name, then an exact match.
+pub(crate) type MatchRank = (Fit, usize, bool);
 
 /// The rank of a matching `label` that completes `part` of the `typed` name.
 fn match_rank(label: &str, typed: &str, part: &str) -> MatchRank {
-    let starts = label
-        .get(..part.len())
-        .is_some_and(|start| start.eq_ignore_ascii_case(part));
-    let exact = part.is_empty() || (starts && label.len() == part.len());
-    (!starts, typed.len() - part.len(), !exact)
+    let fit = Fit::of(label, part);
+    let exact = part.is_empty() || (fit == Fit::Start && label.len() == part.len());
+    (fit, typed.len() - part.len(), !exact)
 }
 
 /// The rank of `label` for the `typed` name, or `None` when it does not match.
@@ -276,6 +312,12 @@ mod tests {
             ("event_target:ho", "event_target:home", "event_target:ho"),
             ("event_target:home.", "capital", ""),
             ("opinion@var:tar", "target", "tar"),
+            ("opinion@GE", "GER", "GE"),
+            ("opinion@GE", "opinion@GER", "opinion@GE"),
+            ("ROOT.opinion@GE", "opinion@GER", "opinion@GE"),
+            ("my_array^i", "index", "i"),
+            ("my_arr", "my_array^", "my_arr"),
+            ("@cap", "capital", "@cap"),
             ("global.trea", "treasury", "global.trea"),
             ("var:global.trea", "treasury", "var:global.trea"),
         ] {
@@ -303,10 +345,10 @@ mod tests {
     }
 
     #[test]
-    fn a_typed_at_sign_needs_a_name_that_has_it() {
+    fn an_at_sign_starts_a_constant_or_ends_the_name_of_a_variable() {
         let names = ["GER", "my_count", "@my_const", "opinion@GER"];
         assert_eq!(matches("@my_c", &names), ["@my_const"]);
-        assert_eq!(matches("opinion@GE", &names), ["opinion@GER"]);
+        assert_eq!(matches("opinion@GE", &names), ["opinion@GER", "GER"]);
     }
 
     #[test]
@@ -315,6 +357,28 @@ mod tests {
         assert_eq!(
             matches("ROOT.tre", &names),
             ["tre", "treasury", "ROOT.old_treaty", "a_trade"]
+        );
+    }
+
+    #[test]
+    fn a_name_that_contains_the_typed_text_ranks_before_scattered_letters() {
+        for (label, part, fit) in [
+            ("Olenga_small.dds", "olenga", Fit::Start),
+            ("gfx/DRC/Francois_Olenga.dds", "olenga", Fit::Word),
+            ("DRC_abolengan_Olenga", "olenga", Fit::Word),
+            ("DRC_abolengan", "OLENGA", Fit::Inside),
+            ("DRC_\u{e9}olenga", "olenga", Fit::Inside),
+            ("eng_ol_eng_ammo", "olenga", Fit::Letters),
+            ("\u{d6}l_\u{d6}lpreis", "\u{d6}lp", Fit::Word),
+            ("olenga", "", Fit::Start),
+            ("ol", "olenga", Fit::Letters),
+        ] {
+            assert_eq!(Fit::of(label, part), fit, "{part:?} in {label:?}");
+        }
+        let names = ["a_strict_art", "a_strategy", "heart", "artist", "state_art"];
+        assert_eq!(
+            matches("art", &names),
+            ["artist", "a_strict_art", "state_art", "heart", "a_strategy"]
         );
     }
 

@@ -1,6 +1,10 @@
 //! Workspaces the driver and `cwtools_lsp` tests both build: the CW239
 //! unused-instance scenario and the alias branch-limit (CW277) scenario.
 
+use std::io::Write;
+use std::path::Path;
+
+use flate2::{Compression, write::DeflateEncoder};
 use tempfile::TempDir;
 
 /// Two types: `thing`, whose instances are expected to be referenced, and
@@ -113,4 +117,28 @@ pub fn write_tree(files: &[(&str, &str)]) -> TempDir {
         std::fs::write(path, text).unwrap();
     }
     tmp
+}
+
+/// [`zip_bytes`] at `path`, with the parent directories created.
+pub fn write_zip(path: &Path, files: &[(&str, &str)]) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, zip_bytes(files)).unwrap();
+}
+
+/// A zip archive holding `files`, each `(name, text)`.
+pub fn zip_bytes(files: &[(&str, &str)]) -> Vec<u8> {
+    let mut zip = rawzip::ZipArchiveWriter::new(Vec::new());
+    for (name, text) in files {
+        let (mut entry, config) = zip
+            .new_file(name)
+            .compression_method(rawzip::CompressionMethod::DEFLATE)
+            .start()
+            .unwrap();
+        let mut writer = config.wrap(DeflateEncoder::new(&mut entry, Compression::fast()));
+        writer.write_all(text.as_bytes()).unwrap();
+        let (encoder, descriptor) = writer.finish().unwrap();
+        encoder.finish().unwrap();
+        entry.finish(descriptor).unwrap();
+    }
+    zip.finish().unwrap()
 }

@@ -4,6 +4,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use cwtools_file_manager::{FileEncoding, read_text_capped_with_encoding};
 use tower_lsp::lsp_types::Url;
 
 use crate::Backend;
@@ -453,6 +454,15 @@ fn read_text_with_budget(
     Ok(Some(text))
 }
 
+/// The text of a file in a DLC archive under one of `roots`.
+pub(crate) fn read_packed_text(uri: &str, roots: &[PathBuf], max_bytes: u64) -> Option<String> {
+    let path = crate::paths::packed_uri_to_path(uri)?;
+    let (archive, _) = cwtools_file_manager::split_packed_path(&path)?;
+    authorized_path(&crate::paths::path_to_uri(archive), roots)?;
+    let (text, _) = cwtools_file_manager::read_text_capped(&path, max_bytes).ok()?;
+    Some(text)
+}
+
 pub(crate) fn read_authorized(uri: &str, roots: &[PathBuf], max_bytes: u64) -> FileRead {
     let Some(path) = authorized_path(uri, roots) else {
         return FileRead::Refused;
@@ -465,6 +475,14 @@ pub(crate) fn read_capped_text(path: &Path, max_bytes: u64) -> Option<String> {
         FileRead::Text(text) => Some(text),
         FileRead::Missing | FileRead::Refused => None,
     }
+}
+
+/// How the file at `path` is encoded, or `None` when it can't be read through the cap.
+pub(crate) fn read_encoding(path: &Path, max_bytes: u64) -> Option<FileEncoding> {
+    #[cfg(test)]
+    RECORDED_READS.lock().push(path.to_path_buf());
+    let (_, encoding, _) = read_text_capped_with_encoding(path, max_bytes).ok()?;
+    Some(encoding)
 }
 
 /// Every path this module has actually opened, for tests that assert a code

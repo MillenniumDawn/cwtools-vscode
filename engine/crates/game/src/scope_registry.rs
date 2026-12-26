@@ -18,6 +18,8 @@ pub struct LinkInput {
     pub prefix: Option<String>,
     pub from_data: bool,
     pub data_source: Vec<String>,
+    /// `type = value`: it leads to a number or a name, and never to a scope.
+    pub is_value: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -39,7 +41,7 @@ pub enum DataSource {
 }
 
 impl DataSource {
-    fn parse(source: &str) -> Option<Self> {
+    pub fn parse(source: &str) -> Option<Self> {
         let within = |open, close| {
             let name: &str = source.strip_prefix(open)?.strip_suffix(close)?;
             Some(name.trim().to_string())
@@ -288,6 +290,7 @@ mod tests {
                 prefix: None,
                 from_data: false,
                 data_source: Vec::new(),
+                is_value: false,
             }],
             Game::Hoi4,
         );
@@ -312,6 +315,7 @@ mod tests {
             data_source: ["<state>", "enum[tags]", "value[tokens]", "state"]
                 .map(str::to_string)
                 .to_vec(),
+            is_value: false,
         };
         let links = [
             link(None, Some("country")),
@@ -339,6 +343,7 @@ mod tests {
             prefix: None,
             from_data: false,
             data_source: Vec::new(),
+            is_value: false,
         };
         let reg = ScopeRegistry::from_config(&country_only(), &[link], Game::Stellaris);
         assert_eq!(reg.links["owner"].valid_scopes, [SCOPE_ANY]);
@@ -369,6 +374,7 @@ mod tests {
                 prefix: None,
                 from_data: false,
                 data_source: Vec::new(),
+                is_value: false,
             }],
             Game::Stellaris,
         );

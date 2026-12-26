@@ -81,6 +81,17 @@ impl Backend {
             .uri
             .to_string();
         let pos = params.text_document_position_params.position;
+        if let Some(name) = tokio::task::block_in_place(|| self.meta_name_at(&uri, pos)) {
+            let highlight = |range, kind| DocumentHighlight {
+                range,
+                kind: Some(kind),
+            };
+            let fields = name.fields.iter().map(|(range, _)| range);
+            let fields = fields.map(|range| highlight(*range, DocumentHighlightKind::WRITE));
+            let uses = name.uses.iter();
+            let uses = uses.map(|range| highlight(*range, DocumentHighlightKind::READ));
+            return Ok(Some(fields.chain(uses).collect()));
+        }
         let Some(text) = self.file_text_for(&uri).await else {
             return Ok(None);
         };
@@ -296,10 +307,10 @@ fn loc_symbol_ranges<'a>(
     lines: &'a DocLines,
 ) -> impl Iterator<Item = (&'a str, Range)> + 'a {
     file.entries.iter().map(|entry| {
-        let line0 = entry.position.line.saturating_sub(1) as u32;
+        let line0 = entry.line.saturating_sub(1);
         let line_text = lines.line(line0);
         let col = line_text
-            .find(&entry.key)
+            .find(entry.key.as_str())
             .map(|b| line_text[..b].chars().count() as u32)
             .unwrap_or(0);
         (

@@ -6,6 +6,7 @@ use std::sync::atomic::Ordering;
 use cwtools_info::vanilla_cache::{VanillaCacheAux, VanillaCacheData};
 use cwtools_info::{SourceLocation, TypeInstance};
 
+use crate::paths::path_to_uri;
 use crate::testing::test_backend;
 
 fn vanilla_data(var_names: Vec<&str>) -> VanillaCacheData {
@@ -247,6 +248,42 @@ fn repeated_merge_without_newly_staged_index_retains_payload() {
         Arc::ptr_eq(&before, &after),
         "a merge must share the retained payload, not replace it with a copy"
     );
+}
+
+/// Completion offers the mod's own files without a base game, but none counts as missing.
+#[test]
+fn without_a_base_game_the_file_index_lists_the_mod() {
+    let backend = test_backend();
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(tmp.path().join("gfx")).unwrap();
+    std::fs::write(tmp.path().join("gfx/Own.dds"), "").unwrap();
+    backend.state.config.write().workspace_roots = vec![tmp.path().to_path_buf()];
+    backend.merge_pending_vanilla_index().unwrap();
+    {
+        let info = backend.state.info_service.read();
+        let files = &info.type_index.file_index;
+        assert_eq!(files.paths().collect::<Vec<_>>(), ["gfx/Own.dds"]);
+        assert!(!files.is_exhaustive());
+        assert!(!info.type_index.complete);
+    }
+    assert!(!backend.state.vanilla_merged.load(Ordering::SeqCst));
+
+    backend.stage_vanilla_payload(vanilla_data(Vec::new()));
+    backend.merge_pending_vanilla_index().unwrap();
+    let info = backend.state.info_service.read();
+    assert!(info.type_index.file_index.is_exhaustive());
+    assert!(info.type_index.complete);
+}
+
+#[test]
+fn without_a_base_game_a_failed_walk_is_no_failure() {
+    let backend = test_backend();
+    let tmp = tempfile::tempdir().unwrap();
+    backend.state.config.write().workspace_roots = vec![tmp.path().to_path_buf()];
+    let result = backend.merge_pending_vanilla_index_with(|_, _, _, _, _, _| {
+        Err(FileError::FileCountBudget(tmp.path().to_path_buf()))
+    });
+    assert!(result.is_ok(), "{result:?}");
 }
 
 #[test]

@@ -85,6 +85,8 @@ pub struct ProvinceList {
     /// The same path as spelled on disk, for messages.
     pub name: String,
     pub group: ProvinceGroup,
+    /// The `id` of the one region or state the file defines.
+    pub id: Option<u32>,
     pub entries: Vec<ProvinceEntry>,
     /// Where the first `provinces` block starts, for a report about the whole file.
     pub anchor: (u32, u16),
@@ -97,6 +99,7 @@ impl ProvinceList {
     fn same_members(&self, other: &Self) -> bool {
         self.name == other.name
             && self.group == other.group
+            && self.id == other.id
             && self.certain == other.certain
             && self
                 .entries
@@ -144,14 +147,23 @@ impl ProvinceSnapshot {
 /// Which of the files the game loads list each province.
 #[derive(Debug, Default)]
 pub struct ProvinceCoverage {
-    files: Vec<String>,
+    files: Vec<ListingFile>,
     groups: [GroupCoverage; 2],
+}
+
+#[derive(Debug)]
+struct ListingFile {
+    name: String,
+    /// See [`ProvinceList::id`].
+    id: Option<u32>,
 }
 
 #[derive(Debug, Default)]
 struct GroupCoverage {
     /// Per province ID, the index in `files` of each place it is written.
     listings: FxHashMap<u32, SmallVec<[u32; 2]>>,
+    /// The regions or states that the files define.
+    ids: FxHashSet<u32>,
     known: bool,
 }
 
@@ -163,7 +175,20 @@ impl ProvinceCoverage {
             .get(&id)
             .into_iter()
             .flatten()
-            .map(|&file| self.files[file as usize].as_str())
+            .map(|&file| self.files[file as usize].name.as_str())
+    }
+
+    /// The region or state that province `id` is in, `None` unless exactly one lists it.
+    pub fn place_of(&self, group: ProvinceGroup, id: u32) -> Option<u32> {
+        match self.groups[group.slot()].listings.get(&id)?.as_slice() {
+            &[file] => self.files[file as usize].id,
+            _ => None,
+        }
+    }
+
+    /// Whether a file defines the region or state `id`.
+    pub fn defines(&self, group: ProvinceGroup, id: u32) -> bool {
+        self.groups[group.slot()].ids.contains(&id)
     }
 
     pub fn listed(&self, group: ProvinceGroup, id: u32) -> bool {
@@ -294,10 +319,14 @@ impl ProvinceLists {
             groups: Default::default(),
         };
         for (file, list) in (0..).zip(&effective) {
-            coverage.files.push(list.name.clone());
-            let listings = &mut coverage.groups[list.group.slot()].listings;
+            coverage.files.push(ListingFile {
+                name: list.name.clone(),
+                id: list.id,
+            });
+            let group = &mut coverage.groups[list.group.slot()];
+            group.ids.extend(list.id);
             for entry in &list.entries {
-                listings.entry(entry.id).or_default().push(file);
+                group.listings.entry(entry.id).or_default().push(file);
             }
         }
         for group in ProvinceGroup::ALL {
@@ -329,6 +358,7 @@ mod tests {
             path: path.to_string(),
             name: path.to_string(),
             group: ProvinceGroup::of(path).unwrap(),
+            id: None,
             entries: ids
                 .iter()
                 .map(|&id| ProvinceEntry {
@@ -420,6 +450,33 @@ mod tests {
     }
 
     #[test]
+    fn a_province_belongs_to_the_one_state_that_lists_it() {
+        let state = |name: &str, id, provinces: &[u32]| ProvinceList {
+            id,
+            ..list(&format!("history/states/{name}.txt"), provinces)
+        };
+        let region = ProvinceList {
+            id: Some(8),
+            ..list("map/strategicregions/r.txt", &[1, 2])
+        };
+        let mut lists = ProvinceLists::default();
+        lists.merge_file("a", state("a", Some(40), &[1, 3]));
+        lists.merge_file("b", state("b", Some(50), &[2, 3]));
+        lists.merge_file("c", state("c", None, &[4]));
+        lists.merge_file("r", region);
+
+        let coverage = lists.coverage();
+        let place = |id| coverage.place_of(ProvinceGroup::State, id);
+        assert_eq!(
+            [1, 2, 3, 4, 5].map(place),
+            [Some(40), Some(50), None, None, None]
+        );
+        assert_eq!(coverage.place_of(ProvinceGroup::Region, 1), Some(8));
+        let defines = |id| coverage.defines(ProvinceGroup::State, id);
+        assert_eq!([40, 50, 8, 1].map(defines), [true, true, false, false]);
+    }
+
+    #[test]
     fn replacing_a_list_with_itself_keeps_the_revision() {
         let path = "history/states/a.txt";
         let mut lists = ProvinceLists::default();
@@ -444,5 +501,15 @@ mod tests {
         lists.finish_replacement();
         assert_eq!(lists.revision(), revision);
         assert_eq!(lists.get("a").unwrap().entries[0].line, 9);
+
+        // The same provinces in another state.
+        let renumbered = ProvinceList {
+            id: Some(7),
+            ..list(path, &[2])
+        };
+        lists.begin_replacement("a");
+        lists.merge_file("a", renumbered);
+        lists.finish_replacement();
+        assert_ne!(lists.revision(), revision);
     }
 }
