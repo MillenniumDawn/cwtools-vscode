@@ -1,3 +1,5 @@
+//! Nodes and edges for the graph view, such as an event chain or a technology tree.
+
 use std::cmp::Ordering as CmpOrdering;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;

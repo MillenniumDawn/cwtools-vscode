@@ -1,3 +1,6 @@
+//! The script parser: text to a [`ParsedFile`]. It recovers from errors, so a broken file still
+//! gives a tree along with its [`ParseError`]s.
+
 use std::borrow::Cow;
 use std::mem;
 use std::str::Chars;

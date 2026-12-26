@@ -1,3 +1,7 @@
+//! [`TypeIndex`]: every type instance, variable and scripted name the mod and base game define.
+//! Files are merged and removed one at a time, and names are counted so a removal only drops
+//! what no other file defines.
+
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 use std::borrow::Cow;

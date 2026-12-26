@@ -1,3 +1,5 @@
+//! Rename for type instances and localisation keys, across open and closed files.
+
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 

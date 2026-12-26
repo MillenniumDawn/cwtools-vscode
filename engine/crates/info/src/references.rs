@@ -1,3 +1,6 @@
+//! Where each type instance is used. Collects the uses in one file and keeps them in a
+//! [`ReferenceIndex`] for find references, rename and code lenses.
+
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -87,8 +90,7 @@ pub struct ReferenceIndex {
     map: FxHashMap<Arc<str>, FxHashMap<Arc<str>, NameSites>>,
     /// file_uri → the `(type, lowercased name)` keys of `map` that file has use
     /// sites under, each once. Lets [`remove_file`](Self::remove_file) visit
-    /// only the file's own keys instead of scanning the whole workspace,
-    /// mirroring `TypeIndex::file_buckets`.
+    /// only the file's own keys instead of scanning the whole workspace.
     file_keys: FxHashMap<Arc<str>, Vec<BucketKey>>,
 }
 

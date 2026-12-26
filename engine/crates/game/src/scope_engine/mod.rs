@@ -1,4 +1,4 @@
-//! Scope engine: the live scope-transition machine ([`engine`]).
+//! Scope engine: the live scope-transition machine.
 
 mod engine;
 

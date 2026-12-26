@@ -1,3 +1,6 @@
+//! Finds a mod's files and reads them. Applies the ignore lists, `replace_path` and parent-mod
+//! layering, detects the encoding, and keeps a scan inside its size budget.
+
 use cwtools_parser::ast::{Arena, Child, ParseError};
 use cwtools_parser::parser::{parse_string, parse_string_without_comments};
 use cwtools_string_table::fnv::{FNV_OFFSET, fnv1a};
@@ -28,7 +31,7 @@ pub fn path_identity(path: &Path) -> std::borrow::Cow<'_, str> {
 }
 
 /// Windows-1252 to Unicode mappings for bytes 0x80-0x9F, which differ from Latin-1.
-/// Source: https://encoding.spec.whatwg.org/index-windows-1252.txt
+/// Source: <https://encoding.spec.whatwg.org/index-windows-1252.txt>
 const CP1252_HIGH: [char; 32] = [
     '\u{20AC}', // 0x80 €
     '\u{FFFD}', // 0x81 (undefined → replacement char)

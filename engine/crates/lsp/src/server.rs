@@ -1,3 +1,6 @@
+//! [`Backend`] helpers shared by the request handlers, and the document open, change, save and
+//! close notifications.
+
 // Backend implementations and the `LanguageServer` trait dispatch for the
 // cwtools-server binary. Lives in its own module so the Rust coverage gate
 // can measure it without having to also include the thin `main()` entrypoint

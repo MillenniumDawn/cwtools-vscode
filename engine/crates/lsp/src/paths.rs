@@ -1,3 +1,6 @@
+//! Conversions between URIs, file paths and mod-relative paths, and between character columns
+//! and the position encoding agreed with the client.
+
 use std::borrow::Cow;
 
 use tower_lsp::lsp_types::Url;

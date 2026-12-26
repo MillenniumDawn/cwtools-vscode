@@ -1,3 +1,5 @@
+//! Text and position helpers shared by the navigation, symbol and folding requests.
+
 use std::collections::{HashMap, HashSet};
 
 use tower_lsp::lsp_types::*;

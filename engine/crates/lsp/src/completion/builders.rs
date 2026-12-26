@@ -1,3 +1,6 @@
+//! Completion items built from the rules that apply at the cursor: keys, enum values, type
+//! instances, scopes, modifiers and file paths.
+
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;

@@ -1,3 +1,6 @@
+//! Which rules and scopes apply at a cursor position. Hover, completion and navigation use this
+//! instead of running validation.
+
 use cwtools_game::scope_engine::{ScopeContext, ScopeId};
 use cwtools_parser::{
     ast::{Child, ParsedFile, SourcePos, SourceRange, Value},

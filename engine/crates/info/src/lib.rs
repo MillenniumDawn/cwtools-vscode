@@ -1,3 +1,6 @@
+//! What the editor knows about the mod's symbols: definitions, uses, variables and event targets.
+//! [`FileCollector`] reads one file without touching shared state, [`InfoService`] merges the result.
+
 // stripped to WHY-only — see git history for full docs
 use cwtools_parser::ast::{Arena, Child, ParsedFile, Value};
 use cwtools_rules::rules_types::RuleSet;
@@ -492,8 +495,8 @@ impl InfoService {
     /// the file's definitions with base-game provenance, so they resolve but
     /// never count as workspace definitions (a parent mod, #786).
     ///
-    /// Returns `false`, and merges nothing, when [`update_ruleset_data`]
-    /// (Self::update_ruleset_data) ran since `collected` was built: its data
+    /// Returns `false`, and merges nothing, when
+    /// [`update_ruleset_data`](Self::update_ruleset_data) ran since `collected` was built: its data
     /// belongs to the previous ruleset, so the caller collects the file again.
     pub fn merge_collected_file(&mut self, collected: CollectedFile, base_game: bool) -> bool {
         let current = self

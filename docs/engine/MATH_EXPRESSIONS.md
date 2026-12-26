@@ -86,12 +86,14 @@ nested math block unless noted otherwise.
 
 `else_if` is not in the vanilla list above but appears in real mod code as the
 expected middle branch between `if` and `else`; the HOI4 config declares it, so
-the validator accepts it. Same for five more the config carries that the list
+the validator accepts it. Same for more the config carries that the list
 above doesn't:
 
 | Operator | Effect on the accumulator |
 |---|---|
 | `and` / `or` | returns 1 if both / either of the accumulator and the argument are non-zero, else 0 (short-circuiting) |
+| `xor` | returns 1 if exactly one of the accumulator and the argument is non-zero, else 0 |
+| `not` | returns 1 if the accumulator is zero, else 0 (argument `yes`) |
 | `atan` | arctangent of the accumulator, in radians (argument `yes`) |
 | `atan2` | quadrant-aware `atan2(accumulator, argument)` |
 | `lerp = { to = a  alpha = b }` | interpolates from the accumulator toward `to` by `alpha` |

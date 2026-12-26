@@ -1,3 +1,5 @@
+//! The base game index on disk (`.cwv`), so the game folder is not read on every start.
+
 // Shares the zstd level, atomic write and bounded read/decode with the `.cwb` parse cache.
 use cwtools_cache::io::{ZSTD_LEVEL, decode_capped, read_capped, write_atomically};
 use std::collections::HashMap;
@@ -262,7 +264,7 @@ pub fn cache_file_name(game: &str, fingerprint: &str) -> String {
 }
 
 /// Whether `path` is one of the cache files this module writes: the [`cache_file_name`]
-/// shape, a regular file (not a symlink or directory), carrying the [`MAGIC`] header.
+/// shape, a regular file (not a symlink or directory), carrying the magic header.
 /// `clearAllCaches` runs on a client-chosen directory (#159), so it must go by content.
 pub fn is_cache_file(path: &Path) -> bool {
     let named_like_a_cache = path

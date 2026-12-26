@@ -5,7 +5,7 @@
 //! cycle (validation depends on localization).
 //!
 //! Every message here is the English one. The translations live in
-//! [`mod@translations`] beside it, and [`ErrorCode::message`] picks the one for
+//! `translations.rs` beside it, and [`ErrorCode::message`] picks the one for
 //! the locale the LSP was started in; nothing sets a locale in the CLI, so
 //! batch runs and the corpus baselines stay English.
 

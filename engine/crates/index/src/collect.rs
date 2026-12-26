@@ -220,7 +220,8 @@ pub fn mix_export_symbol(parts: &[&str]) -> u64 {
     h.finish()
 }
 
-/// [`InfoService::export_fingerprint`].
+/// The type-instance half of a file's export fingerprint. The sum does not depend on the
+/// map's order.
 pub fn hash_instance_exports(per_type: &HashMap<String, Vec<TypeInstance>>) -> u64 {
     let mut acc: u64 = 0;
     for (ty, instances) in per_type {

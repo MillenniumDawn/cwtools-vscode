@@ -1,3 +1,5 @@
+//! Loads the base game index from its cache or its files, and publishes it to the running server.
+
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;

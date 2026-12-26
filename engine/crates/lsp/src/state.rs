@@ -1,3 +1,6 @@
+//! The server's shared state: settings, rules, the base game, open documents and the caches
+//! built from them. Lock order is noted at the types that take part in it.
+
 #[cfg(test)]
 use parking_lot::Condvar;
 use parking_lot::Mutex;
