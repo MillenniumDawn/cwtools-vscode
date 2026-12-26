@@ -679,16 +679,6 @@ impl InfoService {
         acc
     }
 
-    /// The `(set, name)` pairs that `uri` adds to value sets, such as flags, and to complex enums.
-    fn collected_values<'src>(
-        &'src self,
-        uri: &str,
-    ) -> impl Iterator<Item = (&'src str, &'src str)> + use<'src> {
-        let index = &self.type_index;
-        let sets = index.value_set_values.in_file(uri);
-        sets.chain(index.complex_enum_values.in_file(uri))
-    }
-
     /// Fingerprint references, alias-key sites and definition positions for
     /// CodeLens refreshes.
     pub fn reference_fingerprint(&self, uri: &str) -> u64 {
@@ -804,6 +794,16 @@ impl InfoService {
                 .chain(fi.saved_event_targets.iter().map(String::as_str))
         });
         recorded.chain(self.collected_values(uri).map(|(_, name)| name))
+    }
+
+    /// The `(set, name)` pairs that `uri` adds to value sets, such as flags, and to complex enums.
+    fn collected_values<'src>(
+        &'src self,
+        uri: &str,
+    ) -> impl Iterator<Item = (&'src str, &'src str)> + use<'src> {
+        let index = &self.type_index;
+        let sets = index.value_set_values.in_file(uri);
+        sets.chain(index.complex_enum_values.in_file(uri))
     }
 
     pub fn clear_file(&mut self, uri: &str) {

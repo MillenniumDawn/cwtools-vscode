@@ -81,15 +81,6 @@ impl NamedValueIndex {
             .is_some_and(|m| m.contains_key(value))
     }
 
-    /// The `(name, value)` pairs that `file_uri` adds.
-    pub fn in_file<'a>(
-        &'a self,
-        file_uri: &str,
-    ) -> impl Iterator<Item = (&'a str, &'a str)> + use<'a> {
-        let pairs = self.per_file.get(file_uri).into_iter().flatten();
-        pairs.map(|(name, value)| (name.as_ref(), value.as_ref()))
-    }
-
     /// The files whose content gave `name` the value `value`, sorted.
     pub fn files_with(&self, name: &str, value: &str) -> Vec<&str> {
         let mut files: Vec<&str> = self
@@ -119,6 +110,15 @@ impl NamedValueIndex {
                 )
             })
             .collect()
+    }
+
+    /// The `(name, value)` pairs that `file_uri` adds.
+    pub fn in_file<'a>(
+        &'a self,
+        file_uri: &str,
+    ) -> impl Iterator<Item = (&'a str, &'a str)> + use<'a> {
+        let pairs = self.per_file.get(file_uri).into_iter().flatten();
+        pairs.map(|(name, value)| (name.as_ref(), value.as_ref()))
     }
 }
 

@@ -8,7 +8,6 @@ use cwtools_game::constants::Game;
 use cwtools_localization::CsvDialect;
 use cwtools_parser::ast::{ParseError, ParsedFile};
 use cwtools_parser::parser::{parse_string, parse_string_without_comments};
-use cwtools_parser::unquote;
 use cwtools_rules::rules_types::{RequiredInstance, RuleSet};
 use cwtools_rules::ruleset_loader::RuleParseError;
 use cwtools_string_table::string_table::StringId;
@@ -682,7 +681,7 @@ pub(crate) fn validation_error_to_diagnostic(
 pub(crate) fn doc_token_hash(lowered: &str) -> u64 {
     use std::hash::Hasher;
     let mut hasher = rustc_hash::FxHasher::default();
-    hasher.write(unquote(lowered).as_bytes());
+    hasher.write(cwtools_parser::unquote(lowered).as_bytes());
     hasher.write_u8(0xff);
     hasher.finish()
 }
@@ -749,7 +748,7 @@ pub fn collect_doc_tokens(
         table.with_string(id, |text| {
             tokens.insert(doc_token_hash(text));
             if text.contains(NAME_SEPARATORS) {
-                let names = unquote(text).split(NAME_SEPARATORS);
+                let names = cwtools_parser::unquote(text).split(NAME_SEPARATORS);
                 tokens.extend(names.map(doc_token_hash));
             }
         });
