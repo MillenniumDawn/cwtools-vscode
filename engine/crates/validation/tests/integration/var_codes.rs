@@ -258,9 +258,15 @@ fn a_value_with_a_scope_that_may_be_set_is_clean() {
 fn target_errors(effect: &str, opts: &Opts) -> Vec<String> {
     let rules = r#"
 types = { type[foo] = { path = "game/common/foo" } }
-values = { value[variable] = { faction_leader opinion@enum[country_tags] } }
+values = {
+    value[variable] = { faction_leader opinion@enum[country_tags] }
+    value[array] = { players }
+}
 scopes = { Country = { aliases = { country } } State = { aliases = { state } } }
-links = { controller = { output_scope = country input_scopes = state } }
+links = {
+    controller = { output_scope = country input_scopes = state }
+    global = { output_scope = any input_scopes = any }
+}
 foo = { alias_name[effect] = alias_match_left[effect] }
 alias[effect:scope_field] = { alias_name[effect] = alias_match_left[effect] }
 alias[effect:transfer_state] = scope[any]
@@ -288,8 +294,11 @@ fn an_unset_variable_that_stands_for_a_scope_is_cw246() {
         ("transfer_state = var:byuer", "var:byuer"),
         ("transfer_state = \"var:byuer\"", "var:byuer"),
         ("targets = { var:buyer var:byuer }", "var:byuer"),
+        ("transfer_state = var:byuer@GER^0", "var:byuer@GER"),
+        ("transfer_state = var:buyer^0.byuer", "var:buyer^0.byuer"),
         // A number field reads it too, and reports it once.
         ("add = var:byuer", "var:byuer"),
+        ("add = var:byuer@GER", "var:byuer@GER"),
         ("add = var:byuer.treasury", "var:byuer"),
         ("add = opinion@var:byuer", "var:byuer"),
     ] {
@@ -312,6 +321,9 @@ fn a_variable_that_may_stand_for_a_scope_is_clean() {
         "transfer_state = var:buyer@GER",
         "transfer_state = var:buyer^i",
         "add = opinion@var:buyer",
+        // The game fills this array itself.
+        "var:global.players^0 = { add = 1 }",
+        "add = global.players^num",
         // Only the game can resolve these.
         "transfer_state = var:buyer_[THIS.GetTag]",
         "transfer_state = var:$TARGET$",
