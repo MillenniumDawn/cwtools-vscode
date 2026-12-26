@@ -1,5 +1,7 @@
 ### Unreleased
 
+* HOI4: report operators the game does not have, such as `num_of_factories >= 10` or `tag == GER`, and say what to write instead (CW278). Only `=`, `<` and `>` exist in Hearts of Iron IV scripts, and cwtools accepted the others without a word.
+
 ### 4.2.2
 
 * Versions 4.2.0 and older stay on the Hearts of Iron IV rules from before idea pictures were checked. Those rules need 4.2.1, and on 4.2.0 they reported every idea `picture` as unknown, about 10,000 false errors on Millennium Dawn with a base game. Update to 4.2.1 or later for newer HOI4 rules.

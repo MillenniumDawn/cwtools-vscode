@@ -244,7 +244,7 @@ updates at once when that file is open, and at the next workspace scan otherwise
 | <a id="cw267"></a>CW267 | Error | Expected a {} value, got {} | An alias key/value didn't match the expected alias category. | Emitted |
 | <a id="cw268"></a>CW268 | Warning | Localisation key {} doesn't start and end with double quotes | A loc value is missing its enclosing double-quote delimiters. | Emitted |
 
-### CW269-CW277 -- Optimisation, precision, custom errors, inline scripts, invalid chars, key validation
+### CW269-CW278 -- Optimisation, precision, custom errors, inline scripts, invalid chars, key validation, operators
 
 | ID | Severity | Message | Meaning | Status |
 |---|---|---|---|---|
@@ -257,6 +257,7 @@ updates at once when that file is open, and at the next workspace scan otherwise
 | <a id="cw275"></a>CW275 | Warning | Localisation value for {} contains unexpected characters, and may not render correctly | A loc value contains characters outside the expected set for that game. | Emitted |
 | <a id="cw276"></a>CW276 | Warning | Localisation key {} contains invalid characters (spaces or special characters are not allowed) | A loc key contains a space or character not valid in a loc key (only alphanumeric, `_`, `.`, `-` are allowed). Rust-only (no F# equivalent). | Emitted |
 | <a id="cw277"></a>CW277 | Warning | Validation stopped after reaching the alias branch limit | A file's recursive alias overloads exceeded the validator's per-file branch budget. Other diagnostics from that file, and project-wide unused-definition diagnostics from the run, may be incomplete. Rust-only (no F# equivalent). | Emitted |
+| <a id="cw278"></a>CW278 | Error | Hearts of Iron IV has no '{}' operator, use {} | HOI4: a line uses `>=`, `<=`, `!=`, `==` or `?=`. The game reads only `=`, `<` and `>`. Write `num_of_factories >= 10` as `NOT = { num_of_factories < 10 }`, and `check_variable = { x >= 5 }` as `check_variable = { var = x value = 5 compare = greater_than_or_equals }`. Rust-only (no F# equivalent). | Emitted (`per_game::hoi4::unknown_operators`) |
 
 ---
 
