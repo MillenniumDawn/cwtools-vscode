@@ -1495,6 +1495,8 @@ fn a_document_stores_the_token_of_each_scoped_flag_it_reads() {
         ("my_event.1_seen@FROM", "my_event.1_seen@"),
         ("My_FlagGER", "my_flag@"),
         ("my_flag_GER", "my_flag_@"),
+        ("my_flag_12", "my_flag_@"),
+        ("my_flag1234", "my_flag@"),
     ] {
         let mut info = cwtools_info::InfoService::new();
         let flags = [("country_flag".to_string(), vec![flag.to_string()])];

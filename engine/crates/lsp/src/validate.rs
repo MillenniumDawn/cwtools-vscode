@@ -765,8 +765,11 @@ pub fn collect_doc_tokens(
                 if let Some(last) = name.rfind('_') {
                     tokens.insert(doc_token_hash(&name[..=last]));
                 }
-                // `areaGER` reads the flag that `area@ROOT` sets, which is exported as `area@`.
-                if let Some(stem) = name.len().checked_sub(3).and_then(|tag| name.get(..tag)) {
+                // `areaGER` and `area12` read the flag that `area@ROOT` sets, which is exported as
+                // `area@`.
+                let tag = name.len().checked_sub(3).and_then(|tag| name.get(..tag));
+                let id = name.trim_end_matches(|c: char| c.is_ascii_digit());
+                for stem in tag.into_iter().chain((id != name).then_some(id)) {
                     flag.clear();
                     flag.push_str(stem);
                     flag.push('@');
