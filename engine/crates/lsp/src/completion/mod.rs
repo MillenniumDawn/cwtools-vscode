@@ -1,6 +1,7 @@
 mod builders;
 mod cwt;
 mod filter;
+mod gui_entries;
 mod loc_keys;
 mod request;
 mod resolve;

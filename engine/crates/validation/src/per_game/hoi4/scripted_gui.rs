@@ -39,7 +39,7 @@ pub(crate) fn check(ctx: &ValidationCtx, errors: &mut Vec<ValidationError>) {
             let kind = ctx.table.get_string(part.key.lower).unwrap_or_default();
             for entry in blocks(part.children, arena) {
                 let key = ctx.table.get_string(entry.key.normal).unwrap_or_default();
-                let names: Vec<&str> = elements(&kind, unquote(&key)).collect();
+                let names: Vec<&str> = gui_elements(&kind, unquote(&key)).collect();
                 if !names.is_empty() && !names.iter().any(|name| is_element(index, name)) {
                     errors.push(unknown_element_error(ctx, index, &entry, &key, &names));
                 }
@@ -48,16 +48,16 @@ pub(crate) fn check(ctx: &ValidationCtx, errors: &mut Vec<ValidationError>) {
     }
 }
 
-/// The elements that an effect or trigger called `name` in a scripted GUI can belong to.
-pub fn scripted_gui_elements(name: &str) -> impl Iterator<Item = &str> {
-    elements("effects", name).chain(elements("triggers", name))
-}
-
 /// The elements that `name` in the block `kind` can belong to: `my_button_right` and `my_button`
-/// for `my_button_right_click`, because a button can be called `arrow_right`.
-fn elements<'a>(kind: &str, name: &'a str) -> impl Iterator<Item = &'a str> + use<'a> {
+/// for `my_button_right_click`, because a button can be called `arrow_right`. The block is one of
+/// a scripted GUI or of a focus inlay window.
+pub fn gui_elements<'a>(kind: &str, name: &'a str) -> impl Iterator<Item = &'a str> + use<'a> {
     let (element, is_click) = match kind {
-        "properties" | "dynamic_lists" => (Some(name), false),
+        "properties"
+        | "dynamic_lists"
+        | "scripted_images"
+        | "scripted_buttons"
+        | "scripted_progressbars" => (Some(name), false),
         "effects" | "ai_weights" => (name.strip_suffix("_click"), true),
         "triggers" => match name.strip_suffix("_visible") {
             Some(element) => (Some(element), false),
@@ -71,6 +71,29 @@ fn elements<'a>(kind: &str, name: &'a str) -> impl Iterator<Item = &'a str> + us
             .filter(|_| is_click)
             .find_map(|modifier| element.strip_suffix(modifier))
     })
+}
+
+/// What an entry of the block `kind` adds to the name of an element of the type `element_type`: a
+/// click modifier or nothing, then an ending. The reverse of [`gui_elements`].
+pub fn gui_entry_endings(
+    kind: &str,
+    element_type: &str,
+) -> impl Iterator<Item = (&'static str, &'static str)> + use<> {
+    let element_type = element_type.to_ascii_lowercase();
+    let is_button = element_type.ends_with("buttontype");
+    let (alone, click) = match kind {
+        "properties" | "scripted_images" | "scripted_progressbars" => (Some(""), None),
+        "scripted_buttons" => (is_button.then_some(""), None),
+        "dynamic_lists" => ((element_type == "gridboxtype").then_some(""), None),
+        "effects" | "ai_weights" => (None, Some("_click")),
+        "triggers" => (Some("_visible"), Some("_click_enabled")),
+        _ => (None, None),
+    };
+    let clicks = click.filter(|_| is_button).into_iter().flat_map(|ending| {
+        let modifiers = std::iter::once("").chain(CLICK_MODIFIERS);
+        modifiers.map(move |modifier| (modifier, ending))
+    });
+    alone.map(|ending| ("", ending)).into_iter().chain(clicks)
 }
 
 fn blocks<'a>(children: &'a [Child], arena: &'a Arena) -> impl Iterator<Item = KeyedClause<'a>> {
@@ -178,8 +201,35 @@ mod tests {
             ("triggers", "my_button", &[]),
             ("visible", "has_war", &[]),
         ] {
-            let elements: Vec<_> = elements(kind, name).collect();
+            let elements: Vec<_> = gui_elements(kind, name).collect();
             assert_eq!(elements, expected, "{kind}: {name}");
+        }
+    }
+
+    #[test]
+    fn an_entry_made_for_an_element_belongs_to_it() {
+        for (kind, element_type, expected) in [
+            ("effects", "buttonType", 5),
+            ("effects", "iconType", 0),
+            ("ai_weights", "guiButtonType", 5),
+            ("triggers", "buttonType", 6),
+            ("triggers", "iconType", 1),
+            ("properties", "iconType", 1),
+            ("dynamic_lists", "gridBoxType", 1),
+            ("dynamic_lists", "iconType", 0),
+            ("scripted_images", "iconType", 1),
+            ("scripted_buttons", "buttonType", 1),
+            ("scripted_buttons", "iconType", 0),
+            ("scripted_progressbars", "iconType", 1),
+            ("visible", "iconType", 0),
+        ] {
+            let endings: Vec<_> = gui_entry_endings(kind, element_type).collect();
+            assert_eq!(endings.len(), expected, "{kind}: {element_type}");
+            for (modifier, ending) in endings {
+                let entry = format!("my_element{modifier}{ending}");
+                let mut elements = gui_elements(kind, &entry);
+                assert!(elements.any(|name| name == "my_element"), "{kind}: {entry}");
+            }
         }
     }
 }

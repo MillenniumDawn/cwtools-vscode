@@ -131,6 +131,13 @@ impl Backend {
             return Ok(self.cwt_goto(&uri, pos, fallback).await);
         }
 
+        let elements = tokio::task::block_in_place(|| {
+            self.gui_element_locations(&uri, pos, &logical_path, fallback)
+        });
+        if let Some(elements) = elements {
+            return Ok(goto_response(elements));
+        }
+
         let (info, on_key) = tokio::task::block_in_place(|| {
             #[cfg(test)]
             self.hold(crate::state::HoldPoint::GotoWalk);

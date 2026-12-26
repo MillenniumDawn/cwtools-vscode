@@ -16,6 +16,7 @@ use crate::paths::{
 use crate::state::{LineIndex, ModifierScopes};
 use crate::{AstSource, Backend, CompletionCacheEntry};
 
+use super::gui_entries::gui_entries;
 use super::{
     BuildFilter, CONTEXT_CAP, CONTEXT_COMPLETE_THRESHOLD, ValueCompletionSets, anchor_items,
     anchor_names, best_matches, completions_from_rules, completions_from_rules_with, cwt,
@@ -377,6 +378,10 @@ impl Backend {
             snapshot.ast
         });
         timings.ast = t_ast.elapsed();
+        // This reads a file, so it comes before the locks below.
+        let gui_block = effective_ast
+            .as_deref()
+            .and_then(|ast| self.gui_block_at(ast, &logical_path, (lsp_line, lsp_col)));
         let mut context_is_clean = false;
         let constants = |ast: &_, info: &_| {
             super::constant_items(ast, &self.state.string_table, info, &language)
@@ -411,10 +416,14 @@ impl Backend {
                         var_checks,
                     );
                     let t_rules = Instant::now();
-                    let rctx_opt =
+                    let mut rctx_opt =
                         rules_at_pos(&ast, &logical_path, &prepared, lsp_line, lsp_col, true);
                     timings.rules = t_rules.elapsed();
                     let t_build = Instant::now();
+                    let gui_items = match (&gui_block, &mut rctx_opt) {
+                        (Some(block), Some(rctx)) => gui_entries(block, &mut rctx.child_rules, rs),
+                        _ => Vec::new(),
+                    };
                     let items = match rctx_opt {
                         None => root_type_snippets(
                             rs,
@@ -535,7 +544,10 @@ impl Backend {
                         }
                     };
                     timings.build = t_build.elapsed();
-                    items
+                    items.map(|(mut items, dropped, resolved)| {
+                        items.extend(gui_items);
+                        (items, dropped, resolved || gui_block.is_some())
+                    })
                 }
                 _ => None,
             };
