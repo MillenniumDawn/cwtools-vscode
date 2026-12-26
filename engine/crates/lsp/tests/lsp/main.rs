@@ -28,6 +28,7 @@ mod rules_reload;
 mod scripted_effect_params;
 mod scripted_guis;
 mod semantic_color_format;
+mod set_name_uses;
 mod set_names;
 mod unused_instances;
 mod value_quote_requirements;

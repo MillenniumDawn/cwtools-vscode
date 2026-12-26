@@ -131,11 +131,23 @@ impl LocLocations {
         self.maybe_sweep();
     }
 
+    /// The localisation files of the workspace, in the languages that are loaded.
+    pub(crate) fn workspace_files(&self) -> impl Iterator<Item = &Arc<str>> {
+        let files = self.files.iter().filter(|file| !file.vanilla);
+        files.filter_map(|file| file.uri.as_ref())
+    }
+
     /// A base-game site, kept behind every workspace site of the key so it is
     /// the goto target only while the workspace defines nothing.
     pub(crate) fn insert_fallback(&mut self, key: &Arc<str>, uri: &Arc<str>, line0: u32) {
         let site = self.site(uri, line0, true);
         self.by_key.entry(Arc::clone(key)).or_default().push(site);
+    }
+
+    /// Whether the base game or a parent mod has a text for `key`.
+    pub(crate) fn has_fallback(&self, key: &str) -> bool {
+        let mut sites = self.by_key.get(key).into_iter().flatten();
+        sites.any(|site| self.files[site.file as usize].vanilla)
     }
 
     /// The goto target for `key`.

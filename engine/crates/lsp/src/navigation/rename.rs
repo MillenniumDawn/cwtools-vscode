@@ -1,4 +1,5 @@
-//! Rename for type instances and localisation keys, across open and closed files.
+//! Rename for type instances, localisation keys and names that script sets, across open and
+//! closed files.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -23,7 +24,7 @@ use super::{
 };
 use crate::navigation::helpers::{REQUEST_FAILED, TokenCase, loc_ref_key_cols_in_line, loc_root};
 
-struct RenameRequestSnapshot {
+pub(super) struct RenameRequestSnapshot {
     generation: u64,
     open_documents: HashMap<String, (i32, Option<u64>)>,
 }
@@ -87,7 +88,7 @@ fn probe_hash(token: &str) -> u32 {
     })
 }
 
-fn rename_error(message: impl Into<String>) -> tower_lsp::jsonrpc::Error {
+pub(super) fn rename_error(message: impl Into<String>) -> tower_lsp::jsonrpc::Error {
     tower_lsp::jsonrpc::Error {
         code: tower_lsp::jsonrpc::ErrorCode::ServerError(REQUEST_FAILED),
         message: format!("Rename cancelled: {}", message.into()).into(),
@@ -407,6 +408,12 @@ impl Backend {
         });
         if let Some(range) = variable_range {
             return Ok(Some(PrepareRenameResponse::Range(range)));
+        }
+
+        if let Some(name) = self.set_name_to_rename(&uri, pos, &logical_path).await?
+            && let Some(lines) = &lines
+        {
+            return Ok(name.range_at(lines, pos).map(PrepareRenameResponse::Range));
         }
 
         if let Some(key_lower) = self
@@ -1115,7 +1122,7 @@ impl Backend {
     /// The refusal for the first URI in `by_uri` a generated edit may not write to, if any. A
     /// rename can reach a base-game definition (#160), so one refused target cancels it all;
     /// an edit touching only the request's own document is exempt (it works in `untitled:`).
-    fn first_refused_edit_target(
+    pub(super) fn first_refused_edit_target(
         &self,
         by_uri: &[(String, Vec<TextEdit>)],
         own_uri: &str,
@@ -1146,7 +1153,7 @@ impl Backend {
         }
     }
 
-    fn build_workspace_edit(
+    pub(super) fn build_workspace_edit(
         &self,
         by_uri: Vec<(String, Vec<TextEdit>)>,
         snapshot: &RenameRequestSnapshot,
@@ -1230,6 +1237,10 @@ impl Backend {
         {
             validate_replacement_name(&new_name, RenameNameKind::Constant)?;
             return self.rename_at_var(&uri, lines, &name, &new_name, &snapshot);
+        }
+
+        if let Some(name) = self.set_name_to_rename(&uri, pos, &logical_path).await? {
+            return self.rename_set_name(&uri, name, &new_name, &snapshot).await;
         }
 
         if let Some(key_lower) = self

@@ -433,6 +433,11 @@ impl VarIndex {
         self.vanilla_names.clear();
     }
 
+    /// Whether the base game sets the variable `raw`.
+    pub fn is_vanilla(&self, raw: &str) -> bool {
+        self.vanilla_names.contains(&Self::normalize(raw))
+    }
+
     pub fn merge(&mut self, other: &VarIndex) {
         for (name, count) in &other.names {
             *self.names.entry(name.clone()).or_insert(0) += count;
