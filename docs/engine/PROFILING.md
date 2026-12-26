@@ -262,7 +262,7 @@ cargo run -p cwtools_parser --example probe
 
 These examples are quick inspection tools, not repeatable performance
 benchmarks. For before/after claims, use a Criterion bench with frozen inputs
-and interleaved runs, as the localisation indexing section below does.
+and interleaved runs.
 
 ## Add a new hot path
 
@@ -401,176 +401,20 @@ AST set before localisation indexing to keep the large-workspace memory bound.
 A stale `.cwv` rebuild reuses the base-game install's entries, parsing only its
 new or changed source files.
 
-## Localisation indexing and alias candidate replacement
+## Benches for indexing and edits
 
-Alias candidate replacement groups repeated raw keys before expanding patterns,
-then restores source/pattern order within each referenced-name bucket. It keeps
-all positions, duplicate patterns, case-sensitive affixes and ASCII-folded name
-lookups. Rulesets with no alias patterns skip grouping.
+Run these from `engine/`, with the corpus and rules under `CWTOOLS_PROJECTS`. They time one
+component each, so a gain here is not the same gain in the editor.
 
-`LocIndex::build_scoped` reuses each raw key's lowercased `Arc` across translations
-and its command-selection pass. The memo lasts only for the build;
-single-language indexes skip it. English precedence, Unicode lowercasing and
-shared key allocations are unchanged.
+| What it times | Command |
+| --- | --- |
+| Localisation index build | `cargo bench -p cwtools_driver --bench workspace_load -- loc_index` |
+| Replacing one file's index entries, as an edit does | `cargo bench -p cwtools_lsp --bench validate -- index_parsed_file` |
+| Collecting type references for one file | `cargo bench -p cwtools_lsp --bench validate -- collect_clear_file_index_file` |
+| Reference sites of open documents | `cargo bench -p cwtools_lsp --bench validate -- open_references` |
 
-Measured against `a561b53e` on Linux x86-64, i9-12900K, Rust 1.99.0, with the
-existing release profile. Inputs were frozen script/localisation exports from
-Millennium Dawn `bcbf8ed2ef59ad58068feecaea68bff1c06c2552` and the HOI4 rules at
-`40a563ccfded2f56d32e83d8def1a20c27fcdb1d`. There were 7,653 scripts, 3,074
-localisation files, 2,364,950 entries and 240,190 normalized keys. No base game
-was configured.
+Localisation file records have storage tests instead of a bench:
+`cargo test -p cwtools_lsp loc_locations` and `cargo test -p cwtools_lsp churn -- --nocapture`.
 
-Before and after binaries were built separately, then run in alternating order
-with warm page caches and CPU affinity fixed to CPU 0. These Criterion point
-estimates use 15 samples for localisation and 20 for indexing:
-
-| Workload | Before | After |
-| --- | ---: | ---: |
-| Localisation index build | 574.53 ms | 464.50 ms |
-| Iran focus-tree replacement | 15.428 ms | 12.344 ms |
-| Iran alias-candidate replacement alone | 7.4465 ms | 4.0890 ms |
-| France events replacement | 7.3998 ms | 6.1024 ms |
-| Plane-equipment replacement | 1.3836 ms | 1.0900 ms |
-| Synthetic many-type replacement, no alias patterns | 77.862 us | 79.159 us |
-
-Run `cargo bench -p cwtools_driver --bench workspace_load -- loc_index` and
-`cargo bench -p cwtools_lsp --bench validate -- index_parsed_file` from `engine/`,
-with `CWTOOLS_PROJECTS` pointing at the frozen inputs. Localisation excludes
-output destruction; file replacement includes clearing its prior results. The
-per-file cases use single-file index state, not a full running server workspace.
-These are component timings, not end-to-end editor latency or memory savings.
-Both temporary maps add build-time storage; no memory reduction is claimed.
-
-## Contextual type-reference collection
-
-The reference collector classifies keys for the file's path once, marks branches
-that contain contextual references, and carries borrowed rules down those branches.
-It resolves entity context rather than restarting a position lookup for every
-field. The unambiguous type-owned fields keep their direct classification.
-
-Measured against `d7e9a9e9` on Linux x86-64, i9-12900K, Rust 1.99.0, with the
-existing release profile and Criterion 0.8.2. Inputs were the HOI4 rules at
-`40a563ccfded2f56d32e83d8def1a20c27fcdb1d` and the three corpus files in
-`cwtools_lsp`'s `validate` bench, unchanged at Millennium Dawn `9ebf8682`.
-Two interleaved before/after pairs used CPU 0, warm caches, 20 samples, a two-second
-warmup and a three-second measurement target. Build each revision in its own
-fresh target directory; reusing a worktree's target directory produced an
-inconsistent baseline, which was excluded.
-
-These ranges are the two runs' point estimates for
-`collect_clear_file_index_file`, including collection, removal of the prior
-file index, replacement and output drops. Parsing and rules loading are excluded.
-
-| Workload | Before (ms) | After (ms) |
-| --- | ---: | ---: |
-| Iran focus tree | 84.01-85.54 | 12.73-13.52 |
-| France events | 14.27-14.45 | 7.57-7.98 |
-| Plane equipment | 1.589-1.592 | 1.614-1.617 |
-| Synthetic many-type control | 0.07486-0.07579 | 0.07354-0.07415 |
-
-The equipment case did not improve; its estimates were about 2% higher. The
-benchmark's type-reference fingerprints matched before and after for all three
-corpus files. Unit tests compare full ordered reference records with point
-resolution across ten entity layouts. This comparison retains the corrected
-alias references; it is not against the older code that missed them. These are
-component measurements, not end-to-end editor latency or memory measurements.
-
-From `engine/`, with the corpus and rules available under `CWTOOLS_PROJECTS`:
-
-```sh
-cargo bench -p cwtools_lsp --bench validate -- collect_clear_file_index_file
-```
-
-## Localisation file-record churn (#846)
-
-`LocLocations` releases a removed file's URI immediately and keeps its ID
-retired until the old sites have been swept. Only then can another file reuse
-that ID. Files with no sites can be recycled on removal without a sweep.
-The site sweep threshold remains one eighth; retired-record count also counts
-against that threshold because `insert_single` can discard tombstoned sites.
-This avoids retaining records indefinitely when their sites disappear that way.
-Reclamation visits retired IDs rather than scanning all live file records.
-Buffers retain their high-water capacity for reuse; this is not shrink-to-fit.
-
-Run the deterministic storage regressions from `engine/`:
-
-```sh
-cargo test -p cwtools_lsp churn -- --nocapture
-cargo test -p cwtools_lsp loc_locations
-```
-
-Measured on Linux x86-64 with stable Rust 1.99.0, debug test binaries, against
-`ea647d32afe1241bf87369f0a0b58b077d58c4ac` with the same two churn workloads.
-Each workload inserts/removes one key at the same URI 100,000 times; the second
-also keeps 10,000 distinct files and keys alive throughout. The baseline fails
-the new bounds after printing its measurements; the fixed version passes.
-
-| Workload | Before file slots | After file slots | Before file-vector capacity bytes | After file-vector + ID-queue capacity bytes | Sweeps before / after |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Empty after each removal | 100,000 | 1 | 3,145,728 | 96 + 32 | 100,000 / 100,000 |
-| 10,000 mostly-live files | 110,000 | 11,429 | 3,145,728 | 393,216 + 16,384 | 69 / 69 |
-
-File-vector capacities were 131,072 slots before, and 4 / 16,384 after;
-`size_of::<File>()` was 24 bytes in both versions. Queue capacities after
-were 4 / 2,048 `u32`s each for the free and retired queues. These numbers
-measure reserved element storage, excluding allocator headers, hash maps,
-site vectors, and URI allocations. The tests reuse one caller-owned URI Arc;
-its strong-reference count after churn falls from 100,001 to 1. Real refreshes
-can allocate a new Arc for each read, so this fixture understates their old
-URI allocation retention. A separate weak-reference regression verifies that
-removal releases the URI even before its retired ID is eligible for reuse.
-
-Peak process RSS was sampled with Linux `os.wait4(pid, 0)[2].ru_maxrss` (KiB)
-for direct executions of the saved before/after test binaries, one exact test
-per fresh child process. Three interleaved before/after pairs gave:
-
-| Workload | Before peak RSS range (KiB) | After peak RSS range (KiB) |
-| --- | ---: | ---: |
-| Empty churn | 10,624–10,972 | 8,896–8,960 |
-| Mostly-live churn | 13,776–14,072 | 12,080–12,200 |
-
-Build processes were excluded. RSS includes the test harness and allocator
-behavior, and the baseline exits with the expected failing assertion. These
-small synthetic process measurements are not a heap-allocation profile or an
-estimate of a real editing session's RSS. No timing improvement is claimed.
-
-## Open-document reference snapshots
-
-Edit validation now captures reference sites from its index replacement under
-that same write lock. It no longer collects the references from the AST again
-after validation. The returned snapshot belongs to the parsed buffer even if
-a workspace scan replaces the shared index before the buffer is accepted.
-Rules reloads and alias-membership refreshes still reclassify open ASTs.
-
-The `validate` bench compares the previous AST collection with the indexed
-snapshot on the same prebuilt state. Each fixture runs twice in before/after
-order, first alone and then with 31 other files sharing its reference buckets.
-Both paths include output destruction and must produce identical full reference
-records before timing starts. Parsing, indexing, validation, lock contention,
-and editor round trips are excluded.
-
-On Linux x86-64, i9-12900K, Rust 1.99.0 and Criterion 0.8.2, the two point
-estimates below used ten samples with one-second warmup and measurement targets.
-The inputs were Millennium Dawn `7895d78153fdeb147a8dcc2ff3137f7a998783f1`
-and HOI4 rules `40a563ccfded2f56d32e83d8def1a20c27fcdb1d`. No CPU affinity
-was set; the spread includes shared-machine noise. An initial run timed out
-after compilation and is excluded.
-
-| Fixture | Indexed files | Before (ms) | After (ms) |
-| --- | ---: | ---: | ---: |
-| Iran focus tree | 1 | 5.96-6.15 | 0.376-0.384 |
-| Iran focus tree | 32 | 6.32-6.90 | 1.15-1.24 |
-| France events | 1 | 4.75-9.40 | 0.084-0.095 |
-| France events | 32 | 5.23-5.82 | 0.139-0.160 |
-| Plane equipment | 1 | 0.739-0.854 | 0.0020-0.0022 |
-| Plane equipment | 32 | 0.736-0.743 | 0.0024-0.0025 |
-
-These are snapshot-collection measurements, not total edit latency or a full
-workspace benchmark. The 32-file case deliberately shares every reference
-bucket; it does not represent the distribution of a real mod.
-
-From `engine/`:
-
-```sh
-cargo bench -p cwtools_lsp --bench validate -- open_references --warm-up-time 1 --measurement-time 1 --sample-size 10 --noplot
-```
+Build each revision in its own target directory. Reusing one across worktrees can bench a
+stale binary. [What was measured and decided](DECISIONS.md) lists the ideas that did not pay off.

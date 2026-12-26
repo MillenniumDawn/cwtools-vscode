@@ -120,6 +120,10 @@ const DIRECTIVES: &[(&str, &str)] = &[
         "required_instances",
         "required_instances = { ${1:type} = ${2:prefix}\\$${3:suffix} }",
     ),
+    (
+        "required_any_instance",
+        "required_any_instance = { ${1:type} = ${2:prefix}\\$${3:suffix} ${4:type} = ${5:prefix}\\$${6:suffix} }",
+    ),
     ("type_key_filter", "type_key_filter = ${1:key}"),
     ("graph_related_types", "graph_related_types = { ${1:type} }"),
     ("display_name", "display_name = ${1:name}"),

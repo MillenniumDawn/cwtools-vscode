@@ -56,17 +56,14 @@ impl SourceLines {
         self.file.clear();
         self.file.push_str(key);
         self.lines.clear();
-        self.inline_ignored.clear();
+        self.inline_ignored =
+            cwtools_validation::inline_ignore::extract_inline_ignored_codes(&self.text);
         let base = self.text.as_ptr() as usize;
-        for (i, line) in self.text.lines().enumerate() {
+        for line in self.text.lines() {
             let line = line.trim();
             // `lines` and `trim` only narrow the slice, so its address gives the offset.
             let start = line.as_ptr() as usize - base;
             self.lines.push((start, start + line.len()));
-            if let Some(codes) = cwtools_validation::inline_ignore::inline_directive_codes(line) {
-                self.inline_ignored
-                    .insert(i as u32 + 1, codes.into_iter().collect());
-            }
         }
     }
 

@@ -1,3 +1,5 @@
+//! The base game index on disk (`.cwv`), so the game folder is not read on every start.
+
 // Shares the zstd level, atomic write and bounded read/decode with the `.cwb` parse cache.
 use cwtools_cache::io::{ZSTD_LEVEL, decode_capped, read_capped, write_atomically};
 use std::collections::HashMap;
@@ -16,7 +18,7 @@ const FILE_PREFIX: &str = "vanilla-";
 const FILE_EXT: &str = ".cwv";
 
 // Bump when serialized fields or derived vanilla-index data change; old versions are rejected.
-const CACHE_VERSION: u8 = 23;
+const CACHE_VERSION: u8 = 24;
 
 /// Hard caps on a `.cwv` read and on what its body may decompress to. The path is
 /// client-chosen (#162), so going over reads as a miss and the install is re-indexed.
@@ -184,6 +186,12 @@ pub fn ruleset_shape_hash(ruleset: &RuleSet) -> String {
             .map(|(key, fields)| format!("value_set_fields:{key:?}:{fields:?}")),
     );
     parts.extend(
+        ruleset
+            .value_set_block_definitions()
+            .iter()
+            .map(|(name, block)| format!("value_set_block:{name:?}:{block:?}")),
+    );
+    parts.extend(
         crate::variable_defining_effects(ruleset)
             .iter()
             .map(|key| format!("variable_effect:{key:?}")),
@@ -262,7 +270,7 @@ pub fn cache_file_name(game: &str, fingerprint: &str) -> String {
 }
 
 /// Whether `path` is one of the cache files this module writes: the [`cache_file_name`]
-/// shape, a regular file (not a symlink or directory), carrying the [`MAGIC`] header.
+/// shape, a regular file (not a symlink or directory), carrying the magic header.
 /// `clearAllCaches` runs on a client-chosen directory (#159), so it must go by content.
 pub fn is_cache_file(path: &Path) -> bool {
     let named_like_a_cache = path
@@ -1455,6 +1463,19 @@ mod tests {
         let fields_a = rules("alias[effect:set_flag] = { flag = value_set[country_flag] }");
         let fields_b = rules("alias[effect:set_flag] = { name = value_set[country_flag] }");
         assert_ne!(ruleset_shape_hash(&fields_a), ruleset_shape_hash(&fields_b));
+
+        let nested = |field: &str| {
+            let block = format!("advisor = {{ {field} = value_set[advisor_token] }}");
+            [
+                format!("alias[effect:add_advisor_role] = {{ {block} }}"),
+                format!(
+                    "types = {{ type[character] = {{ path = \"game/common\" }} }}\ncharacter = {{ {block} }}"
+                ),
+            ]
+        };
+        for (a, b) in nested("idea_token").iter().zip(&nested("token")) {
+            assert_ne!(ruleset_shape_hash(&rules(a)), ruleset_shape_hash(&rules(b)));
+        }
 
         // First value-set and named fields stay the same; only the variable
         // collector's effect-name set changes.

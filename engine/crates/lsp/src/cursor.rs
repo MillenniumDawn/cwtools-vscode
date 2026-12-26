@@ -1,16 +1,57 @@
 use std::sync::Arc;
 
 use cwtools_info::{PositionElement, ReferenceHint};
-use cwtools_rules::rules_types::{NewField, RuleSet, RuleType, TypeType, ValueType};
+use cwtools_parser::ast::{ParsedFile, Value};
+use cwtools_rules::rules_types::{
+    NewField, NewRule, Options, RuleSet, RuleType, TypeType, ValueType,
+};
+use cwtools_string_table::string_table::StringTable;
+use cwtools_validation::position::{LeafAtPos, RuleContext};
 
 pub(crate) struct CursorResolution {
-    pub(crate) rctx: cwtools_validation::position::RuleContext,
+    pub(crate) rctx: RuleContext,
     pub(crate) ruleset: Arc<RuleSet>,
+}
+
+/// The rule for the outermost block whose key is at `(line, col)`, where such blocks are
+/// named after something defined elsewhere. The rule files start inside the block.
+pub(crate) fn outermost_block_rule(
+    ast: &ParsedFile,
+    table: &StringTable,
+    ruleset: &RuleSet,
+    logical_path: &str,
+    (line, col): (u32, u16),
+) -> Option<RuleContext> {
+    let named_after = cwtools_info::outermost_block_type(ruleset, logical_path)?;
+    let (block, None) = cwtools_info::leaf_at_position(ast, line, col)? else {
+        return None;
+    };
+    let on_key = (line, col) < (block.value_pos.start.line, block.value_pos.start.col);
+    if !on_key || !matches!(block.value, Value::Clause(_)) {
+        return None;
+    }
+    let rule = RuleType::NodeRule {
+        left: NewField::TypeField(TypeType::Simple(named_after.to_string())),
+        rules: Arc::default(),
+    };
+    Some(RuleContext {
+        value_rules: vec![(rule, Options::default())],
+        leaf: Some(LeafAtPos {
+            key: table.get_string(block.key.normal)?,
+            value: String::new(),
+            in_value: false,
+            line: block.pos.start.line,
+            col: block.pos.start.col,
+        }),
+        ..RuleContext::default()
+    })
 }
 
 pub(crate) struct RuleCursorInfo {
     pub(crate) element: PositionElement,
     pub(crate) hint: ReferenceHint,
+    /// The value sets that a name under the cursor can belong to: see [`value_sets_at`].
+    pub(crate) value_sets: Vec<String>,
     pub(crate) category: Option<String>,
     pub(crate) description: Option<String>,
     pub(crate) required_scopes: Vec<String>,
@@ -44,11 +85,63 @@ pub(crate) fn hint_from_rule_left(rule_type: &RuleType, key: &str) -> ReferenceH
         _ => return ReferenceHint::Unknown,
     };
     match left {
+        // The key of an alias rule stands in its `alias[modifier:...]` brackets.
+        NewField::TypeField(TypeType::Complex {
+            prefix,
+            name,
+            suffix,
+        }) if prefix.starts_with("alias[") => {
+            let prefix = prefix.split_once(':').map_or("", |(_, prefix)| prefix);
+            let suffix = suffix.strip_suffix(']').unwrap_or(suffix);
+            affixed_hint(prefix, name, suffix, key)
+        }
         NewField::TypeField(_) | NewField::ValueField(ValueType::Enum(_)) => {
             field_to_hint_simple(left, key)
         }
         _ => ReferenceHint::Unknown,
     }
+}
+
+/// The instance of `type_name` that `value` names between `prefix` and `suffix`.
+fn affixed_hint(prefix: &str, type_name: &str, suffix: &str, value: &str) -> ReferenceHint {
+    let inner = value
+        .strip_prefix(prefix)
+        .and_then(|rest| rest.strip_suffix(suffix))
+        .unwrap_or(value);
+    ReferenceHint::TypeRef {
+        type_name: type_name.to_string(),
+        value: inner.to_string(),
+    }
+}
+
+/// The value sets that `rules` take a name from on the cursor's side of the leaf: `country_flag`
+/// in `has_country_flag = x`, and `variable` wherever they take a number, a scope or any text.
+/// None for a key that they spell out.
+pub(crate) fn value_sets_at(rules: &[NewRule], on_value: bool) -> Vec<String> {
+    let mut sets: Vec<String> = Vec::new();
+    for (rule, _) in rules {
+        let field = match rule {
+            RuleType::LeafRule { right, .. } | RuleType::LeafValueRule { right } if on_value => {
+                right
+            }
+            RuleType::LeafRule { left, .. } | RuleType::NodeRule { left, .. } if !on_value => left,
+            _ => continue,
+        };
+        let set = match field {
+            NewField::SpecificField(_) if !on_value => return Vec::new(),
+            NewField::VariableGetField(set) | NewField::VariableSetField(set) => set,
+            NewField::ScalarField
+            | NewField::ScopeField(_)
+            | NewField::VariableField { .. }
+            | NewField::ValueScopeField { .. }
+            | NewField::ValueScopeMarkerField { .. } => "variable",
+            _ => continue,
+        };
+        if !sets.iter().any(|known| known == set) {
+            sets.push(set.to_string());
+        }
+    }
+    sets
 }
 
 fn field_to_hint_simple(field: &NewField, value: &str) -> ReferenceHint {
@@ -61,17 +154,7 @@ fn field_to_hint_simple(field: &NewField, value: &str) -> ReferenceHint {
             prefix,
             name,
             suffix,
-        }) => {
-            let inner = value
-                .strip_prefix(prefix.as_str())
-                .unwrap_or(value)
-                .strip_suffix(suffix.as_str())
-                .unwrap_or(value);
-            ReferenceHint::TypeRef {
-                type_name: name.clone(),
-                value: inner.to_string(),
-            }
-        }
+        }) => affixed_hint(prefix, name, suffix, value),
         NewField::ValueField(ValueType::Enum(e)) => ReferenceHint::EnumRef {
             enum_name: e.clone(),
             value: value.to_string(),
@@ -92,11 +175,9 @@ fn field_to_hint(field: &NewField, value: &str, ruleset: &RuleSet) -> ReferenceH
             name: value.to_string(),
             namespace: ns.clone(),
         },
-        NewField::ScopeField(_) | NewField::ScopeGroupField(_) => {
-            scope_prefixed_type_ref(value, ruleset).unwrap_or_else(|| ReferenceHint::ScopeName {
-                name: value.to_string(),
-            })
-        }
+        NewField::ScopeField(_) | NewField::ScopeGroupField(_) => ReferenceHint::ScopeName {
+            name: value.to_string(),
+        },
         NewField::TypeField(TypeType::Simple(t)) => ReferenceHint::TypeRef {
             type_name: t.clone(),
             value: ruleset.unprefixed_name(t, value).to_string(),
@@ -105,25 +186,22 @@ fn field_to_hint(field: &NewField, value: &str, ruleset: &RuleSet) -> ReferenceH
     }
 }
 
-fn scope_prefixed_type_ref(value: &str, ruleset: &RuleSet) -> Option<ReferenceHint> {
-    for li in &ruleset.link_inputs {
-        let prefix = li.prefix.as_deref()?;
-        if prefix.is_empty() {
-            continue;
-        }
-        let Some(rest) = value.strip_prefix(prefix) else {
-            continue;
-        };
-        for ds in &li.data_source {
-            if let Some(t) = ds.strip_prefix('<').and_then(|s| s.strip_suffix('>')) {
-                return Some(ReferenceHint::TypeRef {
-                    type_name: t.to_string(),
-                    value: rest.to_string(),
-                });
-            }
-        }
-    }
-    None
+/// The instance `text` names after a link prefix: `sp:my_project` is the special
+/// project `my_project`, and `token:my_idea` whichever of the types with tokens
+/// has a `my_idea`.
+pub(crate) fn linked_type_ref(
+    text: &str,
+    ruleset: &RuleSet,
+    type_index: &cwtools_info::TypeIndex,
+) -> Option<ReferenceHint> {
+    let (name, types) = ruleset.linked_instance(cwtools_parser::unquote(text))?;
+    let type_name = types
+        .iter()
+        .find(|type_name| type_index.contains(type_name, name))?;
+    Some(ReferenceHint::TypeRef {
+        type_name: type_name.clone(),
+        value: name.to_string(),
+    })
 }
 
 /// The instance a value names where a rule takes it as a scope: `state = 698`
@@ -180,14 +258,18 @@ pub(crate) fn enum_has_value(
             .any(|e| e.key == name && e.values.iter().any(|v| v.eq_ignore_ascii_case(value)))
 }
 
-/// What a key names when a prefixless link takes it as data: `669 = { }` is
-/// state 669 through the `<state>` link, and `UKR = { }` is the country tag
-/// through the `enum[country_tags]` one.
+/// What a key names when a link takes it as data: `sp:my_project = { }` is a
+/// special project, `669 = { }` is state 669 through the prefixless `<state>`
+/// link, and `UKR = { }` is the country tag through the `enum[country_tags]` one.
 pub(crate) fn scope_link_key_hint(
     ruleset: &RuleSet,
     type_index: &cwtools_info::TypeIndex,
     key: &str,
 ) -> Option<ReferenceHint> {
+    let linked = linked_type_ref(key, ruleset, type_index);
+    if linked.is_some() {
+        return linked;
+    }
     ruleset
         .link_inputs
         .iter()

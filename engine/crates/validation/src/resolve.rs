@@ -1,6 +1,8 @@
 use cwtools_index::{dir_matches_pattern, type_key_matches};
 use cwtools_rules::rules_types::*;
 
+use crate::rule_core::best_suggestion;
+
 /// Lowercased, forward-slashed copy of `file_path` for type-path lookup. Logical paths
 /// are `/`-separated, so a Windows backslash path would make `rsplit('/')` treat the
 /// whole path as the basename and match no type.
@@ -251,6 +253,40 @@ pub(crate) enum ResolvedType<'a> {
         skip_tail: &'a [SkipRootKey],
     },
     None,
+}
+
+/// The block key that `key` was probably meant to be, when nothing here takes it by name
+/// and it is a near miss for one that is taken. Only a near miss counts: the rules do not
+/// list every key the game reads, such as the `windowType` templates next to
+/// `containerWindowType`. `at_root` says whether the block is at the root of the file, where
+/// a `skip_root_key` wrapper is expected, or already inside that wrapper.
+pub(crate) fn misspelled_block_key<'a>(
+    types: impl Iterator<Item = &'a TypeDefinition>,
+    key: &str,
+    at_root: bool,
+) -> Option<&'a str> {
+    let mut known: Vec<&'a str> = Vec::new();
+    for t in types {
+        match (t.skip_root_key.first(), &t.type_key_filter) {
+            (Some(SkipRootKey::SpecificKey(wrapper)), _) if at_root => known.push(wrapper),
+            (Some(SkipRootKey::MultipleKeys(wrappers, MatchKind::Equals)), _) if at_root => {
+                known.extend(wrappers.iter().map(String::as_str));
+            }
+            (Some(_), _) if at_root => return None,
+            (_, Some((keys, false))) => known.extend(keys.iter().map(String::as_str)),
+            // The key is the definition's own name, so any key is fine.
+            _ if t.name_field.is_none() => return None,
+            _ => known.extend(
+                t.subtypes
+                    .iter()
+                    .flat_map(|s| s.type_key_filter.iter().map(String::as_str)),
+            ),
+        }
+    }
+    if known.iter().any(|k| k.eq_ignore_ascii_case(key)) {
+        return None;
+    }
+    best_suggestion(key, known)
 }
 
 pub(crate) struct DispatchInput<'a> {

@@ -1,11 +1,11 @@
+//! Find references. Uses in open documents come from their current text, the rest from the index.
+
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use cwtools_parser::ast::ParsedFile;
 use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::*;
-
-use cwtools_info::PositionElement;
 
 use crate::lines::{DocLines, index_snapshots};
 use crate::navigation::helpers::{
@@ -16,22 +16,7 @@ use crate::{Backend, FileTextSnapshot};
 use cwtools_info::ReferenceHint;
 
 use super::{FileStamp, PreparedOpenSites, WordFilter, scan_use_sites};
-use super::{
-    dedup_locations, locations_at_with_lines, source_range_without_text, value_col_in_line,
-    value_start_after_eq,
-};
-
-/// Reduce use sites to the `(uri, key_location)` pairs `resolve_value_sites`
-/// takes. References and the graph still refine value columns from file text.
-/// Rename and code lenses use the indexed value position directly (#472).
-pub(crate) fn key_sites(
-    sites: Vec<cwtools_info::UseSite>,
-) -> Vec<(String, cwtools_info::SourceLocation)> {
-    sites
-        .into_iter()
-        .map(|site| (site.file.to_string(), site.key))
-        .collect()
-}
+use super::{dedup_locations, locations_at_with_lines, source_range_without_text};
 
 fn navigation_snapshot_budget_error() -> tower_lsp::jsonrpc::Error {
     tower_lsp::jsonrpc::Error {
@@ -93,7 +78,7 @@ pub(super) fn has_ascii_case_insensitive_substring(text: &str, needle: &str) -> 
     false
 }
 
-/// Exact value references precede case-insensitive alias keys. Open text wins over both.
+/// The first `limit` uses in files that are not open, and how many there are.
 fn closed_use_sites(
     info: &cwtools_info::InfoService,
     type_name: &str,
@@ -101,17 +86,12 @@ fn closed_use_sites(
     open_uris: &HashSet<String>,
     limit: usize,
 ) -> (Vec<cwtools_info::UseSite>, usize) {
-    let (mut sites, total) =
-        info.reference_index
-            .references_bounded(type_name, instance_name, limit, open_uris);
-    let (aliases, alias_total) = info.alias_key_index.references_ci_bounded(
-        type_name,
-        instance_name,
-        limit - sites.len(),
-        open_uris,
-    );
-    sites.extend(aliases);
-    (sites, total + alias_total)
+    let mut closed = info
+        .uses_of(type_name, instance_name)
+        .filter(|site| !open_uris.contains(&*site.file));
+    let sites: Vec<_> = closed.by_ref().take(limit).collect();
+    let total = sites.len() + closed.count();
+    (sites, total)
 }
 
 struct OpenSiteSnapshot {
@@ -633,12 +613,13 @@ impl Backend {
         }
 
         let include_declaration = params.context.include_declaration;
+        let fallback = &params.text_document_position.text_document.uri;
 
         let type_ref_sites = tokio::task::block_in_place(|| {
             #[cfg(test)]
             self.hold(crate::state::HoldPoint::ReferencesWalk);
             let (type_name, instance_name) = self.type_ref_at_cursor(&uri, pos, &logical_path)?;
-            let definitions = if include_declaration {
+            let mut sites = if include_declaration {
                 let info = self.state.info_service.read();
                 info.type_index
                     .instances_named(&type_name, &instance_name)
@@ -649,92 +630,46 @@ impl Backend {
             } else {
                 Vec::new()
             };
-            let sites = key_sites(self.collect_use_sites(&type_name, &instance_name));
-            let text_uris: Vec<String> = definitions
-                .iter()
-                .map(|(file_uri, _)| file_uri.clone())
-                .chain(sites.iter().map(|(file_uri, _)| file_uri.clone()))
-                .collect();
-            // `GFX_idea_army` uses the `idea_picture` `army` after its prefix.
-            let name_prefix = self.state.rules.read().ruleset.as_ref().and_then(|rs| {
-                let idx = *rs.type_by_name().get(&type_name)?;
-                rs.types[idx].name_prefix.clone()
-            });
-            Some((instance_name, definitions, sites, text_uris, name_prefix))
+            sites.extend(
+                self.collect_use_sites(&type_name, &instance_name)
+                    .into_iter()
+                    .map(|site| (site.file.to_string(), site.value)),
+            );
+            Some((instance_name, sites))
         });
-        if let Some((instance_name, definitions, sites, text_uris, name_prefix)) = type_ref_sites {
-            let fallback = &params.text_document_position.text_document.uri;
-            let texts = self.file_text_snapshots_for_navigation(&text_uris).await?;
-            let all_locs = tokio::task::block_in_place(|| {
-                #[cfg(test)]
-                self.hold(crate::state::HoldPoint::ReferencesResultWalk);
-                let indexed = index_snapshots(&texts, &self.position_encoding());
-                let mut all_locs: Vec<Location> =
-                    locations_at_with_lines(self, definitions, &instance_name, fallback, &indexed);
-                for (file_uri, line0, col, _) in
-                    self.resolve_value_sites(&sites, &instance_name, name_prefix.as_deref(), &texts)
-                {
-                    all_locs.push(Location {
-                        uri: parse_uri(&file_uri, fallback),
-                        range: self.source_range_with_lines(
-                            indexed.get(file_uri.as_str()),
-                            line0,
-                            col,
-                            &instance_name,
-                        ),
-                    });
-                }
-
-                dedup_locations(all_locs)
-            });
-            if !all_locs.is_empty() {
-                return Ok(Some(all_locs));
+        if let Some((instance_name, sites)) = type_ref_sites {
+            let locations = self
+                .locations_in_files(sites, &instance_name, fallback)
+                .await?;
+            if !locations.is_empty() {
+                return Ok(Some(locations));
             }
         }
 
-        let symbol_sites = tokio::task::block_in_place(|| {
-            let symbol = match self.element_at_cursor(&uri, pos)? {
-                PositionElement::Leaf { key, .. } => key,
-                PositionElement::LeafValue { value } => value,
-            };
-            let (definitions, references) = {
-                let info = self.state.info_service.read();
-                (
-                    if include_declaration {
-                        info.find_definitions(&symbol).cloned().unwrap_or_default()
-                    } else {
-                        Vec::new()
-                    },
-                    info.find_references(&symbol).unwrap_or_default(),
-                )
-            };
-            let mut pairs = definitions;
-            pairs.extend(references);
-            let text_uris: Vec<String> =
-                pairs.iter().map(|(file_uri, _)| file_uri.clone()).collect();
-            Some((symbol, pairs, text_uris))
-        });
-        if let Some((symbol, pairs, text_uris)) = symbol_sites {
-            let fallback = &params.text_document_position.text_document.uri;
-            let texts = self.file_text_snapshots_for_navigation(&text_uris).await?;
-            let all_locs = tokio::task::block_in_place(|| {
-                let indexed = index_snapshots(&texts, &self.position_encoding());
-                locations_at_with_lines(self, pairs, &symbol, fallback, &indexed)
-            });
-            if !all_locs.is_empty() {
-                return Ok(Some(all_locs));
-            }
-        }
         Ok(None)
     }
 
-    /// Every use site of `instance_name`: open documents from their in-memory
-    /// ASTs, everything else from the reference index.
-    ///
-    /// The open-document ASTs and the open-URI set are snapshotted under one
-    /// `documents` lock and the guard released before anything is walked —
-    /// every `did_change` needs that same mutex, and holding `config` across
-    /// another lock is what `DocumentState`'s lock order forbids (#472).
+    /// `sites` as ranges over `name`, converted with each file's current text.
+    async fn locations_in_files(
+        &self,
+        sites: Vec<(String, cwtools_info::SourceLocation)>,
+        name: &str,
+        fallback: &Url,
+    ) -> Result<Vec<Location>> {
+        let uris: Vec<String> = sites.iter().map(|(uri, _)| uri.clone()).collect();
+        let texts = self.file_text_snapshots_for_navigation(&uris).await?;
+        Ok(tokio::task::block_in_place(|| {
+            #[cfg(test)]
+            self.hold(crate::state::HoldPoint::ReferencesResultWalk);
+            let indexed = index_snapshots(&texts, &self.position_encoding());
+            dedup_locations(locations_at_with_lines(
+                self, sites, name, fallback, &indexed,
+            ))
+        }))
+    }
+
+    /// Every use site of `instance_name`: open documents from their current text,
+    /// everything else from the reference index.
     pub(crate) fn collect_use_sites(
         &self,
         type_name: &str,
@@ -744,15 +679,30 @@ impl Backend {
         self.use_sites_from_snapshot(type_name, instance_name, &asts, &open_uris)
     }
 
+    /// The open documents with the AST of their current text, parsed here for a script
+    /// that validation has not caught up with. The parsing waits until the `documents`
+    /// lock is released, because every `did_change` needs that lock (#472).
     fn open_site_snapshot(&self) -> OpenSiteSnapshot {
-        let docs = self.state.documents.lock();
-        OpenSiteSnapshot {
-            asts: docs
-                .iter()
-                .filter_map(|(uri, doc)| doc.ast.clone().map(|ast| (uri.clone(), ast)))
-                .collect(),
-            open_uris: docs.keys().cloned().collect(),
+        let mut open_uris = HashSet::new();
+        let mut asts = Vec::new();
+        let mut unparsed = Vec::new();
+        for (uri, doc) in self.state.documents.lock().iter() {
+            open_uris.insert(uri.clone());
+            match &doc.ast {
+                Some(ast) if doc.ast_version == Some(doc.version) => {
+                    asts.push((uri.clone(), Arc::clone(ast)));
+                }
+                _ if crate::paths::is_script_file(uri) => {
+                    unparsed.push((uri.clone(), doc.version, Arc::clone(&doc.text)));
+                }
+                _ => {}
+            }
         }
+        asts.extend(unparsed.into_iter().map(|(uri, version, text)| {
+            let ast = self.parse_current(&uri, version, &text);
+            (uri, ast)
+        }));
+        OpenSiteSnapshot { asts, open_uris }
     }
 
     pub(crate) fn prepare_graph_sites<'a>(
@@ -774,7 +724,7 @@ impl Backend {
     /// need their stored ASTs, and no open file should contribute indexed sites.
     pub(super) fn type_rename_candidates(
         &self,
-        reference_types: &[String],
+        type_name: &str,
         instance_name: &str,
     ) -> (Vec<String>, Vec<cwtools_info::UseSite>) {
         let (open_uris, open_matches, other_asts) = {
@@ -792,12 +742,7 @@ impl Backend {
             }
             (docs.keys().cloned().collect(), matches, other_asts)
         };
-        let sites = reference_types
-            .iter()
-            .flat_map(|reference_type| {
-                self.use_sites_from_snapshot(reference_type, instance_name, &other_asts, &open_uris)
-            })
-            .collect();
+        let sites = self.use_sites_from_snapshot(type_name, instance_name, &other_asts, &open_uris);
         (open_matches, sites)
     }
 
@@ -872,58 +817,6 @@ impl Backend {
         sites.extend(closed);
         let total = open.total + closed_total;
         (sites, total.saturating_sub(limit))
-    }
-
-    pub(crate) fn resolve_value_sites(
-        &self,
-        sites: &[(String, cwtools_info::SourceLocation)],
-        name: &str,
-        name_prefix: Option<&str>,
-        texts: &HashMap<String, FileTextSnapshot>,
-    ) -> Vec<(String, u32, u32, bool)> {
-        // The name alone, or written after the type's whole prefix.
-        let prefixed =
-            name_prefix.map(|prefix| (format!("{prefix}{name}"), prefix.chars().count()));
-        let name_col = |line: &str, from: u32| {
-            value_col_in_line(line, name, from).or_else(|| {
-                let (full, skip) = prefixed.as_ref()?;
-                value_col_in_line(line, full, from).map(|col| col + *skip as u32)
-            })
-        };
-        let mut by_file: HashMap<&str, Vec<cwtools_info::SourceLocation>> = HashMap::new();
-        for (uri, loc) in sites {
-            by_file.entry(uri.as_str()).or_default().push(*loc);
-        }
-        let mut out = Vec::new();
-        for (uri, locs) in by_file {
-            let lines: Option<Vec<&str>> = texts
-                .get(uri)
-                .map(|snapshot| snapshot.text.lines().collect());
-            for loc in locs {
-                let key_line0 = loc.line.saturating_sub(1);
-                let key_col = loc.col as u32;
-                let mut resolved = None;
-                if let Some(lines) = &lines {
-                    if let Some(line) = lines.get(key_line0 as usize)
-                        && let Some(from) = value_start_after_eq(line, key_col)
-                        && let Some(col) = name_col(line, from)
-                    {
-                        resolved = Some((key_line0, col));
-                    }
-                    if resolved.is_none()
-                        && let Some(line) = lines.get(key_line0 as usize + 1)
-                        && let Some(col) = name_col(line, 0)
-                    {
-                        resolved = Some((key_line0 + 1, col));
-                    }
-                }
-                match resolved {
-                    Some((line0, col)) => out.push((uri.to_string(), line0, col, true)),
-                    None => out.push((uri.to_string(), key_line0, key_col, false)),
-                }
-            }
-        }
-        out
     }
 
     /// The current text of `uri`: the open-doc buffer if open, else read from
@@ -1620,6 +1513,62 @@ mod tests {
         assert_eq!(bounded[1].file.as_ref(), "file:///closed-0.txt");
     }
 
+    #[tokio::test(flavor = "multi_thread")]
+    async fn use_sites_follow_the_text_of_a_buffer_validation_has_not_reached() {
+        use cwtools_parser::parser::parse_string;
+
+        let fixture = indexed_type_navigation_fixture(2);
+        let state = &fixture.state;
+        let open = |uri: &str, text: &str, ast: Option<&str>| {
+            let document = ParsedDoc {
+                version: 2,
+                text: Arc::from(text),
+                ast: ast.map(|text| Arc::new(parse_string(text, &state.string_table))),
+                ast_version: ast.map(|_| 1),
+                ast_source_bytes: 0,
+                loc_cache: None,
+            };
+            state
+                .documents
+                .lock()
+                .open(uri.to_string(), document)
+                .unwrap();
+        };
+        let [edited, opened] = &fixture.use_uris[..] else {
+            panic!("two uses");
+        };
+        open(
+            edited,
+            "# note\nmy_type = { base = my_instance }\n",
+            Some("my_type = { base = my_instance }\n"),
+        );
+        open(
+            opened,
+            "my_type = { kind = alpha base = my_instance }\n",
+            None,
+        );
+        open(
+            "file:///events/a_l_english.yml",
+            "l_english:\n a: \"b\"\n",
+            None,
+        );
+
+        let mut sites: Vec<_> = fixture
+            .backend
+            .collect_use_sites("my_type", "my_instance")
+            .into_iter()
+            .map(|site| (site.file.to_string(), site.value.line, site.value.col))
+            .collect();
+        sites.sort();
+        let mut expected = vec![
+            (edited.clone(), 2, 19),
+            (opened.clone(), 1, 32),
+            (fixture.source_uri.to_string(), 1, 19),
+        ];
+        expected.sort();
+        assert_eq!(sites, expected);
+    }
+
     /// The open-document path must be a refcount bump. `code_action`,
     /// `inlay_hint`, `code_lens` and the semantic-token fast paths all call
     /// this on a cursor move, so a copy here is a document-sized allocation
@@ -1939,7 +1888,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn rename_scans_only_matching_open_text_once_per_reference_type() {
+    async fn rename_scans_only_matching_open_text_once() {
         use crate::navigation::{ast_leaf_visits, reset_ast_leaf_visits};
         use cwtools_parser::parser::parse_string;
 
@@ -2005,8 +1954,8 @@ mod tests {
                 (Url::parse(&fixture.use_uris[2]).unwrap(), edit(19, 30)),
             ])
         );
-        // Two matching buffers, two leaves each, base type and one subtype.
-        assert_eq!(ast_leaf_visits(), 8);
+        // Two matching buffers, two leaves each. One walk finds `<my_type.alpha>` too.
+        assert_eq!(ast_leaf_visits(), 4);
     }
 
     #[tokio::test(flavor = "multi_thread")]

@@ -3,13 +3,14 @@ use tower_lsp::lsp_types::*;
 
 use cwtools_parser::unquote;
 
-use cwtools_info::PositionElement;
-use cwtools_info::ReferenceHint;
+use cwtools_info::{PositionElement, ReferenceHint};
 
+use crate::cursor::scope_link_key_hint;
 use crate::lines::DocLines;
 use crate::paths::{logical_path_from_uri, parse_uri};
 use crate::{Backend, RuleCursorInfo};
 
+use super::rename::definition_span;
 use super::{cwt_ref_at, dedup_locations, locations_at, member_pos_in_block, resolve_file_ref};
 
 impl Backend {
@@ -23,33 +24,48 @@ impl Backend {
             Some(RuleCursorInfo {
                 hint: ReferenceHint::TypeRef { type_name, value },
                 ..
-            }) => Some((type_name, unquote(&value).to_string())),
-            _ => self.definition_key_at_cursor(uri, pos),
+            }) => Some((
+                cwtools_info::base_type_name(&type_name).to_string(),
+                unquote(&value).to_string(),
+            )),
+            _ => self.defined_name_at_cursor(uri, pos),
         }
     }
 
-    /// The instance whose own key is under the cursor, such as
-    /// `my_effect = { ... }` in `common/scripted_effects`. Its rule names the
-    /// type, not a reference to it, so the rules give no type hint there.
-    fn definition_key_at_cursor(
+    /// The instance whose definition gives its name under the cursor: as the key, as
+    /// `my_effect = { ... }` in `common/scripted_effects` does, or in a field, as
+    /// `id = my.1` of an event does. Its rule names the type or takes any word, not a
+    /// reference, so the rules give no type hint there.
+    fn defined_name_at_cursor(
         &self,
         uri: &str,
         pos: tower_lsp::lsp_types::Position,
     ) -> Option<(String, String)> {
-        let Some(PositionElement::Leaf { key, .. }) = self.element_at_cursor(uri, pos) else {
-            return None;
-        };
-        if key.is_empty() || self.cursor_on_key(uri, pos) != Some(true) {
-            return None;
-        }
+        let (ast, line, col) = self.ast_at_cursor(uri, pos)?;
+        let (leaf, parent) = cwtools_info::leaf_at_position(&ast, line, col)?;
+        let value = leaf.value_pos;
+        let on_key = (line, col) < (value.start.line, value.start.col);
+        let node = if on_key { leaf } else { parent? };
+        let ruleset = self.state.rules.read().ruleset.clone()?;
         let info = self.state.info_service.read();
         info.type_index
             .instances_in_file(uri)
             .into_iter()
-            .find(|(_, instance)| {
-                instance.name == key && instance.location.line == pos.line.saturating_add(1)
+            .filter(|(_, instance)| {
+                (instance.location.line, instance.location.col)
+                    == (node.pos.start.line, node.pos.start.col)
             })
-            .map(|(type_name, _)| (type_name.to_string(), key))
+            .find_map(|(type_name, instance)| {
+                let td = &ruleset.types[*ruleset.type_by_name().get(type_name)?];
+                let name =
+                    definition_span(&ast, Some(node), &self.state.string_table, td, instance)?;
+                let is_here = if on_key {
+                    td.name_field.is_none()
+                } else {
+                    name.end == value.end
+                };
+                is_here.then(|| (type_name.to_string(), instance.name.clone()))
+            })
     }
 
     async fn loc_ref_goto(
@@ -104,66 +120,45 @@ impl Backend {
         let fallback = &params.text_document_position_params.text_document.uri;
 
         if crate::paths::is_loc_file(&uri) {
-            return Ok(self.loc_ref_goto(&uri, pos, fallback).await);
+            if let Some(response) = self.loc_ref_goto(&uri, pos, fallback).await {
+                return Ok(Some(response));
+            }
+            let named = self.named_locations(&uri, pos, None, fallback).await;
+            return Ok(goto_response(named));
         }
 
         if crate::paths::is_cwt_file(&uri) {
             return Ok(self.cwt_goto(&uri, pos, fallback).await);
         }
 
-        let (rule_info, indexed) = tokio::task::block_in_place(|| {
+        let (info, on_key) = tokio::task::block_in_place(|| {
             #[cfg(test)]
             self.hold(crate::state::HoldPoint::GotoWalk);
-            let info = self.rule_info_at_cursor(&uri, pos, &logical_path);
-            let indexed = info
-                .as_ref()
-                .and_then(|info| self.indexed_hint_locations(&info.hint, fallback));
-            (info, indexed)
+            (
+                self.rule_info_at_cursor(&uri, pos, &logical_path),
+                self.cursor_on_key(&uri, pos).unwrap_or(false),
+            )
         });
-        if let Some(info) = rule_info {
-            let locations = match (indexed, &info.hint) {
-                (Some(locations), _) => locations,
-                (None, ReferenceHint::LocRef { key }) => {
-                    self.loc_key_locations(&key.to_lowercase(), fallback).await
-                }
-                (None, ReferenceHint::FileRef { path }) => {
-                    self.file_ref_locations(path, fallback).await
-                }
-                (None, ReferenceHint::EnumRef { enum_name, value }) => {
-                    let collected = self
-                        .collected_enum_value_locations(enum_name, unquote(value), fallback)
-                        .await;
-                    if collected.is_empty() {
-                        self.cwt_def_location(
-                            cwtools_rules::rules_types::CwtDefKind::Enum,
-                            enum_name,
-                            Some(unquote(value)),
-                            fallback,
-                        )
-                        .await
-                        .into_iter()
-                        .collect()
-                    } else {
-                        collected
-                    }
-                }
-                (None, _) => Vec::new(),
-            };
-            let locations = dedup_locations(locations);
-            if !locations.is_empty() {
-                return Ok(Some(GotoDefinitionResponse::Array(locations)));
-            }
+        // The hint on a key is about its value, so there the name itself goes first:
+        // `my_var` in `set_variable = { my_var = some_idea }`.
+        let named = || self.named_locations(&uri, pos, info.as_ref(), fallback);
+        let mut locations = if on_key { named().await } else { Vec::new() };
+        if locations.is_empty()
+            && let Some(info) = &info
+        {
+            locations = self.hint_locations(&info.hint, fallback).await;
+        }
+        if locations.is_empty() && !on_key {
+            locations = named().await;
+        }
+        if !locations.is_empty() {
+            return Ok(goto_response(locations));
         }
 
         // Fallback: try the token under the cursor first, then the other one. On the
         // value, an event reference like `id = some.1` resolves by its dotted id; on
         // the key, a definition node (e.g. `decision = { … }`) resolves (#39).
-        let (element, on_key) = tokio::task::block_in_place(|| {
-            (
-                self.element_at_cursor(&uri, pos),
-                self.cursor_on_key(&uri, pos).unwrap_or(false),
-            )
-        });
+        let element = tokio::task::block_in_place(|| self.element_at_cursor(&uri, pos));
         if let Some(element) = element {
             // HOI4 scripted loc files are often untyped (#725).
             if let PositionElement::Leaf { key, value } = &element
@@ -179,9 +174,11 @@ impl Backend {
             }
             // Numbers are left out: they name states, strategic regions and
             // supply areas, so `cost = 1` would open map files (#1812). A real
-            // state reference resolves through the rules above. So are `yes` and
-            // `no`: a mod that defines a `yes` scripted effect would otherwise
-            // open it from every `= yes`.
+            // state reference resolves through the rules above. So are `yes`,
+            // `no` and the scope words: a mod that defines scripted effects
+            // called `yes` and `from` would otherwise open them from every
+            // `= yes` and `FROM = {`.
+            const NOT_NAMES: [&str; 6] = ["yes", "no", "this", "root", "prev", "from"];
             let candidates: Vec<String> = match &element {
                 PositionElement::Leaf { key, value } if on_key => {
                     vec![key.clone(), unquote(value).to_string()]
@@ -195,52 +192,104 @@ impl Backend {
             .filter(|symbol| {
                 !symbol.is_empty()
                     && !is_plain_number(symbol)
-                    && !symbol.eq_ignore_ascii_case("yes")
-                    && !symbol.eq_ignore_ascii_case("no")
+                    && !NOT_NAMES
+                        .iter()
+                        .any(|word| symbol.eq_ignore_ascii_case(word))
             })
             .collect();
             let response = tokio::task::block_in_place(|| {
-                let candidates_with_locations = {
-                    let info = self.state.info_service.read();
-                    candidates
-                        .iter()
-                        .map(|symbol| {
-                            let instances = info
-                                .type_index
-                                .instance_locations(symbol)
-                                .into_iter()
-                                .map(|(uri, loc)| (uri.to_string(), loc))
-                                .collect::<Vec<_>>();
-                            let definitions = if instances.is_empty() {
-                                info.find_definitions(symbol).cloned().unwrap_or_default()
-                            } else {
-                                Vec::new()
-                            };
-                            (symbol.clone(), instances, definitions)
-                        })
-                        .collect::<Vec<_>>()
-                };
-                for (symbol, instances, definitions) in candidates_with_locations {
-                    let pairs = if instances.is_empty() {
-                        definitions
-                    } else {
-                        instances
+                candidates.iter().find_map(|symbol| {
+                    let instances: Vec<_> = {
+                        let info = self.state.info_service.read();
+                        info.type_index
+                            .instance_locations(symbol)
+                            .into_iter()
+                            .map(|(uri, loc)| (uri.to_string(), loc))
+                            .collect()
                     };
-                    let locations = dedup_locations(locations_at(self, pairs, &symbol, fallback));
-                    if !locations.is_empty() {
-                        return Some(GotoDefinitionResponse::Array(locations));
-                    }
-                }
-                None
+                    goto_response(locations_at(self, instances, symbol, fallback))
+                })
             });
             return Ok(response);
         }
         Ok(None)
     }
 
-    /// Definitions of a type or variable reference, which the index answers
-    /// without an await. `None` for the hints that read files. Call inside
-    /// `block_in_place`.
+    /// What a hint from the rules points at.
+    async fn hint_locations(&self, hint: &ReferenceHint, fallback: &Url) -> Vec<Location> {
+        if let Some(indexed) =
+            tokio::task::block_in_place(|| self.indexed_hint_locations(hint, fallback))
+        {
+            return indexed;
+        }
+        match hint {
+            ReferenceHint::LocRef { key } => {
+                self.loc_key_locations(&key.to_lowercase(), fallback).await
+            }
+            ReferenceHint::FileRef { path } => self.file_ref_locations(path, fallback).await,
+            ReferenceHint::EnumRef { enum_name, value } => {
+                let value = unquote(value);
+                let collected = self
+                    .collected_enum_value_locations(enum_name, value, fallback)
+                    .await;
+                if !collected.is_empty() {
+                    return collected;
+                }
+                let kind = cwtools_rules::rules_types::CwtDefKind::Enum;
+                self.cwt_def_location(kind, enum_name, Some(value), fallback)
+                    .await
+                    .into_iter()
+                    .collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Where a name is defined that the rules give no type: one that script
+    /// sets, a scripted localisation in `[...]`, or a scope such as `GER`.
+    async fn named_locations(
+        &self,
+        uri: &str,
+        pos: Position,
+        info: Option<&RuleCursorInfo>,
+        fallback: &Url,
+    ) -> Vec<Location> {
+        let Some(name) = self.set_name_at_cursor(uri, pos, info).await else {
+            return Vec::new();
+        };
+        let locations = self.set_name_locations(&name, uri, pos, fallback).await;
+        if !locations.is_empty() {
+            return locations;
+        }
+        let (texts, scope) = {
+            let ruleset = self.state.rules.read().ruleset.clone();
+            let index = &self.state.info_service.read().type_index;
+            let texts: Vec<_> = if name.in_command {
+                index
+                    .instance_locations(&name.word)
+                    .into_iter()
+                    .filter(|(uri, _)| crate::paths::is_scripted_loc_file(uri))
+                    .map(|(uri, location)| (uri.to_string(), location))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let scope = ruleset
+                .as_deref()
+                .and_then(|ruleset| scope_link_key_hint(ruleset, index, &name.word));
+            (texts, scope)
+        };
+        if !texts.is_empty() {
+            return locations_at(self, texts, &name.word, fallback);
+        }
+        match scope {
+            Some(scope) => self.hint_locations(&scope, fallback).await,
+            None => Vec::new(),
+        }
+    }
+
+    /// Definitions of a type reference, which the index answers without an
+    /// await. `None` for the other hints. Call inside `block_in_place`.
     fn indexed_hint_locations(
         &self,
         hint: &ReferenceHint,
@@ -249,23 +298,28 @@ impl Backend {
         match hint {
             ReferenceHint::TypeRef { type_name, value } => {
                 let value = unquote(value);
-                let defs = {
+                let (defs, copied_from) = {
                     let svc = self.state.info_service.read();
-                    svc.type_index
+                    let defs: Vec<_> = svc
+                        .type_index
                         .instances_named(type_name, value)
                         .into_iter()
                         .filter(|(_, inst)| inst.name == value)
                         .map(|(file_uri, inst)| (file_uri.to_string(), inst.location))
-                        .collect::<Vec<_>>()
+                        .collect();
+                    let copied_from = if defs.is_empty() {
+                        svc.type_index.copied_from(type_name, value)
+                    } else {
+                        Vec::new()
+                    };
+                    (defs, copied_from)
                 };
-                Some(locations_at(self, defs, value, fallback))
-            }
-            ReferenceHint::Variable { name, .. } => {
-                let defs = {
-                    let svc = self.state.info_service.read();
-                    svc.find_variable_definitions(name)
-                };
-                Some(locations_at(self, defs, name, fallback))
+                let mut locations = locations_at(self, defs, value, fallback);
+                for origin in copied_from {
+                    let place = [(origin.uri.to_string(), origin.location)];
+                    locations.extend(locations_at(self, place, &origin.name, fallback));
+                }
+                Some(locations)
             }
             _ => None,
         }
@@ -413,8 +467,13 @@ impl Backend {
     }
 }
 
+fn goto_response(locations: Vec<Location>) -> Option<GotoDefinitionResponse> {
+    let locations = dedup_locations(locations);
+    (!locations.is_empty()).then_some(GotoDefinitionResponse::Array(locations))
+}
+
 /// 0-based line and char column of `value` in `text`: a line that starts with
-/// it as a key first, else its first whole-word occurrence. `None` if absent.
+/// it as a key first, else its first whole-word occurrence outside a comment. `None` if absent.
 fn enum_value_position(text: &str, value: &str) -> Option<(u32, u32)> {
     let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '.' || c == ':';
     let whole_word_at = |line: &str, byte: usize| {
@@ -430,7 +489,8 @@ fn enum_value_position(text: &str, value: &str) -> Option<(u32, u32)> {
         }
     }
     text.lines().enumerate().find_map(|(n, line)| {
-        line.match_indices(value)
+        let code = line.split('#').next().unwrap_or(line);
+        code.match_indices(value)
             .find(|(byte, _)| whole_word_at(line, *byte))
             .map(|(byte, _)| (n as u32, char_col(line, byte)))
     })
@@ -460,6 +520,15 @@ mod tests {
     use crate::access::{MAX_URI_READ_BYTES, read_authorized_text, recorded_reads_under};
     use crate::paths::path_to_uri;
     use crate::testing::{open_document, workspace_backend};
+
+    #[test]
+    fn an_enum_value_is_found_as_a_key_first_and_never_in_a_comment() {
+        let listed = "# GER\nall = { GER }\n";
+        assert_eq!(enum_value_position(listed, "GER"), Some((1, 8)));
+        let keyed = format!("{listed}GER = {{ }}\n");
+        assert_eq!(enum_value_position(&keyed, "GER"), Some((2, 0)));
+        assert_eq!(enum_value_position("# GER\n", "GER"), None);
+    }
 
     fn at(line: u32, col: u16) -> SourceLocation {
         SourceLocation {
@@ -543,6 +612,68 @@ mod tests {
         assert_eq!(lines(&backend).len(), 1);
         merge("file:///b.txt", "My_Event", 2);
         assert_eq!(lines(&backend).len(), 2);
+    }
+
+    #[test]
+    fn goto_on_a_copied_equipment_name_opens_the_variant_and_the_entry_that_copies_it() {
+        use std::sync::Arc;
+
+        use cwtools_info::{DerivedNames, DuplicateArchetype, TypeInstance};
+        let (backend, _workspace) = workspace_backend();
+        {
+            let mut svc = backend.state.info_service.write();
+            let index = Arc::make_mut(&mut svc.type_index);
+            let variant = TypeInstance {
+                name: "tank_chassis_1".to_string(),
+                location: at(5, 1),
+                primary_loc_key: None,
+                required_loc_keys: Vec::new(),
+            };
+            index.merge(
+                "file:///tanks.txt",
+                std::collections::HashMap::from([("equipment".to_string(), vec![variant])]),
+            );
+            let entry = DuplicateArchetype {
+                type_name: "equipment".to_string(),
+                name: "flame_tank_chassis".to_string(),
+                source: "tank_chassis".to_string(),
+                location: at(2, 1),
+            };
+            index.merge_derived(
+                "file:///copies.txt",
+                DerivedNames {
+                    duplicates: vec![entry],
+                    ..DerivedNames::default()
+                },
+            );
+        }
+        let places = |value: &str| -> Vec<(String, u32, u32)> {
+            let hint = ReferenceHint::TypeRef {
+                type_name: "equipment".to_string(),
+                value: value.to_string(),
+            };
+            backend
+                .indexed_hint_locations(&hint, &fallback())
+                .expect("type refs resolve from the index")
+                .into_iter()
+                .map(|l| {
+                    let width = l.range.end.character - l.range.start.character;
+                    (l.uri.path().to_string(), l.range.start.line, width)
+                })
+                .collect()
+        };
+        assert_eq!(
+            places("flame_tank_chassis_1"),
+            [
+                ("/tanks.txt".to_string(), 4, "tank_chassis_1".len() as u32),
+                (
+                    "/copies.txt".to_string(),
+                    1,
+                    "flame_tank_chassis".len() as u32
+                ),
+            ]
+        );
+        assert_eq!(places("flame_tank_chassis_2"), []);
     }
 
     #[test]

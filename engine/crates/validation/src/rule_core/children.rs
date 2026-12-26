@@ -1,7 +1,7 @@
 use cwtools_game::constants::Game;
 use cwtools_game::scope_engine::ScopeContext;
 use cwtools_parser::{
-    ast::{Child, Value},
+    ast::{Child, Leaf, Value},
     unquote,
 };
 use cwtools_rules::rules_types::*;
@@ -12,17 +12,18 @@ use std::sync::{Arc, LazyLock};
 use crate::common::*;
 use crate::ctx::ValidationCtx;
 use crate::inline_script;
-use crate::scope::{enter_block_scope, scope_matches_required};
+use crate::scope::{BlockKey, enter_block_scope, scope_matches_required};
 use cwtools_error_codes as error_codes;
 
 const INLINE_SCRIPT: &str = "inline_script";
 
 use super::alias::validate_alias_usage;
+use super::definitions::undefined_name_error;
 use super::leaf::{
-    accepts_unknown_name, check_modifier_value, check_required_instances, check_variable_get,
-    field_accepts_unknown_name, field_matches_value, field_scope_error, is_off_map,
-    missing_instance, missing_instance_error, missing_value_quotes, only_unknown_names,
-    validate_leaf, value_quote_error,
+    accepts_unknown_name, check_key_is_set, check_modifier_value, check_required_instances,
+    check_variable_get, field_accepts_unknown_name, field_matches_value, field_scope_error,
+    is_off_map, is_wrong_scope, missing_instance, missing_instance_error, missing_value_quotes,
+    only_unknown_names, validate_leaf, value_quote_error,
 };
 use super::matching::{
     KeptMatch, MatchingCandidatesIndex, get_rule_key, is_uncollected_enum_name,
@@ -44,10 +45,17 @@ fn rule_left_is_ignore(rule_type: &RuleType) -> bool {
     )
 }
 
+/// Whether a failed overload knows the name in it, only with another subtype. That says more
+/// than an overload that does not know the name at all.
+fn wrong_subtype(errors: &[ValidationError]) -> bool {
+    let id = error_codes::CW503_WRONG_SUBTYPE.id;
+    !errors.is_empty() && errors.iter().all(|error| error.code == Some(id))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn validate_leaf_against_rule<'a>(
     ctx: &ValidationCtx<'a>,
-    leaf: &cwtools_parser::ast::Leaf,
+    leaf: &Leaf,
     key: &str,
     rule_type: &RuleType,
     opts: &Options,
@@ -61,10 +69,16 @@ fn validate_leaf_against_rule<'a>(
     if rule_left_is_ignore(rule_type) {
         return;
     }
-    if let RuleType::LeafRule { left, .. } | RuleType::NodeRule { left, .. } = rule_type
-        && let NewField::TypeField(type_type) = left
-    {
-        crate::references::mark_type_field_use(ctx, type_type, key);
+    if let RuleType::LeafRule { left, .. } | RuleType::NodeRule { left, .. } = rule_type {
+        match left {
+            NewField::TypeField(type_type) => {
+                crate::references::mark_type_field_use(ctx, type_type, key);
+            }
+            NewField::VariableGetField(namespace) => {
+                check_key_is_set(ctx, namespace, leaf, key, errors);
+            }
+            _ => {}
+        }
     }
     if let Some(sc) = scope_context.as_ref()
         && !opts.required_scopes.is_empty()
@@ -163,11 +177,7 @@ fn validate_leaf_against_rule<'a>(
             } else if let Value::Clause(clause_children) = &leaf.value {
                 let saved = scope_context.as_ref().map(|sc| sc.save());
                 if let Some(sc) = scope_context.as_mut() {
-                    // A free-text key may match an instance's name without naming a scope.
-                    let instances = ctx
-                        .type_index
-                        .filter(|_| !matches!(left, NewField::ScalarField));
-                    enter_block_scope(sc, key, opts, ctx.game, false, instances);
+                    enter_block_scope(sc, key, BlockKey::of(left), opts, ctx.game, ctx.type_index);
                 }
                 validate_children(
                     ctx,
@@ -198,13 +208,6 @@ fn validate_leaf_against_rule<'a>(
     }
 }
 
-/// Whether `rule` is a block that fills in a text, `{ localization_key = my_text NAME = value }`.
-/// It may name any parameter, which the rules do not say.
-fn has_text_parameters(rule: &RuleType) -> bool {
-    matches!(rule, RuleType::NodeRule { rules, .. }
-        if rules.iter().any(|(field, _)| get_rule_key(field) == Some("localization_key")))
-}
-
 fn pick_best_candidate<F, G>(
     ctx: &ValidationCtx,
     mut validate_one: F,
@@ -228,10 +231,8 @@ fn pick_best_candidate<F, G>(
         });
     // A text field takes a block without looking inside. It must not hide the rule for the
     // block, such as an event's `title = { trigger = { ... } text = ... }`.
-    let block_of_text = named_block
-        && ctx.game == Some(Game::Hoi4)
-        && !candidates.iter().any(|(rule, _)| has_text_parameters(rule));
-    let mut best: Option<(bool, Vec<ValidationError>)> = None;
+    let block_of_text = named_block && ctx.game == Some(Game::Hoi4);
+    let mut best: Option<((bool, usize, bool), Vec<ValidationError>)> = None;
     let mut unknown_name: Option<Vec<ValidationError>> = None;
     let mut accepted_blindly = false;
     let mut only_match: Option<ValidationError> = None;
@@ -273,11 +274,12 @@ fn pick_best_candidate<F, G>(
                 unknown_name = Some(temp.clone());
             }
             let shape_mismatch = named_block && !matches!(rule, RuleType::NodeRule { .. });
-            if best
-                .as_ref()
-                .is_none_or(|(prev, rows)| (shape_mismatch, temp.len()) < (*prev, rows.len()))
-            {
-                best = Some((shape_mismatch, std::mem::take(&mut temp)));
+            let says_more = is_wrong_scope(&temp)
+                || wrong_subtype(&temp)
+                || temp.iter().any(|error| error.fix.is_some());
+            let rank = (shape_mismatch, temp.len(), !says_more);
+            if best.as_ref().is_none_or(|(prev, _)| rank < *prev) {
+                best = Some((rank, std::mem::take(&mut temp)));
             }
         }
     }
@@ -482,7 +484,7 @@ fn candidates_are_modifier_alias_only(candidates: &[&(RuleType, Options)]) -> bo
 
 fn push_zero_modifier(
     file_path: &FilePath,
-    leaf: &cwtools_parser::ast::Leaf,
+    leaf: &Leaf,
     key: &str,
     errors: &mut Vec<ValidationError>,
 ) {
@@ -558,6 +560,50 @@ pub(super) fn validate_math_clause(
         pos,
         errors,
     );
+}
+
+/// An `Unexpected block` or `Unexpected field` for a key no rule takes, with a fix that
+/// writes `suggestion` in its place.
+pub(crate) fn unexpected_property(
+    ctx: &ValidationCtx,
+    leaf: &Leaf,
+    key: &str,
+    suggestion: Option<&str>,
+) -> ValidationError {
+    let key_end = key_token_end(leaf, key, ctx.table);
+    let (msg, code, end) = if matches!(leaf.value, Value::Clause(_)) {
+        (
+            format!("Unexpected block '{key}'"),
+            &error_codes::CW262_UNEXPECTED_PROPERTY_NODE,
+            key_end,
+        )
+    } else {
+        (
+            format!("Unexpected field '{key}'"),
+            &error_codes::CW263_UNEXPECTED_PROPERTY_LEAF,
+            leaf.pos.end,
+        )
+    };
+    let err = ValidationError::from_code_with(
+        code,
+        ErrorSeverity::Error,
+        ctx.file_path,
+        leaf.pos.start.line,
+        leaf.pos.start.col,
+        msg,
+    )
+    .with_end(end);
+    let Some(name) = suggestion else {
+        return err;
+    };
+    err.with_fix(cwtools_parser::fix::SuggestedFix::replace(
+        cwtools_i18n::format(cwtools_i18n::Key::ActionDidYouMean, &[name]),
+        cwtools_parser::ast::SourceRange {
+            start: leaf.pos.start,
+            end: key_end,
+        },
+        name,
+    ))
 }
 
 #[tracing::instrument(level = "trace", skip_all)]
@@ -680,46 +726,11 @@ fn count_and_validate_children<'r>(
                     }
                     let is_placeholder = key.starts_with('@') || key.contains('$');
                     if !is_placeholder && !*is_modifier {
-                        let is_block = matches!(leaf.value, Value::Clause(_));
-                        let (msg, code) = if is_block {
-                            (
-                                format!("Unexpected block '{}'", key),
-                                &error_codes::CW262_UNEXPECTED_PROPERTY_NODE,
-                            )
-                        } else {
-                            (
-                                format!("Unexpected field '{}'", key),
-                                &error_codes::CW263_UNEXPECTED_PROPERTY_LEAF,
-                            )
-                        };
-                        let end = if is_block {
-                            key_token_end(leaf, key, table)
-                        } else {
-                            leaf.pos.end
-                        };
-                        let mut err = ValidationError::from_code_with(
-                            code,
-                            ErrorSeverity::Error,
-                            file_path,
-                            leaf.pos.start.line,
-                            leaf.pos.start.col,
-                            msg,
-                        )
-                        .with_end(end);
-                        if let Some(cand) = best_suggestion(
+                        let suggestion = best_suggestion(
                             key,
                             rules.iter().filter_map(|(rt, _)| get_rule_key(rt)),
-                        ) {
-                            err = err.with_fix(cwtools_parser::fix::SuggestedFix::replace(
-                                cwtools_i18n::format(cwtools_i18n::Key::ActionDidYouMean, &[cand]),
-                                cwtools_parser::ast::SourceRange {
-                                    start: leaf.pos.start,
-                                    end: key_token_end(leaf, key, table),
-                                },
-                                cand,
-                            ));
-                        }
-                        errors.push(err);
+                        );
+                        errors.push(unexpected_property(ctx, leaf, key, suggestion));
                     }
                 } else {
                     if value_is_zero(&leaf.value)
@@ -849,21 +860,31 @@ fn count_and_validate_children<'r>(
                         if ctx.game != Some(Game::Hoi4) {
                             continue;
                         }
-                        let error = if let NewField::TypeField(type_type) = right {
-                            with_leaf_value_str(&lv.value, table, |raw| {
-                                missing_instance(ctx, type_type, unquote(raw)).map(|name| {
-                                    let subject = "Bare value";
-                                    missing_instance_error(
-                                        ctx, subject, type_type, name, opts, lv.pos,
-                                    )
+                        let error = match (right, &lv.value) {
+                            (NewField::TypeField(type_type), value) => {
+                                with_leaf_value_str(value, table, |raw| {
+                                    missing_instance(ctx, type_type, unquote(raw)).map(|name| {
+                                        let subject = "Bare value";
+                                        missing_instance_error(
+                                            ctx, subject, type_type, name, opts, lv.pos,
+                                        )
+                                    })
                                 })
-                            })
-                        } else {
-                            None
+                            }
+                            (
+                                NewField::VariableGetField(set),
+                                Value::String(name) | Value::QString(name),
+                            ) => undefined_name_error(ctx, set, name.normal, lv.pos, lv.pos),
+                            _ => None,
                         };
                         known |=
                             error.is_none() && !field_accepts_unknown_name(ctx, right, &lv.value);
-                        missing = missing.or(error);
+                        // The set that has the name as another subtype, or a similar name, is the
+                        // one meant.
+                        let found = [missing, error].into_iter().flatten();
+                        missing = found.min_by_key(|error| {
+                            error.fix.is_none() && !wrong_subtype(std::slice::from_ref(error))
+                        });
                     }
                     if !known {
                         errors.extend(missing);
@@ -918,7 +939,7 @@ fn count_and_validate_children<'r>(
 #[allow(clippy::too_many_arguments)]
 fn expand_inline_script_call<'r>(
     ctx: &ValidationCtx,
-    leaf: &cwtools_parser::ast::Leaf,
+    leaf: &Leaf,
     key: &str,
     rules: &'r [(RuleType, Options)],
     block: &mut BlockRules<'r>,

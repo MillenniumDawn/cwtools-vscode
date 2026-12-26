@@ -4,7 +4,7 @@ const IGNORE_DIRECTIVE: &str = "cwtools-ignore";
 
 pub type InlineIgnoreMap = HashMap<u32, HashSet<String>>;
 
-pub fn inline_directive_codes(line: &str) -> Option<Vec<String>> {
+fn inline_directive_codes(line: &str) -> Option<Vec<String>> {
     // Localization allows embedded unescaped quotes; its literal extends to
     // the final quote, unlike script tokens. Recognize only an entry prefix,
     // excluding script operators, and keep ambiguous quoted notes literal.
@@ -30,14 +30,9 @@ pub fn inline_directive_codes(line: &str) -> Option<Vec<String>> {
                 // Everything after the first real hash is comment text. Keep
                 // accepting a directive after a later hash within that comment.
                 for (offset, _) in line[idx..].match_indices('#') {
-                    let after = line[idx + offset + 1..].trim_start();
-                    if !after
-                        .get(..IGNORE_DIRECTIVE.len())
-                        .is_some_and(|head| head.eq_ignore_ascii_case(IGNORE_DIRECTIVE))
-                    {
+                    let Some(tokens) = after_directive(&line[idx + offset + 1..]) else {
                         continue;
-                    }
-                    let tokens = after.get(IGNORE_DIRECTIVE.len()..).unwrap_or("");
+                    };
                     let tokens = tokens.split('#').next().unwrap_or("");
                     return Some(
                         tokens
@@ -52,6 +47,16 @@ pub fn inline_directive_codes(line: &str) -> Option<Vec<String>> {
         }
     }
     None
+}
+
+/// What follows the directive name when `comment`, the text after a `#`, starts
+/// with it.
+fn after_directive(comment: &str) -> Option<&str> {
+    let comment = comment.trim_start();
+    comment
+        .get(..IGNORE_DIRECTIVE.len())
+        .filter(|head| head.eq_ignore_ascii_case(IGNORE_DIRECTIVE))
+        .map(|head| &comment[head.len()..])
 }
 
 fn localization_literal_end(line: &str) -> Option<usize> {
@@ -95,11 +100,11 @@ fn localization_literal_end(line: &str) -> Option<usize> {
 
 pub fn extract_inline_ignored_codes(text: &str) -> InlineIgnoreMap {
     let mut map = InlineIgnoreMap::new();
-    let needle = IGNORE_DIRECTIVE.as_bytes();
+    // Hardly any file has a directive, so rule that out before reading lines.
     if !text
-        .as_bytes()
-        .windows(needle.len())
-        .any(|w| w.eq_ignore_ascii_case(needle))
+        .split('#')
+        .skip(1)
+        .any(|comment| after_directive(comment).is_some())
     {
         return map;
     }

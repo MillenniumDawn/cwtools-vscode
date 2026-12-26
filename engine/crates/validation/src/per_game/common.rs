@@ -22,7 +22,7 @@ pub(crate) fn parent_dir_is(file_path: &str, suffix: &str) -> bool {
     dir_of(file_path).is_some_and(|dir| dir == suffix || dir.ends_with(&format!("/{suffix}")))
 }
 
-/// Match an engine's common/<directory> text paths without allocating or relying
+/// Match an engine's `common/<directory>` text paths without allocating or relying
 /// on the host platform's path separators. A DLC prefix and subfolders are valid.
 pub(crate) fn under_common_txt(path: &str, directory: &str) -> bool {
     let mut parts = path.rsplit(['/', '\\']);
