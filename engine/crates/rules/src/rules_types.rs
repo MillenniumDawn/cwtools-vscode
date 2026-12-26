@@ -23,35 +23,60 @@ type ValueSetEffectFields = rustc_hash::FxHashMap<String, Vec<(String, String)>>
 /// trigger files when a config uses it without defining it.
 pub const SCRIPTED_EFFECT_PARAMS: &str = "scripted_effect_params";
 
-/// The `key = value_set[ns]` fields of a rule block and of the blocks nested in it.
-/// `variable` is left out, because variables are collected by the effects that set them.
+/// The names a rule block and the blocks nested in it add to value sets.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ValueSetBlock {
+    /// `key = value_set[ns]`: the value is a name.
     pub fields: Vec<(String, String)>,
-    pub blocks: Vec<(String, ValueSetBlock)>,
+    /// The nested blocks by key. `None` stands for every key that is not in `named`, as in
+    /// `value[ns] = { ... }`.
+    pub blocks: Vec<(Option<String>, ValueSetBlock)>,
+    /// `value_set[ns] = ...`: every key is a name, except those in `named`.
+    pub keys: Option<String>,
+    /// The keys that the rules spell out.
+    pub named: Vec<String>,
 }
 
 impl ValueSetBlock {
-    fn is_empty(&self) -> bool {
-        self.fields.is_empty() && self.blocks.is_empty()
+    pub fn is_named(&self, key: &str) -> bool {
+        self.named.iter().any(|name| key.eq_ignore_ascii_case(name))
     }
 
-    fn read(&mut self, rules: &[NewRule]) {
+    fn is_empty(&self) -> bool {
+        self.fields.is_empty() && self.blocks.is_empty() && self.keys.is_none()
+    }
+
+    /// The set named `variable` counts only with `variables`: the effects that set variables
+    /// are read elsewhere.
+    fn read(&mut self, rules: &[NewRule], variables: bool) {
+        let set = |field: &NewField| match field {
+            NewField::VariableSetField(ns) if variables || ns != "variable" => Some(ns.clone()),
+            _ => None,
+        };
         for (rule, _) in rules {
+            let left = match rule {
+                RuleType::LeafRule { left, .. } | RuleType::NodeRule { left, .. } => left,
+                RuleType::SubtypeRule { rules, .. } => {
+                    self.read(rules, variables);
+                    continue;
+                }
+                _ => continue,
+            };
+            let key = match left {
+                NewField::SpecificField(key) => Some(key.clone()),
+                _ => None,
+            };
+            self.named.extend(key.clone());
+            self.keys = set(left).or(self.keys.take());
             match rule {
-                RuleType::LeafRule {
-                    left: NewField::SpecificField(key),
-                    right: NewField::VariableSetField(ns),
-                } if ns != "variable" => self.fields.push((key.clone(), ns.clone())),
-                RuleType::SubtypeRule { rules, .. } => self.read(rules),
-                RuleType::NodeRule {
-                    left: NewField::SpecificField(key),
-                    rules,
-                } => {
+                RuleType::LeafRule { right, .. } => {
+                    self.fields.extend(key.zip(set(right)));
+                }
+                RuleType::NodeRule { rules, .. } => {
                     let mut nested = ValueSetBlock::default();
-                    nested.read(rules);
+                    nested.read(rules, variables);
                     if !nested.is_empty() {
-                        self.blocks.push((key.clone(), nested));
+                        self.blocks.push((key, nested));
                     }
                 }
                 _ => {}
@@ -1159,21 +1184,36 @@ impl RuleSet {
     }
 
     fn type_value_set_field_definitions(&self) -> rustc_hash::FxHashMap<usize, ValueSetBlock> {
-        let mut by_type = rustc_hash::FxHashMap::<usize, ValueSetBlock>::default();
+        self.type_value_set_blocks()
+            .into_iter()
+            .filter_map(|(name, block)| Some((*self.type_by_name.get(&name)?, block)))
+            .collect()
+    }
+
+    fn type_value_set_blocks(&self) -> rustc_hash::FxHashMap<String, ValueSetBlock> {
+        let mut by_type = rustc_hash::FxHashMap::<String, ValueSetBlock>::default();
         for root in &self.root_rules {
-            if let RootRule::TypeRule(name, (RuleType::NodeRule { rules, .. }, _)) = root
-                && let Some(&type_idx) = self.type_by_name.get(name)
-            {
-                by_type.entry(type_idx).or_default().read(rules);
+            if let RootRule::TypeRule(name, (RuleType::NodeRule { rules, .. }, _)) = root {
+                by_type.entry(name.clone()).or_default().read(rules, true);
             }
         }
         by_type.retain(|_, block| !block.is_empty());
         by_type
     }
 
-    /// The same fields for effects and triggers, keyed by lowercase name. Kept only where a
-    /// nested block declares one, such as `advisor` in HOI4's `add_advisor_role`;
-    /// `value_set_effect_fields` covers the direct fields.
+    /// The blocks that collection reads for types, effects and triggers, by their name.
+    /// Like [`Self::value_set_effect_definitions`], this works before reindexing.
+    pub fn value_set_block_definitions(&self) -> Vec<(String, ValueSetBlock)> {
+        self.type_value_set_blocks()
+            .into_iter()
+            .chain(self.value_set_effect_block_definitions())
+            .collect()
+    }
+
+    /// The same for effects and triggers, keyed by lowercase name. Kept only where a nested
+    /// block declares a name, such as `advisor` in HOI4's `add_advisor_role`, or the keys are
+    /// names, as in `add_to_array = { my_array = 1 }`. `value_set_effect_fields` covers the
+    /// direct fields.
     pub fn value_set_effect_blocks(&self) -> &rustc_hash::FxHashMap<String, ValueSetBlock> {
         self.assert_reindexed();
         &self.value_set_effect_blocks
@@ -1188,10 +1228,10 @@ impl RuleSet {
                 by_key
                     .entry(key.to_ascii_lowercase())
                     .or_default()
-                    .read(rules);
+                    .read(rules, false);
             }
         }
-        by_key.retain(|_, block| !block.blocks.is_empty());
+        by_key.retain(|_, block| !block.blocks.is_empty() || block.keys.is_some());
         by_key
     }
 

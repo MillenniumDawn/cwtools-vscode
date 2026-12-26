@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
 
-use cwtools_parser::ast::{Arena, Child, Leaf, ParsedFile, Value};
+use cwtools_parser::ast::{Arena, Child, Leaf, ParsedFile, SourceRange, Value};
 use cwtools_parser::unquote;
 use cwtools_rules::rules_types::{
     ComplexEnumNameTree, ComplexEnumNameTreeEntry, RuleSet, SCRIPTED_EFFECT_PARAMS, ValueSetBlock,
@@ -228,11 +228,30 @@ fn push_param_names(text: &str, out: &mut Vec<String>) {
     }
 }
 
+/// The name that `raw` sets or reads in the value set `ns`: the part before an `@`, and of an
+/// array neither its index nor the scope that holds it. A `global.` stays, because every
+/// reader writes it too.
+pub fn member_name<'a>(ns: &str, raw: &'a str) -> &'a str {
+    let name = unquote(raw).split('@').next().unwrap_or_default();
+    if ns != "array" {
+        return name;
+    }
+    let name = name.split(['^', '?']).next().unwrap_or_default();
+    // `[ROOT.GetTag]_array` has no scope in front.
+    let fixed = name.split('[').next().unwrap_or_default();
+    let (scope, _) = name.split_at(fixed.rfind(['.', ':']).map_or(0, |at| at + 1));
+    if scope.eq_ignore_ascii_case("global.") {
+        name
+    } else {
+        &name[scope.len()..]
+    }
+}
+
 pub(crate) fn push_member(out: &mut HashMap<String, Vec<String>>, ns: String, raw: &str) {
-    let v = unquote(raw);
-    let base = v.split('@').next().unwrap_or(v);
-    if !base.is_empty() {
-        out.entry(ns).or_default().push(base.to_string());
+    let name = member_name(&ns, raw);
+    if !name.is_empty() {
+        let name = name.to_string();
+        out.entry(ns).or_default().push(name);
     }
 }
 
@@ -316,13 +335,16 @@ fn walk_name_tree(
     }
 }
 
-/// Add the members written in `children` for the fields `block` declares, at any depth.
+/// Takes a value set, a name as written and its place.
+pub(crate) type AddName<'a> = dyn FnMut(&str, &str, SourceRange) + 'a;
+
+/// Pass on the names that `children` give the value sets of `block`, at any depth.
 pub(crate) fn collect_value_set_block(
     block: &ValueSetBlock,
     children: &[Child],
     arena: &Arena,
     table: &StringTable,
-    out: &mut HashMap<String, Vec<String>>,
+    add: &mut AddName,
 ) {
     for child in children {
         let Child::Leaf(idx) = child else { continue };
@@ -340,33 +362,41 @@ pub(crate) fn collect_value_set_block(
             })
             .flatten();
         if let Some(ns) = ns {
-            table.with_string(t.normal, |v| push_member(out, ns.clone(), v));
+            table.with_string(t.normal, |v| add(ns, v, leaf.pos));
         }
     }
-    collect_nested_value_sets(block, children, arena, table, out);
+    collect_indirect_names(block, children, arena, table, add);
 }
 
-/// `collect_value_set_block` for the blocks inside `children` only.
-fn collect_nested_value_sets(
+/// `collect_value_set_block` without the direct fields: only keys that are names themselves,
+/// such as `my_array` in `add_to_array = { my_array = 1 }`, and nested blocks.
+fn collect_indirect_names(
     block: &ValueSetBlock,
     children: &[Child],
     arena: &Arena,
     table: &StringTable,
-    out: &mut HashMap<String, Vec<String>>,
+    add: &mut AddName,
 ) {
-    if block.blocks.is_empty() {
-        return;
-    }
     for child in children {
         let Child::Leaf(idx) = child else { continue };
         let leaf = &arena.leaves[*idx as usize];
+        if let Some(ns) = &block.keys {
+            table.with_string(leaf.key.normal, |key| {
+                if !block.is_named(key) {
+                    add(ns, key, leaf.pos);
+                }
+            });
+        }
         let Value::Clause(sub) = &leaf.value else {
             continue;
         };
         for (key, nested) in &block.blocks {
-            let matches = table.with_string(leaf.key.normal, |k| k.eq_ignore_ascii_case(key));
+            let matches = table.with_string(leaf.key.normal, |k| match key {
+                Some(key) => k.eq_ignore_ascii_case(key),
+                None => !block.is_named(k),
+            });
             if matches == Some(true) {
-                collect_value_set_block(nested, sub, arena, table, out);
+                collect_value_set_block(nested, sub, arena, table, add);
             }
         }
     }
@@ -432,7 +462,9 @@ pub(crate) fn value_set_leaf(
                 })
                 .flatten();
             if let Some(block) = nested {
-                collect_nested_value_sets(block, sub, &ast.arena, table, out);
+                collect_indirect_names(block, sub, &ast.arena, table, &mut |ns, name, _| {
+                    push_member(out, ns.to_string(), name);
+                });
                 if key_matches(table, leaf.key.normal, "generate_character") {
                     collect_generated_advisors(sub, &ast.arena, table, out);
                 }
@@ -785,6 +817,43 @@ alias[effect:add_advisor_role] = {
         assert_eq!(
             got.get("advisor_token"),
             Some(&vec!["my_chief".to_string()])
+        );
+    }
+
+    #[test]
+    fn arrays_are_collected_from_both_forms_without_their_scope() {
+        let table = StringTable::new();
+        let rs = ruleset_from(
+            r#"
+alias[effect:add_to_array] = { array = value_set[array] value = scalar }
+alias[effect:resize_array] = { value_set[array] = int value = int }
+alias[effect:remove_from_array] = { value[array] = scalar }
+"#,
+            &table,
+        );
+        let file = parse_string(
+            r#"
+add_to_array = { array = ROOT.long_form value = 1 }
+add_to_array = { array = global.members value = THIS }
+resize_array = { short_form = 5 value = 0 }
+resize_array = { var:my_card.scoped@FROM = 5 }
+resize_array = { indexed^ROOT.num = 5 }
+resize_array = { [ROOT.GetTag]_list = 5 }
+remove_from_array = { read_only = 1 }
+"#,
+            &table,
+        );
+        let got = crate::collect_variables_and_value_sets(&file, &rs, &table, None).value_sets;
+        assert_eq!(
+            got["array"],
+            [
+                "long_form",
+                "global.members",
+                "short_form",
+                "scoped",
+                "indexed",
+                "[ROOT.GetTag]_list"
+            ]
         );
     }
 

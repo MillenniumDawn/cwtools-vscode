@@ -186,6 +186,12 @@ pub fn ruleset_shape_hash(ruleset: &RuleSet) -> String {
             .map(|(key, fields)| format!("value_set_fields:{key:?}:{fields:?}")),
     );
     parts.extend(
+        ruleset
+            .value_set_block_definitions()
+            .iter()
+            .map(|(name, block)| format!("value_set_block:{name:?}:{block:?}")),
+    );
+    parts.extend(
         crate::variable_defining_effects(ruleset)
             .iter()
             .map(|key| format!("variable_effect:{key:?}")),
@@ -1457,6 +1463,19 @@ mod tests {
         let fields_a = rules("alias[effect:set_flag] = { flag = value_set[country_flag] }");
         let fields_b = rules("alias[effect:set_flag] = { name = value_set[country_flag] }");
         assert_ne!(ruleset_shape_hash(&fields_a), ruleset_shape_hash(&fields_b));
+
+        let nested = |field: &str| {
+            let block = format!("advisor = {{ {field} = value_set[advisor_token] }}");
+            [
+                format!("alias[effect:add_advisor_role] = {{ {block} }}"),
+                format!(
+                    "types = {{ type[character] = {{ path = \"game/common\" }} }}\ncharacter = {{ {block} }}"
+                ),
+            ]
+        };
+        for (a, b) in nested("idea_token").iter().zip(&nested("token")) {
+            assert_ne!(ruleset_shape_hash(&rules(a)), ruleset_shape_hash(&rules(b)));
+        }
 
         // First value-set and named fields stay the same; only the variable
         // collector's effect-name set changes.

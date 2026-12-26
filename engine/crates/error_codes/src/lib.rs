@@ -568,6 +568,13 @@ pub const CW297_UNDECLARED_NAMESPACE: ErrorCode = ErrorCode {
     message_template: "Event namespace {} is not declared with add_namespace",
 };
 
+/// A HOI4 array that a trigger or effect reads, and that no loaded file fills. Rust-only.
+pub const CW298_ARRAY_NEVER_FILLED: ErrorCode = ErrorCode {
+    id: "CW298",
+    severity: ErrorSeverity::Warning,
+    message_template: "Array {} is never filled",
+};
+
 // ── Tier B — Stellaris-specific if/else + set_name (per_game::stellaris) ────
 
 /// Nested `if`/`else` in effects, deprecated with Stellaris 2.1. F# `DeprecatedElse`.
@@ -951,6 +958,7 @@ catalog![
     CW295_UNKNOWN_ROW_PROVINCE,
     CW296_FLAG_NEVER_SET,
     CW297_UNDECLARED_NAMESPACE,
+    CW298_ARRAY_NEVER_FILLED,
     CW500_TYPE_NOT_FOUND,
     CW600_RULES_FILE_UNREADABLE,
     CW601_RULES_UNDEFINED_REFERENCE,

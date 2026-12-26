@@ -25,6 +25,9 @@
 * Rules can ask for one of several names the game may look up, with `## required_any_instance = { spriteType = GFX_EMI_$ spriteType = GFX_SMI_$ }`. The Hearts of Iron IV rules will use it to warn about ship, plane and tank modules with no icon.
 * Hearts of Iron IV: completion suggests the tank and plane variants that `duplicate_archetypes` copies, such as `medium_tank_flame_chassis_2`, and variants that are a plane or a ship only through their archetype. Go to Definition on a copied name opens the variant it was copied from and the `duplicate_archetypes` entry. (#1889)
 * Hearts of Iron IV: renaming such a copied name is refused, and the message names the `duplicate_archetypes` entry it comes from. It used to change every use of the name, 94 places for `medium_tank_flame_chassis_2` in Millennium Dawn, and leave them all without a definition. (#1889)
+* HOI4: warn about an array that is read or cleared but that nothing fills (CW298), such as a misspelled `for_each_scope_loop = { array = global.EU_membr }`. This needs the base game loaded. (#1893)
+* Completion for an array, such as after `for_each_scope_loop = { array = `, offers arrays filled with the short form `add_to_array = { my_array = 1 }`. It offered only the long form `add_to_array = { array = my_array value = 1 }`, so `global.EU_member` was missing in Millennium Dawn. The base game is read again once after this update. (#1893)
+* HOI4: the variables that `dynamic_lists` of a scripted GUI name with `index` and `value` are known, so completion offers them and using one is no longer reported as an unset variable. (#1893)
 
 ### 4.2.2
 
