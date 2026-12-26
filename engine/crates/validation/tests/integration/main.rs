@@ -42,6 +42,7 @@ mod scripted_gui_names;
 mod seg_codes;
 mod stellaris_config;
 mod structural_codes;
+mod subtype_cardinality;
 mod subtype_completion_union;
 mod subtype_membership;
 mod text_blocks;

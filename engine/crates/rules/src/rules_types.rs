@@ -2434,6 +2434,8 @@ pub struct Options {
     pub min: i32,
     pub max: i32,
     pub strict_min: bool,
+    /// Set when the rule has a `## cardinality` of its own.
+    pub explicit_cardinality: bool,
     pub leafvalue: bool,
     /// Set only when a value field in the CWT schema is explicitly quoted.
     pub value_required_quotes: bool,
@@ -2455,6 +2457,7 @@ impl Default for Options {
             min: 0,
             max: 1000,
             strict_min: true,
+            explicit_cardinality: false,
             leafvalue: false,
             value_required_quotes: false,
             description: None,
