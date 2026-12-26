@@ -1597,7 +1597,7 @@ mod tests {
 
     #[test]
     fn test_discover_vanilla_dir_known_game_maps_folder() {
-        for game in ["hoi4", "stellaris", "eu4", "ck3", "vic3", "eu5"] {
+        for game in ["hoi4", "stellaris", "eu4"] {
             let _ = discover_vanilla_dir(game);
         }
         assert!(discover_vanilla_dir("nexus_games").is_none());

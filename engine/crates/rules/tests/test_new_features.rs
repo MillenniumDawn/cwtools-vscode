@@ -406,6 +406,10 @@ fn test_bounded_int_forms() {
     // off-by-one neighboring finite bounds
     assert_int_field("int[2147483646..2147483647]", 2147483646, 2147483647);
     assert_int_field("int[-2147483648..-2147483647]", -2147483648, -2147483647);
+
+    // bounds that can't be read allow every integer
+    assert_int_field("int[1..many]", -2147483648, 2147483647);
+    assert_int_field("int[5]", -2147483648, 2147483647);
 }
 
 #[test]

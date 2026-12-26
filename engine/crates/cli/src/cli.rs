@@ -80,7 +80,7 @@ pub(crate) enum Commands {
     /// `validate --vanilla-cache`. Parses and indexes the install once so later
     /// runs resolve base-game references without re-parsing it.
     CacheVanilla {
-        /// Game identifier (hoi4, stellaris, eu4, ck2, ck3, vic2, vic3, ir, eu5, custom)
+        /// Game identifier (hoi4, stellaris, eu4, custom)
         #[arg(long, short)]
         game: String,
         /// Base-game install directory to index
@@ -141,7 +141,7 @@ pub(crate) struct ValidateArgs {
     /// only-codes, allow-empty. Relative paths resolve against the config file.
     #[arg(long, value_name = "FILE")]
     pub(crate) config: Option<PathBuf>,
-    /// Game identifier (hoi4, stellaris, eu4, ck2, ck3, vic2, vic3, ir, eu5, custom)
+    /// Game identifier (hoi4, stellaris, eu4, custom)
     #[arg(long, short)]
     pub(crate) game: Option<String>,
     /// Directory containing game files. A single mod root is validated as-is.
@@ -288,7 +288,7 @@ pub(crate) struct ValidateArgs {
 // See the note on `ValidateArgs`.
 #[derive(Args)]
 pub(crate) struct LocArgs {
-    /// Directory containing localisation .yml or .csv files
+    /// Directory containing localisation .yml files
     pub(crate) directory: Option<PathBuf>,
     /// Read settings from this cwtools.toml instead of searching for one.
     /// `loc` reads game, directory, rules, report-type, min-severity,
@@ -296,9 +296,8 @@ pub(crate) struct LocArgs {
     /// allow-empty; see `validate --help` for the schema.
     #[arg(long, value_name = "FILE")]
     pub(crate) config: Option<PathBuf>,
-    /// Game identifier (hoi4, stellaris, eu4, ck2, ck3, vic2, vic3, ir, eu5, custom).
-    /// Chooses the localisation CSV dialect. Together with --rules it
-    /// also enables scope-aware loc command checks (CW226/CW260/CW266).
+    /// Game identifier (hoi4, stellaris, eu4, custom). Together with --rules it
+    /// enables the scope-aware loc command checks (CW226/CW260/CW266).
     #[arg(long, short)]
     pub(crate) game: Option<String>,
     /// Path to a .cwt rules file OR a directory containing .cwt rule files.
@@ -366,7 +365,7 @@ pub(crate) struct FixArgs {
     /// min-severity; see `validate --help` for the schema.
     #[arg(long, value_name = "FILE")]
     pub(crate) config: Option<PathBuf>,
-    /// Game identifier (hoi4, stellaris, eu4, ck2, ck3, vic2, vic3, ir, eu5, custom)
+    /// Game identifier (hoi4, stellaris, eu4, custom)
     #[arg(long, short)]
     pub(crate) game: Option<String>,
     /// Directory containing game files

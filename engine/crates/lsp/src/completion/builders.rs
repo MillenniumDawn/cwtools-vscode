@@ -574,7 +574,7 @@ pub(super) fn value_set_names<'n, 'a: 'n>(
 ) -> Box<dyn Iterator<Item = Cow<'a, str>> + 'n> {
     let collected = info.type_index.value_set_values.values(namespace);
     match namespace {
-        // The count is of `save_event_target_as`, but CK3 saves them with `save_scope_as`.
+        // The count is of `save_event_target_as`. The rules can name other effects that save one.
         "event_target" => {
             let saved = info.event_target_counts.keys().map(String::as_str);
             Box::new(saved.chain(collected).map(Cow::Borrowed))
@@ -1836,9 +1836,6 @@ fn push_values<'a, 'f>(
                 | ValueType::Percent
                 | ValueType::Date
                 | ValueType::DateTime
-                | ValueType::Ck2Dna
-                | ValueType::Ck2DnaProperty
-                | ValueType::IrFamilyName
                 | ValueType::StlNameFormat(_),
             )
             | NewField::MarkerField(_)
@@ -3022,6 +3019,7 @@ mod resolve_data_tests {
             "gfx/FX/button.lua",
             "gfx/Flags/GER.tga",
             "gfx/models/tank.mesh",
+            "map/definition.csv",
             "sound/Shot.wav",
         ];
         index.add_paths(assets);
@@ -3031,7 +3029,6 @@ mod resolve_data_tests {
             "gfx/models/tank.asset",
             "interface/goals.GFX",
             "localisation/english/ideas_l_english.yml",
-            "map/definition.csv",
             "thumbnail.png",
             "tools/rules.cwt",
         ]);

@@ -11,6 +11,7 @@
   "CWTools: failed to download the {0} rules ({1}). Validation will be limited until they can be fetched; check your network and reload the window.": "CWTools：下載 {0} 規則失敗（{1}）。在成功取得之前驗證功能會受限；請檢查網路並重新載入視窗。",
   "CWTools: the rules_folder \"{0}\" could not be found (tried \"{1}\"). Falling back to the bundled/upstream rules.": "CWTools：找不到 rules_folder「{0}」（已嘗試「{1}」）。將改用隨附／上游規則。",
   "CWTools: the rules_folder \"{0}\" contains no .cwt files, so nothing will be checked. Choose the folder that holds the rules, or clear the setting to use the default ones.": "CWTools：rules_folder「{0}」中沒有 .cwt 檔案，因此不會檢查任何內容。請選擇存放規則的資料夾，或清除此設定以使用預設規則。",
+  "CWTools: this mod was not recognized as one for a supported game ({0}), so only syntax and localisation errors are reported. If it is for one of them, add the game to the folder's name, such as my_mod_hoi4, and reload the window.": "CWTools：無法辨識此模組屬於哪個支援的遊戲（{0}），因此只回報語法與本地化錯誤。如果它屬於其中之一，請在資料夾名稱中加入遊戲名稱，例如 my_mod_hoi4，然後重新載入視窗。",
   "Open": "開啟",
   "CWTools: {0} is outside the workspace, the game install and the rules cache. Open it anyway?": "CWTools：{0} 不在工作區、遊戲安裝目錄或規則快取中。仍要開啟嗎？",
   "CWTools: Regenerate game vanilla cache file": "CWTools：重新產生遊戲原版快取檔",

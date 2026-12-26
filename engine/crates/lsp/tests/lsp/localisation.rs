@@ -35,42 +35,6 @@ fn drain_watched(server: &mut TestServer) -> Vec<Value> {
 }
 
 #[test]
-fn live_legacy_csv_reports_the_original_french_cell_position() {
-    let rel = "localisation/names.csv";
-    for (game, prefix) in [
-        ("ck2", r#"KEY;"🎉; say \"hello\"";"#),
-        ("vic2", "KEY;~🎉; ~~ bonus~;"),
-    ] {
-        let text = format!("{prefix}$missing_fr$;DE;;ES\n");
-        let mut server = TestServer::builder()
-            .rules(GOTO_RULES)
-            .file(rel, "# Open text differs from the file on disk.\n")
-            .init_opts(json!({
-                "language": game,
-                "localisationLanguages": ["french"],
-                "deferInitialScan": true
-            }))
-            .spawn();
-        server.initialized();
-        server.open(rel, &text);
-        let diagnostic = server.wait_for_diag_object("names.csv", "CW225");
-        assert!(
-            diagnostic["message"].as_str().is_some_and(
-                |message| message.contains("missing_fr") && message.ends_with("in french")
-            ),
-            "{game}: {diagnostic}"
-        );
-        let start = &diagnostic["range"]["start"];
-        assert_eq!(start["line"], 0);
-        assert_eq!(
-            start["character"].as_u64(),
-            Some(prefix.encode_utf16().count() as u64)
-        );
-        server.stop();
-    }
-}
-
-#[test]
 fn test_vanilla_loc_is_read_once_and_the_mod_wins_a_shared_key() {
     // #89: the base game's loc is read on the first scan and kept for the rest
     // of the session — a rescan walks the workspace only. Two things follow,

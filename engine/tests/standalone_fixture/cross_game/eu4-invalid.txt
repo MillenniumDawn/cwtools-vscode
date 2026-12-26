@@ -1,5 +1,5 @@
 smoke_opinion = {
-    opinion = 1
-    decaying = yes
+    opinion = 10
+    yearly_decay = 1
     unexpected = 1
 }

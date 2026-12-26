@@ -4,7 +4,6 @@
 //! for the value of each would copy the whole text a second time, in 5 million small
 //! allocations. A piece takes 16 bytes and keeps the text it was cut from alive.
 
-use std::borrow::Cow;
 use std::fmt;
 use std::ops::Deref;
 use std::sync::Arc;
@@ -66,15 +65,6 @@ impl TextSlice {
             text: Arc::clone(&self.text),
             start: self.start + start,
             len,
-        }
-    }
-
-    /// `value` as a slice of the same text, or as a text of its own when it had to be
-    /// written anew, for example without its escapes.
-    pub fn with(&self, value: Cow<'_, str>) -> Self {
-        match value {
-            Cow::Borrowed(piece) => self.slice(piece),
-            Cow::Owned(text) => text.into(),
         }
     }
 }
@@ -166,18 +156,6 @@ mod tests {
         drop((text, value));
         assert_eq!(inner, "Größe");
         assert_eq!(Arc::strong_count(&inner.text), 1);
-    }
-
-    #[test]
-    fn a_rewritten_value_gets_a_text_of_its_own() {
-        let cell = SharedText::from("say \\\"hi\\\"");
-        let cell = cell.slice(&cell);
-        let kept = cell.with(Cow::Borrowed(&cell[..3]));
-        let rewritten = cell.with(Cow::Owned("say \"hi\"".to_string()));
-        assert_eq!(kept, "say");
-        assert_eq!(rewritten, "say \"hi\"");
-        assert!(Arc::ptr_eq(&cell.text, &kept.text));
-        assert!(!Arc::ptr_eq(&cell.text, &rewritten.text));
     }
 
     #[test]

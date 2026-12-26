@@ -597,7 +597,7 @@ mod tests {
 
     #[test]
     fn a_trigger_can_follow_a_scope_where_the_rules_say_so() {
-        let ck3 = "
+        let rules = "
             scopes = {
                 character = { aliases = { character } }
                 value = { aliases = { value } }
@@ -611,18 +611,18 @@ mod tests {
             alias[trigger:scope_field] = { alias_name[trigger] = alias_match_left[trigger] }
             alias[trigger:scope_field] = value_field
             alias[trigger:gold] = value_field";
-        let mut ck3 = Fixture::new("ck3", ck3, &[], &[]);
-        // Saved with `save_scope_as`, not with `save_event_target_as`.
+        let mut fixture = Fixture::new("stellaris", rules, &[], &[]);
+        // Saved with another effect than `save_event_target_as`.
         let saved = [("event_target".to_string(), vec!["guest".to_string()])].into();
-        let index = Arc::make_mut(&mut ck3.info.type_index);
+        let index = Arc::make_mut(&mut fixture.info.type_index);
         index.value_set_values.merge_file("events.txt", saved);
         // `age` is a number, which opens no block.
         let words = ["from", "liege", "prev", "root", "this"];
         let after_dot = [&words[..], &["gold"]].concat();
-        assert_eq!(labels(&ck3.in_block("scope:guest.")), after_dot);
-        assert_eq!(labels(&ck3.in_block("scope:guest.go")), ["gold"]);
-        assert_eq!(labels(&ck3.in_block("scope:g")), ["scope:guest"]);
-        assert!(ck3.in_block("event_tar").is_empty());
+        assert_eq!(labels(&fixture.in_block("scope:guest.")), after_dot);
+        assert_eq!(labels(&fixture.in_block("scope:guest.go")), ["gold"]);
+        assert_eq!(labels(&fixture.in_block("scope:g")), ["scope:guest"]);
+        assert!(fixture.in_block("event_tar").is_empty());
     }
 
     #[test]

@@ -9,8 +9,7 @@ use tracing::Instrument;
 
 use cwtools_error_codes::CW602_RULES_UNEXPANDED_ALIAS;
 use cwtools_file_manager::FileEncoding;
-use cwtools_game::constants::Game;
-use cwtools_localization::CsvDialect;
+use cwtools_localization::{LocFile, parse_loc_text};
 use cwtools_parser::ast::{ParseError, ParsedFile};
 use cwtools_parser::parser::{parse_string, parse_string_without_comments};
 use cwtools_rules::config_validation::validate_ruleset_references;
@@ -232,32 +231,19 @@ pub(crate) fn loc_diag_to_validation_error(
     }
 }
 
-fn try_parse_loc_buffer(
-    text: &str,
-    path: &str,
-    game: Option<Game>,
-) -> Result<Vec<cwtools_localization::LocFile>, cwtools_localization::LocFileParseError> {
-    cwtools_localization::parse_loc_files_for_game(path, text, None, game)
-}
-
-pub fn parse_loc_buffer(text: &str, path: &str) -> Vec<cwtools_localization::LocFile> {
-    try_parse_loc_buffer(text, path, None).unwrap_or_default()
-}
-
 /// Lowercased loc keys defined in a single loc file's text. A cheap single-file
 /// parse used to keep the live overlay current on edit (#36).
-pub(crate) fn loc_keys_of(text: &str, path: &str, game: Option<Game>) -> HashSet<String> {
-    loc_keys_from(&try_parse_loc_buffer(text, path, game).unwrap_or_default())
+pub(crate) fn loc_keys_of(text: &str, path: &str) -> HashSet<String> {
+    parse_loc_text(text, path)
+        .map(|file| loc_keys_from(&file))
+        .unwrap_or_default()
 }
 
-fn loc_keys_from(files: &[cwtools_localization::LocFile]) -> HashSet<String> {
-    let mut keys = HashSet::new();
-    for file in files {
-        for entry in &file.entries {
-            keys.insert(entry.key.to_lowercase());
-        }
-    }
-    keys
+fn loc_keys_from(file: &LocFile) -> HashSet<String> {
+    file.entries
+        .iter()
+        .map(|entry| entry.key.to_lowercase())
+        .collect()
 }
 
 type LocOverlay = parking_lot::RwLock<std::collections::HashMap<String, HashSet<String>>>;
@@ -294,14 +280,10 @@ fn loc_key_update(overlay: &LocOverlay, uri: &str, keys: HashSet<String>) -> Opt
     Some(LocKeyUpdate { keys, changed })
 }
 
-fn loc_cache(
-    version: i32,
-    source_bytes: usize,
-    files: Vec<cwtools_localization::LocFile>,
-) -> Arc<LocDocumentCache> {
-    let references: HashSet<String> = files
+fn loc_cache(version: i32, source_bytes: usize, file: LocFile) -> Arc<LocDocumentCache> {
+    let references: HashSet<String> = file
+        .entries
         .iter()
-        .flat_map(|file| &file.entries)
         .flat_map(|entry| &entry.elements().refs)
         .map(|reference| reference.to_lowercase())
         .collect();
@@ -314,7 +296,7 @@ fn loc_cache(
     Arc::new(LocDocumentCache {
         version,
         retained_bytes: source_bytes.saturating_add(reference_bytes),
-        files,
+        file,
         references,
     })
 }
@@ -1997,7 +1979,7 @@ impl Backend {
 
     /// The hover loc text a file contributes, built apart from `install_loc_text` so the
     /// per-entry work runs before the document lock (#53).
-    fn loc_text_entries(&self, files: &[cwtools_localization::LocFile]) -> Vec<LocTextEntry> {
+    fn loc_text_entries(&self, file: &LocFile) -> Vec<LocTextEntry> {
         let hover_all = self
             .state
             .hover_show_all_languages
@@ -2008,23 +1990,20 @@ impl Backend {
             .and_then(|l| l.first().copied())
             .unwrap_or(cwtools_localization::Lang::English);
 
+        let lang = file.lang.unwrap_or(cwtools_localization::Lang::English);
+        if !hover_all && lang != primary_lang {
+            return Vec::new();
+        }
         let loc_index = self.state.loc_index.read();
         let mut entries = Vec::new();
-        for file in files {
-            let lang = file.lang.unwrap_or(cwtools_localization::Lang::English);
-            let lang_included = hover_all || lang == primary_lang;
-            if !lang_included {
-                continue;
-            }
-            for entry in &file.entries {
-                let display = crate::paths::loc_entry_display(file, entry);
-                if !display.is_empty() {
-                    let key = loc_index
-                        .as_deref()
-                        .and_then(|index| index.key(&entry.key))
-                        .unwrap_or_else(|| Arc::from(entry.key.to_lowercase()));
-                    entries.push((key, lang, display));
-                }
+        for entry in &file.entries {
+            let display = crate::paths::loc_display_text(&entry.desc);
+            if !display.is_empty() {
+                let key = loc_index
+                    .as_deref()
+                    .and_then(|index| index.key(&entry.key))
+                    .unwrap_or_else(|| Arc::from(entry.key.to_lowercase()));
+                entries.push((key, lang, entry.desc.slice(display)));
             }
         }
         entries
@@ -2045,7 +2024,7 @@ impl Backend {
     /// per-entry work runs before the document lock. A language the scan does not parse is
     /// skipped here, so a watched file in it does not become a target the next scan takes
     /// away again.
-    fn loc_location_entries(&self, files: &[cwtools_localization::LocFile]) -> Vec<LocSite> {
+    fn loc_location_entries(&self, file: &LocFile) -> Vec<LocSite> {
         let hover_all = self
             .state
             .hover_show_all_languages
@@ -2063,25 +2042,24 @@ impl Backend {
         } else {
             loc_languages.as_deref()
         };
+        if let Some(langs) = parsed_languages
+            && let Some(lang) = file.lang
+            && !langs.contains(&lang)
+        {
+            return Vec::new();
+        }
+        let lang = file.lang.unwrap_or(cwtools_localization::Lang::English);
         let loc_index = self.state.loc_index.read();
-        let mut sites = Vec::new();
-        for file in files {
-            if let Some(langs) = parsed_languages
-                && let Some(lang) = file.lang
-                && !langs.contains(&lang)
-            {
-                continue;
-            }
-            let lang = file.lang.unwrap_or(cwtools_localization::Lang::English);
-            sites.extend(file.entries.iter().map(|entry| {
+        file.entries
+            .iter()
+            .map(|entry| {
                 let key = loc_index
                     .as_deref()
                     .and_then(|index| index.key(&entry.key))
                     .unwrap_or_else(|| Arc::from(entry.key.to_lowercase()));
                 (key, entry.line.saturating_sub(1), lang == primary_lang)
-            }));
-        }
-        sites
+            })
+            .collect()
     }
 
     /// Re-records where `uri` defines its keys, from a parse of its on-disk
@@ -2123,57 +2101,28 @@ impl Backend {
 
     fn validate_loc_parsed(
         &self,
-        path: &str,
-        files: &[cwtools_localization::LocFile],
+        file: &LocFile,
         lines: &DocLines,
         additional_loc_keys: &HashSet<String>,
         extra: &HashSet<String>,
     ) -> Vec<Diagnostic> {
-        let loc_languages = if files.first().is_some_and(|file| file.csv_dialect.is_some()) {
-            self.state.config.read().loc_languages.clone()
-        } else {
-            None
-        };
-        let files = files.iter().filter(|file| match file.csv_dialect {
-            Some(CsvDialect::Ck2 | CsvDialect::Vic2) => file.lang.is_none_or(|lang| {
-                loc_languages
-                    .as_ref()
-                    .is_none_or(|langs| langs.contains(&lang))
-            }),
-            Some(_) => false,
-            None => true,
-        });
         let loc_guard = self.state.loc_index.read();
         let empty_union = cwtools_localization::LocKeySet::default();
         let union: &cwtools_localization::LocKeySet = loc_guard
             .as_deref()
             .map(|idx| idx.union())
             .unwrap_or(&empty_union);
-        cwtools_localization::pipeline::validate_parsed_loc_files_with_additional_keys(
-            files,
-            path,
-            union,
-            additional_loc_keys,
-            extra,
-        )
-        .iter()
-        .map(|d| validation_error_to_diagnostic(&loc_diag_to_validation_error(d), lines))
-        .collect()
+        cwtools_localization::validate_parsed_loc_file(file, union, additional_loc_keys, extra)
+            .iter()
+            .map(|d| validation_error_to_diagnostic(&loc_diag_to_validation_error(d), lines))
+            .collect()
     }
 
     /// Parses a localisation document and notes how its file is encoded.
-    fn parse_loc_document(
-        &self,
-        uri: &str,
-        text: &str,
-        path: &str,
-        game: Option<Game>,
-    ) -> Result<Vec<cwtools_localization::LocFile>, cwtools_localization::LocFileParseError> {
-        let mut files = try_parse_loc_buffer(text, path, game)?;
-        for file in files.iter_mut().filter(|file| file.csv_dialect.is_none()) {
-            file.encoding = self.loc_encoding(uri, text);
-        }
-        Ok(files)
+    fn parse_loc_document(&self, uri: &str, text: &str, path: &str) -> Option<LocFile> {
+        let mut file = parse_loc_text(text, path).ok()?;
+        file.encoding = self.loc_encoding(uri, text);
+        Some(file)
     }
 
     /// How the file of a localisation document is encoded (CW254), or `None` when it is not on
@@ -2191,10 +2140,8 @@ impl Backend {
     /// the document was validated. The editor sends no edit for that.
     pub(crate) fn loc_encoding_changed(&self, uri: &str) -> bool {
         let Some((text, known)) = self.state.documents.lock().get(uri).and_then(|document| {
-            let file = document.loc_cache.as_ref()?.files.first()?;
-            file.csv_dialect
-                .is_none()
-                .then(|| (Arc::clone(&document.text), file.encoding))
+            let file = &document.loc_cache.as_ref()?.file;
+            Some((Arc::clone(&document.text), file.encoding))
         }) else {
             return false;
         };
@@ -2231,50 +2178,41 @@ impl Backend {
                 .collect()
         };
         targets.retain(|target| !self.is_ignored_uri(&target.uri));
-        let (encoding, game) = {
-            let config = self.state.config.read();
-            (config.position_encoding.clone(), config.game())
-        };
+        let encoding = self.position_encoding();
         for target in targets {
             let path = uri_to_path_str(&target.uri);
-            let cache = match target.cache {
-                Some(cache) => cache,
-                None => {
-                    let parsed = self.parse_loc_document(&target.uri, &target.text, &path, game);
-                    let (cache, cacheable) = match parsed {
-                        Ok(files) => (loc_cache(target.version, target.text.len(), files), true),
-                        Err(_) => (
-                            loc_cache(target.version, target.text.len(), Vec::new()),
-                            false,
-                        ),
-                    };
-                    if cacheable {
-                        let source_hash = cwtools_cache::workspace::content_hash(&target.text);
-                        match self.state.documents.lock().set_loc_cache(
-                            &target.uri,
-                            target.version,
-                            source_hash,
-                            Arc::clone(&cache),
-                        ) {
-                            Ok(true) => {}
-                            Ok(false) => continue,
-                            Err(rejection) => {
-                                tracing::debug!(
-                                    uri = %target.uri,
-                                    reason = rejection.reason(),
-                                    "localisation cache not retained"
-                                );
-                            }
-                        }
+            let mut cache = target.cache;
+            if cache.is_none()
+                && let Some(file) = self.parse_loc_document(&target.uri, &target.text, &path)
+            {
+                let parsed = loc_cache(target.version, target.text.len(), file);
+                let source_hash = cwtools_cache::workspace::content_hash(&target.text);
+                match self.state.documents.lock().set_loc_cache(
+                    &target.uri,
+                    target.version,
+                    source_hash,
+                    Arc::clone(&parsed),
+                ) {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(rejection) => {
+                        tracing::debug!(
+                            uri = %target.uri,
+                            reason = rejection.reason(),
+                            "localisation cache not retained"
+                        );
                     }
-                    cache
                 }
-            };
+                cache = Some(parsed);
+            }
             let lines = DocLines::new(&target.text, encoding.clone());
             let inline_ignored =
                 cwtools_validation::inline_ignore::extract_inline_ignored_codes(&target.text);
-            let mut diagnostics =
-                self.validate_loc_parsed(&path, &cache.files, &lines, additional_loc_keys, extra);
+            let mut diagnostics = cache
+                .map(|cache| {
+                    self.validate_loc_parsed(&cache.file, &lines, additional_loc_keys, extra)
+                })
+                .unwrap_or_default();
             drop_inline_suppressed(&mut diagnostics, &inline_ignored);
             truncate_diagnostics(&mut diagnostics, &lines);
             #[cfg(test)]
@@ -2304,8 +2242,7 @@ impl Backend {
         path: &str,
         text: &str,
     ) -> HashSet<String> {
-        let game = self.state.config.read().game();
-        let keys = loc_keys_of(text, path, game);
+        let keys = loc_keys_of(text, path);
         match loc_key_update(&self.state.loc_watched_overlay, uri, keys) {
             Some(LocKeyUpdate { keys, changed }) => {
                 self.loc_watched_overlay_mut().insert(uri.to_string(), keys);
@@ -2476,7 +2413,6 @@ impl Backend {
 
         if crate::paths::is_loc_file(uri) {
             let path = uri_to_path_str(uri);
-            let game = self.state.config.read().game();
             // Open docs only: a watched closed file in the live overlay left a stale entry and
             // fired a whole-file first-sight sweep (#90); those use `loc_watched_overlay`.
             // Parsing and linting are sync CPU work, so keep them off the runtime worker (#87).
@@ -2485,9 +2421,8 @@ impl Backend {
                     let source_hash = text_hash();
                     // One parse of the edited buffer, shared by the key set, the diagnostics and
                     // the hover text below (#87).
-                    let parsed_loc = self.parse_loc_document(uri, text, &path, game);
-                    let cache_version = parsed_version.filter(|_| parsed_loc.is_ok());
-                    let parsed_loc = parsed_loc.unwrap_or_default();
+                    let parsed_loc = self.parse_loc_document(uri, text, &path);
+                    let file = parsed_loc.as_ref();
                     // Build every per-entry piece before the document lock, which did_change,
                     // hover and publish share. The locked section below only checks the edit
                     // is still current and installs what was built here.
@@ -2501,10 +2436,15 @@ impl Backend {
                         } else {
                             &self.state.loc_live_overlay
                         };
-                        loc_key_update(overlay, uri, loc_keys_from(&parsed_loc))
+                        loc_key_update(overlay, uri, file.map(loc_keys_from).unwrap_or_default())
                     };
-                    let text_entries = self.loc_text_entries(&parsed_loc);
-                    let sites = reads_disk.then(|| self.loc_location_entries(&parsed_loc));
+                    let text_entries = file
+                        .map(|file| self.loc_text_entries(file))
+                        .unwrap_or_default();
+                    let sites = reads_disk.then(|| {
+                        file.map(|file| self.loc_location_entries(file))
+                            .unwrap_or_default()
+                    });
                     #[cfg(test)]
                     self.hold(crate::state::HoldPoint::LocParsed);
                     // Keep the document locked until all shared localisation state is
@@ -2543,15 +2483,14 @@ impl Backend {
                     drop(replaced_keys);
                     let additional_loc_keys = self.loc_overlay_keys();
                     let extra = self.loc_ref_names();
-                    let diagnostics = self.validate_loc_parsed(
-                        &path,
-                        &parsed_loc,
-                        &lines,
-                        &additional_loc_keys,
-                        &extra,
-                    );
-                    let cache =
-                        cache_version.map(|version| loc_cache(version, text.len(), parsed_loc));
+                    let diagnostics = file
+                        .map(|file| {
+                            self.validate_loc_parsed(file, &lines, &additional_loc_keys, &extra)
+                        })
+                        .unwrap_or_default();
+                    let cache = parsed_version
+                        .zip(parsed_loc)
+                        .map(|(version, file)| loc_cache(version, text.len(), file));
                     Some((changed_keys, diagnostics, cache, source_hash))
                 })?;
             if let Some(cache) = cache

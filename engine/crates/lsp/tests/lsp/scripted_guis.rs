@@ -320,7 +320,7 @@ fn the_window_of_the_mod_replaces_the_one_of_the_base_game() {
 
 #[test]
 fn the_scripted_guis_of_other_games_have_no_such_entries() {
-    let language = json!({ "language": "ck3" });
+    let language = json!({ "language": "stellaris" });
     let builder = feature_builder(RULES, FILES, json!({})).init_opts(language);
     let server = feature_start(builder, FILES, &[]);
     let mut session = Session { server, opened: 0 };

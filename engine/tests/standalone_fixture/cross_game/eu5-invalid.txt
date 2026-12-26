@@ -1,4 +1,0 @@
-smoke_good = {
-    is_slaves = yes
-    unexpected = 1
-}

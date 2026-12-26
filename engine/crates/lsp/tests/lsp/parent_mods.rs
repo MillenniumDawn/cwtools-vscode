@@ -108,7 +108,7 @@ fn decision_diagnostics(published: &HashMap<String, Vec<Value>>) -> String {
 }
 
 #[test]
-fn test_eu5_descriptor_dependencies_resolve_without_explicit_parents() {
+fn test_descriptor_dependencies_resolve_without_explicit_parents() {
     let home = tempfile::tempdir().unwrap();
     let documents = if cfg!(target_os = "linux") {
         ".local/share"
@@ -118,7 +118,7 @@ fn test_eu5_descriptor_dependencies_resolve_without_explicit_parents() {
     let user = home
         .path()
         .join(documents)
-        .join("Paradox Interactive/Europa Universalis V");
+        .join("Paradox Interactive/Hearts of Iron IV");
     let effects = user.join("mod/parent/common/scripted_effects");
     std::fs::create_dir_all(&effects).unwrap();
     std::fs::write(effects.join("parent.txt"), "parent_eff = { }\n").unwrap();
@@ -135,7 +135,7 @@ fn test_eu5_descriptor_dependencies_resolve_without_explicit_parents() {
         .file(rel, source)
         .env("HOME", home.path())
         .env("USERPROFILE", home.path())
-        .init_opts(json!({ "language": "eu5" }))
+        .init_opts(json!({ "language": "hoi4" }))
         .spawn();
     server.initialized();
     server.open_and_wait(rel, source);
@@ -145,7 +145,7 @@ fn test_eu5_descriptor_dependencies_resolve_without_explicit_parents() {
         locations
             .iter()
             .any(|(uri, _)| uri.ends_with("scripted_effects/parent.txt")),
-        "EU5 dependency should resolve from its launcher descriptor: {locations:?}"
+        "the dependency should resolve from its launcher descriptor: {locations:?}"
     );
 }
 

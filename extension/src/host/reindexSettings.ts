@@ -92,12 +92,6 @@ export const RELOAD_SETTINGS_KEYS = [
 	"cwtools.cache.eu4",
 	"cwtools.cache.hoi4",
 	"cwtools.cache.stellaris",
-	"cwtools.cache.ck2",
-	"cwtools.cache.imperator",
-	"cwtools.cache.vic2",
-	"cwtools.cache.ck3",
-	"cwtools.cache.vic3",
-	"cwtools.cache.eu5",
 	"cwtools.parentMods",
 	"cwtools.profiling",
 ] as const;

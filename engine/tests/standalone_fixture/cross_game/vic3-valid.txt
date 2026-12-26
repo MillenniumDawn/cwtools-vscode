@@ -1,5 +1,0 @@
-smoke_good = {
-    texture = "gfx/interface/icons/goods_icons/smoke.dds"
-    cost = 1
-    category = industrial
-}

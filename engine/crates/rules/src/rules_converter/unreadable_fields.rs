@@ -18,7 +18,7 @@ pub(crate) const DATA_BLOCKS: [&str; 9] = [
 ];
 
 /// Fields written as one word.
-const WORD_FIELDS: [&str; 30] = [
+const WORD_FIELDS: [&str; 24] = [
     "scalar",
     "math_expr",
     "bool",
@@ -39,12 +39,6 @@ const WORD_FIELDS: [&str; 30] = [
     "int_variable_field_32",
     "value_field",
     "int_value_field",
-    "portrait_dna_field",
-    "portrait_properties_field",
-    "ck2_dna_field",
-    "ck2_dna_property_field",
-    "ir_family_name_field",
-    "ir_country_tag_field",
     "colour_field",
     "color_field",
     "ignore_field",

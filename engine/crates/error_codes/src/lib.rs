@@ -682,14 +682,6 @@ pub const CW120_POSSIBLE_PRETRIGGER: ErrorCode = ErrorCode {
     message_template: "Trigger {} can be made a pretrigger (see code action to fix)",
 };
 
-/// Modifier type referenced but not defined. F# `UndefinedModifierTypeForModifier`.
-/// Needs a modifier-type registry.
-pub const CW273_UNDEFINED_MODIFIER_TYPE: ErrorCode = ErrorCode {
-    id: "CW273",
-    severity: ErrorSeverity::Warning,
-    message_template: "Modifier type {} is not defined but is used",
-};
-
 // -- Tier E: event-target dataflow + cross-file event index.
 
 /// Required event target not set. F# `UnsavedEventTarget`. Needs event-target dataflow.
@@ -1020,7 +1012,6 @@ catalog![
     CW270_VARIABLE_TOO_SMALL,
     CW271_VARIABLE_INT_ONLY,
     CW272_FROM_RULES_CUSTOM_ERROR,
-    CW273_UNDEFINED_MODIFIER_TYPE,
     CW274_INLINE_SCRIPT_ERROR,
     CW275_LOC_INVALID_CHARS,
     CW276_LOC_KEY_INVALID_CHARS,

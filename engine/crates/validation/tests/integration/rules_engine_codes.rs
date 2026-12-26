@@ -263,6 +263,25 @@ fn value_clause_children_are_validated() {
 }
 
 #[test]
+fn a_block_with_many_keys_finds_its_value_clause() {
+    // More than RULE_BODY_INDEX_MIN_RULES keys, so the block reads its rules
+    // from the prebuilt index.
+    let keys: String = (0..20)
+        .map(|i| format!("    ## cardinality = 0..1\n    key_{i} = int\n"))
+        .collect();
+    let types = r#"types = { type[foo] = { path = "game/common/foo" } }"#;
+    let with_clause = format!("{types}\nfoo = {{\n{keys}    {{\n        id = int\n    }}\n}}\n");
+    let without = format!("{types}\nfoo = {{\n{keys}}}\n");
+    let script = "foo = { key_3 = 1 { id = 1 } }";
+    assert!(codes(&with_clause, script, &Opts::DEFAULT).is_empty());
+    assert_eq!(
+        codes(&with_clause, "foo = { { id = no_number } }", &Opts::DEFAULT),
+        ["CW240"]
+    );
+    assert_eq!(codes(&without, script, &Opts::DEFAULT), ["CW265"]);
+}
+
+#[test]
 fn too_few_value_clauses_is_cw242() {
     const RULES: &str = r#"
 types = { type[foo] = { path = "game/common/foo" } }

@@ -6,7 +6,7 @@ use tower_lsp::lsp_types::*;
 
 use crate::Backend;
 use crate::command_progress::ScanOutcome;
-use crate::paths::{is_province_map, is_resource_file, is_stray_loc_file, uri_to_path_str};
+use crate::paths::{is_resource_file, is_stray_loc_file, uri_to_path_str};
 use crate::validate::{NameTokens, export_name_tokens, name_tokens};
 
 const WATCHED_FOLDER_EXPANSION_MAX_ENTRIES: usize = 10_000;
@@ -47,7 +47,7 @@ impl Backend {
                 }
             }
             let uri = event.uri.to_string();
-            if is_stray_loc_file(&uri) && !is_province_map(&uri) {
+            if is_stray_loc_file(&uri) {
                 tracing::debug!(%uri, "watched localisation file outside a localisation folder; skipping");
                 continue;
             }
@@ -232,7 +232,8 @@ impl Backend {
                 }
                 let mut pending = self.state.watched_pending.lock();
                 pending.extend(changes);
-                if folder_expansion_over_budget {
+                // The province map is a resource, and the running scan may have read the old one.
+                if folder_expansion_over_budget || new_province_map {
                     pending.extend(resource_changes);
                 }
                 self.state
@@ -242,11 +243,6 @@ impl Backend {
                 lost_scan_cas = true;
             }
         } else {
-            // The province map only got this far for the comparison above. It is no file to
-            // index or validate.
-            let (mut changes, mut deletes) = (changes, deletes);
-            changes.retain(|uri| !is_province_map(uri));
-            deletes.retain(|uri| !is_province_map(uri));
             // A region or state file that came or went changes which files must be listed. A
             // created folder is marked itself, not the files in it.
             let province_files_moved = (!created.is_empty()

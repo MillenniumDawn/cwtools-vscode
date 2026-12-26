@@ -1,0 +1,3 @@
+smoke_opinion = {
+    opinion = 10
+}

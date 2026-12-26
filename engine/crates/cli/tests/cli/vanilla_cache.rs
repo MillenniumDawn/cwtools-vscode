@@ -67,62 +67,6 @@ fn test_cache_vanilla_missing_directory_fails() {
 }
 
 #[test]
-fn cached_csv_keys_match_the_live_game_dialect() {
-    for (game, present, missing) in [("ck2", "ck_key", "vic_key"), ("vic2", "vic_key", "ck_key")] {
-        let tmp = write_tree(&[
-            ("rules/things.cwt", THING_RULES),
-            ("mod/script.txt", "anyway_valid = { }\n"),
-            ("mod/localisation/mod.csv", "ref;$ck_key$ $vic_key$\n"),
-            (
-                "vanilla/localisation/base.csv",
-                "\"ck_key\";CK\n~vic_key~;Vic\n",
-            ),
-        ]);
-        cwtools()
-            .current_dir(tmp.path())
-            .args([
-                "cache-vanilla",
-                "--game",
-                game,
-                "--vanilla",
-                "vanilla",
-                "--rules",
-                "rules",
-                "--output",
-                "base.cwv",
-            ])
-            .assert()
-            .success();
-
-        for source in [
-            &["--vanilla", "vanilla", "--no-vanilla-cache"][..],
-            &["--vanilla-cache", "base.cwv"],
-        ] {
-            cwtools()
-                .current_dir(tmp.path())
-                .args([
-                    "validate",
-                    "--game",
-                    game,
-                    "--directory",
-                    "mod",
-                    "--rules",
-                    "rules",
-                    "--only-code",
-                    "CW225",
-                ])
-                .args(source)
-                .assert()
-                .code(1)
-                .stdout(predicate::str::contains(format!(
-                    "references \"{missing}\""
-                )))
-                .stdout(predicate::str::contains(format!("references \"{present}\"")).not());
-        }
-    }
-}
-
-#[test]
 fn test_cache_vanilla_writes_instances_and_validate_loads_cache() {
     let tmp = tempfile::tempdir().unwrap();
     let vanilla = fixtures_dir().join("discover").join("mod_a");
@@ -474,39 +418,37 @@ fn test_validate_does_not_warn_for_equivalent_vanilla_cache_game_aliases() {
     let vanilla = fixtures_dir().join("discover").join("mod_a");
     let rules_dir = fixtures_dir().join("rules");
 
-    for (cache_game, validate_game) in [("stl", "stellaris"), ("imperator", "ir")] {
-        let cache = tmp.path().join(format!("{cache_game}.cwv"));
-        cwtools()
-            .args([
-                "cache-vanilla",
-                "--game",
-                cache_game,
-                "--vanilla",
-                vanilla.to_str().unwrap(),
-                "--rules",
-                rules_dir.to_str().unwrap(),
-                "--output",
-                cache.to_str().unwrap(),
-            ])
-            .assert()
-            .success();
+    let cache = tmp.path().join("stl.cwv");
+    cwtools()
+        .args([
+            "cache-vanilla",
+            "--game",
+            "stl",
+            "--vanilla",
+            vanilla.to_str().unwrap(),
+            "--rules",
+            rules_dir.to_str().unwrap(),
+            "--output",
+            cache.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
 
-        cwtools()
-            .args([
-                "validate",
-                "--game",
-                validate_game,
-                "--directory",
-                vanilla.to_str().unwrap(),
-                "--rules",
-                rules_dir.to_str().unwrap(),
-                "--vanilla-cache",
-                cache.to_str().unwrap(),
-            ])
-            .assert()
-            .success()
-            .stderr(predicate::str::contains("vanilla cache was built").not());
-    }
+    cwtools()
+        .args([
+            "validate",
+            "--game",
+            "stellaris",
+            "--directory",
+            vanilla.to_str().unwrap(),
+            "--rules",
+            rules_dir.to_str().unwrap(),
+            "--vanilla-cache",
+            cache.to_str().unwrap(),
+        ])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("vanilla cache was built").not());
 }
 
 #[test]
@@ -593,39 +535,37 @@ fn test_fix_does_not_warn_for_equivalent_vanilla_cache_game_aliases() {
     let rules_dir = fixtures_dir().join("rules");
     let mod_dir = fix_mod();
 
-    for (cache_game, fix_game) in [("stl", "stellaris"), ("imperator", "ir")] {
-        let cache = tmp.path().join(format!("{cache_game}.cwv"));
-        cwtools()
-            .args([
-                "cache-vanilla",
-                "--game",
-                cache_game,
-                "--vanilla",
-                vanilla.to_str().unwrap(),
-                "--rules",
-                rules_dir.to_str().unwrap(),
-                "--output",
-                cache.to_str().unwrap(),
-            ])
-            .assert()
-            .success();
+    let cache = tmp.path().join("stl.cwv");
+    cwtools()
+        .args([
+            "cache-vanilla",
+            "--game",
+            "stl",
+            "--vanilla",
+            vanilla.to_str().unwrap(),
+            "--rules",
+            rules_dir.to_str().unwrap(),
+            "--output",
+            cache.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
 
-        cwtools()
-            .args([
-                "fix",
-                "--game",
-                fix_game,
-                "--directory",
-                mod_dir.path().to_str().unwrap(),
-                "--rules",
-                rules_dir.to_str().unwrap(),
-                "--vanilla-cache",
-                cache.to_str().unwrap(),
-            ])
-            .assert()
-            .success()
-            .stderr(predicate::str::contains("vanilla cache was built").not());
-    }
+    cwtools()
+        .args([
+            "fix",
+            "--game",
+            "stellaris",
+            "--directory",
+            mod_dir.path().to_str().unwrap(),
+            "--rules",
+            rules_dir.to_str().unwrap(),
+            "--vanilla-cache",
+            cache.to_str().unwrap(),
+        ])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("vanilla cache was built").not());
 }
 
 /// CI has no install, so the file `cache-vanilla` wrote must work on its own for a mod

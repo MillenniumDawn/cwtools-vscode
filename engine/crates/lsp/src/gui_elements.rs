@@ -86,7 +86,7 @@ impl Backend {
         logical_path: &str,
         cursor: (u32, u16),
     ) -> Option<GuiBlock> {
-        // The scripted GUIs of CK3 and Victoria 3 look different.
+        // No other game has scripted GUIs like these.
         if self.state.config.read().game() != Some(Game::Hoi4) {
             return None;
         }

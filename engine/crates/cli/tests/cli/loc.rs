@@ -52,6 +52,17 @@ fn test_loc_error_severity_fails() {
 }
 
 #[test]
+fn test_loc_unknown_game_fails() {
+    let loc_dir = fixtures_dir().join("loc");
+    cwtools()
+        .args(["loc", loc_dir.to_str().unwrap(), "--game", "ck3"])
+        .assert()
+        .failure()
+        .code(2)
+        .stderr(predicate::str::contains("Unknown game: ck3"));
+}
+
+#[test]
 fn test_loc_empty_directory_fails() {
     // A loc scan that found no files is not a clean run (a typo'd path used to
     // report "0 entries" and exit 0).
@@ -101,53 +112,6 @@ fn test_loc_json_report() {
         .success()
         .stdout(predicate::str::contains("\"code\":\"CW268\""))
         .stdout(predicate::str::contains("\"hash\":"));
-}
-
-#[test]
-fn csv_dialects_find_the_later_language_at_its_raw_column() {
-    for (game, data, french_col) in [
-        (
-            "ck2",
-            "\u{feff}KEY;\"Café; say \\\"hello\\\"\";$missing_fr$;DE;;ES\r\n".as_bytes(),
-            "\u{feff}KEY;\"Café; say \\\"hello\\\"\";".chars().count() + 1,
-        ),
-        (
-            "vic2",
-            b"KEY;~Caf\xe9; ~~ bonus~;$missing_fr$;DE;;ES\r\n".as_slice(),
-            "KEY;~Café; ~~ bonus~;".chars().count() + 1,
-        ),
-    ] {
-        let tmp = tempfile::tempdir().unwrap();
-        let folder = tmp.path().join("localisation");
-        std::fs::create_dir(&folder).unwrap();
-        std::fs::write(folder.join("names.csv"), data).unwrap();
-        let out = cwtools()
-            .args([
-                "loc",
-                tmp.path().to_str().unwrap(),
-                "--game",
-                game,
-                "--only-code",
-                "CW225",
-                "--report-type",
-                "sarif",
-            ])
-            .output()
-            .unwrap();
-        assert_eq!(out.status.code(), Some(1), "{out:?}");
-        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-        let results = report["runs"][0]["results"].as_array().unwrap();
-        assert_eq!(results.len(), 1, "{game}: {results:?}");
-        assert_eq!(results[0]["ruleId"], "CW225");
-        let message = results[0]["message"]["text"].as_str().unwrap();
-        assert!(
-            message.contains("missing_fr") && message.ends_with("in french"),
-            "{message}"
-        );
-        let region = &results[0]["locations"][0]["physicalLocation"]["region"];
-        assert_eq!(region["startLine"], 1);
-        assert_eq!(region["startColumn"].as_u64(), Some(french_col as u64));
-    }
 }
 
 #[test]

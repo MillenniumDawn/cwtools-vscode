@@ -1186,12 +1186,8 @@ pub(super) fn apply_rename_changes(
             );
         }
         if rel.ends_with(".yml") {
-            let parsed = cwtools_localization::parse_loc_files(rel, &text, None).unwrap();
-            assert!(!parsed.is_empty());
-            assert!(
-                parsed.iter().all(|file| file.parse_errors.is_empty()),
-                "{text}"
-            );
+            let parsed = cwtools_localization::parse_loc_text(&text, rel).unwrap();
+            assert!(parsed.parse_errors.is_empty(), "{text}");
         } else {
             let table = cwtools_string_table::string_table::StringTable::new();
             let parsed = cwtools_parser::parser::parse_string(&text, &table);

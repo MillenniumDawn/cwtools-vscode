@@ -4,7 +4,7 @@ A library for parsing, editing, and validating Paradox Interactive script files.
 
 > **Fork notice:** This is a fork of [cwtools/cwtools](https://github.com/cwtools/cwtools). The original F# library (NuGet packages, .NET Standard) lives at the upstream repo. Please give them their love as well for inspiring this wonderful project.
 
-> **Game support:** Right now we predominantly support **Hearts of Iron IV**. The validator is built in Rust and HOI4 is where it's complete and tested. **Stellaris** also ships native validators (CW108/109/110/120/227/229/231/250 plus the if/else and set_name checks CW236/237/253). **Europa Universalis IV** is supported too, but its validation is still partial. EU5, CK2/CK3, Vic2/Vic3 and Imperator have no official support: they parse, but we don't maintain their rules or test against them, and any change may break them. Full multi-game parity is tracked in the [issues](https://github.com/MillenniumDawn/cwtools-vscode/issues).
+> **Game support:** Right now we predominantly support **Hearts of Iron IV**. The validator is built in Rust and HOI4 is where it's complete and tested. **Stellaris** also ships native validators (CW108/109/110/120/227/229/231/250 plus the if/else and set_name checks CW236/237/253). **Europa Universalis IV** is supported too, but its validation is still partial. Other games are not supported. Full multi-game parity is tracked in the [issues](https://github.com/MillenniumDawn/cwtools-vscode/issues).
 
 ## What it does
 

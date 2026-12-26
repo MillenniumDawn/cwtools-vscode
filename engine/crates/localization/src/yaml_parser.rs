@@ -193,7 +193,6 @@ pub(crate) fn parse_shared_loc_text(
         path: name.to_string(),
         language_prefix: language_key.to_string(),
         lang,
-        csv_dialect: None,
         entries,
         parse_errors,
         encoding: None,
@@ -788,7 +787,7 @@ mod tests {
 
     #[test]
     fn loc_file_parse_error_propagates_through_service_boundary() {
-        let err = crate::service::parse_loc_files("bad.yml", "no colon here\n", None).unwrap_err();
+        let err = parse_loc_text("no colon here\n", "bad.yml").unwrap_err();
         assert!(matches!(err, LocFileParseError::MissingColon { .. }));
         assert!(err.to_string().contains("missing ':'"));
         let svc = crate::service::LocService::from_files(vec![(

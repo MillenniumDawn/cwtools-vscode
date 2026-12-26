@@ -52,27 +52,25 @@ suite("detectGameAndVanilla", () => {
 		assert.strictEqual(mocks.findFiles.mock.calls.length, 1);
 	});
 
-	test("one search covers every game's spellings, binaries prefix and platform extension", async () => {
+	test("one search covers every game's spellings and platform extension", async () => {
 		mocks.findFiles.mockResolvedValue([]);
 		await detectGameAndVanilla(root);
 		const [[{ pattern }]] = mocks.findFiles.mock.calls as unknown as Array<[{ pattern: string }]>;
 		const isWin = os.platform() === "win32";
 		const ext = isWin ? "*.exe" : "*";
 		const expected = [
-			"stellaris", "STELLARIS", "hoi4", "HOI4", "binaries/eu5", "binaries/EU5", "eu4", "EU4",
-			"binaries/ck3", "binaries/CK3", "CK2", "ck2", "binaries/victoria3", "binaries/VICTORIA3",
-			"v2game", "V2GAME", "binaries/imperator", "binaries/IMPERATOR",
+			"stellaris", "STELLARIS", "hoi4", "HOI4", "eu4", "EU4",
 		].map((head) => head + ext);
 		assert.strictEqual(pattern, `{${expected.join(",")}}`);
 	});
 
 	test("the last game in table order with a valid executable wins", async () => {
 		mocks.findFiles.mockResolvedValue([
-			{ fsPath: path.join("/opaque-cwtools-workspace", "binaries", "imperator") },
+			{ fsPath: path.join("/opaque-cwtools-workspace", "eu4") },
 			{ fsPath: path.join("/opaque-cwtools-workspace", "hoi4") },
 			{ fsPath: path.join("/opaque-cwtools-workspace", "stellaris") },
 		]);
-		mocks.existAndIsExe.mockImplementation((p: string) => Promise.resolve(!p.endsWith("imperator")));
+		mocks.existAndIsExe.mockImplementation((p: string) => Promise.resolve(!p.endsWith("eu4")));
 		assert.deepStrictEqual(await detectGameAndVanilla(root), {
 			languageId: "hoi4",
 			source: "executable",

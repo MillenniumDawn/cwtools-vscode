@@ -7,7 +7,7 @@ use serde_json::json;
 use std::time::Duration;
 
 #[test]
-fn lsp_validates_ck3_eu5_and_vic3_against_pinned_profiles() {
+fn lsp_validates_every_supported_game_against_its_pinned_rules() {
     for profile in cross_game_profiles() {
         assert!(profile.config.is_dir(), "{} config missing", profile.game);
         let valid_file = format!("{}/smoke_valid.txt", profile.path);

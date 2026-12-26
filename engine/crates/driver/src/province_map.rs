@@ -106,12 +106,10 @@ pub fn province_snapshot(
     map_file: &Path,
     table: &StringTable,
 ) -> Option<ProvinceSnapshot> {
-    let workspace_type = classify_directory(workspace);
-    if workspace_type == DirectoryType::MultipleMod {
+    if classify_directory(workspace) == DirectoryType::MultipleMod {
         return None;
     }
-    let is_game = workspace_type == DirectoryType::Vanilla
-        || workspace.join("launcher-settings.json").is_file();
+    let is_game = workspace.join("launcher-settings.json").is_file();
     // The mods, highest priority first, then the base game.
     let mods = std::iter::once(workspace).chain(parent_roots.iter().rev().map(PathBuf::as_path));
     let layers: Vec<&Path> = mods.chain(vanilla).collect();

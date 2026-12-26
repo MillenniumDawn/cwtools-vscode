@@ -8,7 +8,8 @@
 //   live        the live-settings suite, in sample-live (its own workspace
 //               because .vscode/settings.json attempts to set rules_folder)
 //   gate-descriptor  the activation gate refusing to start a server when no root
-//               holds a descriptor.mod file, including one where it is a directory
+//               holds a descriptor.mod file of a supported game, including one
+//               where it is a directory
 //   gate-disabled  the activation gate refusing to start a server when
 //               cwtools.enable is false, in a workspace with a real descriptor
 //   rules-sync  activation-triggered rules sync against a local hoi4 fixture

@@ -8,7 +8,6 @@ use std::sync::atomic::Ordering;
 use tower_lsp::lsp_types::*;
 
 use cwtools_file_manager::file_manager::FileError;
-use cwtools_game::constants::Game;
 use cwtools_localization::Lang;
 use cwtools_rules::rules_types::RuleSet;
 
@@ -89,12 +88,7 @@ pub(super) fn index_vanilla_dir_with_shadow(
         ),
         (None, None) => cwtools_driver::index_game_dir(dir, ruleset, table, &var_effects),
     }?;
-    let aux = cwtools_driver::build_vanilla_cache_aux(
-        dir,
-        &index,
-        Game::from_str(game),
-        replacement_shadow,
-    )?;
+    let aux = cwtools_driver::build_vanilla_cache_aux(dir, &index, replacement_shadow)?;
     let per_type = index.into_map().into_iter().collect();
     Ok((per_type, aux))
 }
@@ -141,14 +135,7 @@ pub(crate) struct VanillaLoc {
     pub(crate) locations: LocLocations,
 }
 
-pub(crate) type VanillaLocKey = (
-    std::path::PathBuf,
-    String,
-    Option<Vec<Lang>>,
-    Lang,
-    bool,
-    Option<Game>,
-);
+pub(crate) type VanillaLocKey = (std::path::PathBuf, String, Option<Vec<Lang>>, Lang, bool);
 
 /// The fingerprint the editor keys its base-game cache by, for the install at `dir`.
 pub(crate) fn vanilla_fingerprint(

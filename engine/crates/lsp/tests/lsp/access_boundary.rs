@@ -307,12 +307,6 @@ const STEAM_INSTALL_FOLDERS: &[(&str, &str)] = &[
     ("hoi4", "Hearts of Iron IV"),
     ("stellaris", "Stellaris"),
     ("eu4", "Europa Universalis IV"),
-    ("ck2", "Crusader Kings II"),
-    ("ck3", "Crusader Kings III"),
-    ("vic2", "Victoria 2"),
-    ("vic3", "Victoria 3"),
-    ("ir", "ImperatorRome"),
-    ("eu5", "Europa Universalis V"),
 ];
 
 /// Boot a server for `game` against a `$HOME` holding a base-game file under
