@@ -201,12 +201,12 @@ pub const CW265_UNEXPECTED_PROPERTY_VALUE_CLAUSE: ErrorCode = ErrorCode {
     message_template: "{}",
 };
 
-/// An alias key/value didn't match the expected alias category.
+/// A plain value where every rule for the field takes a block.
 /// F# `ConfigRulesUnexpectedAliasKeyValue`.
 pub const CW267_UNEXPECTED_ALIAS_KEY_VALUE: ErrorCode = ErrorCode {
     id: "CW267",
     severity: ErrorSeverity::Error,
-    message_template: "Expected a {} value, got {}",
+    message_template: "Expected a {}, got {}",
 };
 
 /// A value has more precision than the engine supports here.

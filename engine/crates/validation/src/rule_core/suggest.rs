@@ -1,3 +1,6 @@
+use cwtools_parser::ast::SourceRange;
+use cwtools_parser::fix::SuggestedFix;
+
 const MAX_DISTANCE: usize = 2;
 
 const MIN_CANDIDATE_LEN: usize = 3;
@@ -5,6 +8,12 @@ const MIN_CANDIDATE_LEN: usize = 3;
 fn lowercase_into(text: &str, chars: &mut Vec<char>) {
     chars.clear();
     chars.extend(text.chars().map(|c| c.to_ascii_lowercase()));
+}
+
+/// The letters of `text` as one bit each, in lower case. Several letters share a bit.
+fn letters(text: &str) -> u64 {
+    text.chars()
+        .fold(0, |set, c| set | 1 << (c.to_ascii_lowercase() as u32 % 64))
 }
 
 /// `prev` and `cur` are scratch rows, reused across the candidates of one scan.
@@ -38,18 +47,37 @@ fn bounded_distance(
     Some(prev[m]).filter(|&d| d <= max)
 }
 
+/// A fix that writes `name` in place of `text`, in quotes where either of them has or needs them.
+pub(super) fn did_you_mean(text: &str, name: &str, pos: SourceRange) -> SuggestedFix {
+    let replacement = if text.starts_with('"') || name.contains(' ') {
+        format!("\"{name}\"")
+    } else {
+        name.to_string()
+    };
+    let title = cwtools_i18n::format(cwtools_i18n::Key::ActionDidYouMean, &[name]);
+    SuggestedFix::replace(title, pos, replacement)
+}
+
 pub(crate) fn best_suggestion<'a, I>(key: &str, candidates: I) -> Option<&'a str>
 where
     I: IntoIterator<Item = &'a str>,
 {
-    let key_len = key.chars().count();
+    let (key_len, key_letters) = (key.chars().count(), letters(key));
     let (mut key_chars, mut cand_chars) = (Vec::new(), Vec::new());
     let (mut prev, mut cur) = (Vec::new(), Vec::new());
     let mut best: Option<(&'a str, usize)> = None;
     let mut tied = false;
     for cand in candidates {
-        let cand_len = cand.chars().count();
-        if cand_len < MIN_CANDIDATE_LEN || key_len.abs_diff(cand_len) > MAX_DISTANCE {
+        let cand_len = if cand.is_ascii() {
+            cand.len()
+        } else {
+            cand.chars().count()
+        };
+        // An edit replaces one letter with another at most, so it changes two bits at most.
+        if cand_len < MIN_CANDIDATE_LEN
+            || key_len.abs_diff(cand_len) > MAX_DISTANCE
+            || (key_letters ^ letters(cand)).count_ones() as usize > 2 * MAX_DISTANCE
+        {
             continue;
         }
         // Lowercase the key once, and only when a candidate passes the length filter.
@@ -186,6 +214,13 @@ mod tests {
     fn best_suggestion_no_close_match_is_none() {
         let cands = ["name", "count", "required_field"];
         assert_eq!(best_suggestion("xyzzy", cands), None);
+    }
+
+    #[test]
+    fn best_suggestion_with_as_many_new_letters_as_two_edits_allow() {
+        for (key, name) in [("ABCD", "abxy"), ("abcd", "abcdxy"), ("cönt", "cïnü")] {
+            assert_eq!(best_suggestion(key, [name]), Some(name), "{key}");
+        }
     }
 
     #[test]

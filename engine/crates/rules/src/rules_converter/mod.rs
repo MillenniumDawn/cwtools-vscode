@@ -19,8 +19,9 @@ use cwtools_parser::{
 };
 use cwtools_string_table::string_table::StringTable;
 
-const FLOAT_MAX: f64 = 1e12;
-const FLOAT_MIN: f64 = -1e12;
+/// The limits of a `float` whose rule names none.
+pub const FLOAT_MAX: f64 = 1e12;
+pub const FLOAT_MIN: f64 = -1e12;
 const INT_MAX: i32 = 2_147_483_647;
 const INT_MIN: i32 = -2_147_483_648;
 

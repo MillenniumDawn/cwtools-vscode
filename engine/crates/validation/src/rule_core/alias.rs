@@ -278,13 +278,13 @@ fn validate_alias_usage_uncached<'a>(
         collect_overloads(ruleset, ctx.type_index, category, key, true, matched);
     // A leaf such as `= yes`, `= <type>` or `= value_set[...]` is not a candidate for a block when
     // a block overload exists: it would accept the block, or report `{...}` as a name.
-    // Likewise a block overload has nothing to say about a type reference.
+    // Likewise a block overload has nothing to say about a word or a number.
     // Exclude them from the budget and scope checks as well as validation.
     if let Some(leaf) = leaf {
         let clause = matches!(&leaf.value, Value::Clause(_));
         if clause && overloads_conf.iter().any(|((rt, _), _)| is_block_rule(rt)) {
             overloads_conf.retain(|((rt, _), _)| !is_word_leaf(rt, ctx.game));
-        } else if !clause && overloads_conf.iter().any(|((rt, _), _)| is_type_leaf(rt)) {
+        } else if !clause && overloads_conf.iter().any(|((rt, _), _)| !is_block_rule(rt)) {
             overloads_conf.retain(|((rt, _), _)| !is_block_rule(rt));
         }
     }
@@ -424,7 +424,12 @@ fn validate_alias_usage_uncached<'a>(
                 } else {
                     let (line, col) = fallback_pos;
                     temp.push(alias_mismatch_error(
-                        file_path, category, "{...}", line, col, None,
+                        file_path,
+                        "single value",
+                        "{...}",
+                        line,
+                        col,
+                        None,
                     ));
                 }
             }
@@ -469,7 +474,7 @@ fn validate_alias_usage_uncached<'a>(
                         })
                         .unwrap_or_else(|| (String::new(), fallback_pos.0, fallback_pos.1));
                     temp.push(alias_mismatch_error(
-                        file_path, category, &value, line, col, key_end,
+                        file_path, "block", &value, line, col, key_end,
                     ));
                 }
             }
@@ -560,16 +565,6 @@ fn is_word_leaf(rule: &RuleType, game: Option<Game>) -> bool {
     }
 }
 
-fn is_type_leaf(rule: &RuleType) -> bool {
-    matches!(
-        rule,
-        RuleType::LeafRule {
-            right: NewField::TypeField(_),
-            ..
-        }
-    )
-}
-
 /// Where an overload first fails. Cardinality errors are end-of-block checks,
 /// so they rank after every leaf: an overload that only lacks a field got
 /// further than one that rejects a leaf.
@@ -587,14 +582,14 @@ fn first_failure(errors: &[ValidationError]) -> (u32, u16) {
 
 fn alias_mismatch_error(
     file_path: &crate::FilePath,
-    category: &str,
+    expected: &str,
     value: &str,
     line: u32,
     col: u16,
     end: Option<SourcePos>,
 ) -> ValidationError {
     let code = &error_codes::CW267_UNEXPECTED_ALIAS_KEY_VALUE;
-    let err = ValidationError::from_code(code, file_path, line, col, &[category, value]);
+    let err = ValidationError::from_code(code, file_path, line, col, &[expected, value]);
     match end {
         Some(end) => err.with_end(end),
         None => err,
@@ -886,7 +881,7 @@ alias[effect:pick] = { known = scalar }
 
         let (errors, scalar_branches) = validate("foo = { pick = yes }");
         assert!(errors.is_empty(), "{errors:?}");
-        assert!(scalar_branches > block_branches);
+        assert_eq!(scalar_branches, 0, "only the plain overload is eligible");
     }
 
     #[test]
