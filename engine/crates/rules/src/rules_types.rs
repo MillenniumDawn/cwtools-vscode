@@ -100,6 +100,27 @@ pub struct RuleSet {
     supplies_scripted_effect_params: bool,
     required_instances: Vec<(Option<String>, RequiredInstance)>,
     pub def_positions: Vec<CwtDefPosition>,
+    pub(crate) name_uses: NameUses,
+}
+
+/// The alias categories and value sets that some rule uses.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct NameUses {
+    pub(crate) alias_categories: rustc_hash::FxHashSet<String>,
+    pub(crate) read_value_sets: rustc_hash::FxHashSet<String>,
+    pub(crate) filled_value_sets: rustc_hash::FxHashSet<String>,
+}
+
+impl NameUses {
+    pub(crate) fn extend(&mut self, other: &Self) {
+        for (names, more) in [
+            (&mut self.alias_categories, &other.alias_categories),
+            (&mut self.read_value_sets, &other.read_value_sets),
+            (&mut self.filled_value_sets, &other.filled_value_sets),
+        ] {
+            names.extend(more.iter().cloned());
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,6 +139,7 @@ pub struct CwtDefPosition {
     pub col: u16,
 }
 
+use cwtools_game::scope_registry::ANY_SCOPE_NAMES;
 pub use cwtools_game::scope_registry::{LinkInput, ScopeInput};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -499,12 +521,11 @@ impl RuleSet {
             .map(Vec::as_slice)
     }
 
-    /// Cross-file group validity is computed once after all scope names and aliases are known.
-    fn index_scope_groups(&mut self) {
-        self.invalid_scope_group_members.clear();
-        // Partial configs without any scope declarations cannot prove a name is invalid.
-        if self.scope_groups.is_empty() || self.scope_inputs.is_empty() {
-            return;
+    /// The lowercase names a rule can use for a scope. `None` without any declaration, since a
+    /// partial config cannot prove a name is invalid.
+    pub(crate) fn known_scopes(&self) -> Option<rustc_hash::FxHashSet<String>> {
+        if self.scope_inputs.is_empty() {
+            return None;
         }
         let mut known: rustc_hash::FxHashSet<_> = self
             .scope_inputs
@@ -513,7 +534,20 @@ impl RuleSet {
             .map(|s| s.to_ascii_lowercase())
             .collect();
         // ScopeRegistry::id_of recognizes these even without a declaration.
-        known.extend(["any", "all", "none", "invalid"].map(str::to_owned));
+        known.extend(ANY_SCOPE_NAMES.map(str::to_owned));
+        known.insert("invalid".to_owned());
+        Some(known)
+    }
+
+    /// Cross-file group validity is computed once after all scope names and aliases are known.
+    fn index_scope_groups(&mut self) {
+        self.invalid_scope_group_members.clear();
+        if self.scope_groups.is_empty() {
+            return;
+        }
+        let Some(known) = self.known_scopes() else {
+            return;
+        };
         for (group, members) in &self.scope_groups {
             if let Some(bad) = members
                 .iter()
@@ -573,6 +607,7 @@ impl RuleSet {
             supplies_scripted_effect_params: false,
             required_instances: Vec::new(),
             def_positions: Vec::new(),
+            name_uses: NameUses::default(),
         }
     }
 

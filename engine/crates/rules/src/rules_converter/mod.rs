@@ -1,6 +1,7 @@
 mod comment_directives;
 mod enums;
 pub(crate) mod field_parser;
+mod option_names;
 mod scopes_links;
 mod subtypes;
 mod types;
@@ -9,10 +10,11 @@ mod unreadable_fields;
 pub(crate) use comment_directives::*;
 pub(crate) use enums::*;
 pub(crate) use field_parser::*;
+pub(crate) use option_names::validate_option_names;
 pub(crate) use scopes_links::*;
 pub(crate) use subtypes::*;
 pub(crate) use types::*;
-pub(crate) use unreadable_fields::validate_rule_fields;
+pub(crate) use unreadable_fields::{DATA_BLOCKS, nearest, validate_rule_fields, with_hint};
 
 use crate::rules_types::*;
 use cwtools_parser::{
@@ -457,7 +459,7 @@ pub(crate) fn validate_root_alias_directives(
         .collect()
 }
 
-fn get_alias_settings(full: &str, prefix: &str) -> Option<(String, String)> {
+pub(crate) fn get_alias_settings(full: &str, prefix: &str) -> Option<(String, String)> {
     let setting = get_setting_from_string(full, prefix)?;
     let (category, name) = setting.split_once(':')?;
     if category.is_empty() || name.is_empty() {
