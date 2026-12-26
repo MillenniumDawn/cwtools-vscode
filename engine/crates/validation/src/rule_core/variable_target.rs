@@ -4,6 +4,7 @@
 use cwtools_parser::ast::SourceRange;
 use cwtools_rules::rules_types::{Options, ParsedAliasPattern, PatternKind, RuleSet, TypeType};
 
+use super::alias::alias_overloads;
 use super::leaf::{
     is_builtin_variable, is_known_variable, is_runtime_name, missing_instance,
     missing_instance_error, unknown_country_tag, unknown_country_tag_error,
@@ -64,13 +65,19 @@ fn takes(ctx: &ValidationCtx, pattern: &str, target: &str) -> bool {
         let found = classify_pattern_match(&parsed, target, ctx.ruleset, ctx.type_index);
         return found != PatternMatch::No;
     }
-    // Names such as `production_speed_<building>_factor` are only in the rules' list of modifiers.
-    let is_modifier = parsed.placeholder_name == "modifier_definition"
-        && (ctx.modifier_keys).is_none_or(|names| names.contains(&target.to_ascii_lowercase()));
+    let is_modifier = parsed.placeholder_name == "modifier_definition" && is_modifier(ctx, target);
     let of_type = TypeType::Complex {
         prefix: parsed.prefix,
         name: parsed.placeholder_name,
         suffix: parsed.suffix,
     };
     is_modifier || missing_instance(ctx, &of_type, target).is_none()
+}
+
+/// Whether the rules know `name` as a modifier that no file defines. Names such as
+/// `production_speed_<building>_factor` are only in their list of modifiers, and names such as
+/// `<idea slot>_cost_factor` only among the fields of a `modifier` block.
+fn is_modifier(ctx: &ValidationCtx, name: &str) -> bool {
+    (ctx.modifier_keys).is_none_or(|names| names.contains(&name.to_ascii_lowercase()))
+        || !alias_overloads(ctx.ruleset, ctx.type_index, "modifier", name).is_empty()
 }

@@ -40,6 +40,7 @@ alias[effect:targets] = {
 }
 alias[effect:text] = scalar
 alias[effect:compare] = { scalar = scalar }
+alias[modifier:value[idea_slot]_cost_factor] = float
 scripted_effect = { alias_name[effect] = alias_match_left[effect] }
 "#;
 
@@ -225,6 +226,7 @@ text = party_popularity@ruling_party
 text = modifier@stability_factor
 text = modifier@Production_Speed_Dockyard_Factor
 text = modifier@my_modifier
+text = modifier@my_idea_slot_cost_factor
 text = modifier@no_project_tag_is_known_speed_factor
 text = num_units_in_state@12
 text = num_units_in_state@PREV
