@@ -469,6 +469,7 @@ fn validate_prepared_inner(
         scope_checks,
         var_checks,
         loop_vars: std::cell::RefCell::new(Vec::new()),
+        in_meta_text: Default::default(),
         alias_branch_budget: &alias_branch_budget,
         inline_script_expansion_budget: &inline_script_expansion_budget,
         inline_stack: &inline_stack,

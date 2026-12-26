@@ -1,5 +1,5 @@
 use crate::commands::{Lang, LocFile};
-use crate::loc_index::LocKeySet;
+use crate::loc_index::{LocKey, LocKeySet};
 use crate::scope_validation::{LocCommandDiagnostic, LocScopeData, validate_loc_commands};
 use crate::service::LocService;
 use crate::validation::{LocErrorKind, hardcoded_loc_set, validate_loc_file_with_hardcoded};
@@ -224,11 +224,12 @@ pub fn validate_loc_project_scoped(
 ) -> Vec<LocDiagnostic> {
     use rayon::prelude::*;
 
-    let union: LocKeySet = service
+    let keys: Vec<LocKey> = service
         .files()
         .par_iter()
         .flat_map_iter(|file| file.entries.iter().map(|e| e.key.to_lowercase().into()))
         .collect();
+    let union = LocKeySet::from_iter(keys);
     validate_loc_project_with_union(service, langs, &union, extra_valid_refs)
 }
 
@@ -310,14 +311,14 @@ pub fn validate_loc_project_commands(
         .filter(|file| lang_selected(file, langs))
         .flat_map_iter(|file| {
             file.entries.iter().flat_map(move |entry| {
-                validate_loc_commands(entry, SCOPE_ANY, data)
+                validate_loc_commands(entry.elements(), SCOPE_ANY, data)
                     .into_iter()
                     .map(move |diag| {
                         let (code, message) = loc_command_parts(&diag, &entry.key, registry);
                         LocDiagnostic {
                             file: file.path.clone(),
-                            line: entry.position.line,
-                            col: entry.position.column,
+                            line: entry.line as usize,
+                            col: 1,
                             code: code.id,
                             severity: code.severity,
                             message,

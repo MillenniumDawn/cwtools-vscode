@@ -76,7 +76,7 @@ fn required_explicit_loc_fields(td: &TypeDefinition) -> impl Iterator<Item = &st
         .filter_map(|l| l.required_explicit_field())
 }
 
-fn field_value_from_children(
+pub(crate) fn field_value_from_children(
     field_name: &str,
     children: &[Child],
     arena: &Arena,
@@ -618,14 +618,20 @@ fn walk_variables_and_value_sets(
                             .value_set_effect_fields()
                             .get(key)
                             .map_or(&[][..], Vec::as_slice);
-                        (outputs, VariableWrite::of_effect(key, outputs))
+                        let write = VariableWrite::of_effect(key, outputs);
+                        (outputs, write, ruleset.effect_holds_effects(key))
                     })
                 })
                 .flatten();
-            if let Some((outputs, write)) = effect {
+            if let Some((outputs, write, holds_effects)) = effect {
                 let mut found = Vec::new();
                 crate::variables::extract_set_variable_defs_block(
-                    ch, arena, table, outputs, &mut found,
+                    ch,
+                    arena,
+                    table,
+                    outputs,
+                    holds_effects,
+                    &mut found,
                 );
                 // `create_entity = { id = 5 }` names an entity, not a variable.
                 found.retain(|variable| {
@@ -651,14 +657,38 @@ fn walk_variables_and_value_sets(
             None
         };
 
+        // `set_variable_to_random = my_var`
+        if var_effects.is_some()
+            && ns.as_deref() == Some("variable")
+            && matches!(leaf.value, Value::String(_) | Value::QString(_))
+        {
+            let write = table.with_string(leaf.key.lower, |effect| {
+                let set = ruleset.value_set_effects().get(effect)?.text_set.as_deref();
+                (set == Some("variable")).then(|| VariableWrite::of_effect(effect, &[]))
+            });
+            let variable = named_variable(leaf_value_string(&leaf.value, table), leaf.pos);
+            if let (Some(write), Some(variable)) = (write.flatten(), variable) {
+                out.variables.push(DefinedVariable { write, ..variable });
+            }
+        }
+
         if let Value::Clause(ch) = &leaf.value {
             let is_var_ns = ns.as_deref() == Some("variable");
             // The set-variable walk descends into every clause; the value-set walk
             // descends into every clause but a `variable`-namespace block.
             let descend = var_effects.is_some() || (vs_active && !is_var_ns);
             let vs_child = vs_active && !is_var_ns;
+            let outer = (vs_child && dynamic_values::is_meta_effect(leaf, table))
+                .then(|| std::mem::take(&mut out.value_sets));
             if descend {
                 walk_variables_and_value_sets(ch, file, ruleset, table, var_effects, vs_child, out);
+            }
+            if let Some(outer) = outer {
+                let mut inner = std::mem::replace(&mut out.value_sets, outer);
+                dynamic_values::fill_parameters(ch, arena, table, &mut inner);
+                for (set, names) in inner {
+                    out.value_sets.entry(set).or_default().extend(names);
+                }
             }
         }
     }
@@ -1059,7 +1089,15 @@ unrelated_root = {
                 Child::Leaf(li) => {
                     let leaf = &arena.leaves[*li as usize];
                     let key = table.get_string(leaf.key.normal).unwrap_or_default();
-                    (key.to_ascii_lowercase(), &leaf.value)
+                    let key = key.to_ascii_lowercase();
+                    let effect = ruleset.value_set_effects().get(&key);
+                    if !effects.is_empty()
+                        && effect.and_then(|e| e.text_set.as_deref()) == Some("variable")
+                    {
+                        let name = leaf_value_string(&leaf.value, table);
+                        out.extend(named_variable(name, leaf.pos));
+                    }
+                    (key, &leaf.value)
                 }
                 Child::LeafValue(li) => (String::new(), &arena.leaf_values[*li as usize].value),
                 _ => continue,
@@ -1074,6 +1112,7 @@ unrelated_root = {
                     arena,
                     table,
                     outputs.map_or(&[], Vec::as_slice),
+                    ruleset.effect_holds_effects(&key),
                     out,
                 );
             }
@@ -1132,6 +1171,7 @@ alias[effect:set_variable] = {
 alias[effect:set_temp_variable] = {
     value_set[variable] = int_variable_field
 }
+alias[effect:set_variable_to_random] = value_set[variable]
 alias[effect:set_country_flag] = value_set[country_flag]
 alias[effect:set_country_flag] = {
     flag = value_set[country_flag]
@@ -1139,6 +1179,11 @@ alias[effect:set_country_flag] = {
 }
 alias[effect:for_each_loop] = {
     array = scalar
+    value = value_set[variable]
+    alias_name[effect] = alias_match_left[effect]
+}
+alias[effect:for_loop_effect] = {
+    start = int
     value = value_set[variable]
     alias_name[effect] = alias_match_left[effect]
 }
@@ -1160,6 +1205,7 @@ first = {
     set_country_flag = plain_flag
     set_variable = { var = outer_var value = 1 }
     set_temp_variable = { shorthand_var = 2 }
+    set_variable_to_random = random_var
     set_country_flag = { flag = block_flag value = 3 }
     nested = {
         set_country_flag = nested_flag
@@ -1176,6 +1222,8 @@ second = {
 }
 third = {
     for_each_loop = { array = members value = member set_country_flag = loop_flag }
+    for_loop_effect = { start = 1 value = counter var:member = { set_country_flag = in_block } }
+    for_loop_effect = { start = 1 set_variable = { var = in_loop } }
     find_highest_in_array = { array = scores value = top_score index = i }
     add_to_array = { array = ROOT.long_form value = 1 }
     add_to_array = { global.short_form = 1 }
@@ -1234,17 +1282,20 @@ third = {
             [
                 "outer_var",
                 "shorthand_var",
+                "random_var",
                 "nested_var",
                 "holder",
                 "deep_var",
                 "in_flag_block",
                 "member",
+                "counter",
+                "in_loop",
                 "top_score",
                 "ROOT.long_form",
                 "global.short_form",
                 "in_unkeyed_block"
             ],
-            "the loop and the search read their array"
+            "the loops and the search only name their outputs"
         );
         assert_eq!(both.value_sets["array"], ["long_form", "global.short_form"]);
         assert_eq!(
@@ -1255,6 +1306,7 @@ third = {
                 "nested_flag",
                 "flagged",
                 "loop_flag",
+                "in_block",
                 "unkeyed_flag"
             ],
             "hidden_flag sits inside a variable-namespace block"

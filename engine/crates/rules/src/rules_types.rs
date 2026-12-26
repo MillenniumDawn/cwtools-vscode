@@ -1,3 +1,5 @@
+use crate::rules_converter::field_from_string;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct TypeReferenceRule {
     pub ref_type: String,
@@ -272,6 +274,8 @@ struct RuleBodyCandidateIndexCache {
     /// Each ruleset body that nests a `SubtypeRule`, flattened once, keyed by
     /// the original body's identity (#1669).
     flattened: rustc_hash::FxHashMap<(usize, usize), (RuleBody, RuleBody)>,
+    /// Each ruleset body with a `SubtypeRule` at any depth, keyed the same way.
+    with_subtypes: rustc_hash::FxHashMap<(usize, usize), RuleBody>,
 }
 
 impl PartialEq for RuleBodyCandidateIndexCache {
@@ -876,8 +880,9 @@ impl RuleSet {
         self.supplies_scripted_effect_params
     }
 
-    /// Every `## required_instances` and `## required_any_instance` entry in the rules, with the key of the field it is on,
-    /// or `None` for a subtype, which names them from the definition's own key.
+    /// Every `## required_instances` and `## required_any_instance` entry in the rules, with the
+    /// key of the field or list it is on, or `None` for a subtype, which names them from the
+    /// definition's own key.
     pub fn required_instances(&self) -> &[(Option<String>, RequiredInstance)] {
         self.assert_reindexed();
         &self.required_instances
@@ -1028,6 +1033,36 @@ impl RuleSet {
         })
     }
 
+    /// What the game takes behind the `@` of its variable `name`, such as `<resource>` for
+    /// `resource_produced`. Empty when the name is not one of the game's.
+    pub fn variable_targets(&self, name: &str) -> Vec<NewField> {
+        let mut targets = Vec::new();
+        for member in self.values.get("variable").into_iter().flatten() {
+            let Some((_, target)) = member
+                .split_once('@')
+                .filter(|(base, _)| base.eq_ignore_ascii_case(name))
+            else {
+                continue;
+            };
+            let target = field_from_string(target);
+            if let NewField::ValueField(ValueType::Enum(name)) = &target
+                && let Some(&idx) = self.enum_by_name.get(name)
+            {
+                // `production_speed_<building>_factor` stands for a name per building.
+                let values = self.enums[idx].values.iter();
+                let patterns = values.filter(|value| value.contains('<'));
+                targets.extend(patterns.map(|pattern| field_from_string(pattern)));
+            }
+            // `modifier@enum[idea_slot]_cost_factor` is a pattern and no name.
+            let is_pattern =
+                matches!(&target, NewField::SpecificField(name) if name.contains(['[', '<']));
+            if !is_pattern {
+                targets.push(target);
+            }
+        }
+        targets
+    }
+
     fn assert_reindexed(&self) {
         debug_assert!(
             self.type_by_name.iter().all(|(name, &idx)| {
@@ -1078,6 +1113,14 @@ impl RuleSet {
             .flattened
             .get(&(body.as_ptr() as usize, body.len()))
             .map(|(_, flat)| flat)
+    }
+
+    /// Whether `body` is a ruleset body with a `SubtypeRule` in it or in one of its blocks.
+    /// Bodies built during validation miss.
+    pub fn has_subtype_rules(&self, body: &[NewRule]) -> bool {
+        self.rule_body_candidate_indexes
+            .with_subtypes
+            .contains_key(&(body.as_ptr() as usize, body.len()))
     }
 
     pub fn type_by_name(&self) -> &rustc_hash::FxHashMap<String, usize> {
@@ -1589,6 +1632,29 @@ mod tests {
     }
 
     #[test]
+    fn variable_targets_leave_out_patterns() {
+        let mut ruleset = RuleSet::new();
+        let members = [
+            "modifier@enum[modifier]",
+            "modifier@enum[idea_slot]_cost_factor",
+            "modifier@fixed",
+            "resource_produced@<resource>",
+        ];
+        ruleset
+            .values
+            .insert("variable".to_string(), members.map(String::from).to_vec());
+        ruleset.reindex();
+
+        assert_eq!(
+            ruleset.variable_targets("Modifier"),
+            [
+                NewField::ValueField(ValueType::Enum("modifier".to_string())),
+                NewField::SpecificField("fixed".to_string()),
+            ]
+        );
+    }
+
+    #[test]
     fn builtin_variable_families_match_by_their_fixed_start() {
         let mut ruleset = RuleSet::new();
         ruleset.values.insert(
@@ -1798,6 +1864,38 @@ mod tests {
         };
         assert_eq!(nested_body.len(), RULE_BODY_INDEX_MIN_RULES + 1);
         assert!(ruleset.rule_body_candidate_index(nested_body).is_some());
+    }
+
+    #[test]
+    fn subtype_rules_are_found_at_any_depth() {
+        let table = cwtools_string_table::string_table::StringTable::new();
+        let parsed = cwtools_parser::parser::parse_string(
+            r#"
+            types = {
+                type[plain] = { path = "common/plain" }
+                type[direct] = { path = "common/direct" subtype[small] = { small = yes } }
+                type[nested] = { path = "common/nested" subtype[small] = { small = yes } }
+                type[shared] = { path = "common/shared" subtype[small] = { small = yes } }
+            }
+            single_alias[entry] = { scalar = { subtype[!small] = { b = int } } }
+            plain = { list = { scalar = { a = int } } }
+            direct = { a = int subtype[small] = { b = int } }
+            nested = { a = int list = single_alias_right[entry] }
+            shared = { list = single_alias_right[entry] }
+        "#,
+            &table,
+        );
+        let mut ruleset = crate::rules_converter::ast_to_ruleset(&parsed, &table);
+        crate::post_process::post_process(&mut ruleset);
+        ruleset.reindex();
+        let found = |name: &str| match &ruleset.root_rules[ruleset.type_rules_idx()[name]] {
+            RootRule::TypeRule(_, (RuleType::NodeRule { rules, .. }, _)) => {
+                ruleset.has_subtype_rules(rules)
+            }
+            other => panic!("expected the rules of a type, found {other:?}"),
+        };
+        assert!(!found("plain"));
+        assert!(["direct", "nested", "shared"].into_iter().all(found));
     }
 
     #[test]
@@ -2145,19 +2243,20 @@ fn build_rule_body_candidate_indexes(ruleset: &RuleSet) -> RuleBodyCandidateInde
         }
     }
 
+    /// Whether `body` has a `SubtypeRule` at any depth.
     fn add_body(
         body: &RuleBody,
         cache: &mut RuleBodyCandidateIndexCache,
         visited: &mut rustc_hash::FxHashSet<(usize, usize)>,
-    ) {
+    ) -> bool {
         if !visited.insert(identity(body)) {
-            return;
+            return cache.with_subtypes.contains_key(&identity(body));
         }
         index_body(body, cache);
-        if body
+        let mut with_subtypes = body
             .iter()
-            .any(|(rule, _)| matches!(rule, RuleType::SubtypeRule { .. }))
-        {
+            .any(|(rule, _)| matches!(rule, RuleType::SubtypeRule { .. }));
+        if with_subtypes {
             let flat: RuleBody = flatten_nested_subtype_rules(body).into();
             index_body(&flat, cache);
             cache
@@ -2165,20 +2264,26 @@ fn build_rule_body_candidate_indexes(ruleset: &RuleSet) -> RuleBodyCandidateInde
                 .insert(identity(body), (std::sync::Arc::clone(body), flat));
         }
         for (rule_type, _) in body.iter() {
-            add_rule(rule_type, cache, visited);
+            with_subtypes |= add_rule(rule_type, cache, visited);
         }
+        if with_subtypes {
+            cache
+                .with_subtypes
+                .insert(identity(body), std::sync::Arc::clone(body));
+        }
+        with_subtypes
     }
 
     fn add_rule(
         rule_type: &RuleType,
         cache: &mut RuleBodyCandidateIndexCache,
         visited: &mut rustc_hash::FxHashSet<(usize, usize)>,
-    ) {
+    ) -> bool {
         match rule_type {
             RuleType::NodeRule { rules, .. }
             | RuleType::ValueClauseRule { rules }
             | RuleType::SubtypeRule { rules, .. } => add_body(rules, cache, visited),
-            RuleType::LeafRule { .. } | RuleType::LeafValueRule { .. } => {}
+            RuleType::LeafRule { .. } | RuleType::LeafValueRule { .. } => false,
         }
     }
 
@@ -2199,25 +2304,33 @@ fn build_rule_body_candidate_indexes(ruleset: &RuleSet) -> RuleBodyCandidateInde
             RootRule::AliasRule(_, (rule_type, _))
             | RootRule::SingleAliasRule(_, (rule_type, _))
             | RootRule::TypeRule(_, (rule_type, _)) => {
-                add_rule(rule_type, &mut indexes, &mut visited)
+                add_rule(rule_type, &mut indexes, &mut visited);
             }
         }
     }
     indexes
 }
 
-/// `alias_key` is the script key of an alias rule, whose own left side does not name it.
+/// `key` is the script key where the rule's own left side does not name it: that of an alias, or
+/// of the list a value is in.
 fn collect_required_instances(
     (rule_type, opts): &NewRule,
-    alias_key: Option<&str>,
+    key: Option<&str>,
     out: &mut Vec<(Option<String>, RequiredInstance)>,
 ) {
+    let key = key.or(match rule_type {
+        RuleType::LeafRule {
+            left: NewField::SpecificField(key),
+            ..
+        }
+        | RuleType::NodeRule {
+            left: NewField::SpecificField(key),
+            ..
+        } => Some(key),
+        _ => None,
+    });
     match rule_type {
-        RuleType::LeafRule { left, .. } => {
-            let key = alias_key.or(match left {
-                NewField::SpecificField(key) => Some(key),
-                _ => None,
-            });
+        RuleType::LeafRule { .. } | RuleType::LeafValueRule { .. } => {
             if let Some(key) = key {
                 for required in &opts.required_instances {
                     let entry = (Some(key.to_string()), required.clone());
@@ -2227,12 +2340,12 @@ fn collect_required_instances(
                 }
             }
         }
-        RuleType::LeafValueRule { .. } => {}
         RuleType::NodeRule { rules, .. }
         | RuleType::ValueClauseRule { rules }
         | RuleType::SubtypeRule { rules, .. } => {
             for rule in rules.iter() {
-                collect_required_instances(rule, None, out);
+                let is_list_value = matches!(rule.0, RuleType::LeafValueRule { .. });
+                collect_required_instances(rule, key.filter(|_| is_list_value), out);
             }
         }
     }
@@ -2385,6 +2498,8 @@ pub struct Options {
     pub min: i32,
     pub max: i32,
     pub strict_min: bool,
+    /// Set when the rule has a `## cardinality` of its own.
+    pub explicit_cardinality: bool,
     pub leafvalue: bool,
     /// Set only when a value field in the CWT schema is explicitly quoted.
     pub value_required_quotes: bool,
@@ -2398,6 +2513,8 @@ pub struct Options {
     pub error_if_only_match: Option<String>,
     pub default_bool: Option<bool>,
     pub required_instances: Vec<RequiredInstance>,
+    /// The game fills in the `[NAME]`s in this block before it runs it.
+    pub meta_text: bool,
 }
 
 impl Default for Options {
@@ -2406,6 +2523,7 @@ impl Default for Options {
             min: 0,
             max: 1000,
             strict_min: true,
+            explicit_cardinality: false,
             leafvalue: false,
             value_required_quotes: false,
             description: None,
@@ -2418,11 +2536,12 @@ impl Default for Options {
             error_if_only_match: None,
             default_bool: None,
             required_instances: Vec::new(),
+            meta_text: false,
         }
     }
 }
 
-/// An instance the game looks up by a name it builds from the field's value, such as
+/// An instance or localisation key the game looks up by a name it builds from the value, such as
 /// `GFX_unit_<sprite>_icon_medium_black`. `## required_instances` lists the ones it needs,
 /// `## required_any_instance` the ones of which it needs any.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2437,6 +2556,11 @@ pub struct RequiredInstance {
 impl RequiredInstance {
     pub fn name_for(&self, value: &str) -> String {
         format!("{}{value}{}", self.prefix, self.suffix)
+    }
+
+    /// Whether the name is a localisation key, which no type lists.
+    pub fn is_localisation(&self) -> bool {
+        self.type_name == "localisation"
     }
 }
 

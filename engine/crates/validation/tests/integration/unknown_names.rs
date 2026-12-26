@@ -33,6 +33,7 @@ alias[effect:set_owner] = enum[country_tags]
 alias[effect:transfer_state] = <state>
 alias[effect:transfer_state] = scope[state]
 alias[effect:transfer_state] = value[variable]
+alias[effect:set_capital] = { state = scope[state] }
 alias[effect:recruit_character] = value[event_target]
 alias[effect:recruit_character] = <character>
 alias[effect:recruit_character] = value[uncollected]
@@ -150,7 +151,7 @@ fn index() -> TypeIndex {
     }
     idx.value_set_values
         .merge_file("file://targets.txt", names("event_target", "my_target"));
-    let flags = ["my_flag", "against_", "tech_[TYPE]"].map(String::from);
+    let flags = ["my_flag", "against_@", "tech_[TYPE]"].map(String::from);
     idx.value_set_values.merge_file(
         "file://flags.txt",
         HashMap::from([("country_flag".to_string(), flags.to_vec())]),
@@ -162,7 +163,9 @@ fn index() -> TypeIndex {
     );
     idx.value_set_values
         .merge_file("file://tokens.txt", names("advisor_token", "my_advisor"));
-    idx.var_index.add_name("my_state");
+    for name in ["my_state", "my_array"] {
+        idx.var_index.add_name(name);
+    }
     idx.complete = true;
     idx
 }
@@ -212,6 +215,46 @@ fn unknown_tags_and_states_are_reported() {
     );
 }
 
+const UNKNOWN_STATES: &str = "999 = { set_owner = GER }
+set_capital = { state = 999 }
+set_capital = { state = PERV }
+set_capital = { state = nobody }";
+
+#[test]
+fn a_state_that_nothing_defines_is_reported_wherever_a_state_can_go() {
+    assert_eq!(
+        findings(UNKNOWN_STATES, Game::Hoi4, &index()),
+        ["1 CW500", "2 CW500", "3 CW244", "4 CW244"]
+    );
+    let known = "5 = { set_owner = GER }
+set_capital = { state = 5 }
+set_capital = { state = PREV }
+set_capital = { state = my_state }
+set_capital = { state = var:my_state }
+set_capital = { state = $STATE$ }";
+    assert_eq!(findings(known, Game::Hoi4, &index()), Vec::<String>::new());
+}
+
+#[test]
+fn an_unknown_state_is_underlined_in_the_name_of_its_block() {
+    let idx = index();
+    let opts = Opts {
+        path: "common/scripted_effects/a.txt",
+        game: Some(Game::Hoi4),
+        type_index: Some(&idx),
+        ..Opts::DEFAULT
+    };
+    let found = validate(RULES, "e = { 999 = { set_owner = GER } }", &opts);
+    let [error] = &found[..] else {
+        panic!("{found:?}")
+    };
+    assert_eq!(
+        error.message,
+        "Block references '999' which is not a known instance of type 'state'"
+    );
+    assert_eq!((error.line, error.col, error.end), (1, 6, Some((1, 9))));
+}
+
 #[test]
 fn known_names_scopes_and_variables_pass() {
     let known = "set_owner = GER
@@ -248,7 +291,7 @@ set_owner = my_state
 set_owner = prev
 set_owner = PREV.OWNER
 set_owner = GER.my_state
-set_owner = var:nobody
+set_owner = var:my_state
 set_owner = event_target:my_target
 set_owner = nobody@GER
 set_owner = $TAG$
@@ -286,8 +329,6 @@ fn flags_that_nothing_sets_and_arrays_that_nothing_fills_are_reported() {
 fn flags_that_something_may_set_pass() {
     let body = r#"clr_country_flag = my_flag
 clr_country_flag = "MY_FLAG"
-clr_country_flag = my_flag@FROM
-clr_country_flag = my_flagGER
 clr_country_flag = against_@PREV
 clr_country_flag = against_GER
 clr_country_flag = tech_armor
@@ -304,7 +345,7 @@ fn arrays_that_something_may_fill_pass() {
     let body = r#"clear_array = my_array
 clear_array = "MY_ARRAY"
 clear_array = ROOT.my_array
-clear_array = var:my_target.my_array@FROM
+clear_array = var:my_state.my_array@FROM
 clear_array = my_array^ROOT.my_index
 clear_array = my_arrayGER
 clear_array = global.members
@@ -366,6 +407,7 @@ fn nothing_is_reported_without_the_base_game_or_the_tag_list() {
     let mut idx = index();
     idx.complete = false;
     assert!(findings(UNKNOWN, Game::Hoi4, &idx).is_empty());
+    assert_eq!(findings(UNKNOWN_STATES, Game::Hoi4, &idx), ["4 CW244"]);
     let mut idx = index();
     idx.complex_enum_values.remove_file("file://tags.txt");
     assert!(
@@ -376,7 +418,12 @@ fn nothing_is_reported_without_the_base_game_or_the_tag_list() {
 
 #[test]
 fn other_games_keep_their_behaviour() {
-    let unknown = "set_owner = ZZZ\nZZZ = { set_owner = GER }\ntransfer_state = 999";
+    let unknown = "set_owner = ZZZ
+ZZZ = { set_owner = GER }
+transfer_state = 999
+999 = { set_owner = GER }
+set_capital = { state = 999 }
+set_capital = { state = PERV }";
     assert!(findings(unknown, Game::Eu4, &index()).is_empty());
 }
 
@@ -395,7 +442,7 @@ fn names_a_collected_enum_lacks_are_reported_in_plain_lists() {
 #[test]
 fn plain_lists_keep_accepting_names_that_cannot_be_disproved() {
     let body = r#"categories = { cat_air CAT_AIR "cat_air" }
-categories = { $CATEGORY$ @category "[Category]" var:category }
+categories = { $CATEGORY$ @category "[Category]" var:my_state }
 either_category = { cat_air cat_infantry }
 category_or_idea = { cat_air my_idea }
 other_lists = { anything }
@@ -430,7 +477,7 @@ fn names_a_collected_enum_lacks_are_reported_as_values_and_keys() {
 fn values_and_keys_that_cannot_be_disproved_pass() {
     let body = r#"one_category = { category = CAT_AIR }
 one_category = { category = $CATEGORY$ }
-one_category = { category = var:category }
+one_category = { category = var:my_state }
 category_or_folder = { category = my_idea_doctrine }
 research_bonus = { "cat_air" = 0.1 $CATEGORY$ = 0.1 @category = 0.1 }
 stats = { anything = 0.1 cat_listed = 0.1 cat_infantry = { x = 1 } }"#;
@@ -550,7 +597,7 @@ fn a_value_set_of_an_undeclared_subtype_still_defines_names() {
 }
 
 #[test]
-fn other_games_keep_nested_value_sets() {
+fn names_in_such_a_list_are_not_checked_in_other_games() {
     let body = "plain = { enable_equipments = { missing_equipment } }";
     assert!(tech_findings(body, Game::Eu4).is_empty());
 }

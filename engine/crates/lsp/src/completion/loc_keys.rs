@@ -1,15 +1,9 @@
 use std::collections::{BTreeSet, HashSet};
 
+use super::filter::Fit;
 use super::subsequence_match;
 
-type Ranked<'a> = (bool, &'a str);
-
-fn rank<'a>(key: &'a str, token: &str) -> Ranked<'a> {
-    let starts = key
-        .get(..token.len())
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(token));
-    (!starts, key)
-}
+type Ranked<'a> = (Fit, &'a str);
 
 struct TopK<'a> {
     selected: BTreeSet<Ranked<'a>>,
@@ -24,8 +18,10 @@ impl<'a> TopK<'a> {
         }
     }
 
-    fn len(&self) -> usize {
-        self.selected.len()
+    /// Whether no later key of a sorted list can get in, where none fits better than `best`.
+    fn is_settled(&self, best: Fit) -> bool {
+        self.selected.len() >= self.cap
+            && self.selected.last().is_none_or(|&(worst, _)| worst <= best)
     }
 
     fn push(&mut self, ranked: Ranked<'a>) {
@@ -56,7 +52,7 @@ pub fn select_loc_keys<'a>(
 ) -> HashSet<String> {
     let mut top = TopK::new(cap);
     for key in keys.filter(|key| subsequence_match(key, token)) {
-        top.push(rank(key, token));
+        top.push((Fit::of(key, token), key));
     }
     top.into_keys()
 }
@@ -127,12 +123,13 @@ impl LocKeyIndex {
         let prefix = token.to_ascii_lowercase();
         for i in self.prefix_start(&prefix)..self.len() {
             let key = self.key(i);
-            if top.len() == cap || !key.starts_with(prefix.as_str()) {
+            if top.is_settled(Fit::Start) || !key.starts_with(prefix.as_str()) {
                 break;
             }
-            top.push(rank(key, token));
+            top.push((Fit::Start, key));
         }
-        if top.len() < cap {
+        // The loop above took every key that starts with the token.
+        if !top.is_settled(Fit::Word) {
             let needle = char_mask(token, 0);
             for (i, mask) in self.masks.iter().enumerate() {
                 if mask & needle != needle {
@@ -140,15 +137,15 @@ impl LocKeyIndex {
                 }
                 let key = self.key(i);
                 if subsequence_match(key, token) {
-                    top.push(rank(key, token));
-                    if top.len() == cap {
+                    top.push((Fit::of(key, token), key));
+                    if top.is_settled(Fit::Word) {
                         break;
                     }
                 }
             }
         }
         for key in overlay.filter(|key| subsequence_match(key, token)) {
-            top.push(rank(key, token));
+            top.push((Fit::of(key, token), key));
         }
         top.into_keys()
     }
@@ -162,7 +159,16 @@ mod tests {
         let stems = [
             "focus", "idea", "decision", "event", "state", "unit", "tech", "party",
         ];
-        let owners = ["mds", "usa", "ger", "sov", "generic", "zzz"];
+        let owners = [
+            "af_o_c_us",
+            "defocus",
+            "mds",
+            "usa",
+            "ger",
+            "sov",
+            "generic",
+            "zzz",
+        ];
         let mut keys = Vec::new();
         for (i, owner) in owners.iter().enumerate() {
             for (j, stem) in stems.iter().enumerate() {
@@ -244,6 +250,20 @@ mod tests {
                 .into_iter()
                 .collect::<HashSet<_>>()
         );
+    }
+
+    #[test]
+    fn a_later_key_that_contains_the_token_wins_the_cap() {
+        let keys = ["a_f_o_cus", "b_defocus", "c_focus", "d_focus", "z_focus"];
+        let index = LocKeyIndex::build(keys.into_iter());
+        for (cap, want) in [
+            (2, &["c_focus", "d_focus"][..]),
+            (4, &["b_defocus", "c_focus", "d_focus", "z_focus"]),
+        ] {
+            let picked = index.select("focus", std::iter::empty(), cap);
+            let want: HashSet<String> = want.iter().map(ToString::to_string).collect();
+            assert_eq!(picked, want, "cap {cap}");
+        }
     }
 
     #[test]

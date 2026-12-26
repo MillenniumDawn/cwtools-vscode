@@ -1,5 +1,7 @@
 //! HOI4 provinces and the strategic regions and states that take them.
 
+mod blocks;
+
 use std::collections::BTreeSet;
 
 use cwtools_index::{
@@ -9,8 +11,10 @@ use cwtools_parser::ast::{Child, ParsedFile, SourcePos, SourceRange, Value};
 use cwtools_string_table::string_table::StringTable;
 
 use crate::ctx::ValidationCtx;
-use crate::per_game::common::{as_block, child_key_eq, has_expansion};
+use crate::per_game::common::{Block, as_block, assigned_leaf, child_key_eq, has_expansion};
 use crate::{FilePath, ValidationError, error_codes};
+
+pub(crate) use blocks::Keys;
 
 /// How many IDs a diagnostic about missing provinces names.
 const SHOWN_IDS: usize = 5;
@@ -28,12 +32,13 @@ pub fn collect_province_list(
     let mut entries = Vec::new();
     let mut anchor = None;
     // A file that does not parse may hold blocks the game would not read.
-    let definitions = ast
+    let definitions: Vec<Block<'_>> = ast
         .root_children
         .iter()
         .filter(|child| parsed && child_key_eq(child, ast, table, group.block_key()))
-        .filter_map(|child| as_block(child, ast));
-    for definition in definitions {
+        .filter_map(|child| as_block(child, ast))
+        .collect();
+    for definition in &definitions {
         certain &= !has_expansion(definition.children, ast, table);
         let mut lists = 0;
         for child in definition.children {
@@ -70,14 +75,30 @@ pub fn collect_province_list(
         }
         certain &= lists <= 1;
     }
+    let id = match definitions.as_slice() {
+        [definition] => definition
+            .children
+            .iter()
+            .filter(|child| child_key_eq(child, ast, table, "id"))
+            .find_map(|child| whole_number(&assigned_leaf(child, ast)?.value)),
+        _ => None,
+    };
     Some(ProvinceList {
         path: logical_path.to_ascii_lowercase(),
         name: logical_path.to_string(),
         group,
+        id,
         entries,
         anchor: anchor.unwrap_or((1, 0)),
         certain,
     })
+}
+
+fn whole_number(value: &Value) -> Option<u32> {
+    match value {
+        Value::Int(number) => u32::try_from(*number).ok(),
+        _ => None,
+    }
 }
 
 /// Provinces of the workspace's own `definition.csv`, called `map_file` in the report, that
@@ -102,19 +123,21 @@ pub fn check_province_coverage(index: &TypeIndex, map_file: &FilePath) -> Vec<Va
         .collect()
 }
 
-/// Reports on the region or state file `ctx` validates: provinces listed twice, sea
-/// provinces in a state and, when the map is not the workspace's, those this file's
-/// override dropped.
+/// Reports provinces in the block of a state they are not in and, on a region or state file,
+/// provinces listed twice, sea provinces in a state and, when the map is not the workspace's,
+/// those this file's override dropped.
 pub(crate) fn check(ctx: &ValidationCtx, errors: &mut Vec<ValidationError>) {
     let Some(index) = ctx.type_index else {
         return;
     };
     // Without a snapshot the lists are not all in, or are not ones this can judge.
-    let (Some(map), Some(snapshot), Some(list)) = (
-        index.provinces.as_deref(),
-        index.province_lists.snapshot(),
-        index.province_lists.get(ctx.file_path),
-    ) else {
+    let (Some(map), Some(snapshot)) = (index.provinces.as_deref(), index.province_lists.snapshot())
+    else {
+        return;
+    };
+    let list = index.province_lists.get(ctx.file_path);
+    blocks::check(ctx, map, index.province_lists.coverage(), list, errors);
+    let Some(list) = list else {
         return;
     };
     check_entries(index, map, list, ctx.file_path, errors);

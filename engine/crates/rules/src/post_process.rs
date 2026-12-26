@@ -79,6 +79,7 @@ fn post_process_with_budget(ruleset: &mut RuleSet, max_nodes: usize) -> Vec<Alia
     replace_value_marker_fields(ruleset);
     let errors = replace_single_aliases(ruleset, max_nodes);
     replace_colour_field(ruleset);
+    describe_meta_texts(ruleset);
     replace_ignore_marker_fields(ruleset);
     errors
 }
@@ -583,6 +584,34 @@ fn rewrite_vsm_field(field: &mut NewField) {
             min: *min,
             max: *max,
         };
+    }
+}
+
+/// HOI4 fills the `[NAME]`s into the `text` of a `meta_effect` or `meta_trigger`, then runs it
+/// like any other effects or triggers. The rules ignore the text, as they can't tell a `[NAME]`
+/// from a mistake.
+fn describe_meta_texts(ruleset: &mut RuleSet) {
+    for (name, (rule, _)) in &mut ruleset.aliases {
+        let category = match name.as_str() {
+            "effect:meta_effect" => "effect",
+            "trigger:meta_trigger" => "trigger",
+            _ => continue,
+        };
+        let Some(fields) = body_mut(rule) else {
+            continue;
+        };
+        for (field, opts) in Arc::make_mut(fields) {
+            if !is_ignore_marker(field) {
+                continue;
+            }
+            let line = || NewField::AliasField(category.to_string());
+            let (left, right) = (line(), line());
+            *field = RuleType::NodeRule {
+                left: extract_leaf_left(field),
+                rules: [(RuleType::LeafRule { left, right }, Options::default())].into(),
+            };
+            opts.meta_text = true;
+        }
     }
 }
 

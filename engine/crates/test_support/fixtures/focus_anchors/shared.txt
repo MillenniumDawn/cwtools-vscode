@@ -1,0 +1,2 @@
+shared_focus = { id = maybe_replaced }
+shared_focus = { id = twice }

@@ -1,16 +1,20 @@
 mod at_constants;
 mod bop;
+pub(super) mod branches;
 pub(super) mod events;
+pub(super) mod leader_pictures;
 pub(super) mod map_rows;
 mod mio;
 pub(super) mod outer_names;
 pub(super) mod prefixed_names;
 pub(super) mod provinces;
 pub(super) mod scripted_gui;
+pub(super) mod unit_texts;
 mod unknown_operators;
+pub(super) mod variants;
 
 pub use provinces::{check_province_coverage, collect_province_list};
-pub use scripted_gui::scripted_gui_elements;
+pub use scripted_gui::{gui_elements, gui_entry_endings};
 
 use super::common::{Block, as_block, child_key_eq, walk_blocks};
 use crate::{ValidationError, error_codes};
