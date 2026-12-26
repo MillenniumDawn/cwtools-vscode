@@ -23,6 +23,7 @@ import { registerServerNotifications, type InitialScanOutcome } from "./serverNo
 import { registerDocumentLanguage } from "./documentLanguage";
 import { gameContentRoots } from "./gameContentRoots";
 import { registerCommands } from "./commands";
+import { registerPackedFiles } from "./packedFiles";
 import { registerNotStartedReport, registerSetupReport } from "./setupReport";
 import { setTrustedRoots } from "./trustedPaths";
 import { initializeLogger, logInfo, logError, errorMessage } from "./logger";
@@ -210,6 +211,7 @@ export async function activate(context: ExtensionContext): Promise<CwtoolsApi> {
 		);
 		defaultClient = client;
 		client.registerProposedFeatures();
+		registerPackedFiles(context);
 
 		const readContentRoots = () => {
 			const settings = workspace.getConfiguration("cwtools");

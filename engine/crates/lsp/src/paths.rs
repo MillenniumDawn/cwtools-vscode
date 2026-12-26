@@ -28,6 +28,27 @@ pub(crate) fn path_to_uri(path: &std::path::Path) -> String {
         .unwrap_or_else(|_| format!("file://{}", path.display()))
 }
 
+/// The scheme of a file in a DLC archive. No editor can open such a path, so the client asks for
+/// the text with `getPackedText`.
+const PACKED_SCHEME: &str = "cwtools-dlc";
+
+/// The URI of a base game file, on disk or in a DLC archive.
+pub(crate) fn base_game_uri(path: &std::path::Path) -> String {
+    let uri = path_to_uri(path);
+    match uri.strip_prefix("file:") {
+        Some(rest) if cwtools_file_manager::split_packed_path(path).is_some() => {
+            format!("{PACKED_SCHEME}:{rest}")
+        }
+        _ => uri,
+    }
+}
+
+/// The path [`base_game_uri`] made `uri` from, for a file in a DLC archive.
+pub(crate) fn packed_uri_to_path(uri: &str) -> Option<std::path::PathBuf> {
+    let rest = uri.strip_prefix(PACKED_SCHEME)?;
+    Url::parse(&format!("file{rest}")).ok()?.to_file_path().ok()
+}
+
 /// Normalize file URI spellings to the path-to-URI form used by index keys; on Windows this
 /// folds VS Code's drive-letter case and percent-encoding. The workspace folder URI is folded
 /// too, since [`logical_path_from_uri`] strips its prefix with a plain case-sensitive compare.

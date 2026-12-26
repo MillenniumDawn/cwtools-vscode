@@ -13,7 +13,7 @@ use cwtools_localization::Lang;
 use cwtools_rules::rules_types::RuleSet;
 
 use crate::command_progress::CommandProgress;
-use crate::paths::{default_cache_dir, discover_vanilla_dir, path_to_uri};
+use crate::paths::{base_game_uri, default_cache_dir, discover_vanilla_dir};
 use crate::{Backend, LocLocations, LocText};
 
 use super::loc::collect_loc_display;
@@ -907,10 +907,13 @@ pub fn resolve_source_uris(
 
 pub fn source_uri(path: &str, root: Option<&std::path::Path>) -> Option<Arc<str>> {
     let root = root?;
-    let canonical = std::fs::canonicalize(path).ok()?;
+    let canonical = match cwtools_file_manager::split_packed_path(std::path::Path::new(path)) {
+        Some((archive, name)) => std::fs::canonicalize(archive).ok()?.join(name),
+        None => std::fs::canonicalize(path).ok()?,
+    };
     canonical
         .starts_with(root)
-        .then(|| Arc::from(path_to_uri(&canonical).as_str()))
+        .then(|| Arc::from(base_game_uri(&canonical).as_str()))
 }
 
 #[cfg(test)]

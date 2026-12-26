@@ -130,6 +130,8 @@ server indexing.
 
 If you want to browse vanilla files, you can use the "CWTOOLS LOADED FILES" section in the Explorer tab.
 
+The files of the DLC you own count as base game files. Go to Definition opens one that is inside an archive read-only.
+
 ### Completion
 
 ![Completion](https://raw.githubusercontent.com/MillenniumDawn/cwtools-vscode/refs/heads/main/docs/extension/media/completion.gif)

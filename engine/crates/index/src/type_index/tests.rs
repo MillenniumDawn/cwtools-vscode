@@ -40,6 +40,20 @@ fn file_index_reports_the_on_disk_case_of_a_mismatch() {
     assert_eq!(idx.on_disk_case("gfx/interface/missing.dds"), None);
 }
 
+/// Two DLC packs of Hearts of Iron IV have the same pictures, but not in the same case.
+#[test]
+fn file_index_keeps_both_cases_of_a_base_game_file() {
+    let mut idx = FileIndex::new();
+    idx.set_case_sensitive(true);
+    idx.add_paths(["gfx/CZE_tank.dds", "gfx/cze_tank.dds", "gfx/cze_tank.dds"]);
+    assert!(idx.contains("gfx/CZE_tank.dds"));
+    assert!(idx.contains("gfx/cze_tank.dds"));
+    assert!(!idx.contains("gfx/Cze_tank.dds"));
+    let mut paths: Vec<_> = idx.paths_exact().collect();
+    paths.sort_unstable();
+    assert_eq!(paths, ["gfx/CZE_tank.dds", "gfx/cze_tank.dds"]);
+}
+
 #[test]
 fn file_index_flag_off_skips_exact_case_collection() {
     let mut idx = FileIndex::new();
