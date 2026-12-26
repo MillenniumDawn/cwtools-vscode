@@ -300,6 +300,32 @@ pub(crate) fn push_member(out: &mut HashMap<String, Vec<String>>, ns: String, ra
     }
 }
 
+/// Whether `leaf` is a HOI4 `meta_effect`, whose `text` runs with parameters filled in.
+pub(crate) fn is_meta_effect(leaf: &Leaf, table: &StringTable) -> bool {
+    table.with_string(leaf.key.lower, |key| key == "meta_effect") == Some(true)
+}
+
+/// Fills the parameters of a `meta_effect` into the names that its `text` adds to `sets`: with
+/// `TAG = "[ROOT.GetTag]"`, `[TAG]_REB` is `[ROOT.GetTag]_REB`.
+pub(crate) fn fill_parameters(
+    meta_effect: &[Child],
+    arena: &Arena,
+    table: &StringTable,
+    sets: &mut HashMap<String, Vec<String>>,
+) {
+    for child in meta_effect {
+        let Child::Leaf(idx) = child else { continue };
+        let leaf = &arena.leaves[*idx as usize];
+        let key = table.get_string(leaf.key.normal).unwrap_or_default();
+        let (parameter, value) = (format!("[{key}]"), leaf_value_string(&leaf.value, table));
+        for name in sets.values_mut().flatten() {
+            if name.contains(&parameter) {
+                *name = name.replace(&parameter, unquote(&value));
+            }
+        }
+    }
+}
+
 fn push_unquoted_key(out: &mut Vec<String>, table: &StringTable, id: StringId) {
     if let Some(k) = table.get_string(id) {
         out.push(unquote(&k).to_string());
@@ -822,6 +848,37 @@ alias[effect:set_country_flag] = {
         assert!(vals.contains(&"simple_flag".to_string()), "got {:?}", vals);
         assert!(vals.contains(&"stamped_flag".to_string()));
         assert!(vals.contains(&"block_flag".to_string()));
+    }
+
+    #[test]
+    fn the_parameters_of_a_meta_effect_are_filled_into_its_names() {
+        let table = StringTable::new();
+        let rs = ruleset_from(
+            "alias[effect:set_cosmetic_tag] = value_set[cosmetic_tag]\n",
+            &table,
+        );
+        let file = parse_string(
+            r#"my_effect = {
+    meta_effect = {
+        text = {
+            if = {
+                limit = { always = yes }
+                set_cosmetic_tag = [TAG]_[KIND]_[LEVEL]
+            }
+            set_cosmetic_tag = [OTHER]_REB
+            meta_effect = { text = { set_cosmetic_tag = EFS_[TAG] } TAG = GER }
+        }
+        TAG = "[ROOT.GetTag]"
+        KIND = AUTH
+        LEVEL = 2
+    }
+}"#,
+            &table,
+        );
+        let got = crate::collect_variables_and_value_sets(&file, &rs, &table, None).value_sets;
+        let mut names = got["cosmetic_tag"].clone();
+        names.sort_unstable();
+        assert_eq!(names, ["EFS_GER", "[OTHER]_REB", "[ROOT.GetTag]_AUTH_2"]);
     }
 
     #[test]

@@ -83,17 +83,30 @@ pub(super) fn is_defined(ctx: &ValidationCtx, index: &TypeIndex, set: &str, name
     let collected = &index.value_set_values;
     collected.contains(set, name)
         || ctx.ruleset.value_set_lookup(set, name) == Some(true)
-        || collected.values(set).any(|known| can_be(known, name))
+        || collected
+            .values(set)
+            .any(|known| can_be(index, known, name))
 }
 
-/// Whether the game can turn `known` into `name`. In `[TAG]_REBEL`, `[TAG]` may become any text.
-fn can_be(known: &str, name: &str) -> bool {
+/// Whether the game can turn `known` into `name`. In `[KIND]_REBEL`, `[KIND]` may become any
+/// text, but `[ROOT.GetTag]` only a country tag.
+fn can_be(index: &TypeIndex, known: &str, name: &str) -> bool {
     let Some((prefix, rest)) = known.split_once('[') else {
         return known.eq_ignore_ascii_case(name);
     };
-    let suffix = rest.rsplit(']').next().unwrap_or_default();
-    starts_with_ci(name, prefix)
-        && name.len().checked_sub(suffix.len()).is_some_and(|at| {
-            at >= prefix.len() && name.as_bytes()[at..].eq_ignore_ascii_case(suffix.as_bytes())
-        })
+    let (built, suffix) = rest.rsplit_once(']').unwrap_or((rest, ""));
+    let end = name.len().saturating_sub(suffix.len());
+    if end < prefix.len()
+        || !starts_with_ci(name, prefix)
+        || !crate::common::ends_with_ci(name, suffix)
+    {
+        return false;
+    }
+    let command = built.rsplit('.').next().unwrap_or_default();
+    if built.contains('[') || !command.eq_ignore_ascii_case("GetTag") {
+        return true;
+    }
+    let (set, tags) = (super::leaf::COUNTRY_TAGS, &index.complex_enum_values);
+    let tag = name.get(prefix.len()..end).unwrap_or_default();
+    tags.values(set).next().is_none() || tags.contains(set, &tag.to_ascii_uppercase())
 }
