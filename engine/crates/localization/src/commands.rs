@@ -176,9 +176,8 @@ pub struct LocFile {
     /// Line-level parse errors collected during lenient recovery (CW001).
     /// Empty for well-formed files.
     pub parse_errors: Vec<LocParseError>,
-    /// On-disk encoding, when the file was read from disk (used to enforce the
-    /// UTF-8-BOM rule, CW254). `None` when built from already-decoded text
-    /// (LSP single-file edits, tests) where the original bytes aren't available.
+    /// On-disk encoding (used to enforce the UTF-8-BOM rule, CW254). The parsers only see
+    /// decoded text and leave it `None`; whoever knows the file sets it.
     pub encoding: Option<cwtools_file_manager::FileEncoding>,
 }
 
