@@ -6008,20 +6008,28 @@ events/Ivory_Coast.txt,674,Information,CW272,This is a deprecated command. Use a
 events/Ivory_Coast.txt,893,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Ivory_Coast.txt,929,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Kuban.txt,503,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/LAR_occupation.txt,15,Warning,CW100,Localisation key occupied_countries.1.a is not defined for any language
+events/LAR_occupation.txt,23,Warning,CW100,Localisation key occupied_countries.1.b is not defined for any language
 events/LAR_occupation.txt,7,Warning,CW100,Localisation key occupied_countries.1.title is not defined for any language
 events/LAR_occupation.txt,8,Warning,CW100,Localisation key occupied_countries.1.desc is not defined for any language
+events/LaR_agent_events.txt,12,Warning,CW100,Localisation key lar_operative_event.1.a is not defined for any language
 events/LaR_agent_events.txt,20,Warning,CW100,Localisation key lar_operative_event.2.t is not defined for any language
 events/LaR_agent_events.txt,21,Warning,CW100,Localisation key lar_operative_event.2.desc is not defined for any language
+events/LaR_agent_events.txt,26,Warning,CW100,Localisation key lar_operative_event.2.a is not defined for any language
 events/LaR_agent_events.txt,34,Warning,CW100,Localisation key lar_operative_event.3.t is not defined for any language
 events/LaR_agent_events.txt,35,Warning,CW100,Localisation key lar_operative_event.3.desc is not defined for any language
+events/LaR_agent_events.txt,40,Warning,CW100,Localisation key lar_operative_event.3.a is not defined for any language
 events/LaR_agent_events.txt,48,Warning,CW100,Localisation key lar_operative_event.4.t is not defined for any language
 events/LaR_agent_events.txt,49,Warning,CW100,Localisation key lar_operative_event.4.desc is not defined for any language
+events/LaR_agent_events.txt,54,Warning,CW100,Localisation key lar_operative_event.4.a is not defined for any language
 events/LaR_agent_events.txt,6,Warning,CW100,Localisation key lar_operative_event.1.t is not defined for any language
 events/LaR_agent_events.txt,62,Warning,CW100,Localisation key lar_operative_event.5.t is not defined for any language
 events/LaR_agent_events.txt,63,Warning,CW100,Localisation key lar_operative_event.5.desc is not defined for any language
+events/LaR_agent_events.txt,68,Warning,CW100,Localisation key lar_operative_event.5.a is not defined for any language
 events/LaR_agent_events.txt,7,Warning,CW100,Localisation key lar_operative_event.1.desc is not defined for any language
 events/LaR_espionage_operations.txt,44,Warning,CW100,Localisation key lar_collab_gov.1.t is not defined for any language
 events/LaR_espionage_operations.txt,45,Warning,CW100,Localisation key lar_collab_gov.1.d is not defined for any language
+events/LaR_espionage_operations.txt,52,Warning,CW100,Localisation key traitors is not defined for any language
 events/Libya.txt,1073,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Libya.txt,10966,Warning,CW242,"Field 'name' appears 0 time(s), expected at least 1"
 events/Libya.txt,1097,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
