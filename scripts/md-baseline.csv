@@ -1753,8 +1753,6 @@ common/opinion_modifiers/China.txt,319,Warning,CW242,"Field 'value' appears 2 ti
 common/peace_conference/ai_peace/00_misc.txt,192,Warning,CW242,"Field 'peace_action_type' appears 0 time(s), expected at least 1"
 common/raids/carrier_raids.txt,529,Warning,CW242,"Field 'arrow' appears 0 time(s), expected at least 1"
 common/raids/carrier_raids.txt,739,Warning,CW242,"Field 'arrow' appears 0 time(s), expected at least 1"
-common/raids/drone_strike_raids.txt,301,Warning,CW303,"'set_temp_variable' counts as true, so this OR always is"
-common/raids/naval_raids.txt,586,Warning,CW303,"'set_temp_variable' counts as true, so this OR always is"
 common/raids/special_forces_raids.txt,2148,Warning,CW242,"Field 'critical_success' appears 0 time(s), expected at least 1"
 common/raids/special_forces_raids.txt,2148,Warning,CW242,"Field 'limited_success' appears 0 time(s), expected at least 1"
 common/resistance_activity/resistance_activity.txt,120,Warning,CW100,Localisation key building_is_sabotaged is not defined for any language
@@ -5545,9 +5543,6 @@ common/scripted_effects/ZAM_political_leaders.txt,96,Information,CW272,This is a
 common/scripted_guis/00_MD_politicsview_scripted_guis.txt,1430,Warning,CW279,No interface element is named 'revolt_button'
 common/scripted_guis/00_MD_politicsview_scripted_guis.txt,825,Warning,CW279,No interface element is named 'revolt_button'
 common/scripted_guis/00_MD_politicsview_scripted_guis.txt,859,Warning,CW279,No interface element is named 'revolt_button'
-common/scripted_guis/00_MD_politicsview_scripted_guis.txt,876,Warning,CW303,"Together with the condition on line 871, this is never true"
-common/scripted_guis/00_MD_politicsview_scripted_guis.txt,878,Warning,CW303,"'set_temp_variable' counts as true, so this OR always is"
-common/scripted_guis/00_MD_politicsview_scripted_guis.txt,919,Warning,CW303,"'set_temp_variable' counts as true, so this OR always is"
 common/scripted_guis/00_missiles_scripted_guis.txt,1144,Error,CW240,"Field 'parent_window_token' has value 'MD_countrymissilesview_production', expected one of the 30 names in 'parent_window_token', such as top_bar, decision_tab, technology_tab"
 common/scripted_guis/00_missiles_scripted_guis.txt,1829,Error,CW240,"Field 'parent_window_token' has value 'MD_countrymissilesview_space', expected one of the 30 names in 'parent_window_token', such as top_bar, decision_tab, technology_tab"
 common/scripted_guis/00_missiles_scripted_guis.txt,2290,Error,CW240,"Field 'parent_window_token' has value 'MD_countrymissilesview_satellites', expected one of the 30 names in 'parent_window_token', such as top_bar, decision_tab, technology_tab"

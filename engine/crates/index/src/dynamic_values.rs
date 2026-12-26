@@ -932,7 +932,8 @@ alias[effect:set_country_flag] = {
                 "union_[YEAR]"
             ]
         );
-        assert_eq!(got["country_flag"], ["my_flag"]);
+        // Only a flag keeps its `@`, which stands for any scope.
+        assert_eq!(got["country_flag"], ["my_flag@"]);
         assert_eq!(got["array"], ["my_array"]);
     }
 
