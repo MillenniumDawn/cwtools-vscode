@@ -42,6 +42,8 @@ pub(super) enum PlaceKind {
     Use,
     /// A use that the game completes, such as `my_flag_@ROOT` with a country tag.
     Completed,
+    /// `my_flag_@ROOT` when the name is `my_flag_GER`.
+    Stem,
     /// The text that the game shows for the name: its key, or a place that uses the key.
     Text,
     /// The name of something else, such as an idea.
@@ -132,14 +134,47 @@ impl SetName {
     }
 }
 
+/// Whether the rules take any text for the value of a key that they spell out, such as
+/// `break = scalar`. The text can be the name of a variable, or anything else.
+fn takes_any_text(context: &RuleContext) -> bool {
+    let is_any_text = |(rule, _): &NewRule| {
+        matches!(
+            rule,
+            RuleType::LeafRule {
+                left: NewField::SpecificField(_),
+                right: NewField::ScalarField,
+            }
+        )
+    };
+    context.leaf.as_ref().is_some_and(|leaf| leaf.in_value)
+        && context.value_rules.iter().all(is_any_text)
+}
+
+/// Whether the rules say what a name there is. A `name` or an `id` is always one of its own.
+fn say_what_it_is(context: &RuleContext) -> bool {
+    let names_itself = |key: &str| {
+        ["name", "id"]
+            .iter()
+            .any(|own| key.eq_ignore_ascii_case(own))
+    };
+    !context.value_rules.is_empty()
+        && (!takes_any_text(context)
+            || (context.leaf.as_ref()).is_some_and(|leaf| names_itself(&leaf.key)))
+}
+
 impl RuleCursorInfo {
     /// The part of it that [`name_at`] reads.
-    fn of_name(element: PositionElement, context: &RuleContext) -> Self {
-        let in_value = context.leaf.as_ref().is_some_and(|leaf| leaf.in_value);
+    fn of_name(element: PositionElement, context: Option<&RuleContext>) -> Self {
+        let value_sets = context
+            .filter(|context| !takes_any_text(context))
+            .map(|context| {
+                let in_value = context.leaf.as_ref().is_some_and(|leaf| leaf.in_value);
+                value_sets_at(&context.value_rules, in_value)
+            });
         Self {
             element,
             hint: ReferenceHint::Unknown,
-            value_sets: value_sets_at(&context.value_rules, in_value),
+            value_sets: value_sets.unwrap_or_default(),
             category: None,
             description: None,
             required_scopes: Vec::new(),
@@ -197,7 +232,7 @@ impl Finder {
                 let kind = if self.has_text && self.is_text_key(line, at) {
                     PlaceKind::Text
                 } else {
-                    self.kind_at(line, at, &index, None)?
+                    self.kind_at(line, at, &index, None, true)?
                 };
                 Some((range(line0, col(line, at)), kind))
             };
@@ -228,11 +263,22 @@ impl Finder {
             false,
         );
         let resolver = FilePositionResolver::new(&logical_path_from_uri(uri, &prefix), &prepared);
+        // The rules say nothing about a key that defines something else with the name, or about
+        // the fields of script constants.
+        let definitions: Vec<(u32, u16)> = (index.instance_locations(&self.name.name).iter())
+            .filter(|(file, _)| **file == *uri)
+            .map(|(_, at)| (at.line, at.col))
+            .collect();
+        let has_constants =
+            (index.instances("script_constant").iter()).any(|(file, _)| **file == *uri);
         words
             .into_iter()
             .filter_map(|(line0, line, at)| {
                 let col = col(line, at);
                 let place = (line0 + 1, col.min(u32::from(u16::MAX)) as u16);
+                if has_constants || definitions.contains(&place) {
+                    return Some((range(line0, col), PlaceKind::Other));
+                }
                 let context = rules_at_pos_with_resolver(
                     &file, &resolver, &prepared, place.0, place.1, false,
                 );
@@ -244,13 +290,10 @@ impl Finder {
                 {
                     PlaceKind::Text
                 } else {
-                    let context = context.and_then(|context| {
-                        let element =
-                            cwtools_info::element_at_position(&file, place.0, place.1, &table)?;
-                        let has_rule = !context.value_rules.is_empty();
-                        Some((RuleCursorInfo::of_name(element, &context), has_rule))
-                    });
-                    self.kind_at(line, at, &index, context)?
+                    let info = cwtools_info::element_at_position(&file, place.0, place.1, &table)
+                        .map(|element| RuleCursorInfo::of_name(element, context.as_ref()));
+                    let is_known = context.as_ref().is_some_and(say_what_it_is);
+                    self.kind_at(line, at, &index, info.as_ref(), is_known)?
                 };
                 Some((range(line0, col), kind))
             })
@@ -281,33 +324,33 @@ impl Finder {
         })
     }
 
-    /// `rules` is what they say about the word, and whether they say anything.
+    /// `info` is what the rules say about the word. It `is_known` when they say what it is.
     fn kind_at(
         &self,
         line: &str,
         at: usize,
         index: &TypeIndex,
-        rules: Option<(RuleCursorInfo, bool)>,
+        info: Option<&RuleCursorInfo>,
+        is_known: bool,
     ) -> Option<PlaceKind> {
         let after = &line[at + self.name.name.len()..];
-        let has_rule = rules.as_ref().is_none_or(|(_, has_rule)| *has_rule);
-        let info = rules.as_ref().map(|(info, _)| info);
         let links = Links {
             inputs: &self.ruleset.link_inputs,
             index,
         };
-        let Some(found) = name_at(line, at, &links, info) else {
-            // The key of a block at the top of a file defines a name of another kind.
-            let is_key = line[..at].trim_start().is_empty() && after.trim_start().starts_with('=');
-            return is_key.then_some(PlaceKind::Other);
-        };
-        Some(if self.name.is_one_of(&found.names) {
-            if after.starts_with('@') {
+        let found = name_at(line, at, &links, info)?;
+        if self.name.is_one_of(&found.names) {
+            return Some(if after.starts_with('@') {
                 PlaceKind::Completed
             } else {
                 PlaceKind::Use
-            }
-        } else if has_rule || found.in_command {
+            });
+        }
+        if found.word.contains(' ') {
+            // One word of a text or of a longer name.
+            return None;
+        }
+        Some(if is_known || found.in_command {
             PlaceKind::Other
         } else {
             PlaceKind::Unknown
