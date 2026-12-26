@@ -1,7 +1,7 @@
 use cwtools_game::constants::Game;
 use cwtools_game::scope_engine::ScopeContext;
 use cwtools_parser::{
-    ast::{Child, Value},
+    ast::{Child, Leaf, Value},
     unquote,
 };
 use cwtools_rules::rules_types::*;
@@ -47,7 +47,7 @@ fn rule_left_is_ignore(rule_type: &RuleType) -> bool {
 #[allow(clippy::too_many_arguments)]
 fn validate_leaf_against_rule<'a>(
     ctx: &ValidationCtx<'a>,
-    leaf: &cwtools_parser::ast::Leaf,
+    leaf: &Leaf,
     key: &str,
     rule_type: &RuleType,
     opts: &Options,
@@ -481,7 +481,7 @@ fn candidates_are_modifier_alias_only(candidates: &[&(RuleType, Options)]) -> bo
 
 fn push_zero_modifier(
     file_path: &FilePath,
-    leaf: &cwtools_parser::ast::Leaf,
+    leaf: &Leaf,
     key: &str,
     errors: &mut Vec<ValidationError>,
 ) {
@@ -557,6 +557,50 @@ pub(super) fn validate_math_clause(
         pos,
         errors,
     );
+}
+
+/// An `Unexpected block` or `Unexpected field` for a key no rule takes, with a fix that
+/// writes `suggestion` in its place.
+pub(crate) fn unexpected_property(
+    ctx: &ValidationCtx,
+    leaf: &Leaf,
+    key: &str,
+    suggestion: Option<&str>,
+) -> ValidationError {
+    let key_end = key_token_end(leaf, key, ctx.table);
+    let (msg, code, end) = if matches!(leaf.value, Value::Clause(_)) {
+        (
+            format!("Unexpected block '{key}'"),
+            &error_codes::CW262_UNEXPECTED_PROPERTY_NODE,
+            key_end,
+        )
+    } else {
+        (
+            format!("Unexpected field '{key}'"),
+            &error_codes::CW263_UNEXPECTED_PROPERTY_LEAF,
+            leaf.pos.end,
+        )
+    };
+    let err = ValidationError::from_code_with(
+        code,
+        ErrorSeverity::Error,
+        ctx.file_path,
+        leaf.pos.start.line,
+        leaf.pos.start.col,
+        msg,
+    )
+    .with_end(end);
+    let Some(name) = suggestion else {
+        return err;
+    };
+    err.with_fix(cwtools_parser::fix::SuggestedFix::replace(
+        cwtools_i18n::format(cwtools_i18n::Key::ActionDidYouMean, &[name]),
+        cwtools_parser::ast::SourceRange {
+            start: leaf.pos.start,
+            end: key_end,
+        },
+        name,
+    ))
 }
 
 #[tracing::instrument(level = "trace", skip_all)]
@@ -679,46 +723,11 @@ fn count_and_validate_children<'r>(
                     }
                     let is_placeholder = key.starts_with('@') || key.contains('$');
                     if !is_placeholder && !*is_modifier {
-                        let is_block = matches!(leaf.value, Value::Clause(_));
-                        let (msg, code) = if is_block {
-                            (
-                                format!("Unexpected block '{}'", key),
-                                &error_codes::CW262_UNEXPECTED_PROPERTY_NODE,
-                            )
-                        } else {
-                            (
-                                format!("Unexpected field '{}'", key),
-                                &error_codes::CW263_UNEXPECTED_PROPERTY_LEAF,
-                            )
-                        };
-                        let end = if is_block {
-                            key_token_end(leaf, key, table)
-                        } else {
-                            leaf.pos.end
-                        };
-                        let mut err = ValidationError::from_code_with(
-                            code,
-                            ErrorSeverity::Error,
-                            file_path,
-                            leaf.pos.start.line,
-                            leaf.pos.start.col,
-                            msg,
-                        )
-                        .with_end(end);
-                        if let Some(cand) = best_suggestion(
+                        let suggestion = best_suggestion(
                             key,
                             rules.iter().filter_map(|(rt, _)| get_rule_key(rt)),
-                        ) {
-                            err = err.with_fix(cwtools_parser::fix::SuggestedFix::replace(
-                                cwtools_i18n::format(cwtools_i18n::Key::ActionDidYouMean, &[cand]),
-                                cwtools_parser::ast::SourceRange {
-                                    start: leaf.pos.start,
-                                    end: key_token_end(leaf, key, table),
-                                },
-                                cand,
-                            ));
-                        }
-                        errors.push(err);
+                        );
+                        errors.push(unexpected_property(ctx, leaf, key, suggestion));
                     }
                 } else {
                     if value_is_zero(&leaf.value)
@@ -917,7 +926,7 @@ fn count_and_validate_children<'r>(
 #[allow(clippy::too_many_arguments)]
 fn expand_inline_script_call<'r>(
     ctx: &ValidationCtx,
-    leaf: &cwtools_parser::ast::Leaf,
+    leaf: &Leaf,
     key: &str,
     rules: &'r [(RuleType, Options)],
     block: &mut BlockRules<'r>,

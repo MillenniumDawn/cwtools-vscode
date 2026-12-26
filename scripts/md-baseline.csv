@@ -1616,12 +1616,14 @@ common/scripted_effects/00_scripted_effects.txt,2550,Error,CW261,Key clear_sabot
 common/scripted_effects/05_CHI_scripted_effects.txt,1440,Warning,CW100,Localisation key production_speed_facility_factor_tt is not defined for any language
 common/scripted_effects/99_ARM_scripted_effects.txt,1034,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_ARM_scripted_effects.txt,701,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/scripted_effects/99_CZE_scripted_effects.txt,1140,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
 common/scripted_effects/99_CZE_scripted_effects.txt,1350,Warning,CW242,"Field 'name' appears 0 time(s), expected at least 1"
 common/scripted_effects/99_CZE_scripted_effects.txt,1392,Warning,CW100,Localisation key acclimatization_hot_climate_gain_factor_tt is not defined for any language
 common/scripted_effects/99_CZE_scripted_effects.txt,1525,Warning,CW100,Localisation key acclimatization_hot_climate_gain_factor_tt is not defined for any language
 common/scripted_effects/99_CZE_scripted_effects.txt,3121,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_CZE_scripted_effects.txt,3194,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_CZE_scripted_effects.txt,3264,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/scripted_effects/99_CZE_scripted_effects.txt,3605,Error,CW240,"Field 'days' has value 'CZE_skoda_sale_duration', expected Int { min: -2147483648, max: 2147483647 }"
 common/scripted_effects/99_IRQ_scripted_effects.txt,4458,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_IRQ_scripted_effects.txt,4476,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_IRQ_scripted_effects.txt,4494,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -5303,6 +5305,30 @@ common/scripted_guis/00_missiles_scripted_guis.txt,2447,Error,CW240,"Field 'pare
 common/scripted_guis/00_missiles_scripted_guis.txt,2960,Error,CW240,"Field 'parent_window_token' has value 'MD_satellite_orbit_view', expected Enum(""parent_window_token"")"
 common/scripted_guis/00_missiles_scripted_guis.txt,30,Error,CW240,"Field 'parent_window_token' has value 'topbar', expected Enum(""parent_window_token"")"
 common/scripted_guis/01_european_union_guis.txt,1657,Warning,CW279,No interface element is named 'epp-ed'
+common/scripted_guis/99_CZE_scripted_gui.txt,2451,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,2501,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,2518,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,2536,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,2649,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,2666,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,2689,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,2706,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,2814,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,2875,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,2892,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,3020,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,3038,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,3056,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,3143,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,3160,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,3238,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,3257,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,3334,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,3353,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,3448,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,3466,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,3484,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
+common/scripted_guis/99_CZE_scripted_gui.txt,3503,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected Int { min: -2147483648, max: 2147483647 }"
 common/scripted_guis/99_HEZ_scripted_guis.txt,12,Warning,CW246,The variable hez_days_remaining_loc has not been set
 common/scripted_guis/99_HEZ_scripted_guis.txt,12,Warning,CW279,No interface element is named 'mission_progressbar_container'
 common/scripted_guis/99_HEZ_scripted_guis.txt,55,Warning,CW279,No interface element is named 'hezbollah_first_special_mission_icon'

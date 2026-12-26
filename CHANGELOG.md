@@ -17,6 +17,8 @@
 * `PREV` inside `PREV = { ... }` is the scope around that block, as in the game: in `random_owned_state = { PREV = { transfer_state = PREV } }` the second one is the state. It counted as one level further up, so checks and hover had the wrong scope there. A chain such as `owner.capital_scope = { ... }` counts as one level too, not as two.
 * HOI4: report operators the game does not have, such as `num_of_factories >= 10` or `tag == GER`, and say what to write instead (CW278). Only `=`, `<` and `>` exist in Hearts of Iron IV scripts, and cwtools accepted the others without a word.
 * HOI4: warn about names in a scripted GUI that no button, icon or other interface element has, such as a misspelled `my_buton_click` (CW279). The game ignores such a name, so the button does nothing. The quick fix puts in the closest name. The base game is read again once after this update.
+* HOI4: a misspelled block name in a `.gfx`, `.gui`, event or equipment file is reported, with a fix for the spelling, as in `spritTypes = { ... }`, `containerWindwType = { ... }`, `contry_event = { ... }` or `equpments = { ... }`. The whole block used to be skipped without a word.
+* Mistakes inside a flag block, such as `set_country_flag = { flg = my_flag value = 1 }`, are reported. The plain `set_country_flag = my_flag` form used to accept any block.
 
 ### 4.2.2
 
