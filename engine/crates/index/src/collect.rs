@@ -603,12 +603,11 @@ fn walk_variables_and_value_sets(
             && let Value::Clause(ch) = &leaf.value
         {
             let outputs = table
-                .with_string(leaf.key.normal, |k| {
-                    let key = k.to_ascii_lowercase();
-                    effects.contains(&key).then(|| {
+                .with_string(leaf.key.lower, |key| {
+                    effects.contains(key).then(|| {
                         ruleset
                             .value_set_effect_fields()
-                            .get(&key)
+                            .get(key)
                             .map_or(&[][..], Vec::as_slice)
                     })
                 })

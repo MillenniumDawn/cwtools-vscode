@@ -228,32 +228,12 @@ pub(super) fn is_scope_key(
     looks_like_scope_command(key)
         || scope_links_contains(ruleset, key)
         || type_index.is_some_and(|idx| {
-            idx.is_any_instance(key) || is_from_data_value_set_member(key, ruleset, idx)
+            idx.is_any_instance(key)
+                || ruleset
+                    .scope_value_sets()
+                    .iter()
+                    .any(|set| idx.value_set_values.contains(set, key))
         })
-}
-
-fn is_from_data_value_set_member(
-    key: &str,
-    ruleset: &RuleSet,
-    type_index: &cwtools_index::TypeIndex,
-) -> bool {
-    if type_index.value_set_values.is_empty() {
-        return false;
-    }
-    ruleset
-        .link_inputs
-        .iter()
-        .filter(|li| li.from_data)
-        .flat_map(|li| li.data_source.iter())
-        .filter_map(|src| value_set_name(src))
-        .any(|set| type_index.value_set_values.contains(set, key))
-}
-
-fn value_set_name(data_source: &str) -> Option<&str> {
-    data_source
-        .strip_prefix("value[")
-        .and_then(|rest| rest.strip_suffix(']'))
-        .map(str::trim)
 }
 
 fn scope_links_contains(ruleset: &RuleSet, key: &str) -> bool {
