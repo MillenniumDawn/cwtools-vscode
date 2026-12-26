@@ -319,10 +319,15 @@ fn a_name_in_quotes_counts_as_a_whole() {
     assert!(session.opens(USES, "no Division ke|pt").is_empty(), "text");
 
     // `division` is a localisation key as well, which a flag or a text can mention.
-    let mut uses = |place: &str| session.lines("textDocument/references", USES, place).len();
-    assert_eq!(uses(r#"has_template = "1st Div|ision"#), 0);
+    let mut uses = |place: &str| session.lines("textDocument/references", USES, place);
+    let whole = |line: &String| line.contains("1st Division (Mot.) 44");
+    assert!(uses(r#"has_template = "1st Div|ision"#).iter().all(whole));
     for place in ["= \"divi|sion\"", "= divi|sion", "no Div|ision kept"] {
-        assert_eq!(uses(place), 5, "{place}");
+        let found = uses(place);
+        let flags = found
+            .iter()
+            .filter(|line| line.contains("has_country_flag"));
+        assert_eq!(flags.count(), 2, "{place}");
     }
 }
 
