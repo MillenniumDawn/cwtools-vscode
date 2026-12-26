@@ -39,7 +39,12 @@ import {
 } from "./reindexSettings";
 import { DiagnosticsSignatureCache } from "./diagnosticsSignature";
 import { guardCodeActionEdit } from "./codeActionEdit";
-import { fetchRulesInBackground, type RulesSetup } from "./rulesSetup";
+import {
+	fetchRulesInBackground,
+	managedRulesDir,
+	rulesSettings,
+	type RulesSetup,
+} from "./rulesSetup";
 import type { InitialScanOutcome } from "./serverNotifications";
 import { createWatchedPathExcluder, forwardWatchedFileEvent } from "./watchedFiles";
 import { createRulesWatcher } from "./rulesWatcher";
@@ -377,6 +382,7 @@ export function createLanguageClient(
 		},
 	};
 
+	const managedDir = managedRulesDir(cfg.cacheDir, cfg.language);
 	let rulesFolderChangeVersion = 0;
 	let configurationUpdatesDisposed = false;
 	let configurationUpdateQueue = Promise.resolve();
@@ -567,7 +573,7 @@ export function createLanguageClient(
 			const ignoreOptions = readIgnoreOptions(cfg.workspaceFolder);
 			return {
 				language: cfg.language,
-				rulesCache: rulesWatcher.rulesCache,
+				...rulesSettings(rulesWatcher.rulesCache, managedDir),
 				deferInitialScan,
 				...readLiveServerSettings(cfg.workspaceFolder),
 				// Inlay hints. The server reads both at initialize only — neither key is
@@ -709,7 +715,7 @@ export function createLanguageClient(
 						readBackgroundReindexIdleSeconds(),
 						readLiveServerSettings(cfg.workspaceFolder),
 					),
-					...(rulesSetup ? { rulesCache: rulesSetup.rulesCache } : {}),
+					...(rulesSetup ? rulesSettings(rulesSetup.rulesCache, managedDir) : {}),
 				};
 				await client.sendNotification(DidChangeConfigurationNotification.type, {
 					settings,

@@ -138,7 +138,9 @@ import {
 } from "../../src/host/rulesManifest";
 import {
 	fetchRulesInBackground,
+	managedRulesDir,
 	resolveRulesCache,
+	rulesSettings,
 } from "../../src/host/rulesSetup";
 
 const NEXT = RULES_MANIFEST_REVISION + 1;
@@ -340,6 +342,19 @@ suite("rulesSetup", () => {
 			vi.unstubAllEnvs();
 			await fsPromises.rm(temporaryRoot, { recursive: true, force: true });
 		}
+	});
+
+	test("only the downloaded rules are managed", () => {
+		const managed = managedRulesDir("/cache", "hoi4");
+		assert.strictEqual(managed, path.join("/cache", "hoi4"));
+		assert.deepStrictEqual(rulesSettings(managed, managed), {
+			rulesCache: managed,
+			rulesManaged: true,
+		});
+		assert.deepStrictEqual(rulesSettings("/mine", managed), {
+			rulesCache: "/mine",
+			rulesManaged: false,
+		});
 	});
 
 	test("an existing directory rules_folder is selected without upstream fetching", async () => {

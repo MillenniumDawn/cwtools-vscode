@@ -36,6 +36,19 @@ export interface RulesSetup {
 	deferInitialScan: boolean;
 }
 
+/** The folder of the rules that the extension downloads for a language. */
+export function managedRulesDir(cacheDir: string, language: string): string {
+	return path.join(cacheDir, language);
+}
+
+/** The server shows no mistakes in managed rules, because the user cannot correct them. */
+export function rulesSettings(
+	rulesCache: string,
+	managedDir: string,
+): { rulesCache: string; rulesManaged: boolean } {
+	return { rulesCache, rulesManaged: rulesCache === managedDir };
+}
+
 // `setting` is the rules_folder value as written, undefined when unset or blank.
 // `dir` is the directory handed to the server: the setting when it exists, else
 // the managed clone.
@@ -105,7 +118,7 @@ export async function resolveRulesCache(
 	);
 
 	await fsPromises.mkdir(cacheDir, { recursive: true });
-	const languageRulesCache = path.join(cacheDir, language);
+	const languageRulesCache = managedRulesDir(cacheDir, language);
 
 	const {
 		setting: rawManualRules,
@@ -367,7 +380,7 @@ async function syncPinnedRules(
 	cacheDir: string,
 	pauseWatcher: () => (() => void) | undefined,
 ): Promise<boolean> {
-	const languageRulesCache = path.join(cacheDir, language);
+	const languageRulesCache = managedRulesDir(cacheDir, language);
 	const head = await currentRulesHead(languageRulesCache);
 	const commands = rulesFetchCommands(languageRulesCache, rules, head);
 	if (commands.length === 0) {

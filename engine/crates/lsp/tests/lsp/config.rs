@@ -473,16 +473,61 @@ fn test_rules_config_warning_is_logged_without_a_toast() {
     assert_eq!(toasts_until_response(&mut server, 2), 0);
 }
 
-/// Toasts seen until the response to request `id` arrives.
-fn toasts_until_response(server: &mut TestServer, id: i64) -> usize {
-    let mut toasts = 0;
+/// Messages that `counts` until the response to request `id` arrives.
+fn seen_until_response(server: &mut TestServer, id: i64, counts: impl Fn(&Value) -> bool) -> usize {
+    let mut seen = 0;
     server.read_until(&format!("the response to request {id}"), |v| {
-        if v["method"] == "window/showMessage" {
-            toasts += 1;
-        }
+        seen += usize::from(counts(v));
         v["id"] == id && v.get("method").is_none()
     });
-    toasts
+    seen
+}
+
+fn is_toast(v: &Value) -> bool {
+    v["method"] == "window/showMessage"
+}
+
+fn toasts_until_response(server: &mut TestServer, id: i64) -> usize {
+    seen_until_response(server, id, is_toast)
+}
+
+/// #1959: nobody but their authors can correct the rules that the client downloads.
+#[test]
+fn test_mistakes_in_downloaded_rules_are_only_logged() {
+    let text = "foo = { a = <undefined_thing> }\n";
+    let mut server = TestServer::builder()
+        .file("downloaded/broken.cwt", text)
+        .file("own/broken.cwt", text)
+        .spawn_uninitialized();
+    let [downloaded, own] = [("downloaded", true), ("own", false)]
+        .map(|(dir, managed)| json!({ "rulesCache": server.path(dir), "rulesManaged": managed }));
+    let is_shown = |v: &Value| is_toast(v) || is_broken_cwt_publish(v);
+    let is_logged = |v: &Value| {
+        v["method"] == "window/logMessage"
+            && v["params"]["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("CW601"))
+    };
+    let reload = json!({ "command": "reloadrulesconfig", "arguments": [] });
+
+    server.initialize_merging(json!({ "initializationOptions": downloaded }));
+    server.initialized();
+    server.send_request(2, "workspace/executeCommand", reload.clone());
+    assert_eq!(seen_until_response(&mut server, 2, is_shown), 0);
+    server.send_request(3, "workspace/executeCommand", reload.clone());
+    assert_eq!(seen_until_response(&mut server, 3, is_logged), 1);
+
+    let settings = |rules: &Value| json!({ "settings": rules });
+    server.notify("workspace/didChangeConfiguration", settings(&own));
+    let publish = server.read_until("the problems of the user's rules", is_broken_cwt_publish);
+    assert_eq!(diagnostics_of(&publish).len(), 1);
+    server.read_until("the message about the user's rules", is_toast);
+
+    server.notify("workspace/didChangeConfiguration", settings(&downloaded));
+    let publish = server.read_until("the problems being cleared", is_broken_cwt_publish);
+    assert_eq!(diagnostics_of(&publish).len(), 0);
+    server.send_request(4, "workspace/executeCommand", reload);
+    assert_eq!(seen_until_response(&mut server, 4, is_shown), 0);
 }
 
 /// #98: the rules-error toast fired inside `initialize`, where tower-lsp drops

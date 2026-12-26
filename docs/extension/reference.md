@@ -100,6 +100,8 @@ Source: `extension/package/package.json` `contributes.configuration`.
   - Default: empty
   - A folder containing custom rules to use. A valid change applies without a
     window restart; an invalid path keeps the existing fallback behavior.
+  - The Problems panel lists mistakes in these rules. Mistakes in the rules that
+    the extension downloads only go to the log.
 
 - `cwtools.rules.autoReload` (boolean)
   - Default: `true`
