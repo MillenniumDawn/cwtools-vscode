@@ -249,6 +249,26 @@ common/decisions/05_CHI_decisions.txt,7092,Warning,CW100,Localisation key naval_
 common/decisions/05_CHI_decisions.txt,8298,Information,CW272,'is_puppet' is often mixed up with is_subject. Verify that 'is_puppet' is the intended trigger
 common/decisions/05_SWE_decision.txt,991,Warning,CW100,Localisation key decision_cost_CP_25_pp_50 is not defined for any language
 common/decisions/05_afghanistan.txt,110,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/decisions/05_afghanistan.txt,1244,Warning,CW305,"Province 12831 is in state 1207, not in state 414"
+common/decisions/05_afghanistan.txt,1245,Warning,CW305,"Province 14686 is in state 1207, not in state 414"
+common/decisions/05_afghanistan.txt,1247,Warning,CW305,"Province 6114 is in state 1207, not in state 414"
+common/decisions/05_afghanistan.txt,1249,Warning,CW305,"Province 14688 is in state 1208, not in state 414"
+common/decisions/05_afghanistan.txt,1250,Warning,CW305,"Province 8090 is in state 1208, not in state 414"
+common/decisions/05_afghanistan.txt,1318,Warning,CW305,"Province 12831 is in state 1207, not in state 414"
+common/decisions/05_afghanistan.txt,1319,Warning,CW305,"Province 14686 is in state 1207, not in state 414"
+common/decisions/05_afghanistan.txt,1321,Warning,CW305,"Province 6114 is in state 1207, not in state 414"
+common/decisions/05_afghanistan.txt,1323,Warning,CW305,"Province 14688 is in state 1208, not in state 414"
+common/decisions/05_afghanistan.txt,1324,Warning,CW305,"Province 8090 is in state 1208, not in state 414"
+common/decisions/05_afghanistan.txt,1338,Warning,CW305,"Province 12831 is in state 1207, not in state 414"
+common/decisions/05_afghanistan.txt,1339,Warning,CW305,"Province 14686 is in state 1207, not in state 414"
+common/decisions/05_afghanistan.txt,1341,Warning,CW305,"Province 6114 is in state 1207, not in state 414"
+common/decisions/05_afghanistan.txt,1343,Warning,CW305,"Province 14688 is in state 1208, not in state 414"
+common/decisions/05_afghanistan.txt,1344,Warning,CW305,"Province 8090 is in state 1208, not in state 414"
+common/decisions/05_afghanistan.txt,2162,Warning,CW305,"Province 12831 is in state 1207, not in state 414"
+common/decisions/05_afghanistan.txt,2163,Warning,CW305,"Province 14686 is in state 1207, not in state 414"
+common/decisions/05_afghanistan.txt,2165,Warning,CW305,"Province 6114 is in state 1207, not in state 414"
+common/decisions/05_afghanistan.txt,2167,Warning,CW305,"Province 14688 is in state 1208, not in state 414"
+common/decisions/05_afghanistan.txt,2168,Warning,CW305,"Province 8090 is in state 1208, not in state 414"
 common/decisions/05_australia.txt,1268,Error,CW240,"Field 'level' has value '6', expected a whole number between 1 and 5"
 common/decisions/05_australia.txt,1274,Error,CW240,"Field 'level' has value '6', expected a whole number between 1 and 5"
 common/decisions/05_australia.txt,1302,Warning,CW242,"Field 'name' appears 0 time(s), expected at least 1"
@@ -282,10 +302,19 @@ common/decisions/Bosnia.txt,1353,Information,CW272,This is a deprecated command.
 common/decisions/Bosnia.txt,1374,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/decisions/Bosnia.txt,1402,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/decisions/Bosnia.txt,1423,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/decisions/Czech_Republic.txt,7615,Warning,CW242,"Field 'value' appears 0 time(s), expected at least 1"
+common/decisions/Czech_Republic.txt,7617,Error,CW263,Unexpected field 'val'
+common/decisions/Czech_Republic.txt,7666,Warning,CW242,"Field 'value' appears 0 time(s), expected at least 1"
+common/decisions/Czech_Republic.txt,7668,Error,CW263,Unexpected field 'val'
 common/decisions/Denmark.txt,582,Warning,CW100,Localisation key max_dig_in_tt is not defined for any language
 common/decisions/Denmark.txt,757,Warning,CW100,Localisation key max_dig_in_tt is not defined for any language
+common/decisions/EH_decisions.txt,1390,Warning,CW305,"Province 6864 is in state 1245, not in state 156"
+common/decisions/EH_decisions.txt,1391,Warning,CW305,"Province 9887 is in state 1245, not in state 156"
+common/decisions/EH_decisions.txt,1392,Warning,CW305,"Province 11778 is in state 1245, not in state 156"
 common/decisions/EH_decisions.txt,1423,Warning,CW242,"Field 'rotation' appears 0 time(s), expected at least 1"
 common/decisions/EH_decisions.txt,1516,Warning,CW242,"Field 'rotation' appears 0 time(s), expected at least 1"
+common/decisions/EH_decisions.txt,1669,Warning,CW305,"Province 6758 is in state 666, not in state 1107"
+common/decisions/EH_decisions.txt,1670,Warning,CW305,"Province 9503 is in state 666, not in state 1107"
 common/decisions/EH_decisions.txt,711,Warning,CW242,"Field 'rotation' appears 0 time(s), expected at least 1"
 common/decisions/EH_decisions.txt,722,Warning,CW242,"Field 'rotation' appears 0 time(s), expected at least 1"
 common/decisions/EH_decisions.txt,791,Warning,CW242,"Field 'rotation' appears 0 time(s), expected at least 1"
@@ -311,7 +340,17 @@ common/decisions/France.txt,2245,Warning,CW251,This OR is unnecessary
 common/decisions/France.txt,2251,Warning,CW251,This OR is unnecessary
 common/decisions/France.txt,2381,Warning,CW251,This OR is unnecessary
 common/decisions/France.txt,2387,Warning,CW251,This OR is unnecessary
+common/decisions/Germany.txt,2211,Warning,CW305,"Province 6513 is in state 174, not in state 38"
+common/decisions/Germany.txt,2217,Warning,CW305,"Province 11402 is in state 1082, not in state 38"
+common/decisions/Germany.txt,2286,Warning,CW305,"Province 9524 is in state 183, not in state 41"
+common/decisions/Iran.txt,1129,Warning,CW305,"Province 3979 is in state 1243, not in state 401"
+common/decisions/Iran.txt,1135,Warning,CW305,"Province 12739 is in state 1151, not in state 401"
+common/decisions/Iran.txt,1141,Warning,CW305,"Province 7990 is in state 1151, not in state 401"
+common/decisions/Iran.txt,1147,Warning,CW305,"Province 10806 is in state 402, not in state 401"
+common/decisions/Iran.txt,1153,Warning,CW305,"Province 2000 is in state 402, not in state 401"
 common/decisions/Iran.txt,11833,Warning,CW100,Localisation key decision_cost_CP_25_pp_50 is not defined for any language
+common/decisions/Iran.txt,1197,Warning,CW305,"Province 10351 is in state 1150, not in state 402"
+common/decisions/Iran.txt,1228,Warning,CW305,"Province 7602 is in state 1145, not in state 403"
 common/decisions/Iran.txt,14753,Warning,CW100,Localisation key decision_cost_CP_25_pp_50 is not defined for any language
 common/decisions/Iran.txt,14793,Warning,CW100,Localisation key decision_cost_CP_25_pp_50 is not defined for any language
 common/decisions/Iran.txt,14833,Warning,CW100,Localisation key decision_cost_CP_25_pp_50 is not defined for any language
@@ -331,6 +370,7 @@ common/decisions/Iraq.txt,1191,Information,CW272,This is a deprecated command. U
 common/decisions/Iraq.txt,818,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/decisions/Israel.txt,1339,Warning,CW100,Localisation key decision_cost_CP_15 is not defined for any language
 common/decisions/Poland.txt,10767,Error,CW263,Unexpected field 'selectable_mission'
+common/decisions/Poland.txt,5838,Warning,CW303,"Together with the condition on line 5834, this is never true"
 common/decisions/Poland.txt,5894,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/decisions/Poland.txt,6336,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/decisions/Saudi Arabia.txt,5629,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -344,6 +384,10 @@ common/decisions/Tajikistan.txt,2355,Information,CW272,This can fail to carry ov
 common/decisions/Turkey.txt,52,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/decisions/UnitedArabRepublic.txt,1029,Error,CW243,"Target ""THIS"" has incorrect scope. Is state but expect country"
 common/decisions/UnitedArabRepublic.txt,934,Error,CW243,"Target ""THIS"" has incorrect scope. Is state but expect country"
+common/decisions/Venezuela.txt,52,Warning,CW305,"Province 2052 is in state 874, not in state 873"
+common/decisions/Venezuela.txt,58,Warning,CW305,"Province 12227 is in state 874, not in state 873"
+common/decisions/Venezuela.txt,64,Warning,CW305,"Province 12772 is in state 874, not in state 873"
+common/decisions/Venezuela.txt,70,Warning,CW305,"Province 1944 is in state 874, not in state 873"
 common/decisions/categories/00_decision_categories.txt,204,Warning,CW100,Localisation key LAR_recruitment_europe is not defined for any language
 common/decisions/categories/00_decision_categories.txt,216,Warning,CW100,Localisation key LAR_recruitment_north_america is not defined for any language
 common/decisions/categories/00_decision_categories.txt,228,Warning,CW100,Localisation key LAR_recruitment_south_america is not defined for any language
@@ -353,6 +397,36 @@ common/decisions/categories/00_decision_categories.txt,291,Warning,CW100,Localis
 common/decisions/categories/00_decision_categories.txt,303,Warning,CW100,Localisation key LAR_recruitment_india is not defined for any language
 common/decisions/categories/00_decision_categories.txt,320,Warning,CW100,Localisation key LAR_recruitment_asean is not defined for any language
 common/decisions/categories/00_decision_categories.txt,348,Warning,CW100,Localisation key LAR_recruitment_middle_east is not defined for any language
+common/decisions/central_asian_narcotraffic.txt,1089,Warning,CW305,"Province 12581 is in state 1170, not in state 721"
+common/decisions/central_asian_narcotraffic.txt,1090,Warning,CW305,"Province 14625 is in state 1170, not in state 721"
+common/decisions/central_asian_narcotraffic.txt,147,Warning,CW305,"Province 12581 is in state 1170, not in state 721"
+common/decisions/central_asian_narcotraffic.txt,148,Warning,CW305,"Province 14625 is in state 1170, not in state 721"
+common/decisions/central_asian_narcotraffic.txt,208,Warning,CW305,"Province 12640 is in state 719, not in state 717"
+common/decisions/central_asian_narcotraffic.txt,209,Warning,CW305,"Province 10603 is in state 719, not in state 717"
+common/decisions/central_asian_narcotraffic.txt,210,Warning,CW305,"Province 4773 is in state 719, not in state 717"
+common/decisions/central_asian_narcotraffic.txt,30,Warning,CW305,"Province 12640 is in state 719, not in state 717"
+common/decisions/central_asian_narcotraffic.txt,31,Warning,CW305,"Province 10603 is in state 719, not in state 717"
+common/decisions/central_asian_narcotraffic.txt,32,Warning,CW305,"Province 4773 is in state 719, not in state 717"
+common/decisions/central_asian_narcotraffic.txt,335,Warning,CW305,"Province 12581 is in state 1170, not in state 721"
+common/decisions/central_asian_narcotraffic.txt,336,Warning,CW305,"Province 14625 is in state 1170, not in state 721"
+common/decisions/central_asian_narcotraffic.txt,397,Warning,CW305,"Province 12640 is in state 719, not in state 717"
+common/decisions/central_asian_narcotraffic.txt,398,Warning,CW305,"Province 10603 is in state 719, not in state 717"
+common/decisions/central_asian_narcotraffic.txt,399,Warning,CW305,"Province 4773 is in state 719, not in state 717"
+common/decisions/central_asian_narcotraffic.txt,530,Warning,CW305,"Province 12581 is in state 1170, not in state 721"
+common/decisions/central_asian_narcotraffic.txt,531,Warning,CW305,"Province 14625 is in state 1170, not in state 721"
+common/decisions/central_asian_narcotraffic.txt,595,Warning,CW305,"Province 12640 is in state 719, not in state 717"
+common/decisions/central_asian_narcotraffic.txt,596,Warning,CW305,"Province 10603 is in state 719, not in state 717"
+common/decisions/central_asian_narcotraffic.txt,597,Warning,CW305,"Province 4773 is in state 719, not in state 717"
+common/decisions/central_asian_narcotraffic.txt,728,Warning,CW305,"Province 12581 is in state 1170, not in state 721"
+common/decisions/central_asian_narcotraffic.txt,729,Warning,CW305,"Province 14625 is in state 1170, not in state 721"
+common/decisions/central_asian_narcotraffic.txt,792,Warning,CW305,"Province 12640 is in state 719, not in state 717"
+common/decisions/central_asian_narcotraffic.txt,793,Warning,CW305,"Province 10603 is in state 719, not in state 717"
+common/decisions/central_asian_narcotraffic.txt,794,Warning,CW305,"Province 4773 is in state 719, not in state 717"
+common/decisions/central_asian_narcotraffic.txt,911,Warning,CW305,"Province 12581 is in state 1170, not in state 721"
+common/decisions/central_asian_narcotraffic.txt,912,Warning,CW305,"Province 14625 is in state 1170, not in state 721"
+common/decisions/central_asian_narcotraffic.txt,970,Warning,CW305,"Province 12640 is in state 719, not in state 717"
+common/decisions/central_asian_narcotraffic.txt,971,Warning,CW305,"Province 10603 is in state 719, not in state 717"
+common/decisions/central_asian_narcotraffic.txt,972,Warning,CW305,"Province 4773 is in state 719, not in state 717"
 common/decisions/free_russia.txt,187,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/decisions/netherlands.txt,3285,Warning,CW242,"Field 'custom_cost_text' appears 2 time(s), expected at most 1"
 common/decisions/netherlands.txt,3507,Warning,CW242,"Field 'custom_cost_text' appears 2 time(s), expected at most 1"
@@ -630,6 +704,7 @@ common/ideas/Korea.txt,905,Warning,CW235,Modifier max_command_power has value 0.
 common/ideas/Sahrawi.txt,35,Warning,CW100,Localisation key SHA_algerian_education is not defined for any language
 common/ideas/Serbian.txt,3225,Warning,CW100,Localisation key KOS_international_aid_income_tt is not defined for any language
 common/ideas/Subject_Russia.txt,4886,Warning,CW242,"Field 'picture' appears 2 time(s), expected at most 1"
+common/ideas/Syrian.txt,202,Warning,CW303,"Together with the condition on line 201, this is always true"
 common/ideas/czech_republic.txt,4954,Warning,CW100,Localisation key Parliamentary_republic_idea is not defined for any language
 common/ideas/saudi_arabia.txt,586,Warning,CW235,Modifier power_balance_weekly has value 0. Modifiers are additive so likely doesn't do anything
 common/ideas/subparty_policies.txt,154,Warning,CW235,Modifier political_power_factor has value 0. Modifiers are additive so likely doesn't do anything
@@ -758,7 +833,17 @@ common/national_focus/05_afghanistan.txt,3712,Information,CW272,This is a deprec
 common/national_focus/05_afghanistan.txt,4203,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_afghanistan.txt,4615,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_afghanistan.txt,4674,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/national_focus/05_afghanistan.txt,5397,Warning,CW305,"Province 10826 is in state 1154, not in state 411"
+common/national_focus/05_afghanistan.txt,5405,Warning,CW305,"Province 12831 is in state 1207, not in state 414"
+common/national_focus/05_afghanistan.txt,5411,Warning,CW305,"Province 6114 is in state 1207, not in state 414"
+common/national_focus/05_afghanistan.txt,5431,Warning,CW305,"Province 5020 is in state 1152, not in state 415"
+common/national_focus/05_afghanistan.txt,5559,Warning,CW305,"Province 10826 is in state 1154, not in state 411"
+common/national_focus/05_afghanistan.txt,5579,Warning,CW305,"Province 12831 is in state 1207, not in state 414"
+common/national_focus/05_afghanistan.txt,5585,Warning,CW305,"Province 6114 is in state 1207, not in state 414"
+common/national_focus/05_afghanistan.txt,5605,Warning,CW305,"Province 5020 is in state 1152, not in state 415"
+common/national_focus/05_afghanistan.txt,5611,Warning,CW305,"Province 1948 is in state 1152, not in state 415"
 common/national_focus/05_afghanistan.txt,5977,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/national_focus/05_afghanistan.txt,6080,Warning,CW305,"Province 12653 is in state 411, not in state 410"
 common/national_focus/05_algeria.txt,17614,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_algeria.txt,17730,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_algeria.txt,18742,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -788,10 +873,14 @@ common/national_focus/05_belarus.txt,13939,Information,CW272,This is a deprecate
 common/national_focus/05_belarus.txt,1730,Warning,CW100,Localisation key bierascie is not defined for any language
 common/national_focus/05_belarus.txt,2807,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_bosnia.txt,381,Information,CW272,"This is an deprecated command. Uadd_field_marshal_role instead when possible. The created field marshal will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
+common/national_focus/05_botswana.txt,1211,Warning,CW304,"This removes 'BOT_house_of_chiefs_empowered', but the condition asks for 'BOT_house_of_chiefs_militarised'"
 common/national_focus/05_brazil.txt,9440,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_brazil.txt,9670,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_bulgaria.txt,1601,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_bulgaria.txt,1927,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/national_focus/05_cascadia.txt,11317,Warning,CW305,"Province 1690 is in state 809, not in state 808"
+common/national_focus/05_cascadia.txt,51,Warning,CW305,"Province 7386 is in state 809, not in state 808"
+common/national_focus/05_cascadia.txt,9054,Warning,CW305,"Province 742 is in state 1107, not in state 809"
 common/national_focus/05_centralasia.txt,6776,Warning,CW100,Localisation key fascism_drift_tt is not defined for any language
 common/national_focus/05_centralasia.txt,6977,Warning,CW100,Localisation key fascism_drift_tt is not defined for any language
 common/national_focus/05_centralasia.txt,7039,Warning,CW100,Localisation key fascism_drift_tt is not defined for any language
@@ -799,6 +888,8 @@ common/national_focus/05_centralasia.txt,7345,Warning,CW100,Localisation key fas
 common/national_focus/05_centralasia.txt,7471,Warning,CW100,Localisation key fascism_drift_tt is not defined for any language
 common/national_focus/05_chechnya.txt,1064,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_chechnya.txt,1370,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/national_focus/05_chechnya.txt,1510,Warning,CW305,"Province 11632 is in state 672, not in state 693"
+common/national_focus/05_chechnya.txt,1511,Warning,CW305,"Province 3672 is in state 672, not in state 693"
 common/national_focus/05_chechnya.txt,2103,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
 common/national_focus/05_chechnya.txt,2113,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
 common/national_focus/05_chechnya.txt,2123,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
@@ -874,6 +965,8 @@ common/national_focus/05_cuba.txt,9283,Information,CW272,This is a deprecated co
 common/national_focus/05_cuba.txt,9581,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_czech_republic.txt,10673,Warning,CW100,Localisation key BIS is not defined for any language
 common/national_focus/05_czech_republic.txt,10720,Warning,CW100,Localisation key UZSI is not defined for any language
+common/national_focus/05_czech_republic.txt,22483,Warning,CW302,"This branch never runs, because an earlier branch always runs"
+common/national_focus/05_czech_republic.txt,2431,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
 common/national_focus/05_czech_republic.txt,24721,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_czech_republic.txt,26934,Warning,CW242,"Field 'x' appears 0 time(s), expected at least 1"
 common/national_focus/05_czech_republic.txt,26980,Warning,CW242,"Field 'x' appears 0 time(s), expected at least 1"
@@ -881,6 +974,7 @@ common/national_focus/05_czech_republic.txt,27246,Information,CW272,This is a de
 common/national_focus/05_czech_republic.txt,28032,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_czech_republic.txt,28089,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_czech_republic.txt,28146,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/national_focus/05_czech_republic.txt,2857,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
 common/national_focus/05_czech_republic.txt,3922,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_czech_republic.txt,3940,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_denmark.txt,11681,Warning,CW100,Localisation key conversion_cost_civ_to_mil_factor_tt is not defined for any language
@@ -888,12 +982,15 @@ common/national_focus/05_denmark.txt,7951,Warning,CW100,Localisation key convers
 common/national_focus/05_denmark.txt,8234,Warning,CW100,Localisation key conversion_cost_civ_to_mil_factor_tt is not defined for any language
 common/national_focus/05_donetsk.txt,1747,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_donetsk.txt,448,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
+common/national_focus/05_donetsk.txt,974,Warning,CW305,"Province 14531 is in state 1087, not in state 693"
 common/national_focus/05_egypt.txt,4248,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_egypt.txt,4400,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_egypt.txt,5831,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
 common/national_focus/05_egypt.txt,6282,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_ethiopia.txt,2291,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_ethiopia.txt,2870,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/national_focus/05_france.txt,15286,Warning,CW305,"Province 9909 is in state 1000, not in state 857"
+common/national_focus/05_france.txt,3492,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
 common/national_focus/05_france.txt,3818,Warning,CW100,Localisation key fascism_drift_tt is not defined for any language
 common/national_focus/05_france.txt,4448,Warning,CW100,Localisation key fascism_drift_tt is not defined for any language
 common/national_focus/05_france.txt,4497,Warning,CW100,Localisation key fascism_drift_tt is not defined for any language
@@ -901,12 +998,14 @@ common/national_focus/05_france.txt,4513,Warning,CW100,Localisation key fascism_
 common/national_focus/05_france.txt,4750,Warning,CW100,Localisation key fascism_drift_tt is not defined for any language
 common/national_focus/05_france.txt,4918,Warning,CW100,Localisation key fascism_drift_tt is not defined for any language
 common/national_focus/05_france.txt,5147,Warning,CW100,Localisation key fascism_drift_tt is not defined for any language
+common/national_focus/05_france.txt,5722,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
 common/national_focus/05_france.txt,5771,Warning,CW100,Localisation key fascism_drift_tt is not defined for any language
 common/national_focus/05_france.txt,6882,Warning,CW100,Localisation key production_speed_synthetic_refinery_factor_tt is not defined for any language
 common/national_focus/05_france.txt,6888,Warning,CW100,Localisation key production_speed_synthetic_refinery_factor_tt is not defined for any language
 common/national_focus/05_france.txt,7082,Warning,CW100,Localisation key production_speed_synthetic_refinery_factor_tt is not defined for any language
 common/national_focus/05_france.txt,7713,Warning,CW100,Localisation key fascism_drift_tt is not defined for any language
 common/national_focus/05_france.txt,8505,Warning,CW100,Localisation key production_speed_synthetic_refinery_factor_tt is not defined for any language
+common/national_focus/05_france.txt,975,Warning,CW304,'intervention_limited_interventionism' is swapped for itself
 common/national_focus/05_france.txt,9978,Warning,CW100,Localisation key compliance_growth_on_our_occupied_states_tt is not defined for any language
 common/national_focus/05_georgia.txt,3904,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_georgia.txt,4006,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -1000,6 +1099,9 @@ common/national_focus/05_indonesia.txt,3756,Information,CW272,'is_puppet' is oft
 common/national_focus/05_indonesia.txt,3794,Information,CW272,'is_puppet' is often mixed up with is_subject. Verify that 'is_puppet' is the intended trigger
 common/national_focus/05_indonesia.txt,8513,Information,CW272,'is_puppet' is often mixed up with is_subject. Verify that 'is_puppet' is the intended trigger
 common/national_focus/05_indonesia.txt,8796,Information,CW272,'is_puppet' is often mixed up with is_subject. Verify that 'is_puppet' is the intended trigger
+common/national_focus/05_iran.txt,10270,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+common/national_focus/05_iran.txt,10277,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+common/national_focus/05_iran.txt,10284,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
 common/national_focus/05_iran.txt,10901,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_iran.txt,11041,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_iran.txt,12776,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -1012,6 +1114,7 @@ common/national_focus/05_iran.txt,17282,Information,CW272,This is a deprecated c
 common/national_focus/05_iran.txt,18375,Warning,CW100,Localisation key production_speed_supply_node_factor_tt is not defined for any language
 common/national_focus/05_iran.txt,18856,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_iran.txt,19309,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/national_focus/05_iran.txt,20719,Warning,CW305,"Province 7602 is in state 1145, not in state 403"
 common/national_focus/05_iran.txt,20960,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_iran.txt,22187,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_iran.txt,22926,Warning,CW100,Localisation key cic_construction_boost_factor_tt is not defined for any language
@@ -1033,11 +1136,13 @@ common/national_focus/05_iran.txt,8828,Warning,CW100,Localisation key convoy_esc
 common/national_focus/05_iraq.txt,10560,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_iraq.txt,4665,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_iraq.txt,4841,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/national_focus/05_iraq.txt,4885,Warning,CW305,"Province 3309 is in state 210, not in state 211"
 common/national_focus/05_iraq.txt,4986,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_iraq.txt,5413,Warning,CW242,"Field 'equipment_variant' appears 0 time(s), expected at least 1"
 common/national_focus/05_israel.txt,2119,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_israel.txt,2162,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_israel.txt,2202,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/national_focus/05_israel.txt,24567,Warning,CW305,"Province 1065 is in state 205, not in state 587"
 common/national_focus/05_israel.txt,28241,Warning,CW284,"Icon ""gfx/interface/technologies/USA/AIR/T1.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 common/national_focus/05_israel.txt,28502,Warning,CW284,"Icon ""gfx/interface/technologies/ISR/AIR/AH4.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 common/national_focus/05_italy.txt,3592,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -1056,11 +1161,17 @@ common/national_focus/05_japan.txt,13664,Information,CW272,'is_puppet' is often 
 common/national_focus/05_japan.txt,13707,Information,CW272,'is_puppet' is often mixed up with is_subject. Verify that 'is_puppet' is the intended trigger
 common/national_focus/05_japan.txt,8357,Warning,CW100,Localisation key experience_gain_navy_tt is not defined for any language
 common/national_focus/05_kharkiv.txt,41,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/national_focus/05_kosovo.txt,1340,Warning,CW305,"Province 6953 is in state 159, not in state 133"
 common/national_focus/05_kuban.txt,1468,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_kuban.txt,3400,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/national_focus/05_kuban.txt,7219,Warning,CW305,"Province 9417 is in state 667, not in state 668"
+common/national_focus/05_kuban.txt,7232,Warning,CW305,"Province 6794 is in state 1107, not in state 1140"
 common/national_focus/05_kuban.txt,8606,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_libya.txt,1185,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_libya.txt,12905,Warning,CW100,Localisation key LBA_occupy_socotra_threat is not defined for any language
+common/national_focus/05_libya.txt,7347,Warning,CW305,"Province 11954 is in state 395, not in state 391"
+common/national_focus/05_liechtenstein.txt,3497,Warning,CW304,"This removes 'LIC_idea_HRE_centralized', but the condition asks for 'LIC_idea_HRE_organized'"
+common/national_focus/05_myanmar.txt,3619,Warning,CW305,"Province 7408 is in state 508, not in state 504"
 common/national_focus/05_netherlands.txt,11979,Warning,CW100,Localisation key navy_intel_to_others_tt is not defined for any language
 common/national_focus/05_netherlands.txt,124,Warning,CW100,Localisation key industry_free_repair_factor_tt is not defined for any language
 common/national_focus/05_netherlands.txt,14625,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -1078,7 +1189,17 @@ common/national_focus/05_netherlands.txt,18519,Warning,CW100,Localisation key no
 common/national_focus/05_netherlands.txt,18927,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_netherlands.txt,19369,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_netherlands.txt,20598,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/national_focus/05_netherlands.txt,22097,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+common/national_focus/05_netherlands.txt,25701,Warning,CW305,"Province 363 is in state 439, not in state 363"
+common/national_focus/05_netherlands.txt,29476,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+common/national_focus/05_netherlands.txt,29684,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+common/national_focus/05_netherlands.txt,30265,Warning,CW305,"Province 563 is in state 183, not in state 40"
+common/national_focus/05_netherlands.txt,30282,Warning,CW305,"Province 11513 is in state 1076, not in state 967"
+common/national_focus/05_netherlands.txt,30299,Warning,CW305,"Province 6712 is in state 181, not in state 42"
 common/national_focus/05_netherlands.txt,3389,Warning,CW100,Localisation key air_fuel_consumption_factor_tt is not defined for any language
+common/national_focus/05_netherlands.txt,3607,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+common/national_focus/05_netherlands.txt,5190,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+common/national_focus/05_netherlands.txt,5382,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
 common/national_focus/05_netherlands.txt,7175,Warning,CW284,"Icon ""gfx\interface\technologies\USA\AIR\MR4.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 common/national_focus/05_netherlands.txt,7334,Warning,CW284,"Icon ""gfx\interface\technologies\GER\AIR\MR3.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 common/national_focus/05_netherlands.txt,8149,Warning,CW100,Localisation key army_artillery_defence_factor_tt is not defined for any language
@@ -1090,9 +1211,11 @@ common/national_focus/05_north_korea.txt,617,Warning,CW100,Localisation key indu
 common/national_focus/05_north_korea.txt,650,Warning,CW100,Localisation key industry_free_repair_factor_tt is not defined for any language
 common/national_focus/05_north_korea.txt,6580,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_north_korea.txt,7229,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/national_focus/05_north_korea.txt,8878,Warning,CW305,"Province 906 is in state 1201, not in state 602"
 common/national_focus/05_poland.txt,12306,Warning,CW284,"Icon ""gfx/interface/technologies/USA/AIR/C1.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 common/national_focus/05_poland.txt,5390,Warning,CW242,"Field 'ai_will_do' appears 2 time(s), expected at most 1"
 common/national_focus/05_poland.txt,5922,Warning,CW242,"Field 'ai_will_do' appears 2 time(s), expected at most 1"
+common/national_focus/05_republic_of_lakota.txt,7012,Warning,CW305,"Province 14972 is in state 786, not in state 784"
 common/national_focus/05_russia.txt,13059,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_russia.txt,16216,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_russia.txt,16939,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -1103,6 +1226,7 @@ common/national_focus/05_russia.txt,32945,Warning,CW100,Localisation key air_chi
 common/national_focus/05_russia.txt,7515,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_russia.txt,7907,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_sahrawi.txt,494,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/national_focus/05_san_marino.txt,955,Warning,CW304,"This removes 'SMA_christian_state_2', but the condition asks for 'POL_christian_state_2'"
 common/national_focus/05_serbia.txt,1740,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_serbia.txt,855,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_singapore.txt,2066,Warning,CW100,Localisation key experience_gain_navy_tt is not defined for any language
@@ -1115,10 +1239,15 @@ common/national_focus/05_singapore.txt,2883,Warning,CW100,Localisation key agenc
 common/national_focus/05_singapore.txt,2978,Warning,CW100,Localisation key navy_intel_factor_tt is not defined for any language
 common/national_focus/05_singapore.txt,3542,Warning,CW242,"Field 'target' appears 5 time(s), expected at most 1"
 common/national_focus/05_singapore.txt,3633,Warning,CW242,"Field 'target' appears 5 time(s), expected at most 1"
+common/national_focus/05_singapore.txt,7763,Warning,CW305,"Province 4608 is in state 634, not in state 508"
+common/national_focus/05_south_korea.txt,1243,Warning,CW302,"This branch never runs, because an earlier branch has the same condition"
 common/national_focus/05_sweden.txt,13243,Warning,CW100,Localisation key land_bunker_effectiveness_factor_tt is not defined for any language
+common/national_focus/05_sweden.txt,16318,Warning,CW305,"Province 442 is in state 1098, not in state 442"
 common/national_focus/05_sweden.txt,18979,Warning,CW100,Localisation key compliance_growth_on_our_occupied_states_tt is not defined for any language
 common/national_focus/05_sweden.txt,18980,Warning,CW100,Localisation key enemy_justify_war_goal_time_tt is not defined for any language
 common/national_focus/05_sweden.txt,4,Warning,CW100,Localisation key sweden is not defined for any language
+common/national_focus/05_sweden.txt,4074,Warning,CW305,"Province 9279 is in state 550, not in state 34"
+common/national_focus/05_sweden.txt,4484,Warning,CW305,"Province 6050 is in state 34, not in state 550"
 common/national_focus/05_sweden.txt,4721,Warning,CW100,Localisation key navy_screen_defence_factor_tt is not defined for any language
 common/national_focus/05_sweden.txt,4722,Warning,CW100,Localisation key navy_screen_attack_factor_tt is not defined for any language
 common/national_focus/05_sweden.txt,4856,Warning,CW100,Localisation key navy_screen_defence_factor_tt is not defined for any language
@@ -1139,6 +1268,7 @@ common/national_focus/05_sweden.txt,6607,Warning,CW100,Localisation key mechaniz
 common/national_focus/05_sweden.txt,6856,Warning,CW100,Localisation key land_bunker_effectiveness_factor_tt is not defined for any language
 common/national_focus/05_switzerland.txt,1386,Warning,CW284,"Icon ""gfx/interface/technologies/GER/AIR/Typhoon-T1.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 common/national_focus/05_switzerland.txt,1624,Warning,CW284,"Icon ""gfx/interface/technologies/USA/AIR/C-130J.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
+common/national_focus/05_switzerland.txt,3769,Warning,CW304,"This removes 'oligarchs', but the condition asks for 'labour_unions'"
 common/national_focus/05_syria.txt,1012,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_syria.txt,1034,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_syria.txt,1056,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -1149,7 +1279,16 @@ common/national_focus/05_syria.txt,442,Information,CW272,This is a deprecated co
 common/national_focus/05_syria.txt,770,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_syria.txt,80,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_tajikistan.txt,1696,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/national_focus/05_tajikistan.txt,2659,Warning,CW305,"Province 1532 is in state 726, not in state 995"
+common/national_focus/05_tajikistan.txt,2664,Warning,CW305,"Province 3085 is in state 726, not in state 995"
+common/national_focus/05_tajikistan.txt,2669,Warning,CW305,"Province 10470 is in state 726, not in state 995"
+common/national_focus/05_tajikistan.txt,2674,Warning,CW305,"Province 7775 is in state 726, not in state 995"
+common/national_focus/05_tajikistan.txt,2679,Warning,CW305,"Province 10671 is in state 726, not in state 995"
+common/national_focus/05_tajikistan.txt,2684,Warning,CW305,"Province 1554 is in state 726, not in state 995"
+common/national_focus/05_tajikistan.txt,2689,Warning,CW305,"Province 1623 is in state 726, not in state 995"
+common/national_focus/05_tajikistan.txt,2694,Warning,CW305,"Province 11687 is in state 726, not in state 995"
 common/national_focus/05_tajikistan.txt,2697,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/national_focus/05_tajikistan.txt,5625,Warning,CW305,"Province 1307 is in state 722, not in state 723"
 common/national_focus/05_tatarstan.txt,43,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_tatarstan.txt,54,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_tatarstan.txt,646,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -1169,6 +1308,8 @@ common/national_focus/05_united_kingdom.txt,1343,Warning,CW284,"Icon ""gfx/inter
 common/national_focus/05_united_kingdom.txt,1409,Warning,CW284,"Icon ""gfx/interface/technologies/ENG/NAV/Type31.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 common/national_focus/05_united_kingdom.txt,14816,Warning,CW100,Localisation key base_fuel_gain_factor_tt is not defined for any language
 common/national_focus/05_united_kingdom.txt,1482,Warning,CW284,"Icon ""gfx/interface/technologies/ENG/NAV/Type32.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
+common/national_focus/05_united_kingdom.txt,18011,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+common/national_focus/05_united_kingdom.txt,18014,Warning,CW304,"This removes 'ENG_anne_3b_idea', but the condition says that the country lacks it"
 common/national_focus/05_united_kingdom.txt,1858,Warning,CW284,"Icon ""gfx/interface/technologies/ENG/NAV/ELIS.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 common/national_focus/05_united_kingdom.txt,1929,Warning,CW284,"Icon ""gfx/interface/technologies/ENG/NAV/ARK.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 common/national_focus/05_united_kingdom.txt,20498,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -1244,12 +1385,14 @@ common/national_focus/05_usa.txt,8120,Warning,CW100,Localisation key experience_
 common/national_focus/05_usa.txt,8168,Warning,CW100,Localisation key experience_gain_navy_tt is not defined for any language
 common/national_focus/05_usa.txt,8213,Warning,CW100,Localisation key experience_gain_navy_tt is not defined for any language
 common/national_focus/05_venezuela.txt,12122,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/national_focus/05_venezuela.txt,410,Warning,CW305,"Province 12285 is in state 874, not in state 875"
 common/national_focus/05_venezuela.txt,8103,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/05_zombies.txt,2,Warning,CW100,Localisation key zombie_focus is not defined for any language
 common/national_focus/06_AfricanUnion_shared.txt,827,Warning,CW100,Localisation key fascism_drift_tt is not defined for any language
 common/national_focus/06_AfricanUnion_shared.txt,843,Warning,CW100,Localisation key fascism_drift_tt is not defined for any language
 common/national_focus/06_Commonwealth_Shared.txt,1154,Warning,CW100,Localisation key terrain_trait_xp_gain_factor_tt is not defined for any language
 common/national_focus/06_MERCOSUR_shared.txt,1074,Warning,CW100,Localisation key experience_gain_navy_tt is not defined for any language
+common/national_focus/06_czehcoslavakia_shared.txt,2437,Warning,CW305,"Province 6604 is in state 400, not in state 120"
 common/national_focus/06_event_horizon_generic.txt,1035,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
 common/national_focus/06_event_horizon_generic.txt,1134,Warning,CW100,Localisation key SP_UNLOCK_PROJECT is not defined for any language
 common/national_focus/06_event_horizon_generic.txt,126,Warning,CW100,Localisation key acclimatization_cold_climate_gain_factor_tt is not defined for any language
@@ -1275,6 +1418,8 @@ common/national_focus/Khanti-mansi.txt,1132,Information,CW272,This is a deprecat
 common/national_focus/Khanti-mansi.txt,1709,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/Khanti-mansi.txt,2222,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/Khanti-mansi.txt,684,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/national_focus/LPR.txt,1146,Warning,CW305,"Province 9461 is in state 1075, not in state 1085"
+common/national_focus/LPR.txt,818,Warning,CW305,"Province 14536 is in state 1089, not in state 1075"
 common/national_focus/Ukraine_provisional_republics.txt,2,Warning,CW100,Localisation key ukr_provisional_republic_focus is not defined for any language
 common/national_focus/gulf.txt,11899,Warning,CW100,Localisation key standoff_precision_strikes is not defined for any language
 common/national_focus/gulf.txt,11905,Warning,CW100,Localisation key low_altitude_air_support is not defined for any language
@@ -1283,8 +1428,12 @@ common/national_focus/gulf.txt,4436,Information,CW272,This is a deprecated comma
 common/national_focus/gulf.txt,4497,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/turkey.txt,13702,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/national_focus/turkey.txt,16888,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/national_focus/turkey.txt,2791,Warning,CW305,"Province 11753 is in state 1243, not in state 160"
+common/national_focus/turkey.txt,3585,Warning,CW305,"Province 11829 is in state 1244, not in state 155"
+common/national_focus/turkey.txt,3593,Warning,CW305,"Province 9833 is in state 1244, not in state 934"
 common/occupation_laws/occupation_laws.txt,155,Warning,CW246,The variable autonomous_occupation has not been set
 common/occupation_laws/occupation_laws.txt,261,Warning,CW235,Modifier required_garrison_factor has value 0. Modifiers are additive so likely doesn't do anything
+common/on_actions/00_on_actions.txt,1118,Warning,CW302,"This branch never runs, because an earlier branch has the same condition"
 common/on_actions/00_on_actions.txt,1174,Information,CW272,This can fail to carry over the control. Use 'transfer_state' unless transferring ownership w/o control.
 common/on_actions/00_on_actions.txt,1182,Information,CW272,This can fail to carry over the control. Use 'transfer_state' unless transferring ownership w/o control.
 common/on_actions/00_on_actions.txt,806,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -1293,6 +1442,7 @@ common/on_actions/00_on_actions.txt,834,Information,CW272,This is a deprecated c
 common/on_actions/00_on_actions.txt,887,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/on_actions/00_on_actions.txt,898,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/on_actions/01_tfv_on_actions.txt,13,Warning,CW121,This 'if' trigger contains no effects
+common/on_actions/MD_event_on_actions.txt,1113,Warning,CW303,"Together with the condition on line 1112, this is never true"
 common/operation_phases/00_operation_phases.txt,1,Warning,CW242,"Field 'picture' appears 0 time(s), expected at least 1"
 common/operation_phases/00_operation_phases.txt,11,Warning,CW242,"Field 'picture' appears 0 time(s), expected at least 1"
 common/operation_phases/00_operation_phases.txt,17,Warning,CW242,"Field 'picture' appears 0 time(s), expected at least 1"
@@ -1603,6 +1753,8 @@ common/opinion_modifiers/China.txt,319,Warning,CW242,"Field 'value' appears 2 ti
 common/peace_conference/ai_peace/00_misc.txt,192,Warning,CW242,"Field 'peace_action_type' appears 0 time(s), expected at least 1"
 common/raids/carrier_raids.txt,529,Warning,CW242,"Field 'arrow' appears 0 time(s), expected at least 1"
 common/raids/carrier_raids.txt,739,Warning,CW242,"Field 'arrow' appears 0 time(s), expected at least 1"
+common/raids/drone_strike_raids.txt,301,Warning,CW303,"'set_temp_variable' counts as true, so this OR always is"
+common/raids/naval_raids.txt,586,Warning,CW303,"'set_temp_variable' counts as true, so this OR always is"
 common/raids/special_forces_raids.txt,2148,Warning,CW242,"Field 'critical_success' appears 0 time(s), expected at least 1"
 common/raids/special_forces_raids.txt,2148,Warning,CW242,"Field 'limited_success' appears 0 time(s), expected at least 1"
 common/resistance_activity/resistance_activity.txt,120,Warning,CW100,Localisation key building_is_sabotaged is not defined for any language
@@ -1636,25 +1788,48 @@ common/scripted_diplomatic_actions/MD_missile_scripted_diplomatic_actions.txt,50
 common/scripted_diplomatic_actions/MD_missile_scripted_diplomatic_actions.txt,692,Warning,CW100,Localisation key REVOKE_MIL_GNSS_ACCESS_REJECTED_TITLE is not defined for any language
 common/scripted_diplomatic_actions/MD_missile_scripted_diplomatic_actions.txt,693,Warning,CW100,Localisation key REVOKE_MIL_GNSS_ACCESS_REJECTED_DESC is not defined for any language
 common/scripted_effects/!_global_reaction_effects.txt,250,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/scripted_effects/00_ZOM_scripted_effects.txt,111,Warning,CW305,"Province 1510 is in state 991, not in state 459"
 common/scripted_effects/00_ZOM_scripted_effects.txt,12,Warning,CW242,"Field 'name' appears 0 time(s), expected at least 1"
+common/scripted_effects/00_ZOM_scripted_effects.txt,121,Warning,CW305,"Province 11474 is in state 665, not in state 275"
+common/scripted_effects/00_ZOM_scripted_effects.txt,185,Warning,CW305,"Province 1510 is in state 991, not in state 459"
+common/scripted_effects/00_ZOM_scripted_effects.txt,26,Warning,CW305,"Province 11474 is in state 665, not in state 275"
+common/scripted_effects/00_antarctica_effects.txt,1473,Warning,CW303,"Together with the condition on line 1472, this is never true"
 common/scripted_effects/00_currency_effects.txt,25,Error,CW261,Key clamp_currency_strength of type scripted_effect is defined multiple times
 common/scripted_effects/00_currency_effects.txt,480,Error,CW261,Key clamp_currency_strength of type scripted_effect is defined multiple times
+common/scripted_effects/00_generic_ideas_scripted_effects.txt,123,Warning,CW302,"This branch never runs, because an earlier branch always runs"
 common/scripted_effects/00_lar_effects.txt,1,Error,CW261,Key clear_sabotaged_resources_if_necesary of type scripted_effect is defined multiple times
+common/scripted_effects/00_lar_effects.txt,172,Warning,CW303,"Together with the condition on line 170, this is always true"
+common/scripted_effects/00_leader_setup_scripted_effects.txt,670,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
 common/scripted_effects/00_middle_east_scripted_effects.txt,242,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/scripted_effects/00_middle_east_scripted_effects.txt,523,Warning,CW302,"This branch never runs, because an earlier branch has the same condition"
+common/scripted_effects/00_middle_east_scripted_effects.txt,875,Warning,CW302,"This branch never runs, because an earlier branch has the same condition"
 common/scripted_effects/00_money_system.txt,3903,Warning,CW246,The variable gdp_total_display has not been set
 common/scripted_effects/00_money_system.txt,3908,Warning,CW246,The variable gdp_total_display has not been set
 common/scripted_effects/00_scripted_effects.txt,2550,Error,CW261,Key clear_sabotaged_resources_if_necesary of type scripted_effect is defined multiple times
+common/scripted_effects/01_international_systems_effects.txt,2241,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
 common/scripted_effects/05_CHI_scripted_effects.txt,1440,Warning,CW100,Localisation key production_speed_facility_factor_tt is not defined for any language
 common/scripted_effects/99_ARM_scripted_effects.txt,1034,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/scripted_effects/99_ARM_scripted_effects.txt,2363,Warning,CW305,"Province 7661 is in state 713, not in state 668"
 common/scripted_effects/99_ARM_scripted_effects.txt,701,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/scripted_effects/99_BRA_scripted_effects.txt,42,Warning,CW302,"This branch never runs, because an earlier branch has the same condition"
 common/scripted_effects/99_CZE_scripted_effects.txt,1140,Error,CW240,"Field 'days' has value 'CZE_petr_pavel_mission_duration', expected a whole number"
 common/scripted_effects/99_CZE_scripted_effects.txt,1350,Warning,CW242,"Field 'name' appears 0 time(s), expected at least 1"
 common/scripted_effects/99_CZE_scripted_effects.txt,1392,Warning,CW100,Localisation key acclimatization_hot_climate_gain_factor_tt is not defined for any language
 common/scripted_effects/99_CZE_scripted_effects.txt,1525,Warning,CW100,Localisation key acclimatization_hot_climate_gain_factor_tt is not defined for any language
+common/scripted_effects/99_CZE_scripted_effects.txt,2802,Warning,CW302,"This branch never runs, because an earlier branch has the same condition"
+common/scripted_effects/99_CZE_scripted_effects.txt,2807,Warning,CW304,"This removes 'CZE_2010_airforce_program5_idea', but the condition asks for 'CZE_2000_airforce_program5_idea'"
 common/scripted_effects/99_CZE_scripted_effects.txt,3121,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_CZE_scripted_effects.txt,3194,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_CZE_scripted_effects.txt,3264,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/scripted_effects/99_CZE_scripted_effects.txt,3368,Warning,CW242,"Field 'value' appears 0 time(s), expected at least 1"
+common/scripted_effects/99_CZE_scripted_effects.txt,3370,Error,CW263,Unexpected field 'val'
 common/scripted_effects/99_CZE_scripted_effects.txt,3605,Error,CW240,"Field 'days' has value 'CZE_skoda_sale_duration', expected a whole number"
+common/scripted_effects/99_IRQ_scripted_effects.txt,3738,Warning,CW305,"Province 14401 is in state 1124, not in state 171"
+common/scripted_effects/99_IRQ_scripted_effects.txt,3810,Warning,CW305,"Province 14635 is in state 168, not in state 1142"
+common/scripted_effects/99_IRQ_scripted_effects.txt,3856,Warning,CW305,"Province 14516 is in state 1141, not in state 1143"
+common/scripted_effects/99_IRQ_scripted_effects.txt,3862,Warning,CW305,"Province 14516 is in state 1141, not in state 1143"
+common/scripted_effects/99_IRQ_scripted_effects.txt,4002,Warning,CW305,"Province 14635 is in state 168, not in state 1142"
+common/scripted_effects/99_IRQ_scripted_effects.txt,4152,Warning,CW305,"Province 14635 is in state 168, not in state 1142"
 common/scripted_effects/99_IRQ_scripted_effects.txt,4458,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_IRQ_scripted_effects.txt,4476,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_IRQ_scripted_effects.txt,4494,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -1746,16 +1921,56 @@ common/scripted_effects/99_PER_scripted_effects.txt,2886,Information,CW272,This 
 common/scripted_effects/99_PER_scripted_effects.txt,2904,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_PER_scripted_effects.txt,2922,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_PER_scripted_effects.txt,2941,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/scripted_effects/99_PER_scripted_effects.txt,340,Warning,CW305,"Province 12895 is in state 401, not in state 407"
+common/scripted_effects/99_PER_scripted_effects.txt,345,Warning,CW305,"Province 12895 is in state 401, not in state 407"
+common/scripted_effects/99_PER_scripted_effects.txt,350,Warning,CW305,"Province 13082 is in state 401, not in state 407"
+common/scripted_effects/99_PER_scripted_effects.txt,355,Warning,CW305,"Province 13082 is in state 401, not in state 407"
+common/scripted_effects/99_PER_scripted_effects.txt,360,Warning,CW305,"Province 14944 is in state 401, not in state 407"
+common/scripted_effects/99_PER_scripted_effects.txt,365,Warning,CW305,"Province 14944 is in state 401, not in state 407"
+common/scripted_effects/99_PER_scripted_effects.txt,370,Warning,CW305,"Province 2039 is in state 401, not in state 407"
+common/scripted_effects/99_PER_scripted_effects.txt,375,Warning,CW305,"Province 3879 is in state 401, not in state 407"
 common/scripted_effects/99_PER_scripted_effects.txt,843,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_PHI_scripted_effects.txt,183,Warning,CW121,This 'if' trigger contains no effects
+common/scripted_effects/99_POL_scripted_effects.txt,167,Warning,CW302,"This branch never runs, because an earlier branch has the same condition"
 common/scripted_effects/99_RAJ_scripted_effects.txt,570,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_RAJ_scripted_effects.txt,600,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_RAJ_scripted_effects.txt,630,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_RAJ_scripted_effects.txt,660,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_RAJ_scripted_effects.txt,692,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/scripted_effects/99_SOV_scripted_effects.txt,3183,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,3258,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,3333,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,3407,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,3481,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,3555,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,3630,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,3705,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,3780,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,3855,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,3929,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,4004,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,4078,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,4152,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,4226,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,4300,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,4374,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,4448,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,4522,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,4596,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,4670,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,4745,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,4819,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
+common/scripted_effects/99_SOV_scripted_effects.txt,4893,Warning,CW302,"This branch never runs, because its condition contradicts the one around it"
 common/scripted_effects/99_SOV_scripted_effects.txt,9425,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_UKR_scripted_effects.txt,1729,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_UKR_scripted_effects.txt,1765,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+common/scripted_effects/99_UKR_scripted_effects.txt,2686,Warning,CW305,"Province 585 is in state 1098, not in state 628"
+common/scripted_effects/99_UKR_scripted_effects.txt,2697,Warning,CW305,"Province 585 is in state 1098, not in state 628"
+common/scripted_effects/99_UKR_scripted_effects.txt,2708,Warning,CW305,"Province 585 is in state 1098, not in state 628"
+common/scripted_effects/99_UKR_scripted_effects.txt,2719,Warning,CW305,"Province 585 is in state 1098, not in state 628"
+common/scripted_effects/99_UKR_scripted_effects.txt,2730,Warning,CW305,"Province 585 is in state 1098, not in state 628"
+common/scripted_effects/99_UKR_scripted_effects.txt,2741,Warning,CW305,"Province 585 is in state 1098, not in state 628"
+common/scripted_effects/99_UKR_scripted_effects.txt,2752,Warning,CW305,"Province 585 is in state 1098, not in state 628"
 common/scripted_effects/99_UKR_scripted_effects.txt,4314,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_USA_main_scripted_effects.txt,533,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 common/scripted_effects/99_USA_main_scripted_effects.txt,574,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -5330,6 +5545,9 @@ common/scripted_effects/ZAM_political_leaders.txt,96,Information,CW272,This is a
 common/scripted_guis/00_MD_politicsview_scripted_guis.txt,1430,Warning,CW279,No interface element is named 'revolt_button'
 common/scripted_guis/00_MD_politicsview_scripted_guis.txt,825,Warning,CW279,No interface element is named 'revolt_button'
 common/scripted_guis/00_MD_politicsview_scripted_guis.txt,859,Warning,CW279,No interface element is named 'revolt_button'
+common/scripted_guis/00_MD_politicsview_scripted_guis.txt,876,Warning,CW303,"Together with the condition on line 871, this is never true"
+common/scripted_guis/00_MD_politicsview_scripted_guis.txt,878,Warning,CW303,"'set_temp_variable' counts as true, so this OR always is"
+common/scripted_guis/00_MD_politicsview_scripted_guis.txt,919,Warning,CW303,"'set_temp_variable' counts as true, so this OR always is"
 common/scripted_guis/00_missiles_scripted_guis.txt,1144,Error,CW240,"Field 'parent_window_token' has value 'MD_countrymissilesview_production', expected one of the 30 names in 'parent_window_token', such as top_bar, decision_tab, technology_tab"
 common/scripted_guis/00_missiles_scripted_guis.txt,1829,Error,CW240,"Field 'parent_window_token' has value 'MD_countrymissilesview_space', expected one of the 30 names in 'parent_window_token', such as top_bar, decision_tab, technology_tab"
 common/scripted_guis/00_missiles_scripted_guis.txt,2290,Error,CW240,"Field 'parent_window_token' has value 'MD_countrymissilesview_satellites', expected one of the 30 names in 'parent_window_token', such as top_bar, decision_tab, technology_tab"
@@ -5413,6 +5631,29 @@ common/scripted_localisation/99_GRE_scripted_localisation.txt,2,Error,CW261,Key 
 common/scripted_localisation/99_ISR_scripted_localisation.txt,335,Error,CW261,Key agl_bloc_loc of type scripted_loc is defined multiple times
 common/scripted_localisation/99_ISR_scripted_localisation.txt,377,Error,CW261,Key agl_bloc_loc of type scripted_loc is defined multiple times
 common/scripted_localisation/99_ISR_scripted_localisation.txt,419,Error,CW261,Key agl_bloc_loc of type scripted_loc is defined multiple times
+common/scripted_triggers/00_internal_factions_trigger.txt,115,Warning,CW303,"Together with the condition on line 114, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,145,Warning,CW303,"Together with the condition on line 144, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,170,Warning,CW303,"Together with the condition on line 169, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,206,Warning,CW303,"Together with the condition on line 205, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,248,Warning,CW303,"Together with the condition on line 247, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,25,Warning,CW303,"Together with the condition on line 24, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,272,Warning,CW303,"Together with the condition on line 271, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,296,Warning,CW303,"Together with the condition on line 295, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,326,Warning,CW303,"Together with the condition on line 325, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,362,Warning,CW303,"Together with the condition on line 361, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,392,Warning,CW303,"Together with the condition on line 391, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,416,Warning,CW303,"Together with the condition on line 415, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,458,Warning,CW303,"Together with the condition on line 457, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,482,Warning,CW303,"Together with the condition on line 481, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,49,Warning,CW303,"Together with the condition on line 48, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,506,Warning,CW303,"Together with the condition on line 505, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,530,Warning,CW303,"Together with the condition on line 529, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,554,Warning,CW303,"Together with the condition on line 553, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,578,Warning,CW303,"Together with the condition on line 577, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,614,Warning,CW303,"Together with the condition on line 613, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,638,Warning,CW303,"Together with the condition on line 637, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,662,Warning,CW303,"Together with the condition on line 661, this is never true"
+common/scripted_triggers/00_internal_factions_trigger.txt,73,Warning,CW303,"Together with the condition on line 72, this is never true"
 common/scripted_triggers/05_misc_mechanic_scripted_triggers.txt,252,Warning,CW246,The variable ROOT.defender_state_vs_@FROM has not been set
 common/special_projects/projects/air_projects.txt,1234,Warning,CW100,Localisation key SP_UNLOCK_TECH is not defined for any language
 common/special_projects/projects/air_projects.txt,1305,Warning,CW100,Localisation key SP_UNLOCK_TECH is not defined for any language
@@ -5692,6 +5933,36 @@ events/05_north_korea_events.txt,220,Information,CW272,This is a deprecated comm
 events/05_switzerland_events.txt,729,Warning,CW284,"Icon ""gfx/interface/technologies/GER/AIR/Typhoon-T1.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 events/05_switzerland_events.txt,873,Warning,CW284,"Icon ""gfx/interface/technologies/USA/AIR/C-130J.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 events/05_united_kingdom.txt,1267,Warning,CW284,"Icon ""gfx/interface/technologies/ENG/NAV/AUKUS.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
+events/05_united_kingdom.txt,2662,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,2678,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,2694,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,2710,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,2726,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,2742,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,2758,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,2774,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,2790,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,2806,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,2855,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,2871,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,2887,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,2903,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,2919,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,2935,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,2951,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,2967,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,2983,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,2999,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,3048,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,3064,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,3080,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,3096,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,3112,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,3128,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,3144,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,3160,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,3176,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/05_united_kingdom.txt,3192,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
 events/05_united_kingdom.txt,4095,Warning,CW123,"This is a text of another event, and no event in this file uses 'ENG_inner_circle_andrew.05.a'"
 events/05_united_kingdom.txt,5853,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/05_united_kingdom.txt,5874,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -5700,7 +5971,35 @@ events/05_united_kingdom.txt,6010,Information,CW272,This is a deprecated command
 events/05_united_kingdom.txt,6094,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/05_united_kingdom.txt,834,Error,CW266,Localisation key ENG_military.035.d uses command Receiving Country which does not exist in data type scope.
 events/05_united_kingdom.txt,990,Warning,CW100,Localisation key ENG_Typhoon_Bonus is not defined for any language
+events/Afghanistan.txt,1239,Warning,CW305,"Province 10826 is in state 1154, not in state 411"
+events/Afghanistan.txt,1248,Warning,CW305,"Province 12831 is in state 1207, not in state 414"
+events/Afghanistan.txt,1249,Warning,CW305,"Province 6114 is in state 1207, not in state 414"
+events/Afghanistan.txt,1251,Warning,CW305,"Province 8090 is in state 1208, not in state 414"
+events/Afghanistan.txt,1261,Warning,CW305,"Province 5020 is in state 1152, not in state 415"
+events/Afghanistan.txt,1262,Warning,CW305,"Province 4949 is in state 1152, not in state 415"
+events/Afghanistan.txt,1263,Warning,CW305,"Province 2101 is in state 1152, not in state 415"
+events/Afghanistan.txt,1277,Warning,CW305,"Province 10826 is in state 1154, not in state 411"
+events/Afghanistan.txt,1286,Warning,CW305,"Province 12831 is in state 1207, not in state 414"
+events/Afghanistan.txt,1287,Warning,CW305,"Province 6114 is in state 1207, not in state 414"
+events/Afghanistan.txt,1289,Warning,CW305,"Province 8090 is in state 1208, not in state 414"
 events/Afghanistan.txt,129,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Afghanistan.txt,1299,Warning,CW305,"Province 5020 is in state 1152, not in state 415"
+events/Afghanistan.txt,1300,Warning,CW305,"Province 4949 is in state 1152, not in state 415"
+events/Afghanistan.txt,1301,Warning,CW305,"Province 2101 is in state 1152, not in state 415"
+events/Afghanistan.txt,1389,Warning,CW305,"Province 10826 is in state 1154, not in state 411"
+events/Afghanistan.txt,1398,Warning,CW305,"Province 12831 is in state 1207, not in state 414"
+events/Afghanistan.txt,1399,Warning,CW305,"Province 6114 is in state 1207, not in state 414"
+events/Afghanistan.txt,1401,Warning,CW305,"Province 8090 is in state 1208, not in state 414"
+events/Afghanistan.txt,1411,Warning,CW305,"Province 5020 is in state 1152, not in state 415"
+events/Afghanistan.txt,1412,Warning,CW305,"Province 4949 is in state 1152, not in state 415"
+events/Afghanistan.txt,1413,Warning,CW305,"Province 2101 is in state 1152, not in state 415"
+events/Afghanistan.txt,1427,Warning,CW305,"Province 10826 is in state 1154, not in state 411"
+events/Afghanistan.txt,1436,Warning,CW305,"Province 12831 is in state 1207, not in state 414"
+events/Afghanistan.txt,1437,Warning,CW305,"Province 6114 is in state 1207, not in state 414"
+events/Afghanistan.txt,1439,Warning,CW305,"Province 8090 is in state 1208, not in state 414"
+events/Afghanistan.txt,1449,Warning,CW305,"Province 5020 is in state 1152, not in state 415"
+events/Afghanistan.txt,1450,Warning,CW305,"Province 4949 is in state 1152, not in state 415"
+events/Afghanistan.txt,1451,Warning,CW305,"Province 2101 is in state 1152, not in state 415"
 events/Afghanistan.txt,165,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Afghanistan.txt,199,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Afghanistan.txt,4200,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -5752,6 +6051,7 @@ events/Canada.txt,1658,Information,CW272,This is a deprecated command. Use add_c
 events/Canada.txt,1703,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Canada.txt,1746,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Canada.txt,1792,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Cascadia.txt,1188,Warning,CW305,"Province 15324 is in state 784, not in state 805"
 events/Central African Republic.txt,1093,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Central African Republic.txt,1185,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Central African Republic.txt,1196,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -5777,6 +6077,7 @@ events/DPR.txt,135,Information,CW272,This is a deprecated command. Use add_count
 events/Denmark.txt,385,Information,CW272,"This is an deprecated command. Uadd_field_marshal_role instead when possible. The created field marshal will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
 events/Denmark.txt,395,Information,CW272,"This is an deprecated command. use add_corps_commander_role instead when possible. The created corps commander will not be able to have a portrait if assigned to be a minister via officer corps, causing errors."
 events/Denmark.txt,425,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Denmark.txt,881,Warning,CW305,"Province 12512 is in state 1161, not in state 1"
 events/Ecuador.txt,112,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Ecuador.txt,141,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Ecuador.txt,211,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -5934,6 +6235,10 @@ events/Germany.txt,11797,Warning,CW284,"Icon ""gfx/interface/technologies/GER/LA
 events/Germany.txt,11906,Warning,CW284,"Icon ""gfx/interface/technologies/GER/AIR/E2000.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 events/Germany.txt,11931,Warning,CW284,"Icon ""gfx/interface/technologies/GER/AIR/E2000.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 events/Germany.txt,12197,Warning,CW284,"Icon ""gfx/interface/technologies/GER/AIR/AH3.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
+events/Germany.txt,12683,Warning,CW305,"Province 6241 is in state 48, not in state 46"
+events/Germany.txt,12731,Warning,CW305,"Province 6241 is in state 48, not in state 46"
+events/Germany.txt,12779,Warning,CW305,"Province 6241 is in state 48, not in state 46"
+events/Germany.txt,1423,Warning,CW303,"Together with the condition on line 1423, this is never true"
 events/Germany.txt,16489,Warning,CW284,"Icon ""gfx/interface/technologies/FRA/AIR/UAV2.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 events/Germany.txt,16518,Warning,CW284,"Icon ""gfx/interface/technologies/FRA/AIR/UAV2.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 events/Germany.txt,1883,Error,CW266,Localisation key germany.48.d uses command insert date which does not exist in data type scope.
@@ -5963,9 +6268,14 @@ events/Haiti.txt,981,Information,CW272,This is a deprecated command. Use add_cou
 events/Indian.txt,1674,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Indian.txt,1686,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Indonesia.txt,456,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Internal Faction Events.txt,1495,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/Internal Faction Events.txt,1526,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
 events/Iran.txt,1130,Warning,CW123,"This is a text of another event, and no event in this file uses 'PER_election_events.151.t'"
 events/Iran.txt,1131,Warning,CW123,"This is a text of another event, and no event in this file uses 'PER_election_events.151.d'"
 events/Iran.txt,11396,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Iran.txt,12655,Warning,CW305,"Province 10774 is in state 399, not in state 1039"
+events/Iran.txt,12660,Warning,CW305,"Province 9421 is in state 399, not in state 1039"
+events/Iran.txt,12665,Warning,CW305,"Province 9059 is in state 399, not in state 1039"
 events/Iran.txt,12706,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Iran.txt,13197,Warning,CW284,"Icon ""gfx/interface/technologies/PER/AIR/MR2.dds"" is a raw texture path; use a GFX_ sprite registered in interface/*.gfx. Raw paths crash the air battle window on macOS and Linux."
 events/Iran.txt,13401,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -6012,6 +6322,8 @@ events/Iran.txt,2360,Information,CW272,This is a deprecated command. Use add_cou
 events/Iran.txt,2572,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Iran.txt,2640,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Iran.txt,2751,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Iran.txt,2842,Warning,CW305,"Province 12313 is in state 797, not in state 168"
+events/Iran.txt,2848,Warning,CW305,"Province 12313 is in state 797, not in state 168"
 events/Iran.txt,2872,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Iran.txt,2939,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Iran.txt,2947,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -6025,25 +6337,51 @@ events/Iran.txt,3387,Information,CW272,This is a deprecated command. Use add_cou
 events/Iran.txt,3417,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Iran.txt,3429,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Iran.txt,3527,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Iran.txt,9078,Warning,CW302,"This branch never runs, because an earlier branch has the same condition"
 events/Iran.txt,914,Warning,CW123,"This is a text of another event, and no event in this file uses 'PER_election_events.81.a'"
 events/Iraq.txt,1456,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Iraq.txt,1616,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Iraq.txt,2353,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Iraq.txt,3678,Warning,CW305,"Province 6826 is in state 165, not in state 167"
 events/Iraq.txt,3709,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Iraq.txt,3737,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Iraq.txt,3789,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Iraq.txt,3832,Warning,CW305,"Province 14401 is in state 1124, not in state 171"
 events/Iraq.txt,3905,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Iraq.txt,4117,Warning,CW305,"Province 6826 is in state 165, not in state 167"
 events/Iraq.txt,4148,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Iraq.txt,4582,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Iraq.txt,4754,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Iraq.txt,6300,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Iraq.txt,6369,Warning,CW305,"Province 14401 is in state 1124, not in state 171"
+events/Iraq.txt,6394,Warning,CW305,"Province 14401 is in state 1124, not in state 171"
 events/Iraq.txt,6811,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Iraq.txt,6860,Warning,CW305,"Province 14401 is in state 1124, not in state 171"
+events/Iraq.txt,6879,Warning,CW305,"Province 14635 is in state 168, not in state 1142"
+events/Iraq.txt,6891,Warning,CW305,"Province 14516 is in state 1141, not in state 1143"
 events/Iraq.txt,6947,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Iraq.txt,6957,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Iraq.txt,7003,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Iraq.txt,7062,Warning,CW305,"Province 14401 is in state 1124, not in state 171"
+events/Iraq.txt,7081,Warning,CW305,"Province 14635 is in state 168, not in state 1142"
+events/Iraq.txt,7093,Warning,CW305,"Province 14516 is in state 1141, not in state 1143"
 events/Iraq.txt,7248,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Iraq.txt,7296,Warning,CW305,"Province 14401 is in state 1124, not in state 171"
+events/Iraq.txt,7301,Warning,CW305,"Province 14401 is in state 1124, not in state 171"
+events/Iraq.txt,7325,Warning,CW305,"Province 14635 is in state 168, not in state 1142"
+events/Iraq.txt,7330,Warning,CW305,"Province 14635 is in state 168, not in state 1142"
+events/Iraq.txt,7342,Warning,CW305,"Province 14516 is in state 1141, not in state 1143"
+events/Iraq.txt,7347,Warning,CW305,"Province 14516 is in state 1141, not in state 1143"
+events/Iraq.txt,7352,Warning,CW305,"Province 14516 is in state 1141, not in state 1143"
 events/Iraq.txt,7407,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Iraq.txt,7452,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Iraq.txt,7515,Warning,CW305,"Province 14401 is in state 1124, not in state 171"
+events/Iraq.txt,7520,Warning,CW305,"Province 14401 is in state 1124, not in state 171"
+events/Iraq.txt,7544,Warning,CW305,"Province 14635 is in state 168, not in state 1142"
+events/Iraq.txt,7549,Warning,CW305,"Province 14635 is in state 168, not in state 1142"
+events/Iraq.txt,7561,Warning,CW305,"Province 14516 is in state 1141, not in state 1143"
+events/Iraq.txt,7566,Warning,CW305,"Province 14516 is in state 1141, not in state 1143"
+events/Iraq.txt,7571,Warning,CW305,"Province 14516 is in state 1141, not in state 1143"
 events/Iraq.txt,8442,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Iraq.txt,8452,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Iraq.txt,8479,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -6060,6 +6398,8 @@ events/Israel_events.txt,23906,Information,CW272,This is a deprecated command. U
 events/Israel_events.txt,23996,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Israel_events.txt,24019,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Israel_events.txt,24073,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Israel_events.txt,438,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/Israel_events.txt,448,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
 events/Italy.txt,3805,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Italy.txt,3828,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Italy.txt,3851,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -6097,6 +6437,7 @@ events/Libya.txt,1073,Information,CW272,This is a deprecated command. Use add_co
 events/Libya.txt,10966,Warning,CW242,"Field 'name' appears 0 time(s), expected at least 1"
 events/Libya.txt,1097,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Libya.txt,1122,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Libya.txt,12914,Warning,CW305,"Province 1130 is in state 396, not in state 395"
 events/Libya.txt,14050,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Liechtenstein.txt,14,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Mali.txt,1038,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -6105,6 +6446,7 @@ events/Middle East Peace Plan.txt,603,Information,CW272,This is a deprecated com
 events/Middle East Peace Plan.txt,678,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Middle East Peace Plan.txt,710,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Middle East Peace Plan.txt,825,Warning,CW123,"This event has the same text above, and no event in this file uses 'iraqi_MNF.4.c'"
+events/New England.txt,57,Warning,CW305,"Province 16114 is in state 764, not in state 787"
 events/PMC.txt,189,Warning,CW123,"This event has the same text above, and no event in this file uses 'pmc_events.7.b'"
 events/Palestine.txt,16,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Palestine.txt,37,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -6116,6 +6458,8 @@ events/Romania.txt,1008,Information,CW272,This is a deprecated command. Use add_
 events/Romania.txt,1069,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Romania.txt,1235,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Romania.txt,984,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Russia.txt,11105,Warning,CW302,"This branch never runs, because an earlier branch runs whenever this condition is true"
+events/Russia.txt,11108,Warning,CW303,"Together with the condition on line 11107, this is never true"
 events/Russia.txt,1849,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Russia.txt,1901,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Russia.txt,2760,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -6573,6 +6917,7 @@ events/United States.txt,23761,Information,CW272,This is a deprecated command. U
 events/United States.txt,23783,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/United States.txt,23804,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/United States.txt,23822,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/United States.txt,243,Warning,CW303,"Together with the condition on line 242, this is always true"
 events/United States.txt,25563,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/United States.txt,26119,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/United States.txt,26141,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -6587,6 +6932,10 @@ events/United States.txt,27699,Information,CW272,This is a deprecated command. U
 events/United States.txt,27786,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/United States.txt,29997,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/Venezuela.txt,661,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
+events/Zombies.txt,427,Warning,CW305,"Province 12253 is in state 1228, not in state 735"
+events/Zombies.txt,779,Warning,CW305,"Province 11358 is in state 108, not in state 270"
+events/Zombies.txt,831,Warning,CW305,"Province 3429 is a sea province, not in state 284"
+events/Zombies.txt,883,Warning,CW305,"Province 857 is in state 90, not in state 131"
 events/belarus.txt,165,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/belarus.txt,2671,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 events/bosnia_events.txt,3078,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
@@ -16706,6 +17055,8 @@ history/countries/ZAN - Zanzibar.txt,85,Information,CW272,This is a deprecated c
 history/countries/ZIM - Zimbabwe.txt,159,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 history/countries/ZOM - Zombies.txt,29,Information,CW272,This is a deprecated command. Use add_country_leader_role instead when possible.
 history/general/taog_hq_template.txt,6,Warning,CW242,"Field 'name' appears 0 time(s), expected at least 1"
+history/states/533-Solomon Islands.txt,15,Warning,CW305,"Province 10291 is in state 1225, not in state 533"
+history/states/533-Solomon Islands.txt,16,Warning,CW305,"Province 7437 is in state 1225, not in state 533"
 history/units/PHI_2000_nsb.txt,314,Warning,CW242,"Field 'start_equipment_factor' appears 2 time(s), expected at most 1"
 interface/BI_dynamic_topbar.gui,106,Warning,CW100,Localisation key CLOSE is not defined for any language
 interface/ENG_British_guis.gui,11,Warning,CW100,Localisation key OPEN_devolution_BUTTON is not defined for any language
