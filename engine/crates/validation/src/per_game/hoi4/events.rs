@@ -1,9 +1,11 @@
-//! HOI4 events whose namespace no `add_namespace` declares.
+//! HOI4 events: undeclared namespaces (CW297) and wrong texts (CW123).
+
+mod texts;
 
 use std::collections::HashSet;
 
 use cwtools_index::TypeIndex;
-use cwtools_parser::ast::Value;
+use cwtools_parser::ast::{Child, Leaf, Value};
 use cwtools_parser::unquote;
 
 use crate::ctx::ValidationCtx;
@@ -23,15 +25,33 @@ fn is_declared(index: &TypeIndex, id: &str) -> bool {
     })
 }
 
+/// The ID of an event, and the line with it.
+fn event_id<'a>(ctx: &ValidationCtx<'a>, event: &[Child]) -> Option<(String, &'a Leaf)> {
+    let line = event
+        .iter()
+        .filter(|child| child_key_eq(child, ctx.ast, ctx.table, "id"))
+        .find_map(|child| assigned_leaf(child, ctx.ast))?;
+    let (Value::String(id) | Value::QString(id)) = line.value else {
+        return None;
+    };
+    let id = ctx.table.get_string(id.normal)?;
+    Some((unquote(&id).to_string(), line))
+}
+
+pub(crate) fn check(ctx: &ValidationCtx, errors: &mut Vec<ValidationError>) {
+    if parent_dir_is(ctx.logical_path, "events") {
+        check_namespaces(ctx, errors);
+        texts::check(ctx, errors);
+    }
+}
+
 /// Reports each undeclared namespace once per file, on the first event that uses it. The
 /// base game may declare it, so nothing is reported without the base game.
-pub(crate) fn check(ctx: &ValidationCtx, errors: &mut Vec<ValidationError>) {
+fn check_namespaces(ctx: &ValidationCtx, errors: &mut Vec<ValidationError>) {
     let Some(index) = ctx.type_index.filter(|index| index.complete) else {
         return;
     };
-    if !parent_dir_is(ctx.logical_path, "events")
-        || index.complex_enum_members(NAMESPACES).next().is_none()
-    {
+    if index.complex_enum_members(NAMESPACES).next().is_none() {
         return;
     }
     let ast = ctx.ast;
@@ -40,27 +60,15 @@ pub(crate) fn check(ctx: &ValidationCtx, errors: &mut Vec<ValidationError>) {
         let Some(event) = as_block(root, ast) else {
             continue;
         };
-        let Some(id) = event
-            .children
-            .iter()
-            .filter(|child| child_key_eq(child, ast, ctx.table, "id"))
-            .find_map(|child| assigned_leaf(child, ast))
-        else {
+        let Some((name, id)) = event_id(ctx, event.children) else {
             continue;
         };
-        let (Value::String(token) | Value::QString(token)) = id.value else {
-            continue;
-        };
-        let Some(name) = ctx.table.get_string(token.normal) else {
-            continue;
-        };
-        let name = unquote(&name);
         // `@` and `$` complete the ID somewhere else.
         let Some((namespace, _)) = name.rsplit_once('.').filter(|_| !name.contains(['@', '$']))
         else {
             continue;
         };
-        if !seen.insert(namespace.to_ascii_lowercase()) || is_declared(index, name) {
+        if !seen.insert(namespace.to_ascii_lowercase()) || is_declared(index, &name) {
             continue;
         }
         errors.push(

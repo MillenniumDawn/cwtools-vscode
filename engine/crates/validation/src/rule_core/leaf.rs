@@ -1,22 +1,27 @@
+use std::sync::LazyLock;
+
 use cwtools_game::constants::Game;
 use cwtools_game::scope_engine::ScopeContext;
+use cwtools_index::TypeIndex;
 use cwtools_index::dynamic_values::member_name;
 use cwtools_parser::{
     ast::{SourcePos, SourceRange, Value},
+    fix::SuggestedFix,
     unquote,
 };
 use cwtools_rules::rules_types::*;
-use cwtools_string_table::string_table::StringTable;
+use cwtools_string_table::string_table::{StringId, StringTable};
 
 use crate::common::*;
 use crate::ctx::ValidationCtx;
-use crate::loc_field::validate_localisation_field;
+use crate::loc_field::{loc_key_exists, validate_localisation_field};
 use crate::scope::{ScopeData, scope_target_error};
 use cwtools_error_codes as error_codes;
 
 use super::children::validate_math_clause;
 use super::definitions::{is_defined, undefined_name_error};
-use super::matching::is_uncollected_enum_value;
+use super::expected::{enum_names, expected};
+use super::matching::{is_scope_key, is_uncollected_enum_value};
 use super::suggest::best_suggestion;
 
 /// The `complex_enum` holding every HOI4 country tag and tag alias.
@@ -26,7 +31,29 @@ pub(crate) fn is_builtin_variable(ruleset: &RuleSet, token: &str) -> bool {
     let base = token.split('@').next().unwrap_or(token);
     // `GER.num_days` reads the built-in `num_days` in another scope.
     let name = base.rsplit('.').next().unwrap_or(base);
-    ruleset.is_builtin_variable_base(name)
+    ruleset.is_builtin_variable_base(name) || ruleset.value_set_lookup("array", name) == Some(true)
+}
+
+pub(super) fn without_var_prefix(name: &str) -> &str {
+    if starts_with_ci(name, "var:") {
+        &name["var:".len()..]
+    } else {
+        name
+    }
+}
+
+/// The variable that `text` reads in a number field, without its scope: `treasury` in
+/// `GER.treasury`, `var:treasury` and `event_target:buyer.treasury`. `None` for what is no
+/// variable, such as `constant:costs.high`. Other games are only read without a scope.
+fn variable_read<'t>(ctx: &ValidationCtx, text: &'t str) -> Option<&'t str> {
+    if ctx.game != Some(Game::Hoi4) {
+        return (!text.contains(['.', ':'])).then_some(text);
+    }
+    let path = text.split('@').next().unwrap_or(text);
+    let mut parts = path.split('.').map(without_var_prefix);
+    let name = parts.next_back()?;
+    let is_scope = |part: &str| !part.contains(':') || starts_with_ci(part, "event_target:");
+    (!name.contains(':') && parts.all(is_scope)).then_some(name)
 }
 
 pub(super) fn check_variable_get(
@@ -44,11 +71,7 @@ pub(super) fn check_variable_get(
     let v = raw.trim_matches('"').trim();
     let core = v.split(['?', '^']).next().unwrap_or(v).trim();
     let base = core.split('@').next().unwrap_or(core);
-    let base = if starts_with_ci(base, "var:") {
-        &base["var:".len()..]
-    } else {
-        base
-    };
+    let base = without_var_prefix(base);
     // Only the game can resolve `[...]`, `$PARAM$` and prefixes such as `event_target:`.
     if base.is_empty() || base.contains(['[', ':']) || v.contains('$') {
         return;
@@ -72,18 +95,41 @@ pub(super) fn check_variable_get(
     }
 }
 
-fn texture_sibling_exists(candidate: &str, file_index: &cwtools_index::FileIndex) -> bool {
-    let swap = if ends_with_ci(candidate, ".dds") {
+/// Whether `path` is a file, or a texture that is there as `.dds` instead of `.tga` or the
+/// other way round.
+pub(crate) fn texture_exists(files: &cwtools_index::FileIndex, path: &str) -> bool {
+    if files.contains(path) {
+        return true;
+    }
+    let swap = if ends_with_ci(path, ".dds") {
         ".tga"
-    } else if ends_with_ci(candidate, ".tga") {
+    } else if ends_with_ci(path, ".tga") {
         ".dds"
     } else {
         return false;
     };
-    let mut sibling = candidate.to_ascii_lowercase();
-    sibling.truncate(sibling.len() - 4);
-    sibling.push_str(swap);
-    file_index.contains(&sibling)
+    files.contains(&format!("{}{swap}", &path[..path.len() - swap.len()]))
+}
+
+/// The error for a file that is not there. `on_disk` is what it is called in another case.
+pub(crate) fn missing_file_error(
+    ctx: &ValidationCtx,
+    path: &str,
+    on_disk: Option<&str>,
+    pos: SourceRange,
+) -> ValidationError {
+    let error = ValidationError::from_code(
+        &error_codes::CW113_MISSING_FILE,
+        ctx.file_path,
+        pos.start.line,
+        pos.start.col,
+        &[path],
+    )
+    .with_end(pos.end);
+    match on_disk {
+        Some(on_disk) => error.with_related(format!("indexed as {on_disk}"), pos),
+        None => error,
+    }
 }
 
 pub(super) fn missing_value_quotes(opts: &Options, value: &Value) -> bool {
@@ -99,6 +145,58 @@ pub(super) fn value_quote_error(ctx: &ValidationCtx, pos: SourceRange) -> Valida
         &["This value is expected to be quoted"],
     )
     .with_end(pos.end)
+}
+
+/// Whether `block` is a formula, such as `{ value = num_units multiply = 2 }`.
+pub(super) fn is_formula(ctx: &ValidationCtx, block: &[cwtools_parser::ast::Child]) -> bool {
+    has_key(ctx, block, "value")
+}
+
+fn has_key(ctx: &ValidationCtx, block: &[cwtools_parser::ast::Child], key: &str) -> bool {
+    block
+        .iter()
+        .any(|child| child_key_matches(child, ctx.ast, ctx.table, key))
+}
+
+/// Checks a block that `field` takes in place of a number or a text, or reports one that it
+/// does not. Returns false for a field that has its own say about blocks.
+fn validate_block_value(
+    ctx: &ValidationCtx,
+    leaf: &cwtools_parser::ast::Leaf,
+    block: &[cwtools_parser::ast::Child],
+    field: &NewField,
+    opts: &Options,
+    scope_context: &mut Option<ScopeContext>,
+    errors: &mut Vec<ValidationError>,
+) -> bool {
+    let is_formula = match field {
+        NewField::ValueField(ValueType::MathExpr) => true,
+        _ if ctx.game != Some(Game::Hoi4) => return false,
+        NewField::VariableField { .. } => is_formula(ctx, block),
+        // `{ localization_key = my_text NAME = other_text }`
+        NewField::LocalisationField { .. } if has_key(ctx, block, "localization_key") => {
+            return true;
+        }
+        NewField::ScalarField
+        | NewField::SpecificField(_)
+        | NewField::TypeField(_)
+        | NewField::LocalisationField { .. }
+        | NewField::FilepathField { .. }
+        | NewField::VariableGetField(_)
+        | NewField::VariableSetField(_) => false,
+        _ => return false,
+    };
+    if is_formula {
+        let pos = (leaf.pos.start.line, leaf.pos.start.col);
+        let saved = scope_context.as_ref().map(|sc| sc.save());
+        validate_math_clause(ctx, block, scope_context, pos, errors);
+        if let (Some(sc), Some(saved)) = (scope_context.as_mut(), saved) {
+            sc.restore(saved);
+        }
+    } else {
+        report_unexpected_value(ctx, leaf, field, opts, errors);
+    }
+    true
 }
 
 #[tracing::instrument(level = "trace", skip_all)]
@@ -118,15 +216,9 @@ pub(super) fn validate_leaf(
             errors.push(value_quote_error(ctx, leaf.value_pos));
             return;
         }
-        if let NewField::ValueField(ValueType::MathExpr) = right {
-            if let Value::Clause(math_children) = &leaf.value {
-                let pos = (leaf.pos.start.line, leaf.pos.start.col);
-                let saved = scope_context.as_ref().map(|sc| sc.save());
-                validate_math_clause(ctx, math_children, scope_context, pos, errors);
-                if let (Some(sc), Some(saved)) = (scope_context.as_mut(), saved) {
-                    sc.restore(saved);
-                }
-            }
+        if let Value::Clause(children) = &leaf.value
+            && validate_block_value(ctx, leaf, children, right, opts, scope_context, errors)
+        {
             return;
         }
         if let NewField::LocalisationField { synced, is_inline } = right {
@@ -165,7 +257,7 @@ pub(super) fn validate_leaf(
         }
         if let NewField::FilepathField { prefix, extension } = right {
             if let Some(idx) = type_index
-                && !idx.file_index.is_empty()
+                && idx.file_index.is_exhaustive()
             {
                 with_leaf_value_str(&leaf.value, table, |raw| {
                     let value = raw.trim_matches('"').trim();
@@ -194,23 +286,9 @@ pub(super) fn validate_leaf(
                             && idx
                                 .file_index
                                 .resolve_relative(ctx.logical_path, &rel_value);
-                        if !idx.file_index.contains(candidate)
-                            && !texture_sibling_exists(candidate, &idx.file_index)
-                            && !asset_relative
-                        {
-                            let code = &error_codes::CW113_MISSING_FILE;
-                            let mut err = ValidationError::from_code(
-                                code,
-                                file_path,
-                                leaf.pos.start.line,
-                                leaf.pos.start.col,
-                                &[candidate],
-                            )
-                            .with_end(leaf.pos.end);
-                            if let Some(on_disk) = idx.file_index.on_disk_case(candidate) {
-                                err = err.with_related(format!("indexed as {on_disk}"), leaf.pos);
-                            }
-                            errors.push(err);
+                        if !texture_exists(&idx.file_index, candidate) && !asset_relative {
+                            let on_disk = idx.file_index.on_disk_case(candidate);
+                            errors.push(missing_file_error(ctx, candidate, on_disk, leaf.pos));
                         }
                     }
                 });
@@ -218,27 +296,29 @@ pub(super) fn validate_leaf(
             return;
         }
 
-        if let NewField::VariableField {
-            is_int, is_32bit, ..
-        } = right
-        {
+        let number = match right {
+            NewField::VariableField {
+                is_int, is_32bit, ..
+            } => Some((*is_int, *is_32bit)),
+            // The base value of a formula.
+            NewField::ValueField(ValueType::MathExpr) => Some((false, false)),
+            _ => None,
+        };
+        if let Some((is_int, is_32bit)) = number {
             // Integer AST values can be neither a variable name nor
             // over-precise; only the bounds check below applies to them.
-            if !matches!(leaf.value, Value::Int(_)) {
+            if !matches!(leaf.value, Value::Int(_) | Value::Clause(_)) {
                 with_leaf_value_str(&leaf.value, table, |raw| {
                     let v = raw.trim_matches('"').trim();
                     let is_bool = matches!(leaf.value, Value::Bool(_))
                         || v.eq_ignore_ascii_case("yes")
                         || v.eq_ignore_ascii_case("no");
-                    let bypass = v.is_empty()
-                        || v.starts_with('@')
-                        || v.starts_with('[')
-                        || v.contains('$')
-                        || is_bool;
+                    let bypass =
+                        v.is_empty() || v.starts_with('@') || v.contains(['[', '$']) || is_bool;
                     if !bypass {
                         let core = v.split(['?', '^']).next().unwrap_or(v).trim();
                         if let Ok(f) = core.parse::<f64>() {
-                            if *is_int && f.fract() != 0.0 {
+                            if is_int && f.fract() != 0.0 {
                                 let code = &error_codes::CW271_VARIABLE_INT_ONLY;
                                 errors.push(
                                     ValidationError::from_code(
@@ -250,7 +330,7 @@ pub(super) fn validate_leaf(
                                     )
                                     .with_end(leaf.pos.end),
                                 );
-                            } else if *is_32bit && decimal_places(core) > 3 {
+                            } else if is_32bit && decimal_places(core) > 3 {
                                 let code = &error_codes::CW270_VARIABLE_TOO_SMALL;
                                 errors.push(
                                     ValidationError::from_code(
@@ -264,18 +344,21 @@ pub(super) fn validate_leaf(
                                 );
                             }
                         } else if ctx.var_checks {
-                            let single_token = !core.contains('.') && !core.contains(':');
-                            let is_scopeish = scope_context
-                                .as_ref()
-                                .map(|sc| resolves_as_scope_key(sc, core))
-                                .unwrap_or(false);
-                            if single_token
-                                && !is_scopeish
-                                && !is_builtin_variable(ctx.ruleset, core)
-                                && !ctx.is_loop_var(core)
+                            // A scope is a number as well: `GER` is the ID of the country.
+                            let is_scopeish = |name: &str| {
+                                (ctx.game == Some(Game::Hoi4)
+                                    && is_scope_key(name, ctx.ruleset, None))
+                                    || scope_context
+                                        .as_ref()
+                                        .is_some_and(|sc| resolves_as_scope_key(sc, name))
+                            };
+                            if let Some(name) = variable_read(ctx, core)
+                                && !is_scopeish(name)
+                                && !is_builtin_variable(ctx.ruleset, name)
+                                && !ctx.is_loop_var(name)
                                 && let Some(idx) = type_index
                                 && !idx.var_index.is_empty()
-                                && !idx.var_index.contains(core)
+                                && !idx.var_index.contains(name)
                             {
                                 let code = &error_codes::CW246_UNSET_VARIABLE;
                                 errors.push(
@@ -311,7 +394,7 @@ pub(super) fn validate_leaf(
             }
             with_leaf_value_str(&leaf.value, table, |raw| {
                 if !matches!(leaf.value, Value::Clause(_)) {
-                    check_never_set(ctx, ns, unquote(raw), leaf.pos, errors);
+                    check_never_set(ctx, ns, raw, leaf.pos, leaf.value_pos, errors);
                 }
                 check_variable_get(
                     ctx,
@@ -336,9 +419,8 @@ pub(super) fn validate_leaf(
             return;
         }
 
-        if let Some(error) = field_scope_error(ctx, right, &leaf.value, leaf.pos, scope_context) {
-            errors.push(error);
-        }
+        let scope_error = field_scope_error(ctx, right, &leaf.value, leaf.pos, scope_context);
+        errors.extend(scope_error.or_else(|| unknown_state_value(ctx, right, leaf)));
 
         if !field_matches_value(right, &leaf.value, table, ctx.ruleset)
             || is_off_map(right, &leaf.value, table, type_index)
@@ -359,7 +441,7 @@ pub(super) fn check_key_is_set(
 ) {
     let (start, end) = (leaf.pos.start, key_token_end(leaf, key, ctx.table));
     let range = SourceRange { start, end };
-    check_never_set(ctx, namespace, key, range, errors);
+    check_never_set(ctx, namespace, key, range, range, errors);
     errors.extend(undefined_name_error(
         ctx,
         namespace,
@@ -374,12 +456,14 @@ pub(super) fn check_key_is_set(
     }
 }
 
-/// Reports a HOI4 flag that no loaded file sets, or an array that none fills.
+/// Reports a HOI4 flag that no loaded file sets, or an array that none fills. `text_pos` covers
+/// `raw`.
 fn check_never_set(
     ctx: &ValidationCtx,
     namespace: &str,
-    name: &str,
+    raw: &str,
     pos: SourceRange,
+    text_pos: SourceRange,
     errors: &mut Vec<ValidationError>,
 ) {
     let code = if namespace == "array" {
@@ -389,11 +473,23 @@ fn check_never_set(
     } else {
         return;
     };
-    if !may_be_set(ctx, namespace, name) {
-        let start = pos.start;
-        let error = ValidationError::from_code(code, ctx.file_path, start.line, start.col, &[name]);
-        errors.push(error.with_end(pos.end));
+    if may_be_set(ctx, namespace, raw) {
+        return;
     }
+    let start = pos.start;
+    let mut error =
+        ValidationError::from_code(code, ctx.file_path, start.line, start.col, &[unquote(raw)])
+            .with_end(pos.end);
+    // `my_flag@ROOT` sets `my_flagGER`, but the game reads `my_flag@GER` as written.
+    let kept = member_name(namespace, raw).split_once('@');
+    let fixed = raw.replacen('@', "", 1);
+    if kept.is_some_and(|(_, target)| !target.is_empty()) && may_be_set(ctx, namespace, &fixed) {
+        let name = unquote(&fixed);
+        error.message += &format!(". The game does not replace a tag after the @: write {name}");
+        let title = cwtools_i18n::format(cwtools_i18n::Key::ActionDidYouMean, &[name]);
+        error = error.with_fix(SuggestedFix::replace(title, text_pos, fixed.as_str()));
+    }
+    errors.push(error);
 }
 
 /// Whether something sets a flag or fills an array that could have the name `raw`. Also true
@@ -408,30 +504,44 @@ pub(crate) fn may_be_set(ctx: &ValidationCtx, namespace: &str, raw: &str) -> boo
         return true;
     }
     let set = &index.value_set_values;
-    // `my_flag@ROOT`, indexed as `my_flag`, sets `my_flagGER`.
-    let without_tag = name
-        .len()
-        .checked_sub(3)
-        .and_then(|at| name.split_at_checked(at))
-        .filter(|(_, tag)| index.complex_enum_values.contains(COUNTRY_TAGS, tag))
-        .map(|(stem, _)| stem);
     let mut names = set.values(namespace).peekable();
     names.peek().is_none()
         || set.contains(namespace, name)
         || ctx.ruleset.value_set_lookup(namespace, name) == Some(true)
         // `set_variable = { my_array^0 = 1 }` fills an array as well.
         || (namespace == "array" && is_known_variable(ctx, name))
-        // `my_flag_@FROM`, indexed as `my_flag_`, sets `my_flag_GER`. A literal may likewise be
-        // read as `my_flag_@FROM`.
-        || names.any(|known| {
-            let known = without_global(known);
-            let known = known.split('[').next().unwrap_or(known);
-            name.eq_ignore_ascii_case(known)
-                || without_tag.is_some_and(|stem| stem.eq_ignore_ascii_case(known))
-                || (known.ends_with('_') && starts_with_ci(name, known))
-                || (name.ends_with('_') && starts_with_ci(known, name))
-                || known.is_empty()
+        || names.any(|known| can_be_one_name(index, namespace, without_global(known), name))
+}
+
+/// Whether `known` and `name` can be the same name of the set `namespace` in the game.
+fn can_be_one_name(index: &TypeIndex, namespace: &str, known: &str, name: &str) -> bool {
+    if let Some((start, _)) = known.split_once('[') {
+        return starts_with_ci(name, start);
+    }
+    if name.eq_ignore_ascii_case(known) {
+        return true;
+    }
+    // What `text` has behind `stem`.
+    let rest = |stem: &str, text: &str| {
+        starts_with_ci(text, stem).then(|| text[stem.len()..].to_ascii_uppercase())
+    };
+    let is_tag = |text: String| index.complex_enum_values.contains(COUNTRY_TAGS, &text);
+    if !namespace.ends_with("_flag") {
+        // These have lost their `@`, so `members_@ROOT` is `members_`, but `members2` is no
+        // `members`.
+        let goes_on = |stem: &str, text: &str| stem.ends_with('_') && starts_with_ci(text, stem);
+        return goes_on(known, name)
+            || goes_on(name, known)
+            || rest(known, name).is_some_and(is_tag);
+    }
+    // `my_flag@ROOT`, indexed as `my_flag@`, can be `my_flagGER` or `my_flag12`.
+    let covers = |scoped: &str, text: &str| {
+        let rest = scoped.strip_suffix('@').and_then(|stem| rest(stem, text));
+        rest.is_some_and(|rest| {
+            (!rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit())) || is_tag(rest)
         })
+    };
+    covers(known, name) || covers(name, known)
 }
 
 fn without_global(array: &str) -> &str {
@@ -489,7 +599,7 @@ fn unknown_country_name(ctx: &ValidationCtx, field: &NewField, text: &str) -> Op
     let known = !is_word
         || tags.values(COUNTRY_TAGS).next().is_none()
         || tags.contains(COUNTRY_TAGS, &text.to_ascii_uppercase())
-        || super::matching::is_scope_key(text, ctx.ruleset, Some(index))
+        || is_scope_key(text, ctx.ruleset, Some(index))
         || is_builtin_variable(ctx.ruleset, text)
         || ctx.is_loop_var(text)
         || index.var_index.contains(text);
@@ -520,17 +630,13 @@ fn type_field_name(type_type: &TypeType) -> &str {
 /// The name `value` looks up, when no loaded file defines an instance of the type and its
 /// subtype by it. `None` also when that cannot be known: no base game, or a name built at run
 /// time.
-pub(super) fn missing_instance<'v>(
+pub(crate) fn missing_instance<'v>(
     ctx: &ValidationCtx,
     type_type: &TypeType,
     value: &'v str,
 ) -> Option<&'v str> {
-    // `var:name` and `$PARAM$` name the instance only at run time.
-    if value.is_empty()
-        || value.starts_with('[')
-        || value.contains('$')
-        || starts_with_ci(value, "var:")
-    {
+    // `var:name`, `GFX_[GetIcon]_big` and `$PARAM$` name the instance only at run time.
+    if value.is_empty() || value.contains(['[', '$']) || starts_with_ci(value, "var:") {
         return None;
     }
     let full_type = type_field_name(type_type);
@@ -598,6 +704,36 @@ pub(crate) fn missing_instance_error(
     .with_end(pos.end)
 }
 
+/// The error for a number that names a state where the scope `field` takes one, but that no HOI4
+/// state has.
+fn unknown_state_value(
+    ctx: &ValidationCtx,
+    field: &NewField,
+    leaf: &cwtools_parser::ast::Leaf,
+) -> Option<ValidationError> {
+    let (NewField::ScopeField(_), Value::Int(id)) = (field, &leaf.value) else {
+        return None;
+    };
+    let key = ctx.table.get_string(leaf.key.normal).unwrap_or_default();
+    unknown_state_error(ctx, &format!("Field '{key}'"), &id.to_string(), leaf.pos)
+}
+
+/// The error for `text` when it is the number of a HOI4 state that nothing defines. `subject`
+/// says where it is written.
+pub(super) fn unknown_state_error(
+    ctx: &ValidationCtx,
+    subject: &str,
+    text: &str,
+    pos: SourceRange,
+) -> Option<ValidationError> {
+    static STATE: LazyLock<TypeType> = LazyLock::new(|| TypeType::Simple("state".to_string()));
+    if ctx.game != Some(Game::Hoi4) || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let (id, opts) = (missing_instance(ctx, &STATE, text)?, Options::default());
+    Some(missing_instance_error(ctx, subject, &STATE, id, &opts, pos))
+}
+
 /// Whether every error in a failed overload says that a name is not defined, that it has
 /// another subtype or that it is another scope.
 pub(super) fn only_unknown_names(errors: &[ValidationError]) -> bool {
@@ -638,7 +774,7 @@ fn is_runtime_name(name: &str) -> bool {
     name.contains(['@', '[', '$', ':', '?', '^', '.'])
 }
 
-fn is_known_variable(ctx: &ValidationCtx, name: &str) -> bool {
+pub(super) fn is_known_variable(ctx: &ValidationCtx, name: &str) -> bool {
     ctx.type_index
         .is_some_and(|index| index.var_index.contains(name))
         || is_builtin_variable(ctx.ruleset, name)
@@ -710,7 +846,7 @@ pub(super) fn field_scope_error(
     ctx: &ValidationCtx,
     field: &NewField,
     value: &Value,
-    pos: cwtools_parser::ast::SourceRange,
+    pos: SourceRange,
     scope_context: &mut Option<ScopeContext>,
 ) -> Option<ValidationError> {
     if !ctx.scope_checks {
@@ -734,47 +870,60 @@ pub(super) fn field_scope_error(
             game: ctx.game,
             type_index: ctx.type_index,
         };
-        scope_target_error(sc, target, expected, data, is_variable, pos, ctx.file_path)
+        scope_target_error(sc, target, expected, data, is_variable, pos, ctx.file_path).or_else(
+            || {
+                // `PERV` looks like a tag, but no country has it.
+                unknown_country_tag(ctx, target)?;
+                let (code, start) = (&error_codes::CW244_INVALID_TARGET, pos.start);
+                let words = [target, &expected.join(" or ")];
+                let error =
+                    ValidationError::from_code(code, ctx.file_path, start.line, start.col, &words);
+                Some(error.with_end(pos.end))
+            },
+        )
     })
 }
 
-/// Report the instances the rule's `## required_instances` and `## required_any_instance`
+/// Report the names the rule's `## required_instances` and `## required_any_instance`
 /// ask for that nothing defines. This is on
 /// top of the value check: a second overload that accepts the value does not waive it.
+/// `key` is that of the field, or `None` for a value in a list.
 pub(super) fn check_required_instances(
     ctx: &ValidationCtx,
-    leaf: &cwtools_parser::ast::Leaf,
+    key: Option<StringId>,
+    value: &Value,
+    pos: SourceRange,
     rule_type: &RuleType,
     opts: &Options,
     errors: &mut Vec<ValidationError>,
 ) {
-    if opts.required_instances.is_empty() || matches!(leaf.value, Value::Clause(_)) {
+    if opts.required_instances.is_empty() || matches!(value, Value::Clause(_)) {
         return;
     }
-    let RuleType::LeafRule { right, .. } = rule_type else {
+    let (RuleType::LeafRule { right, .. } | RuleType::LeafValueRule { right }) = rule_type else {
         return;
     };
-    if !field_matches_value(right, &leaf.value, ctx.table, ctx.ruleset) {
+    if !field_matches_value(right, value, ctx.table, ctx.ruleset) {
         return;
     }
-    with_leaf_value_str(&leaf.value, ctx.table, |raw| {
+    with_leaf_value_str(value, ctx.table, |raw| {
         let value = raw.trim_matches('"').trim();
         for missing in missing_required_instances(ctx, value, &opts.required_instances) {
-            let key = ctx
-                .table
-                .with_string(leaf.key.normal, |s| s.to_string())
-                .unwrap_or_default();
+            let subject = match key.and_then(|key| ctx.table.get_string(key)) {
+                Some(key) => format!("Field '{key}' with value '{value}'"),
+                None => format!("'{value}'"),
+            };
             let code = &error_codes::CW500_TYPE_NOT_FOUND;
             errors.push(
                 ValidationError::from_code_with(
                     code,
                     rule_severity(opts, code.severity),
                     ctx.file_path,
-                    leaf.pos.start.line,
-                    leaf.pos.start.col,
-                    format!("Field '{key}' with value '{value}' needs {missing}"),
+                    pos.start.line,
+                    pos.start.col,
+                    format!("{subject} needs {missing}"),
                 )
-                .with_end(leaf.pos.end),
+                .with_end(pos.end),
             );
         }
     });
@@ -795,19 +944,23 @@ pub(super) fn missing_required_instances(
         return Vec::new();
     }
     let is_missing = |required: &&RequiredInstance| {
-        !idx.instances(&required.type_name).is_empty()
-            && !idx.contains(&required.type_name, &required.name_for(value))
+        let name = required.name_for(value);
+        if required.is_localisation() {
+            return loc_key_exists(ctx, &name) == Some(false);
+        }
+        !idx.instances(&required.type_name).is_empty() && !idx.contains(&required.type_name, &name)
     };
     let (any, all): (Vec<_>, Vec<_>) = required.iter().partition(|required| required.any);
     let mut missing: Vec<String> = all
         .into_iter()
         .filter(is_missing)
         .map(|required| {
-            format!(
-                "'{}', which is not a known instance of type '{}'",
-                required.name_for(value),
-                required.type_name
-            )
+            let name = required.name_for(value);
+            if required.is_localisation() {
+                return format!("the localisation key '{name}', which no file has");
+            }
+            let type_name = &required.type_name;
+            format!("'{name}', which is not a known instance of type '{type_name}'")
         })
         .collect();
     if !any.is_empty() && any.iter().all(is_missing) {
@@ -854,19 +1007,30 @@ pub(super) fn is_modifier_switch_or_variable(ctx: &ValidationCtx, value: &Value)
             }))
 }
 
-/// Reports a word on a HOI4 modifier that no rule matched, unless it may name a variable.
+/// Reports a block on a HOI4 modifier that no rule matched, or a word unless it may name a
+/// variable.
 pub(super) fn check_modifier_value(
     ctx: &ValidationCtx,
     leaf: &cwtools_parser::ast::Leaf,
     errors: &mut Vec<ValidationError>,
 ) {
     let value = &leaf.value;
-    // Without the base game its variables are unknown.
-    if !is_switch(ctx, value)
-        && ctx.type_index.is_some_and(|index| index.complete)
-        && !field_matches_value(&MODIFIER_VALUE, value, ctx.table, ctx.ruleset)
-        && field_accepts_unknown_name(ctx, &NewField::VariableGetField("variable".into()), value)
-    {
+    let is_wrong = match value {
+        Value::Clause(_) => ctx.game == Some(Game::Hoi4),
+        // Without the base game its variables are unknown.
+        Value::String(_) | Value::QString(_) => {
+            !is_switch(ctx, value)
+                && ctx.type_index.is_some_and(|index| index.complete)
+                && !field_matches_value(&MODIFIER_VALUE, value, ctx.table, ctx.ruleset)
+                && field_accepts_unknown_name(
+                    ctx,
+                    &NewField::VariableGetField("variable".into()),
+                    value,
+                )
+        }
+        _ => false,
+    };
+    if is_wrong {
         report_unexpected_value(ctx, leaf, &MODIFIER_VALUE, &Options::default(), errors);
     }
 }
@@ -881,8 +1045,8 @@ fn report_unexpected_value(
     errors: &mut Vec<ValidationError>,
 ) {
     let table = ctx.table;
-    let expected = field_to_description(right);
     let actual = leaf_value_to_string(&leaf.value, table);
+    let expected = expected(ctx, right, &actual);
     let key = table
         .with_string(leaf.key.normal, |s| s.to_string())
         .unwrap_or_default();
@@ -912,14 +1076,7 @@ fn report_unexpected_value(
     .with_end(span.end);
     err.severity = rule_severity(opts, err.severity);
     if let NewField::ValueField(ValueType::Enum(enum_name)) = right
-        && let Some(&idx) = ctx.ruleset.enum_by_name().get(enum_name)
-        && let Some(cand) = best_suggestion(
-            actual
-                .strip_prefix('"')
-                .and_then(|value| value.strip_suffix('"'))
-                .unwrap_or(&actual),
-            ctx.ruleset.enums[idx].values.iter().map(String::as_str),
-        )
+        && let Some(cand) = best_suggestion(unquote(&actual), enum_names(ctx, enum_name))
     {
         let replacement = format!("\"{}\"", cand.replace('\\', "\\\\").replace('"', "\\\""));
         err = err.with_fix(cwtools_parser::fix::SuggestedFix::replace(
@@ -1145,22 +1302,6 @@ pub(crate) fn field_matches_value(
             | NewField::SingleAliasField(_),
             _,
         ) => false,
-    }
-}
-
-fn field_to_description(field: &NewField) -> String {
-    match field {
-        NewField::ValueField(vt) => format!("{:?}", vt),
-        NewField::ScalarField => "any value".to_string(),
-        NewField::SpecificField(s) => format!("'{}'", s),
-        NewField::TypeField(tt) => format!("{:?}", tt),
-        NewField::VariableField { min, max, .. } => {
-            format!("a number between {} and {}", min, max)
-        }
-        NewField::ScopeField(scopes) => format!("scope {:?}", scopes),
-        NewField::ScopeGroupField(name) => format!("scope group `{name}`"),
-        NewField::LocalisationField { synced, .. } => format!("localisation (synced={})", synced),
-        _ => "unknown field type".to_string(),
     }
 }
 

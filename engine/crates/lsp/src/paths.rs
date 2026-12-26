@@ -28,6 +28,27 @@ pub(crate) fn path_to_uri(path: &std::path::Path) -> String {
         .unwrap_or_else(|_| format!("file://{}", path.display()))
 }
 
+/// The scheme of a file in a DLC archive. No editor can open such a path, so the client asks for
+/// the text with `getPackedText`.
+const PACKED_SCHEME: &str = "cwtools-dlc";
+
+/// The URI of a base game file, on disk or in a DLC archive.
+pub(crate) fn base_game_uri(path: &std::path::Path) -> String {
+    let uri = path_to_uri(path);
+    match uri.strip_prefix("file:") {
+        Some(rest) if cwtools_file_manager::split_packed_path(path).is_some() => {
+            format!("{PACKED_SCHEME}:{rest}")
+        }
+        _ => uri,
+    }
+}
+
+/// The path [`base_game_uri`] made `uri` from, for a file in a DLC archive.
+pub(crate) fn packed_uri_to_path(uri: &str) -> Option<std::path::PathBuf> {
+    let rest = uri.strip_prefix(PACKED_SCHEME)?;
+    Url::parse(&format!("file{rest}")).ok()?.to_file_path().ok()
+}
+
 /// Normalize file URI spellings to the path-to-URI form used by index keys; on Windows this
 /// folds VS Code's drive-letter case and percent-encoding. The workspace folder URI is folded
 /// too, since [`logical_path_from_uri`] strips its prefix with a plain case-sensitive compare.
@@ -253,14 +274,14 @@ pub(crate) fn value_key_in_line(
 }
 
 /// Where the name at the end of `prefix` starts. A name takes in its scope, as in
-/// `global.EU_member`, its target, as in `opinion@GER`, and the dashes and slashes of
-/// `GER_hans-peter` or a file path. Only a quoted one has spaces.
+/// `global.EU_member`, its target, as in `opinion@GER`, its index, as in `my_array^i`, and the
+/// dashes and slashes of `GER_hans-peter` or a file path. Only a quoted one has spaces.
 fn name_start(prefix: &str) -> usize {
     let quoted = prefix.matches('"').count() % 2 == 1;
     let in_name = |c: char| match c {
         ' ' => quoted,
         _ if quoted => !matches!(c, '"' | '[' | ']' | '$'),
-        _ => c.is_alphanumeric() || matches!(c, '_' | '.' | ':' | '@' | '-' | '/'),
+        _ => c.is_alphanumeric() || matches!(c, '_' | '.' | ':' | '@' | '^' | '-' | '/'),
     };
     let name = &prefix[prefix.trim_end_matches(in_name).len()..];
     prefix.len() - name.trim_start_matches([' ', '-']).len()
@@ -337,15 +358,19 @@ pub(crate) fn is_scripted_loc_file(uri: &str) -> bool {
         .any(|dir| cwtools_info::path_contains_segment(&path, dir))
 }
 
+/// The extension of the file `uri` names, as [`std::path::Path::extension`] gives it, but cheap
+/// enough to ask for every file of the game. Path completion does.
+fn extension(uri: &str) -> Option<&str> {
+    let (stem, extension) = uri.rsplit('/').next()?.rsplit_once('.')?;
+    (!stem.is_empty()).then_some(extension)
+}
+
 pub(crate) fn has_loc_ext(uri: &str) -> bool {
-    std::path::Path::new(uri)
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(cwtools_file_manager::is_loc_ext)
+    extension(uri).is_some_and(cwtools_file_manager::is_loc_ext)
 }
 
 pub(crate) fn is_cwt_file(uri: &str) -> bool {
-    uri.to_ascii_lowercase().ends_with(".cwt")
+    extension(uri).is_some_and(|extension| extension.eq_ignore_ascii_case("cwt"))
 }
 
 /// A file discovery indexes by path only. `.cwt` classifies as a resource too, but the rules lint owns it.
@@ -366,14 +391,11 @@ pub(crate) fn is_stray_loc_file(uri: &str) -> bool {
 }
 
 pub(crate) fn is_script_file(uri: &str) -> bool {
-    std::path::Path::new(uri)
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|ext| {
-            cwtools_file_manager::SCRIPT_EXTENSIONS
-                .iter()
-                .any(|script_ext| ext.eq_ignore_ascii_case(script_ext))
-        })
+    extension(uri).is_some_and(|extension| {
+        cwtools_file_manager::SCRIPT_EXTENSIONS
+            .iter()
+            .any(|script| extension.eq_ignore_ascii_case(script))
+    })
 }
 
 /// Locate the `$KEY$` loc-reference token under the cursor in a loc line, as the key plus its
@@ -528,16 +550,16 @@ pub(crate) fn loc_display_text(desc: &str) -> &str {
     strip_loc_comment(desc).trim_end()
 }
 
-pub(crate) fn loc_entry_display<'a>(
+pub(crate) fn loc_entry_display(
     file: &cwtools_localization::LocFile,
-    entry: &'a cwtools_localization::LocEntry,
-) -> Cow<'a, str> {
-    match file.csv_dialect {
+    entry: &cwtools_localization::LocEntry,
+) -> cwtools_localization::TextSlice {
+    entry.desc.with(match file.csv_dialect {
         Some(dialect) if dialect != cwtools_localization::CsvDialect::Plain => {
             dialect.value(&entry.desc)
         }
         _ => Cow::Borrowed(loc_display_text(&entry.desc)),
-    }
+    })
 }
 
 pub(crate) fn lang_display_name(lang: cwtools_localization::Lang) -> &'static str {
@@ -668,6 +690,8 @@ mod tests {
             "file:///mod/localisation/test.yml",
             "file:///rules/test.cwt",
             "file:///mod/readme.md",
+            "file:///mod/.txt",
+            "file:///mod/notes.txt/LICENSE",
         ] {
             assert!(!is_script_file(uri), "{uri}");
         }
@@ -795,6 +819,7 @@ mod tests {
             ("texturefile = gfx/flags/a", "gfx/flags/a"),
             ("value = -my_va", "my_va"),
             ("value = opinion@GE", "opinion@GE"),
+            ("value = my_array^ROOT.in", "my_array^ROOT.in"),
             ("value = @my_const", "@my_const"),
             ("check_variable = { x > ", ""),
         ] {

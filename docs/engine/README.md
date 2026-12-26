@@ -131,16 +131,23 @@ This also works on list values: `names = { "scalar" }` requires a quoted name.
 A matching overload with no quote requirement can still accept an unquoted value.
 The rule applies to **values**, not field keys or text in comment directives.
 
+## Script inside a text
+
+HOI4's `create_unit` takes its `division` as a text with script in it. The rules
+describe this script in `single_alias[create_unit_division] = { ... }`. A release
+after 4.2.2 checks the text against it. An older engine ignores the block.
+
 ## Rule options this engine adds
 
 The [upstream `.cwt` guidance](https://github.com/cwtools/cwtools/wiki/.cwt-config-file-guidance)
 covers the rules format. This engine reads three more options. They need 4.2.1
-or later, `required_any_instance` a release after 4.2.2.
+or later. `required_any_instance`, `localisation` and an option on a value in a
+list need a release after 4.2.2.
 
-`## required_instances = { <type> = <prefix>$<suffix> }` goes above a field or
-a `subtype[...]`. It names instances the game looks up by a name it builds. `$`
-is the field's value, or the definition's own key on a subtype. A name that
-nothing defines is reported as CW500 on the value, at the rule's
+`## required_instances = { <type> = <prefix>$<suffix> }` goes above a field, a
+value in a list or a `subtype[...]`. It names instances the game looks up by a
+name it builds. `$` is the value, or the definition's own key on a subtype. A
+name that nothing defines is reported as CW500 on the value, at the rule's
 `## severity` if it has one. The check needs the base game, because a missing
 name could be defined there. An older engine ignores the option.
 
@@ -157,6 +164,16 @@ of the names:
 
 ```
 ## required_any_instance = { spriteType = GFX_EMI_$ spriteType = GFX_SMI_$ }
+```
+
+In both, `localisation` in place of a type asks for a localisation key. Here a
+filter needs an icon or a text:
+
+```
+search_filters = {
+	## required_any_instance = { spriteType = GFX_$ localisation = $ }
+	value_set[focus_filter]
+}
 ```
 
 `name_prefix = <prefix>` goes inside a `type[...]` definition, for values the
@@ -177,6 +194,20 @@ type[idea_picture] = {
 the sprite `GFX_idea_egy_corrupt_army_idea`, and a rename keeps the prefix. An
 older engine ignores the option and then finds no instance under the short
 name, so rules that use it report every value as unknown there.
+
+A field inside a `subtype[...]` block is required only when it has its own
+`## cardinality`, such as `1..1`. Without one it is optional there, although the
+same field outside the block would be required. It also stays optional when the
+type defines that subtype more than once, because one of the definitions may do
+without the field. 4.2.2 and older never require such a field at the top level of
+a rule, and apply the `subtype[...]` blocks inside of its blocks all at once.
+
+```
+subtype[!has_include] = {
+	## cardinality = 1..1
+	initial_trait = { ... }
+}
+```
 
 ## CLI JSON reports
 

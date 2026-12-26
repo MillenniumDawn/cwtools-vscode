@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -6,9 +7,10 @@ use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::*;
 
 use cwtools_parser::ast::ParsedFile;
-use cwtools_rules::rules_types::{RootRule, RuleSet, RuleType};
+use cwtools_rules::rules_types::{NewRule, RootRule, RuleSet, RuleType};
 use cwtools_validation::position::{rules_at_pos, value_rules_for_key};
 
+use crate::meta_names::{MetaBlocks, is_name_char};
 use crate::paths::{
     current_token_range_in_line, current_token_text_in_line, current_token_text_with_encoding,
     line_at, logical_path_from_uri, lsp_pos_to_source_in_line, suffix_in_line, value_key_in_line,
@@ -16,6 +18,7 @@ use crate::paths::{
 use crate::state::{LineIndex, ModifierScopes};
 use crate::{AstSource, Backend, CompletionCacheEntry};
 
+use super::gui_entries::gui_entries;
 use super::{
     BuildFilter, CONTEXT_CAP, CONTEXT_COMPLETE_THRESHOLD, ValueCompletionSets, anchor_items,
     anchor_names, best_matches, completions_from_rules, completions_from_rules_with, cwt,
@@ -377,9 +380,24 @@ impl Backend {
             snapshot.ast
         });
         timings.ast = t_ast.elapsed();
+        // This reads a file, so it comes before the locks below.
+        let gui_block = effective_ast
+            .as_deref()
+            .and_then(|ast| self.gui_block_at(ast, &logical_path, (lsp_line, lsp_col)));
         let mut context_is_clean = false;
         let constants = |ast: &_, info: &_| {
             super::constant_items(ast, &self.state.string_table, info, &language)
+        };
+        let before_token = cursor_line.len() - after_cursor.len() - token.len();
+        let in_brackets =
+            cursor_line[..before_token].ends_with('[') && token.chars().all(is_name_char);
+        let meta_blocks = |ast: &ParsedFile| {
+            MetaBlocks::around(
+                (lsp_line, lsp_col),
+                ast,
+                &self.state.string_table,
+                &doc_text,
+            )
         };
         let context_items: Option<(Vec<CompletionItem>, usize, bool)> =
             match (effective_ast, ruleset_arc.as_ref()) {
@@ -387,6 +405,9 @@ impl Backend {
                 (Some(ast), _) if token.starts_with('@') => {
                     let info = self.state.info_service.read();
                     Some((constants(&ast, &info), 0, true))
+                }
+                (Some(ast), _) if in_brackets && meta_blocks(&ast).in_text() => {
+                    Some((meta_blocks(&ast).name_items(after_cursor), 0, true))
                 }
                 (Some(ast), Some(rs)) => {
                     if is_stale() {
@@ -411,10 +432,14 @@ impl Backend {
                         var_checks,
                     );
                     let t_rules = Instant::now();
-                    let rctx_opt =
+                    let mut rctx_opt =
                         rules_at_pos(&ast, &logical_path, &prepared, lsp_line, lsp_col, true);
                     timings.rules = t_rules.elapsed();
                     let t_build = Instant::now();
+                    let gui_items = match (&gui_block, &mut rctx_opt) {
+                        (Some(block), Some(rctx)) => gui_entries(block, &mut rctx.child_rules, rs),
+                        _ => Vec::new(),
+                    };
                     let items = match rctx_opt {
                         None => root_type_snippets(
                             rs,
@@ -430,76 +455,35 @@ impl Backend {
                             (items, dropped, nothing_fits)
                         }),
                         Some(rctx) => {
-                            let ((items, built_dropped), resolved_value_pos) = if rctx
-                                .leaf
-                                .as_ref()
-                                .is_some_and(|l| l.in_value)
-                            {
-                                let is_bare_key = rctx.leaf.as_ref().is_some_and(|l| {
-                                    l.key.is_empty() && rctx.value_rules.is_empty()
-                                });
-                                if is_bare_key {
-                                    (
-                                        completions_from_rules(
-                                            &rctx.child_rules,
-                                            rs,
-                                            &info_guard,
-                                            &language,
-                                            &modifier_keys_arc,
-                                            &modifier_scopes_arc,
-                                            scope_registry_arc.as_deref(),
-                                            rctx.scope.as_ref().map(|s| s.current()),
-                                            &token,
-                                        ),
-                                        false,
-                                    )
-                                } else {
-                                    let loc_keys = if value_rules_need_loc_keys(&rctx.value_rules) {
+                            // The rules of the value at the cursor, or `None` where a key is due.
+                            let value_rules: Option<Cow<[NewRule]>> = match &rctx.leaf {
+                                Some(leaf) if leaf.in_value => {
+                                    let is_bare_key =
+                                        leaf.key.is_empty() && rctx.value_rules.is_empty();
+                                    (!is_bare_key).then_some(Cow::Borrowed(&rctx.value_rules))
+                                }
+                                _ => value_key_in_line(
+                                    cursor_line,
+                                    pos.character,
+                                    &position_encoding,
+                                )
+                                .map(|key| {
+                                    let index = Some(&*info_guard.type_index);
+                                    let rules =
+                                        value_rules_for_key(rs, index, &rctx.child_rules, &key);
+                                    rules.into_iter().cloned().collect()
+                                }),
+                            };
+                            let scope = rctx.scope.as_ref().map(|s| s.current());
+                            let (items, built_dropped) = match &value_rules {
+                                Some(rules) => {
+                                    let loc_keys = if value_rules_need_loc_keys(rules) {
                                         self.completion_loc_keys(&token)
                                     } else {
                                         Default::default()
                                     };
-                                    (
-                                        value_completions(
-                                            &rctx.value_rules,
-                                            rs,
-                                            &info_guard,
-                                            scope_registry_arc.as_deref(),
-                                            &language,
-                                            ValueCompletionSets {
-                                                modifier_keys: &modifier_keys_arc,
-                                                modifier_scopes: &modifier_scopes_arc,
-                                                loc_keys: &loc_keys,
-                                                constants: &constants(&ast, &info_guard),
-                                            },
-                                            rctx.scope.as_ref().map(|s| s.current()),
-                                            &token,
-                                        ),
-                                        !rctx.value_rules.is_empty(),
-                                    )
-                                }
-                            } else if let Some(key) =
-                                value_key_in_line(cursor_line, pos.character, &position_encoding)
-                            {
-                                let vr: Vec<cwtools_rules::rules_types::NewRule> =
-                                    value_rules_for_key(
-                                        rs,
-                                        Some(&info_guard.type_index),
-                                        &rctx.child_rules,
-                                        &key,
-                                    )
-                                    .into_iter()
-                                    .cloned()
-                                    .collect();
-                                let resolved = !vr.is_empty();
-                                let loc_keys = if value_rules_need_loc_keys(&vr) {
-                                    self.completion_loc_keys(&token)
-                                } else {
-                                    Default::default()
-                                };
-                                (
                                     value_completions(
-                                        &vr,
+                                        rules,
                                         rs,
                                         &info_guard,
                                         scope_registry_arc.as_deref(),
@@ -510,32 +494,37 @@ impl Backend {
                                             loc_keys: &loc_keys,
                                             constants: &constants(&ast, &info_guard),
                                         },
-                                        rctx.scope.as_ref().map(|s| s.current()),
+                                        scope,
                                         &token,
-                                    ),
-                                    resolved,
-                                )
-                            } else {
-                                (
-                                    completions_from_rules(
-                                        &rctx.child_rules,
-                                        rs,
-                                        &info_guard,
-                                        &language,
-                                        &modifier_keys_arc,
-                                        &modifier_scopes_arc,
-                                        scope_registry_arc.as_deref(),
-                                        rctx.scope.as_ref().map(|s| s.current()),
-                                        &token,
-                                    ),
-                                    false,
-                                )
+                                    )
+                                }
+                                None => completions_from_rules(
+                                    &rctx.child_rules,
+                                    rs,
+                                    &info_guard,
+                                    &language,
+                                    &modifier_keys_arc,
+                                    &modifier_scopes_arc,
+                                    scope_registry_arc.as_deref(),
+                                    scope,
+                                    &token,
+                                ),
                             };
-                            Some((items, built_dropped, resolved_value_pos))
+                            let resolved = value_rules.is_some_and(|rules| !rules.is_empty());
+                            Some((items, built_dropped, resolved))
                         }
                     };
+                    let items = items.map(|(mut items, dropped, resolved_value_pos)| {
+                        if !resolved_value_pos {
+                            items.extend(meta_blocks(&ast).field_items());
+                        }
+                        (items, dropped, resolved_value_pos)
+                    });
                     timings.build = t_build.elapsed();
-                    items
+                    items.map(|(mut items, dropped, resolved)| {
+                        items.extend(gui_items);
+                        (items, dropped, resolved || gui_block.is_some())
+                    })
                 }
                 _ => None,
             };
@@ -921,6 +910,25 @@ mod tests {
         }
     }
 
+    /// A HOI4 backend for the ideas in `folder`, with `rules`.
+    fn idea_backend(folder: &Path, rules: &str) -> Backend {
+        let ws_uri = Url::from_file_path(folder)
+            .expect("workspace url")
+            .to_string();
+        let backend = crate::testing::test_backend();
+        {
+            let mut config = backend.state.config.write();
+            config.workspace_prefix = Some(crate::paths::workspace_prefix_of(&ws_uri));
+            config.language = "hoi4".into();
+        }
+        let table = StringTable::new();
+        let parsed = parse_string(rules, &table);
+        assert!(parsed.errors.is_empty(), "rules fixture must parse");
+        let rules = cwtools_rules::rules_converter::ast_to_ruleset(&parsed, &table);
+        backend.state.rules.write().ruleset = Some(Arc::new(rules));
+        backend
+    }
+
     /// The lines that the completions at the `|` in `line` leave behind, sorted.
     fn completed_lines(backend: &Backend, folder: &Path, line: &str) -> Vec<String> {
         let doc_url = Url::from_file_path(folder.join("common/ideas/names.txt")).expect("url");
@@ -957,26 +965,22 @@ mod tests {
     #[test]
     fn a_name_completes_from_its_scope_namespace_or_folder() {
         let tmp = tempfile::TempDir::new().expect("tmpdir");
-        let ws_uri = Url::from_file_path(tmp.path())
-            .expect("workspace url")
-            .to_string();
-        let backend = crate::testing::test_backend();
-        backend.state.config.write().workspace_prefix =
-            Some(crate::paths::workspace_prefix_of(&ws_uri));
-        let rules_text = "types = {\n\ttype[idea] = {\n\t\tpath = \"common/ideas\"\n\t}\n}\n\
-            idea = {\n\
-            \tfire = value[event_id]\n\
-            \tname = localisation\n\
-            \tpicture = filepath\n\
-            \tamount = variable_field\n\
-            \tcheck = {\n\t\tvalue[variable] = int\n\t}\n\
-            }\n";
-        let table = StringTable::new();
-        let parsed = parse_string(rules_text, &table);
-        assert!(parsed.errors.is_empty(), "rules fixture must parse");
-        backend.state.rules.write().ruleset = Some(Arc::new(
-            cwtools_rules::rules_converter::ast_to_ruleset(&parsed, &table),
-        ));
+        let rules = "types = { type[idea] = { path = \"common/ideas\" } }
+            links = {
+                owner = { output_scope = country }
+                var = { prefix = var: from_data = yes data_source = value[variable] }
+            }
+            alias[effect:scope_field] = { alias_name[effect] = alias_match_left[effect] }
+            idea = {
+                fire = value[event_id]
+                name = localisation
+                picture = filepath
+                amount = variable_field
+                check = { value[variable] = int }
+                target = scope_field
+                effect = { alias_name[effect] = alias_match_left[effect] }
+            }";
+        let backend = idea_backend(tmp.path(), rules);
         let names = |names: [&str; 3]| names.map(String::from).to_vec();
         {
             let mut info = backend.state.info_service.write();
@@ -986,7 +990,7 @@ mod tests {
                 "file:///e.txt",
                 HashMap::from([("event_id".into(), events)]),
             );
-            let pictures = names(["gfx/flags/big one.dds", "gfx/flags/bigger.dds", "gfx/x.dds"]);
+            let pictures = names(["gfx/Flags/big one.dds", "gfx/Flags/Bigger.dds", "gfx/x.dds"]);
             index.file_index.add_paths(pictures);
             let variables = names(["ROOT.treasury", "global.treasury", "GER_two-plus-four"]);
             info.variable_counts = variables.into_iter().map(|name| (name, 1)).collect();
@@ -1008,12 +1012,22 @@ mod tests {
             ("amount = global.tr|", &["amount = global.treasury"]),
             ("amount = GER_two-pl|", &["amount = GER_two-plus-four"]),
             (
-                "picture = \"gfx/flags/big o|\"",
-                &["picture = \"gfx/flags/big one.dds\""],
+                "picture = \"gfx/Flags/big o|\"",
+                &["picture = \"gfx/Flags/big one.dds\""],
+            ),
+            (
+                "picture = \"GFX/flags/bigg|\"",
+                &["picture = \"gfx/Flags/Bigger.dds\""],
             ),
             (
                 "check = { FRA.trea| > 5 }",
                 &["check = { FRA.treasury > 5 }"],
+            ),
+            ("target = ROOT.ow|", &["target = ROOT.owner"]),
+            ("target = var:ROOT.trea|", &["target = var:ROOT.treasury"]),
+            (
+                "effect = { ROOT.ow| }",
+                &["effect = { ROOT.owner = {\n\t$0\n} }"],
             ),
             ("amount = 0.|", &[]),
         ] {
@@ -1026,6 +1040,72 @@ mod tests {
             keys.iter().all(|line| line.matches('=').count() == 1),
             "{keys:?}"
         );
+    }
+
+    #[test]
+    fn the_name_in_front_of_an_at_sign_decides_what_follows_it() {
+        let tmp = tempfile::TempDir::new().expect("tmpdir");
+        let rules = "types = { type[idea] = { path = \"common/ideas\" } }
+            enums = {
+                enum[tag] = { FRA GER }
+                enum[resource] = { oil steel }
+                enum[modifier] = {
+                    <idea>_cost_factor
+                    stability
+                }
+            }
+            links = {
+                owner = { output_scope = country }
+                tag = { output_scope = country from_data = yes data_source = enum[tag] }
+                var = { prefix = var: from_data = yes data_source = value[variable] }
+            }
+            values = {
+                value[variable] = {
+                    resource_made@enum[resource]
+                    opinion@scope[country]
+                    opinion@enum[tag]
+                    modifier@enum[modifier]
+                    popularity@ruling_party
+                }
+            }
+            idea = {
+                amount = variable_field
+                check = { value[variable] = int }
+                flag = value_set[flag]
+            }";
+        let backend = idea_backend(tmp.path(), rules);
+        {
+            let mut info = backend.state.info_service.write();
+            info.variable_counts.insert("host".into(), 1);
+            let idea = parse_string("ideas = { }", &backend.state.string_table);
+            let rules = backend.state.rules.read().ruleset.clone().expect("rules");
+            let (uri, path) = ("file:///ideas.txt", "common/ideas/ideas.txt");
+            info.index_file_with_path(uri, &idea, &backend.state.string_table, &rules, path);
+        }
+        let words = ["FROM", "PREV", "ROOT", "THIS", "owner"];
+        for (line, want) in [
+            ("amount = ROOT.resource_made@st|", &["steel"][..]),
+            ("check = { resource_made@| > 5 }", &["oil", "steel"]),
+            ("amount = popularity@|", &["ruling_party"]),
+            ("amount = modifier@|", &["ideas_cost_factor", "stability"]),
+            (
+                "amount = opinion@R|",
+                &["FRA", "FROM", "GER", "PREV", "ROOT", "owner"],
+            ),
+            // The name in a variable, and a variable or flag of the mod.
+            ("amount = popularity@var:h|", &["var:host"]),
+            ("amount = host@|", &words),
+            ("flag = my_flag@|", &words),
+            ("flag = my_flag@ROOT.ow|", &["owner"]),
+        ] {
+            let (before, after) = line.split_once('|').expect("a cursor");
+            let start = before.rfind(['@', '.']).map_or(0, |at| at + 1);
+            let want: Vec<String> = want
+                .iter()
+                .map(|name| format!("{}{name}{after}", &before[..start]))
+                .collect();
+            assert_eq!(completed_lines(&backend, tmp.path(), line), want, "{line}");
+        }
     }
 
     #[test]
@@ -1064,15 +1144,18 @@ mod tests {
             completed_lines(&backend, tmp.path(), &format!("@cap = 5 {line}"))
         };
 
-        for key in ["cost", "factor", "share", "amount"] {
+        for key in ["cost", "factor", "share"] {
             for typed in ["", "@", "@c", "ca"] {
                 let line = format!("{key} = {typed}|");
                 let want = [format!("@cap = 5 {key} = @cap")];
                 assert_eq!(complete("hoi4", &line), want, "{line}");
             }
         }
-        let weight = complete("hoi4", "weight = |");
-        assert!(weight.contains(&"@cap = 5 weight = @cap".to_string()));
+        // Scopes fit there too.
+        for key in ["amount", "weight"] {
+            let offered = complete("hoi4", &format!("{key} = |"));
+            assert!(offered.contains(&format!("@cap = 5 {key} = @cap")));
+        }
         assert_eq!(
             complete("hoi4", "active = |"),
             ["@cap = 5 active = no", "@cap = 5 active = yes"]

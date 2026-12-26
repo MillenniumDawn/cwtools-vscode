@@ -1,5 +1,4 @@
 use cwtools_error_codes as error_codes;
-use cwtools_game::constants::Game;
 use cwtools_game::scope_engine::ScopeContext;
 use cwtools_parser::ast::{Child, SourcePos};
 use cwtools_rules::rules_types::*;
@@ -220,9 +219,10 @@ pub(crate) fn merged_rules_for_type<'a>(
         .iter()
         .any(|(rt, _)| matches!(rt, RuleType::SubtypeRule { .. }));
     let active_subtype_names: FxHashSet<&str> = matched_subtype_names.iter().copied().collect();
-    // Flattening loses a nested subtype's condition, so an inactive value_set would take any name.
-    let inactive = |rule: &RuleType| {
-        ctx.game == Some(Game::Hoi4) && is_inactive_value_set(rule, type_def, &active_subtype_names)
+    let nested = NestedSubtypes {
+        ctx,
+        type_def,
+        active: &active_subtype_names,
     };
 
     let merged = if inner_has_subtype_rules {
@@ -244,12 +244,13 @@ pub(crate) fn merged_rules_for_type<'a>(
                             let is_active = active_subtype_names.contains(name.as_str());
                             let should_include = if *positive { is_active } else { !is_active };
                             if should_include {
-                                merged.extend(subtype_rules.iter().map(zero_min));
+                                merged.extend(nested.applied(name, *positive, subtype_rules));
                             }
                         }
-                        _ => merged.push(without_nested(rule, inactive)),
+                        _ => merged.push(rule.clone()),
                     }
                 }
+                nested.resolve(&mut merged);
                 merged
             },
         );
@@ -258,7 +259,7 @@ pub(crate) fn merged_rules_for_type<'a>(
         let extra_rules_needed = matched_subtype_indices
             .iter()
             .any(|&index| !type_def.subtypes[index].rules.is_empty())
-            || inner_rules.iter().any(|(rule, _)| nests(rule, inactive));
+            || ctx.ruleset.has_subtype_rules(inner_rules);
         if extra_rules_needed {
             let merged = memoized_merge(
                 ctx,
@@ -267,13 +268,11 @@ pub(crate) fn merged_rules_for_type<'a>(
                 &matched_subtype_indices,
                 false,
                 || {
-                    let mut merged: Vec<_> = inner_rules
-                        .iter()
-                        .map(|rule| without_nested(rule, inactive))
-                        .collect();
+                    let mut merged = inner_rules.to_vec();
                     for &index in &matched_subtype_indices {
                         merged.extend(type_def.subtypes[index].rules.iter().map(zero_min));
                     }
+                    nested.resolve(&mut merged);
                     merged
                 },
             );
@@ -306,13 +305,8 @@ fn memoized_merge(
     }
 
     let merged: Arc<[(RuleType, Options)]> = Arc::from(build());
+    index_built_body(ctx, &merged);
     let mut memo = ctx.subtype_merge_memo.borrow_mut();
-    if merged.len() > RULE_BODY_INDEX_MIN_RULES {
-        memo.indexes.insert(
-            (merged.as_ptr() as usize, merged.len()),
-            Arc::new(RuleBodyCandidateIndex::from_rules(&merged)),
-        );
-    }
     memo.entries.insert(key, Arc::clone(&merged));
     merged
 }
@@ -361,52 +355,85 @@ fn all_subtype_rules_union(
     v
 }
 
-/// Whether `rule` is a nested `subtype[...]` list of `value_set[...]` names that does not apply:
-/// `type_def` declares the subtype and `active` says the instance is not it.
-fn is_inactive_value_set(
-    rule: &RuleType,
-    type_def: &TypeDefinition,
-    active: &FxHashSet<&str>,
-) -> bool {
-    let RuleType::SubtypeRule {
-        name,
-        positive,
-        rules,
-    } = rule
-    else {
-        return false;
-    };
-    *positive != active.contains(name.as_str())
-        && type_def.subtypes.iter().any(|s| s.name == *name)
-        && rules.iter().all(|(rule, _)| {
-            matches!(
-                rule,
-                RuleType::LeafValueRule {
-                    right: NewField::VariableSetField(_)
+/// The `subtype[...]` rules inside the blocks of a type, such as the `option` of an HOI4 event, for
+/// an instance with the `active` subtypes.
+struct NestedSubtypes<'a> {
+    ctx: &'a ValidationCtx<'a>,
+    type_def: &'a TypeDefinition,
+    active: &'a FxHashSet<&'a str>,
+}
+
+impl NestedSubtypes<'_> {
+    /// Keeps only the nested rules that apply. `subtype[...]` rules of another type stay.
+    fn resolve(&self, rules: &mut [NewRule]) {
+        for (rule, _) in rules {
+            let (RuleType::NodeRule { rules: body, .. }
+            | RuleType::ValueClauseRule { rules: body }) = rule
+            else {
+                continue;
+            };
+            if self.ctx.ruleset.has_subtype_rules(body) {
+                let mut resolved = Vec::with_capacity(body.len());
+                self.extend(&mut resolved, body);
+                // No rule at all would report everything in the block.
+                if resolved.is_empty() {
+                    continue;
                 }
-            )
+                self.resolve(&mut resolved);
+                *body = resolved.into();
+                index_built_body(self.ctx, body);
+            }
+        }
+    }
+
+    fn extend(&self, resolved: &mut Vec<NewRule>, body: &[NewRule]) {
+        for rule in body {
+            match &rule.0 {
+                RuleType::SubtypeRule {
+                    name,
+                    positive,
+                    rules,
+                } if self.type_def.subtypes.iter().any(|s| s.name == *name) => {
+                    if *positive == self.active.contains(name.as_str()) {
+                        let rules: Vec<_> = self.applied(name, *positive, rules).collect();
+                        self.extend(resolved, &rules);
+                    }
+                }
+                _ => resolved.push(rule.clone()),
+            }
+        }
+    }
+
+    /// The rules of a `subtype[...]` block that applies. Many of these blocks leave the cardinality
+    /// out on fields the game does not need, so only an explicit one makes a field required.
+    fn applied<'r>(
+        &self,
+        name: &str,
+        positive: bool,
+        rules: &'r [NewRule],
+    ) -> impl Iterator<Item = NewRule> + use<'r> {
+        // One form of a subtype may do without the field, as a character with its
+        // `country_leader` in an `instance` does.
+        let forms = self.type_def.subtypes.iter().filter(|s| s.name == name);
+        let may_require = !positive || forms.count() < 2;
+        rules.iter().map(move |rule| {
+            if may_require && rule.1.explicit_cardinality {
+                rule.clone()
+            } else {
+                zero_min(rule)
+            }
         })
+    }
 }
 
-/// Whether `rule` is a block with a direct child `pick` chooses.
-fn nests(rule: &RuleType, pick: impl Fn(&RuleType) -> bool) -> bool {
-    matches!(rule, RuleType::NodeRule { rules, .. } if rules.iter().any(|(rule, _)| pick(rule)))
-}
-
-/// `rule` without the direct children `pick` chooses.
-fn without_nested((rule, opts): &NewRule, pick: impl Fn(&RuleType) -> bool) -> NewRule {
-    let rule = match rule {
-        RuleType::NodeRule { left, rules } if nests(rule, &pick) => RuleType::NodeRule {
-            left: left.clone(),
-            rules: rules
-                .iter()
-                .filter(|(rule, _)| !pick(rule))
-                .cloned()
-                .collect(),
-        },
-        _ => rule.clone(),
-    };
-    (rule, opts.clone())
+/// Stores the candidate index of a wide body that a memo entry holds.
+fn index_built_body(ctx: &ValidationCtx, body: &RuleBody) {
+    if body.len() > RULE_BODY_INDEX_MIN_RULES {
+        let index = Arc::new(RuleBodyCandidateIndex::from_rules(body));
+        let identity = (body.as_ptr() as usize, body.len());
+        let mut memo = ctx.subtype_merge_memo.borrow_mut();
+        memo.indexes.insert(identity, index);
+    }
 }
 
 fn zero_min((rt, opts): &(RuleType, Options)) -> (RuleType, Options) {
@@ -539,6 +566,7 @@ mod tests {
             scope_checks: false,
             var_checks: false,
             loop_vars: RefCell::new(Vec::new()),
+            in_meta_text: Default::default(),
             alias_branch_budget: &alias_branch_budget,
             inline_script_expansion_budget: &inline_script_expansion_budget,
             inline_stack: &inline_stack,
@@ -561,16 +589,15 @@ mod tests {
         assert!(names(first.0.as_ref()).contains(&"alpha_value"));
         assert!(names(first.0.as_ref()).contains(&"fallback"));
         assert!(!names(first.0.as_ref()).contains(&"beta_value"));
-        assert_eq!(
-            first
-                .0
-                .as_ref()
-                .iter()
-                .find(|(rule, _)| matches!(rule, RuleType::LeafRule { left: NewField::SpecificField(key), .. } if key == "alpha_value"))
-                .map(|(_, options)| options.min),
-            Some(0),
-            "merged subtype rules retain the min=0 transformation"
-        );
+        let min = |name: &str| {
+            let rules = first.0.as_ref().iter();
+            let mut found = rules.filter(|(rule, _)| {
+                matches!(rule, RuleType::LeafRule { left: NewField::SpecificField(key), .. } if key == name)
+            });
+            found.next().map(|(_, options)| options.min)
+        };
+        assert_eq!(min("alpha_value"), Some(2), "an explicit cardinality stays");
+        assert_eq!(min("fallback"), Some(0), "without one it is optional");
 
         let repeated = merged_rules_for_type(&ctx, foo, alpha_children, foo_inner, None, false);
         assert!(Arc::ptr_eq(

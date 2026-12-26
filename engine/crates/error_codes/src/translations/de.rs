@@ -148,7 +148,7 @@ pub(crate) static TEMPLATES: &[(&str, &str)] = &[
         "CW266",
         "Lokalisierungsschlüssel {} nutzt den Befehl {}, den es im Datentyp {} nicht gibt.",
     ),
-    ("CW267", "Erwartet wurde ein Wert vom Typ {}, gefunden {}"),
+    ("CW267", "Erwartet: {}, gefunden: {}"),
     (
         "CW268",
         "Lokalisierungsschlüssel {} beginnt und endet nicht mit doppelten Anführungszeichen",

@@ -81,6 +81,14 @@ impl NamedValueIndex {
             .is_some_and(|m| m.contains_key(value))
     }
 
+    /// The names that have the value `value`.
+    pub fn names_with(&self, value: &str) -> impl Iterator<Item = &str> {
+        self.by_name
+            .iter()
+            .filter(move |(_, vals)| vals.contains_key(value))
+            .map(|(name, _)| name.as_ref())
+    }
+
     /// The files whose content gave `name` the value `value`, in any case, sorted.
     pub fn files_with(&self, name: &str, value: &str) -> Vec<&str> {
         let mut files: Vec<&str> = self
@@ -275,9 +283,19 @@ fn push_param_names(text: &str, out: &mut Vec<String>) {
 
 /// The name that `raw` sets or reads in the value set `ns`: the part before an `@`, and of an
 /// array neither its index nor the scope that holds it. A `global.` stays, because every
-/// reader writes it too.
+/// reader writes it too. The flag `my_flag@ROOT` is `my_flag@`, and one whose `@` the game
+/// leaves alone keeps all of its text.
 pub fn member_name<'a>(ns: &str, raw: &'a str) -> &'a str {
-    let name = unquote(raw).split('@').next().unwrap_or_default();
+    let raw = unquote(raw);
+    let (name, target) = raw.split_once('@').unwrap_or((raw, ""));
+    let is_date = target.starts_with(|c: char| c.is_ascii_digit());
+    if ns.ends_with("_flag") && !is_date {
+        return if target.is_empty() || stays_in_flag(target) {
+            raw
+        } else {
+            &raw[..=name.len()]
+        };
+    }
     if ns != "array" {
         return name;
     }
@@ -292,11 +310,56 @@ pub fn member_name<'a>(ns: &str, raw: &'a str) -> &'a str {
     }
 }
 
+/// Whether HOI4 keeps the `target` of `my_flag@target` as text. It replaces a scope that ends the
+/// name, but neither a tag, as in `my_flag@GER`, nor a scope in the middle, as in
+/// `my_flag@ROOT_done`.
+fn stays_in_flag(target: &str) -> bool {
+    let (word, rest) = target.split_at(target.find('_').unwrap_or(target.len()));
+    let is_capital_or_digit = |b: u8| b.is_ascii_uppercase() || b.is_ascii_digit();
+    let is_tag = word.len() == 3 && word.bytes().all(is_capital_or_digit);
+    let is_scope = ["ROOT", "THIS", "FROM", "PREV"]
+        .iter()
+        .any(|scope| word.eq_ignore_ascii_case(scope));
+    is_tag || (is_scope && !rest.is_empty())
+}
+
 pub(crate) fn push_member(out: &mut HashMap<String, Vec<String>>, ns: String, raw: &str) {
     let name = member_name(&ns, raw);
     if !name.is_empty() {
         let name = name.to_string();
         out.entry(ns).or_default().push(name);
+    }
+}
+
+/// Whether `leaf` is a HOI4 `meta_effect`, whose `text` runs with parameters filled in.
+pub(crate) fn is_meta_effect(leaf: &Leaf, table: &StringTable) -> bool {
+    table.with_string(leaf.key.lower, |key| key == "meta_effect") == Some(true)
+}
+
+/// Fills the parameters of a `meta_effect` into the names that its `text` adds to `sets`: with
+/// `TAG = "[ROOT.GetTag]"`, `[TAG]_REB` is `[ROOT.GetTag]_REB`. The game reads a word without
+/// quotes as a variable, so `[YEAR]` can be anything with `YEAR = my_variable`.
+pub(crate) fn fill_parameters(
+    meta_effect: &[Child],
+    arena: &Arena,
+    table: &StringTable,
+    sets: &mut HashMap<String, Vec<String>>,
+) {
+    for child in meta_effect {
+        let Child::Leaf(idx) = child else { continue };
+        let leaf = &arena.leaves[*idx as usize];
+        if !matches!(leaf.value, Value::QString(_) | Value::Int(_)) {
+            continue;
+        }
+        let key = table.get_string(leaf.key.normal).unwrap_or_default();
+        let (parameter, value) = (format!("[{key}]"), leaf_value_string(&leaf.value, table));
+        for (set, names) in &mut *sets {
+            for name in names.iter_mut().filter(|name| name.contains(&parameter)) {
+                // The value may have a scope, as in `FLAG = "my_flag@ROOT"`.
+                let filled = name.replace(&parameter, unquote(&value));
+                *name = member_name(set, &filled).to_string();
+            }
+        }
     }
 }
 
@@ -822,6 +885,56 @@ alias[effect:set_country_flag] = {
         assert!(vals.contains(&"simple_flag".to_string()), "got {:?}", vals);
         assert!(vals.contains(&"stamped_flag".to_string()));
         assert!(vals.contains(&"block_flag".to_string()));
+    }
+
+    #[test]
+    fn the_parameters_of_a_meta_effect_are_filled_into_its_names() {
+        let table = StringTable::new();
+        let rs = ruleset_from(
+            "alias[effect:set_cosmetic_tag] = value_set[cosmetic_tag]\n\
+             alias[effect:set_country_flag] = value_set[country_flag]\n\
+             alias[effect:add_to_array] = { value_set[array] = scalar }\n",
+            &table,
+        );
+        let file = parse_string(
+            r#"my_effect = {
+    meta_effect = {
+        text = {
+            if = {
+                limit = { always = yes }
+                set_cosmetic_tag = [TAG]_[KIND]_[LEVEL]
+            }
+            set_cosmetic_tag = [OTHER]_REB
+            set_cosmetic_tag = union_[YEAR]
+            set_country_flag = [FLAG]
+            add_to_array = { [ARRAY] = THIS }
+            meta_effect = { text = { set_cosmetic_tag = EFS_[TAG] } TAG = "GER" }
+        }
+        TAG = "[ROOT.GetTag]"
+        KIND = "AUTH"
+        LEVEL = 2
+        YEAR = election_year
+        FLAG = "my_flag@ROOT"
+        ARRAY = "ROOT.my_array"
+    }
+}"#,
+            &table,
+        );
+        let got = crate::collect_variables_and_value_sets(&file, &rs, &table, None).value_sets;
+        let mut names = got["cosmetic_tag"].clone();
+        names.sort_unstable();
+        assert_eq!(
+            names,
+            [
+                "EFS_GER",
+                "[OTHER]_REB",
+                "[ROOT.GetTag]_AUTH_2",
+                "union_[YEAR]"
+            ]
+        );
+        // Only a flag keeps its `@`, which stands for any scope.
+        assert_eq!(got["country_flag"], ["my_flag@"]);
+        assert_eq!(got["array"], ["my_array"]);
     }
 
     #[test]

@@ -1,4 +1,5 @@
-//! Rename for type instances and localisation keys, across open and closed files.
+//! Rename for type instances, localisation keys and names that script sets, across open and
+//! closed files.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -23,7 +24,7 @@ use super::{
 };
 use crate::navigation::helpers::{REQUEST_FAILED, TokenCase, loc_ref_key_cols_in_line, loc_root};
 
-struct RenameRequestSnapshot {
+pub(super) struct RenameRequestSnapshot {
     generation: u64,
     open_documents: HashMap<String, (i32, Option<u64>)>,
 }
@@ -87,7 +88,7 @@ fn probe_hash(token: &str) -> u32 {
     })
 }
 
-fn rename_error(message: impl Into<String>) -> tower_lsp::jsonrpc::Error {
+pub(super) fn rename_error(message: impl Into<String>) -> tower_lsp::jsonrpc::Error {
     tower_lsp::jsonrpc::Error {
         code: tower_lsp::jsonrpc::ErrorCode::ServerError(REQUEST_FAILED),
         message: format!("Rename cancelled: {}", message.into()).into(),
@@ -387,6 +388,9 @@ impl Backend {
     ) -> Result<Option<PrepareRenameResponse>> {
         let uri = params.text_document.uri.to_string();
         let pos = params.position;
+        if let Some(name) = tokio::task::block_in_place(|| self.meta_name_at(&uri, pos)) {
+            return Ok(Some(PrepareRenameResponse::Range(name.here)));
+        }
         let ws_prefix = self.state.config.read().workspace_prefix.clone();
         let logical_path = logical_path_from_uri(&uri, &ws_prefix);
 
@@ -407,6 +411,12 @@ impl Backend {
         });
         if let Some(range) = variable_range {
             return Ok(Some(PrepareRenameResponse::Range(range)));
+        }
+
+        if let Some(name) = self.set_name_to_rename(&uri, pos, &logical_path).await?
+            && let Some(lines) = &lines
+        {
+            return Ok(name.range_at(lines, pos).map(PrepareRenameResponse::Range));
         }
 
         if let Some(key_lower) = self
@@ -702,10 +712,10 @@ impl Backend {
                     }
                     continue;
                 };
-                let line0 = (entry.position.line.saturating_sub(1)) as u32;
+                let line0 = entry.line.saturating_sub(1);
                 let line_text = lines.line(line0);
                 let col = line_text
-                    .find(&entry.key)
+                    .find(entry.key.as_str())
                     .map(|b| line_text[..b].chars().count() as u32)
                     .unwrap_or(0);
                 edits.push(TextEdit {
@@ -1115,7 +1125,7 @@ impl Backend {
     /// The refusal for the first URI in `by_uri` a generated edit may not write to, if any. A
     /// rename can reach a base-game definition (#160), so one refused target cancels it all;
     /// an edit touching only the request's own document is exempt (it works in `untitled:`).
-    fn first_refused_edit_target(
+    pub(super) fn first_refused_edit_target(
         &self,
         by_uri: &[(String, Vec<TextEdit>)],
         own_uri: &str,
@@ -1146,7 +1156,7 @@ impl Backend {
         }
     }
 
-    fn build_workspace_edit(
+    pub(super) fn build_workspace_edit(
         &self,
         by_uri: Vec<(String, Vec<TextEdit>)>,
         snapshot: &RenameRequestSnapshot,
@@ -1217,6 +1227,10 @@ impl Backend {
         let uri = params.text_document_position.text_document.uri.to_string();
         let pos = params.text_document_position.position;
         let new_name = params.new_name.clone();
+        if let Some(name) = tokio::task::block_in_place(|| self.meta_name_at(&uri, pos)) {
+            let edits = name.renamed(&new_name).map_err(rename_error)?;
+            return (self.build_workspace_edit(vec![(uri, edits)], &snapshot)).map(Some);
+        }
         let ws_prefix = self.state.config.read().workspace_prefix.clone();
         let logical_path = logical_path_from_uri(&uri, &ws_prefix);
 
@@ -1230,6 +1244,10 @@ impl Backend {
         {
             validate_replacement_name(&new_name, RenameNameKind::Constant)?;
             return self.rename_at_var(&uri, lines, &name, &new_name, &snapshot);
+        }
+
+        if let Some(name) = self.set_name_to_rename(&uri, pos, &logical_path).await? {
+            return self.rename_set_name(&uri, name, &new_name, &snapshot).await;
         }
 
         if let Some(key_lower) = self

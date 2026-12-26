@@ -1,4 +1,7 @@
+use crate::loc_string::JominiCommand;
+use crate::shared_text::TextSlice;
 use std::fmt;
+use std::num::NonZeroU32;
 use std::sync::Arc;
 
 /// Supported languages across all games.
@@ -84,44 +87,66 @@ pub(crate) fn key_to_language(prefix: &str) -> Option<Lang> {
     }
 }
 
-/// A localized entry.
+/// A localized entry. A mod can have millions, so what few of them need is kept apart.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LocEntry {
-    pub key: String,
-    pub value: Option<u32>,
-    pub desc: String,
-    pub position: Position,
-    /// 0-based char column where `desc` starts on its line. `position.column` is
-    /// always 1 (line anchor); this locates the value for a span-precise fix
+    pub key: TextSlice,
+    pub desc: TextSlice,
+    /// 1-based line.
+    pub line: u32,
+    /// 0-based char column where `desc` starts on its line, for a span-precise fix
     /// (CW268 quote-wrapping). See `yaml_parser::parse_entry`.
-    pub desc_column: usize,
-    pub error_range: Option<Position>,
-    // Parsed elements (lazy, computed on demand)
+    pub desc_column: u32,
+    /// 1-based column of the first character that a value may not hold (CW275).
+    pub invalid_char_column: Option<NonZeroU32>,
+    /// `None` for a value of plain text, as most are.
+    pub(crate) elements: Option<Arc<LocElements>>,
+}
+
+impl LocEntry {
+    pub fn elements(&self) -> &LocElements {
+        static PLAIN_TEXT: LocElements = LocElements {
+            refs: Vec::new(),
+            commands: Vec::new(),
+            jomini_commands: Vec::new(),
+        };
+        self.elements.as_deref().unwrap_or(&PLAIN_TEXT)
+    }
+}
+
+/// What a value holds besides plain text. The index shares it with the entry.
+#[derive(Debug, PartialEq)]
+pub struct LocElements {
     pub refs: Vec<String>,
     pub commands: Vec<String>,
     /// Each inner Vec is one `[...]` bracket's command chain.
     /// `[overlord.owner.GetName]` → `vec![vec!["overlord", "owner", "GetName"]]`.
     /// Multiple brackets produce multiple inner Vecs.
-    pub jomini_commands: Vec<Vec<crate::loc_string::JominiCommand>>,
+    pub jomini_commands: Vec<Vec<JominiCommand>>,
 }
 
-/// Position in a source file.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Position {
-    /// Shared file path. One `Arc` allocation per file; every entry in the
-    /// file holds a cheap clone of the same pointer.
-    pub stream_name: Arc<str>,
-    pub line: usize,
-    pub column: usize,
-}
-
-impl Position {
-    pub fn new(stream_name: Arc<str>, line: usize, column: usize) -> Self {
-        Self {
-            stream_name,
-            line,
-            column,
+impl LocElements {
+    /// `None` when there is nothing to keep.
+    pub(crate) fn new(
+        mut refs: Vec<String>,
+        mut commands: Vec<String>,
+        mut jomini_commands: Vec<Vec<JominiCommand>>,
+    ) -> Option<Arc<Self>> {
+        if refs.is_empty() && commands.is_empty() && jomini_commands.is_empty() {
+            return None;
         }
+        refs.shrink_to_fit();
+        commands.shrink_to_fit();
+        jomini_commands.shrink_to_fit();
+        Some(Arc::new(Self {
+            refs,
+            commands,
+            jomini_commands,
+        }))
+    }
+
+    pub(crate) fn has_commands(&self) -> bool {
+        !self.commands.is_empty() || !self.jomini_commands.is_empty()
     }
 }
 
@@ -164,6 +189,12 @@ pub struct LocFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// All languages of Millennium Dawn are 2.5 million entries, so 8 bytes are 20 MB.
+    #[test]
+    fn an_entry_stays_small() {
+        assert!(std::mem::size_of::<LocEntry>() <= 56);
+    }
 
     #[test]
     fn test_key_to_language_default() {

@@ -93,6 +93,13 @@ pub(crate) fn validate_localisation_field(
     });
 }
 
+/// Whether a localisation file has `key`, or `None` when no localisation is loaded.
+pub(crate) fn loc_key_exists(ctx: &ValidationCtx, key: &str) -> Option<bool> {
+    let index = ctx.loc_index?;
+    let key = key.to_lowercase();
+    Some(index.exists_any(&key) || ctx.extra_loc_keys.is_some_and(|extra| extra.contains(&key)))
+}
+
 struct LocKeyOpts {
     was_quoted: bool,
     synced: bool,
@@ -185,7 +192,7 @@ fn check_loc_key(
         push_missing(errors, "any language");
     }
 
-    if exists && let Some(entry) = idx.entry(key_lower) {
+    if exists && let Some(value) = idx.commands(key_lower) {
         let initial = scope_context
             .map(|c| c.current())
             .unwrap_or(cwtools_game::scope_engine::SCOPE_ANY);
@@ -218,7 +225,7 @@ fn check_loc_key(
             scripted_guis: has_scripted_gui.then_some(gui_lookup),
             ..Default::default()
         };
-        for diag in cwtools_localization::validate_loc_commands(entry, initial, &data) {
+        for diag in cwtools_localization::validate_loc_commands(value, initial, &data) {
             push_loc_command_diagnostic(
                 &diag,
                 key_raw,

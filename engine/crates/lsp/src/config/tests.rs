@@ -30,7 +30,7 @@ async fn final_root_cleanup_removes_every_shadowing_loc_file_but_keeps_fallbacks
             Lang::English,
             "second".into(),
         );
-        text.insert_fallback(&key, Lang::English, "base");
+        text.insert_fallback(&key, Lang::English, "base".into());
     }
     {
         let mut locations = backend.state.loc_locations.write();
@@ -95,7 +95,7 @@ fn file_index_over_budget(
     _: &[std::path::PathBuf],
     _: &[String],
     _: &[String],
-    _: &[String],
+    _: Option<&[String]>,
     _: Option<&cwtools_file_manager::file_manager::LayerShadow>,
 ) -> std::result::Result<cwtools_info::FileIndex, cwtools_file_manager::file_manager::FileError> {
     Err(cwtools_file_manager::file_manager::FileError::FileCountBudget("budget-exceeded".into()))
@@ -434,6 +434,34 @@ async fn empty_rules_replace_previous_rules_but_io_failure_retains_them() {
             .types
             .is_empty(),
         "an acquisition failure must retain the last good rules"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_downloaded_rules_file_that_cannot_be_read_is_shown() {
+    let backend = test_backend();
+    let rules = tempfile::tempdir().unwrap();
+    std::fs::write(rules.path().join("types.cwt"), "types = { }\n").unwrap();
+    {
+        let mut config = backend.state.config.write();
+        config.rules_dir = Some(rules.path().to_path_buf());
+        config.rules_managed = true;
+    }
+    let budget = cwtools_file_manager::file_manager::ScanBudget {
+        max_file_size: 1,
+        ..Default::default()
+    };
+    assert!(
+        !backend
+            .load_rules_config_with_budget(rules.path(), budget)
+            .await
+    );
+    assert_eq!(backend.state.deferred_rule_diagnostics.lock().len(), 1);
+    let messages = backend.state.deferred_rules_messages.lock();
+    assert!(
+        messages
+            .iter()
+            .any(|message| matches!(message, crate::DeferredRulesMessage::Toast(_)))
     );
 }
 
