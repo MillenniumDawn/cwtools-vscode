@@ -366,12 +366,7 @@ impl<'a> Walk<'a, '_> {
         if self.keys.counting.contains(&block.key_lower) {
             return;
         }
-        let code = &error_codes::CW303_CONTRADICTION;
         let is_or = block.key_lower == self.keys.or;
-        if is_or && let Some((trigger, range)) = self.temp_write(block.children) {
-            let problem = format!("'{trigger}' counts as true, so this OR always is");
-            return self.report(code, &problem, range, None);
-        }
         let Some([(first, one), (second, other)]) = self.opposites(block.children, is_or) else {
             return;
         };
@@ -385,7 +380,7 @@ impl<'a> Walk<'a, '_> {
         let when = if is_or { "always" } else { "never" };
         let problem = format!("Together with the condition on line {line}, this is {when} true");
         self.report(
-            code,
+            &error_codes::CW303_CONTRADICTION,
             &problem,
             second.pos,
             Some(("this condition", first.pos)),
@@ -396,19 +391,6 @@ impl<'a> Walk<'a, '_> {
         let name = self.logic.table.get_string(leaf.key.normal);
         name.is_some_and(|name| {
             !alias_overloads(self.ruleset, self.logic.index, "trigger", &name).is_empty()
-        })
-    }
-
-    /// The first trigger that writes a temporary variable. It never says no.
-    fn temp_write(&self, triggers: &[Child]) -> Option<(String, SourceRange)> {
-        let writes = |name: &str| {
-            (name.contains("_temp_variable") || name.ends_with("_temp_array"))
-                .then(|| name.to_string())
-        };
-        triggers.iter().find_map(|child| {
-            let leaf = self.leaf(child)?;
-            let name = self.logic.table.with_string(leaf.key.lower, writes)??;
-            Some((name, leaf.pos))
         })
     }
 

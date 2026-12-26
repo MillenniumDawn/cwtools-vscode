@@ -152,9 +152,9 @@ fn a_branch_never_runs_when_an_earlier_one_asks_for_the_same_or_less() {
         ),
         ("my_trigger = yes", "my_trigger = yes", SAME),
         (
-            "has_idea = idea_a",
+            "add_to_temp_array = { x = 1 } has_idea = idea_a",
             "set_temp_variable = { x = 2 } has_idea = idea_a",
-            COVERED,
+            SAME,
         ),
     ] {
         let found = second_branch(first, second);
@@ -415,10 +415,6 @@ fn an_or_can_always_be_true() {
         let message = "3 Together with the condition on line 2, this is always true";
         assert_eq!(condition(lines).as_deref(), Some(message), "{lines}");
     }
-    assert_eq!(
-        condition("OR = { has_war = yes\nset_temp_variable = { x = 5 } }").as_deref(),
-        Some("3 'set_temp_variable' counts as true, so this OR always is")
-    );
 }
 
 #[test]
@@ -437,7 +433,9 @@ fn conditions_that_can_be_true_together_pass() {
         "check_variable = { x > 5 } check_variable = { x < 8 }",
         "check_variable = { x > 5 } set_temp_variable = { x = 1 } check_variable = { x < 3 }",
         "check_variable = { x > 5 } my_trigger = yes check_variable = { x < 3 }",
-        "OR = { AND = { set_temp_variable = { x = 5 } has_war = yes } tag = GER }",
+        // The game leaves such a line out of its `OR`, as version 1.20.2 shows.
+        "OR = { tag = GER set_temp_variable = { x = 5 } has_war = yes }",
+        "set_temp_variable = { x = 5 } NOT = { OR = { set_temp_variable = { x = 5 } tag = GER } }",
         "set_temp_variable = { x = 1 } my_trigger = yes set_temp_variable = { x = 2 } my_trigger = no",
         // No trigger has this name.
         "my_modifier = yes my_modifier = no",

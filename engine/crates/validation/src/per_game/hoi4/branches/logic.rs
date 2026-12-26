@@ -209,9 +209,16 @@ pub(super) struct Logic<'a> {
 }
 
 impl<'a> Logic<'a> {
-    /// `None` for what is no condition: a comment or a tooltip.
+    /// `None` for what is no condition: a comment, a tooltip, or a write to a temporary variable.
     pub(super) fn condition(&self, child: &'a Child) -> Option<Condition<'a>> {
         self.read(child, false)
+    }
+
+    /// Whether a block such as `set_temp_variable = { ... }` writes a temporary variable. The game
+    /// leaves it out: it makes no `OR` true, and it is not false inside of a `NOT`.
+    fn is_temp_write(&self, key: StringId) -> bool {
+        let writes = |name: &str| name.contains("_temp_variable") || name.ends_with("_temp_array");
+        self.table.with_string(key, writes) == Some(true)
     }
 
     fn read(&self, child: &'a Child, negated: bool) -> Option<Condition<'a>> {
@@ -245,7 +252,7 @@ impl<'a> Logic<'a> {
         let is_not = key == keys.not;
         let is_all = is_not || key == keys.and || keys.with_tooltip.contains(&key);
         if !is_all && key != keys.or {
-            return Some(unknown);
+            return (!self.is_temp_write(key)).then_some(unknown);
         }
         let parts = Parts {
             children,
