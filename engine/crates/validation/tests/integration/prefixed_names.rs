@@ -173,7 +173,7 @@ text = event_target:$TARGET$
 mio:[ORG] = { text = sp:$PROJECT$ }
 text = "sp:my_projct is done"
 text = sp:
-text = var:nothing
+text = var:my_variable
 text = token:nothing
 has_event_target = my_target
 has_event_target = my_global_target
@@ -233,7 +233,7 @@ text = num_units_in_state@PREV
 text = opinion@GER
 text = opinion@other_country
 text = building_level@my_variable
-text = building_level@var:my_target
+text = building_level@var:my_variable
 text = building_level@FROM.my_target
 text = building_level@[BUILDING]
 text = building_level@$BUILDING$
