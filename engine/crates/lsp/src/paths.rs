@@ -209,6 +209,15 @@ pub(crate) fn prefix_in_line<'a>(
     &line[..position_byte_index(line, char0, encoding)]
 }
 
+/// The rest of `line` from column `char0` on.
+pub(crate) fn suffix_in_line<'a>(
+    line: &'a str,
+    char0: u32,
+    encoding: &tower_lsp::lsp_types::PositionEncodingKind,
+) -> &'a str {
+    &line[position_byte_index(line, char0, encoding)..]
+}
+
 pub(crate) fn position_byte_index(
     text: &str,
     column: u32,

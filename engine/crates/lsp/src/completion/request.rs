@@ -11,7 +11,7 @@ use cwtools_validation::position::{rules_at_pos, value_rules_for_key};
 
 use crate::paths::{
     current_token_range_in_line, current_token_text_in_line, current_token_text_with_encoding,
-    line_at, logical_path_from_uri, lsp_pos_to_source_in_line, value_key_in_line,
+    line_at, logical_path_from_uri, lsp_pos_to_source_in_line, suffix_in_line, value_key_in_line,
 };
 use crate::state::{LineIndex, ModifierScopes};
 use crate::{AstSource, Backend, CompletionCacheEntry};
@@ -19,8 +19,9 @@ use crate::{AstSource, Backend, CompletionCacheEntry};
 use super::{
     BuildFilter, CONTEXT_CAP, CONTEXT_COMPLETE_THRESHOLD, ValueCompletionSets, anchor_items,
     anchor_names, best_matches, completions_from_rules, completions_from_rules_with, cwt,
-    filter_by_token, loc_completions, loc_keys, prepare_context_items, root_type_snippets,
-    scope_names, sort_for_kind, value_completions, value_rules_need_loc_keys, variable_names,
+    filter_by_token, keep_typed_operator, loc_completions, loc_keys, prepare_context_items,
+    root_type_snippets, scope_names, sort_for_kind, value_completions, value_rules_need_loc_keys,
+    variable_names,
 };
 
 // The identifier replacement range excludes any quotes already typed.
@@ -197,6 +198,11 @@ impl Backend {
                 cwt::cwt_completions(&text, pos, &position_encoding),
                 filter_token,
             );
+            let line = line_at(&text, None, pos.line);
+            keep_typed_operator(
+                &mut items,
+                suffix_in_line(line, pos.character, &position_encoding),
+            );
             anchor_items(&mut items, range);
             let strategy = if items.is_empty() { "none" } else { "complete" };
             timings.log(items.len(), strategy, "cwt", AstSource::None.as_str());
@@ -257,6 +263,7 @@ impl Backend {
             (text, index)
         };
         let cursor_line = line_at(&doc_text, line_index.as_deref(), pos.line);
+        let after_cursor = suffix_in_line(cursor_line, pos.character, &position_encoding);
         let (lsp_line, lsp_col) = lsp_pos_to_source_in_line(cursor_line, pos, &position_encoding);
         let replace_range =
             current_token_range_in_line(cursor_line, pos.line, pos.character, &position_encoding);
@@ -306,6 +313,7 @@ impl Backend {
                 .unwrap_or_else(fallback_scripted_loc_items);
             timings.build = t_build.elapsed();
             items = filter_by_token(items, &token);
+            keep_typed_operator(&mut items, after_cursor);
             anchor_items(&mut items, replace_range);
             timings.log(
                 items.len(),
@@ -533,13 +541,10 @@ impl Backend {
                     CONTEXT_CAP,
                 );
                 if resolved_value_pos {
-                    let end = crate::paths::position_byte_index(
-                        cursor_line,
-                        pos.character,
-                        &position_encoding,
-                    );
+                    let end = cursor_line.len() - after_cursor.len();
                     reuse_value_quotes(&mut items, cursor_line, end, &token);
                 }
+                keep_typed_operator(&mut items, after_cursor);
                 anchor_names(&mut items, &token, replace_range.end, &position_encoding);
                 timings.log(items.len(), strategy, "context", ast_source.as_str());
                 return Ok(Some(CompletionResponse::List(CompletionList {
@@ -1006,6 +1011,13 @@ mod tests {
         ] {
             assert_eq!(completed_lines(&backend, tmp.path(), line), want, "{line}");
         }
+
+        let keys = completed_lines(&backend, tmp.path(), "amo| = 5");
+        assert!(keys.contains(&"amount = 5".to_string()), "{keys:?}");
+        assert!(
+            keys.iter().all(|line| line.matches('=').count() == 1),
+            "{keys:?}"
+        );
     }
 
     const IDEA_RULES: &str = "types = {\n    type[idea] = {\n        path = \"common/ideas\"\n    }\n}\n\
