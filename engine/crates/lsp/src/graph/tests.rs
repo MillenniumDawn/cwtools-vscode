@@ -524,8 +524,8 @@ async fn graph_prepares_open_sites_once_and_sees_edits_on_the_next_request() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn graph_rejects_mid_walk_file_replacement_alias_refresh_or_rules_reload() {
-    let edits: [fn(&Backend); 3] = [
+async fn graph_rejects_mid_walk_file_replacement_or_rules_reload() {
+    let edits: [fn(&Backend); 2] = [
         |backend| {
             let mut info = backend
                 .state
@@ -533,13 +533,6 @@ async fn graph_rejects_mid_walk_file_replacement_alias_refresh_or_rules_reload()
                 .try_write()
                 .expect("walk released index");
             info.clear_file("file:///mod/common/national_focus/2.txt");
-        },
-        |backend| {
-            let rules = backend.state.rules.read().ruleset.clone().unwrap();
-            let mut info = backend.state.info_service.write();
-            let index = Arc::downgrade(&info.type_index);
-            assert!(info.refresh_alias_key_names(&rules).is_some());
-            assert!(index.ptr_eq(&Arc::downgrade(&info.type_index)));
         },
         |backend| {
             let mut rules = backend

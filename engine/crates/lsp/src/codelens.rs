@@ -28,12 +28,12 @@ impl Backend {
             .documents
             .lock()
             .reference_sites(type_name, instance_name);
-        let mut indexed_sites = {
-            let info = self.state.info_service.read();
-            let mut indexed = info.reference_index.references(type_name, instance_name);
-            indexed.extend(info.alias_key_index.references_ci(type_name, instance_name));
-            indexed
-        };
+        let mut indexed_sites: Vec<_> = self
+            .state
+            .info_service
+            .read()
+            .uses_of(type_name, instance_name)
+            .collect();
         let documents = self.state.documents.lock();
         indexed_sites.retain(|site| !documents.contains_key(site.file.as_ref()));
         sites.extend(indexed_sites);
@@ -454,10 +454,6 @@ mod tests {
             )
             .expect("open case-mismatched reference");
         fixture.backend.index_parsed_file(uri, &parsed, Some(1));
-        // This fixture's `base` rule is also an alias pattern; isolate the
-        // ordinary type-reference index for exact-spelling parity here.
-        fixture.backend.state.info_service.write().alias_key_index =
-            cwtools_info::ReferenceIndex::default();
         let indexed_sites = fixture
             .backend
             .state

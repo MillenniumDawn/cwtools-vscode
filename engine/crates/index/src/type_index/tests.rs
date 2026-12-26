@@ -489,23 +489,32 @@ fn name_changes_track_distinct_membership_transitions() {
             vec![inst("Alpha", 0), inst("ALPHA", 1), inst("Beta", 2)],
         )]),
     );
-    let added = idx.take_instance_name_changes();
-    assert_eq!(added.len(), 2, "case-only duplicate is not a new name");
+    let changed = |idx: &TypeIndex| {
+        let mut names: Vec<_> = idx
+            .take_instance_name_changes()
+            .into_iter()
+            .flat_map(|(kind, names)| names.into_iter().map(move |name| format!("{kind} {name}")))
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(
+        changed(&idx),
+        ["effect alpha", "effect beta"],
+        "case-only duplicate is not a new name"
+    );
 
     idx.merge(
         "b.txt",
         HashMap::from([("effect".to_string(), vec![inst("alpha", 0)])]),
     );
-    assert!(idx.take_instance_name_changes().is_empty());
+    assert!(changed(&idx).is_empty());
     idx.remove_file("a.txt");
-    let removed_beta = idx.take_instance_name_changes();
-    assert_eq!(removed_beta.len(), 1);
-    assert_eq!(removed_beta[0].0, "effect");
-    assert_eq!(removed_beta[0].1.as_ref(), "beta");
+    assert_eq!(changed(&idx), ["effect beta"]);
     assert!(idx.contains("effect", "alpha"));
 
     idx.remove_file("b.txt");
-    assert_eq!(idx.take_instance_name_changes().len(), 1);
+    assert_eq!(changed(&idx), ["effect alpha"]);
     assert!(!idx.contains("effect", "alpha"));
 }
 
@@ -1390,7 +1399,7 @@ fn clone_instances_in_file_is_a_snapshot_of_the_live_index() {
 }
 
 #[test]
-fn clone_preserves_replacement_coalescing_and_shares_the_alias_journal() {
+fn clone_preserves_replacement_coalescing_and_shares_the_name_changes() {
     let mut idx = TypeIndex::new();
     idx.merge(
         "file://a.txt",
@@ -1410,16 +1419,14 @@ fn clone_preserves_replacement_coalescing_and_shares_the_alias_journal() {
         HashMap::from([("state".to_string(), vec![inst("kept", 5)])]),
     );
     cloned.finish_file_replacement("file://a.txt");
-    assert!(!cloned.has_instance_name_changes());
+    assert!(cloned.take_instance_name_changes().is_empty());
     assert_eq!(cloned.instance_locations("kept")[0].1.line, 5);
     assert!(idx.instance_locations("kept").is_empty());
 
     cloned.remove_file("file://a.txt");
-    assert_eq!(
-        idx.take_instance_name_changes(),
-        vec![("state".to_string(), Arc::<str>::from("kept"))],
-    );
-    assert!(!cloned.has_instance_name_changes());
+    let changes = idx.take_instance_name_changes();
+    assert_eq!(changes["state"], FxHashSet::from_iter([Arc::from("kept")]));
+    assert!(cloned.take_instance_name_changes().is_empty());
 }
 
 /// A release drops a workspace-only key and keeps one a lower layer also

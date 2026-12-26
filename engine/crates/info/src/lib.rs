@@ -14,163 +14,20 @@ pub use cwtools_index::*;
 
 mod position;
 mod references;
+mod use_index;
 
 pub use position::{
     PositionElement, ReferenceHint, element_at_position, leaf_at_position, position_is_on_key,
 };
-use references::{
-    AliasKeyCache, CollectedRef, FileAliasSites, TypeRefRule, build_schema_keys,
-    build_type_ref_keys, candidate_ref, classify_alias_key_sites, collect_alias_key_candidates,
-    collect_type_ref_uses,
-};
 pub use references::{
-    IndexedUseSite, ReferenceIndex, TypePatternAlias, UseSite, build_type_patterns,
-    name_in_type_pattern, type_ref_locations,
+    IndexedUseSite, TypePatternAlias, UseSite, build_type_patterns, name_in_type_pattern,
+    type_ref_locations,
 };
-
-/// Entry points for this crate's `benches/`, which link it as an external crate
-/// and so see only `pub` items. Not an API for anyone else, which is why it is
-/// `doc(hidden)`. `merge` costs tens of nanoseconds per site, so the bench
-/// drives the index directly rather than through `index_file_with_path`, where
-/// parsing and the rest of indexing would hide it (#866).
-#[doc(hidden)]
-pub mod bench_support {
-    use std::collections::{HashMap, HashSet};
-    use std::sync::Arc;
-
-    use cwtools_parser::ast::ParsedFile;
-    use cwtools_rules::rules_types::RuleSet;
-    use cwtools_string_table::string_table::StringTable;
-
-    use crate::references::{
-        AliasKeyCache, CollectedRef, TypeRefRule, build_schema_keys, build_type_ref_keys,
-        classify_alias_key_sites, collect_alias_key_candidates, collect_type_ref_uses,
-    };
-    use crate::{ReferenceIndex, SourceLocation, TypeIndex, TypePatternAlias, build_type_patterns};
-
-    /// One file's references to a single type, ready for [`merge`].
-    #[derive(Clone)]
-    pub struct Refs(Vec<CollectedRef>);
-
-    impl Refs {
-        pub fn new(ref_type: &str, names: impl IntoIterator<Item = String>) -> Self {
-            let ref_type: Arc<str> = Arc::from(ref_type);
-            let at = SourceLocation {
-                line: 1,
-                col: 0,
-                end: (1, 0),
-            };
-            Self(
-                names
-                    .into_iter()
-                    .map(|name| CollectedRef {
-                        ref_type: Arc::clone(&ref_type),
-                        name,
-                        key: at,
-                        value: at,
-                    })
-                    .collect(),
-            )
-        }
-    }
-
-    pub struct FileCollectors {
-        type_refs: HashMap<String, Vec<TypeRefRule>>,
-        schema_keys: HashSet<String>,
-        patterns: Vec<TypePatternAlias>,
-        alias_cache: AliasKeyCache,
-    }
-
-    impl FileCollectors {
-        pub fn new(ruleset: &RuleSet) -> Self {
-            Self {
-                type_refs: build_type_ref_keys(ruleset),
-                schema_keys: build_schema_keys(ruleset),
-                patterns: build_type_patterns(ruleset),
-                alias_cache: AliasKeyCache::default(),
-            }
-        }
-
-        pub fn type_refs(
-            &self,
-            ast: &ParsedFile,
-            table: &StringTable,
-            ruleset: &RuleSet,
-            logical_path: &str,
-        ) -> Refs {
-            let mut refs = Vec::new();
-            collect_type_ref_uses(
-                ast,
-                table,
-                &self.type_refs,
-                ruleset,
-                logical_path,
-                &mut refs,
-            );
-            Refs(refs)
-        }
-
-        pub fn replace_alias_candidates(
-            &mut self,
-            uri: &str,
-            ast: &ParsedFile,
-            table: &StringTable,
-        ) -> usize {
-            let mut candidates = Vec::new();
-            collect_alias_key_candidates(
-                &ast.root_children,
-                &ast.arena,
-                table,
-                &self.schema_keys,
-                &mut candidates,
-            );
-            self.alias_cache
-                .merge_file(uri, candidates, &self.patterns)
-                .len()
-        }
-
-        pub fn alias_refs(&self, uri: &str, type_index: &TypeIndex) -> Refs {
-            Refs(classify_alias_key_sites(
-                self.alias_cache.sites(uri),
-                uri,
-                &self.patterns,
-                type_index,
-            ))
-        }
-
-        pub fn alias_summary(&self, uri: &str) -> String {
-            let sites = self.alias_cache.sites(uri);
-            let keys: HashSet<_> = sites.iter().map(|site| site.key.as_str()).collect();
-            let mut pairs = 0;
-            let mut distinct = HashSet::new();
-            for site in sites {
-                for pattern in &self.patterns {
-                    if let Some(middle) =
-                        crate::references::strip_affix(&site.key, &pattern.prefix, &pattern.suffix)
-                    {
-                        pairs += 1;
-                        distinct.insert((&*pattern.type_name, middle.to_ascii_lowercase()));
-                    }
-                }
-            }
-            format!(
-                "{} sites, {} distinct keys, {} patterns, {pairs} matched pairs, {} distinct pairs",
-                sites.len(),
-                keys.len(),
-                self.patterns.len(),
-                distinct.len(),
-            )
-        }
-    }
-
-    pub fn merge(index: &mut ReferenceIndex, file_uri: &str, refs: Refs) {
-        index.merge(file_uri, refs.0);
-    }
-
-    pub fn remove_file(index: &mut ReferenceIndex, file_uri: &str) {
-        index.remove_file(file_uri);
-    }
-}
+use references::{
+    TypeRefRule, build_schema_keys, build_type_ref_keys, collect_key_uses, collect_type_ref_uses,
+};
+pub use use_index::FileUses;
+use use_index::{NameUses, UseCollector, UseIndex};
 
 #[derive(Debug, Clone, Default)]
 pub struct FileInfo {
@@ -181,6 +38,7 @@ pub struct FileInfo {
     pub export_instances_hash: u64,
     pub export_loc_registry_hash: u64,
     pub export_instance_names: HashSet<String>,
+    pub uses: Arc<FileUses>,
 }
 
 /// One definition of a variable: the file, where in it and how. The value stays
@@ -228,9 +86,8 @@ pub struct InfoService {
     /// `index_file_with_precomputed_instances` and `clear_file`.
     variable_defs: HashMap<String, Vec<VariableDef>>,
     var_effects: Arc<HashSet<String>>,
-    pub reference_index: ReferenceIndex,
-    pub alias_key_index: ReferenceIndex,
-    alias_key_cache: AliasKeyCache,
+    /// Finds the `uses` of `files` by name.
+    uses: UseIndex,
     collector: OnceLock<Arc<FileCollector>>,
 }
 
@@ -252,8 +109,6 @@ pub struct CollectedFile {
     uri: String,
     info: FileInfo,
     symbols: FileSymbols,
-    type_refs: Vec<CollectedRef>,
-    alias_sites: FileAliasSites,
 }
 
 impl FileCollector {
@@ -352,25 +207,7 @@ impl FileCollector {
                 .map(|e| e.name.clone()),
         );
 
-        let mut type_refs = Vec::new();
-        collect_type_ref_uses(
-            ast,
-            table,
-            &self.type_ref_keys,
-            ruleset,
-            logical_path,
-            &mut type_refs,
-        );
-
-        let mut candidates = Vec::new();
-        collect_alias_key_candidates(
-            &ast.root_children,
-            &ast.arena,
-            table,
-            &self.schema_keys,
-            &mut candidates,
-        );
-        let alias_sites = FileAliasSites::new(uri, candidates, &self.type_patterns);
+        info.uses = Arc::new(self.collect_uses(uri, ast, table, ruleset, logical_path));
 
         symbols.provinces =
             cwtools_validation::per_game::hoi4::collect_province_list(ast, table, logical_path);
@@ -380,9 +217,34 @@ impl FileCollector {
             uri: uri.to_string(),
             info,
             symbols,
-            type_refs,
-            alias_sites,
         }
+    }
+
+    fn collect_uses(
+        &self,
+        uri: &str,
+        ast: &ParsedFile,
+        table: &StringTable,
+        ruleset: &RuleSet,
+        logical_path: &str,
+    ) -> FileUses {
+        let mut uses = UseCollector::default();
+        collect_type_ref_uses(
+            ast,
+            table,
+            &self.type_ref_keys,
+            ruleset,
+            logical_path,
+            &mut uses,
+        );
+        collect_key_uses(
+            &ast.root_children,
+            &ast.arena,
+            table,
+            &self.schema_keys,
+            &mut uses,
+        );
+        uses.finish(uri)
     }
 }
 
@@ -410,9 +272,7 @@ impl InfoService {
             variable_counts: HashMap::new(),
             variable_defs: HashMap::new(),
             var_effects: Arc::default(),
-            reference_index: ReferenceIndex::default(),
-            alias_key_index: ReferenceIndex::default(),
-            alias_key_cache: AliasKeyCache::default(),
+            uses: UseIndex::default(),
             collector: OnceLock::new(),
         }
     }
@@ -420,8 +280,6 @@ impl InfoService {
     pub fn update_ruleset_data(&mut self, effects: HashSet<String>) {
         self.var_effects = Arc::new(effects);
         self.collector = OnceLock::new();
-        self.alias_key_cache = AliasKeyCache::default();
-        self.alias_key_index = ReferenceIndex::default();
     }
 
     pub fn profile_summary(&self) -> String {
@@ -521,12 +379,10 @@ impl InfoService {
 
     fn merge_current(&mut self, collected: CollectedFile, base_game: bool) {
         let CollectedFile {
-            collector,
+            collector: _,
             uri,
             info,
             symbols,
-            type_refs,
-            alias_sites,
         } = collected;
         let uri = uri.as_str();
 
@@ -556,83 +412,8 @@ impl InfoService {
             }
         }
 
-        self.reference_index.merge(uri, type_refs);
-
-        // Classify before the cache takes the matches. `collector` built them,
-        // so its patterns are the list their indices belong to.
-        let alias_refs = alias_sites.classify(&collector.type_patterns, &self.type_index);
-        let candidate_names = self.alias_key_cache.merge_prepared(alias_sites);
-        for (type_name, lower_name) in candidate_names {
-            if !self.type_index.contains(&type_name, &lower_name)
-                && self
-                    .type_index
-                    .has_pending_instance_name_change(&type_name, &lower_name)
-            {
-                self.type_index
-                    .mark_instance_name_dirty(&type_name, lower_name);
-            }
-        }
-        self.alias_key_index.remove_file(uri);
-        self.alias_key_index.merge(uri, alias_refs);
-
+        self.uses.add(&info.uses);
         self.files.insert(uri.to_string(), info);
-    }
-
-    pub fn rebuild_alias_key_index(&mut self, ruleset: &RuleSet) {
-        self.alias_key_index = ReferenceIndex::default();
-        let collector = self.file_collector(ruleset);
-        let classified = self
-            .alias_key_cache
-            .classify_all(&collector.type_patterns, &self.type_index);
-        for (file, refs) in classified {
-            self.alias_key_index.merge(file, refs);
-        }
-        // A full rebuild covers every name that was still pending.
-        self.type_index.take_instance_name_changes();
-    }
-
-    /// Reclassify only the alias references whose candidate keys carry an
-    /// instance name that entered or left the index since the last refresh.
-    /// The reverse site map keeps the work proportional to those candidates,
-    /// not to the workspace. Returns the candidate sites visited, or `None`
-    /// when no name was pending.
-    pub fn refresh_alias_key_names(&mut self, ruleset: &RuleSet) -> Option<usize> {
-        let changes = self.type_index.take_instance_name_changes();
-        if changes.is_empty() {
-            return None;
-        }
-        let collector = self.file_collector(ruleset);
-        let patterns = collector.type_patterns.as_slice();
-        let mut refs_by_file: HashMap<Arc<str>, Vec<CollectedRef>> = HashMap::new();
-        let mut visited = 0;
-        for (type_name, name) in &changes {
-            self.alias_key_index.remove_name(type_name, name);
-            let candidates = self.alias_key_cache.candidates_for(type_name, name);
-            visited += candidates.len();
-            if !self.type_index.contains(type_name, name) {
-                continue;
-            }
-            for candidate in candidates {
-                let Some(site) = self
-                    .alias_key_cache
-                    .site(&candidate.file, candidate.site_index)
-                else {
-                    continue;
-                };
-                if let Some(reference) =
-                    candidate_ref(&self.type_index, patterns, type_name, name, candidate, site)
-                {
-                    refs_by_file
-                        .entry(Arc::clone(&candidate.file))
-                        .or_default()
-                        .push(reference);
-                }
-            }
-        }
-        for (file, refs) in refs_by_file {
-            self.alias_key_index.merge(&file, refs);
-        }
-        Some(visited)
     }
 
     pub fn export_fingerprint(&self, uri: &str) -> u64 {
@@ -656,14 +437,22 @@ impl InfoService {
         acc
     }
 
-    /// Fingerprint references, alias-key sites and definition positions for
+    /// Fingerprint the references in a file and the positions of its definitions, for
     /// CodeLens refreshes.
     pub fn reference_fingerprint(&self, uri: &str) -> u64 {
         use std::hash::{Hash, Hasher};
 
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        self.reference_index.file_fingerprint(uri).hash(&mut hasher);
-        self.alias_key_index.file_fingerprint(uri).hash(&mut hasher);
+        for IndexedUseSite {
+            type_name,
+            name,
+            site,
+            ..
+        } in self.file_reference_sites(uri)
+        {
+            let [key, value] = [site.key, site.value].map(|at| (at.line, at.col));
+            (type_name, name, key, value).hash(&mut hasher);
+        }
         for (type_name, instance) in self.type_index.instances_in_file(uri) {
             (
                 type_name,
@@ -676,25 +465,93 @@ impl InfoService {
         hasher.finish()
     }
 
-    /// References contributed by one parsed file, including references found
-    /// through concrete type-reference rules and alias-key patterns.
-    pub fn file_reference_sites(&self, uri: &str) -> Vec<IndexedUseSite> {
-        let mut sites = self.reference_index.file_references(uri);
-        sites.extend(
-            self.alias_key_index
-                .file_references(uri)
-                .into_iter()
-                .map(|mut site| {
-                    site.case_insensitive = true;
-                    site
-                }),
-        );
-        sites
+    /// Where files use the instance `name` of `type_name`, without the places that
+    /// define it. Values come first, in the order the files were indexed, then keys.
+    pub fn uses_of<'a>(
+        &'a self,
+        type_name: &'a str,
+        name: &'a str,
+    ) -> impl Iterator<Item = UseSite> + 'a {
+        let values = self
+            .uses
+            .named(name)
+            .filter(move |uses| uses.kind == Some(type_name) && uses.name == name)
+            .flat_map(NameUses::sites);
+        let keys = self
+            .type_index
+            .contains(type_name, name)
+            .then(|| self.keys_naming(type_name, name))
+            .into_iter()
+            .flatten()
+            .flat_map(move |(pattern, uses)| self.key_uses(pattern, name, uses));
+        values.chain(keys)
     }
 
-    /// Classify references from an accepted open-buffer AST using the current
-    /// ruleset and type index. This deliberately avoids a workspace file index:
-    /// a scan may have reindexed the on-disk version of this URI instead.
+    /// The keys that name `name` in any case, if `type_name` has such an instance.
+    fn keys_naming<'a>(
+        &'a self,
+        type_name: &'a str,
+        name: &'a str,
+    ) -> impl Iterator<Item = (&'a TypePatternAlias, NameUses<'a>)> {
+        self.type_patterns()
+            .iter()
+            .filter(move |pattern| *pattern.type_name == *type_name)
+            .flat_map(move |pattern| {
+                self.uses
+                    .named(&pattern.key_for(name))
+                    .filter(|uses| uses.kind.is_none() && pattern.name_in(uses.name).is_some())
+                    .map(move |uses| (pattern, uses))
+            })
+    }
+
+    /// The uses of a key as the instance `name`, which `pattern` finds in it, without
+    /// those that define the instance.
+    fn key_uses<'a>(
+        &'a self,
+        pattern: &'a TypePatternAlias,
+        name: &'a str,
+        uses: NameUses<'a>,
+    ) -> impl Iterator<Item = UseSite> + 'a {
+        uses.sites()
+            .filter(move |UseSite { file, key, .. }| {
+                !self
+                    .type_index
+                    .is_instance_at(&pattern.type_name, file, name, key.line, key.col)
+            })
+            .map(|site| UseSite {
+                value: pattern.name_location(site.key),
+                ..site
+            })
+    }
+
+    fn type_patterns(&self) -> &[TypePatternAlias] {
+        self.collector
+            .get()
+            .map_or(&[], |collector| &collector.type_patterns)
+    }
+
+    /// Whether an instance name that came or went since the last call is a key in some
+    /// file. The references an open buffer keeps are out of date then.
+    pub fn take_key_name_changes(&self) -> bool {
+        let changes = self.type_index.take_instance_name_changes();
+        changes.iter().any(|(type_name, names)| {
+            names
+                .iter()
+                .any(|name| self.keys_naming(type_name, name).next().is_some())
+        })
+    }
+
+    /// The references in one indexed file.
+    pub fn file_reference_sites(&self, uri: &str) -> Vec<IndexedUseSite> {
+        self.files
+            .get(uri)
+            .map(|file| self.reference_sites(&file.uses))
+            .unwrap_or_default()
+    }
+
+    /// The references in an accepted open-buffer AST under the current ruleset and
+    /// type index. This deliberately avoids the workspace file index: a scan may have
+    /// reindexed the on-disk version of this URI instead.
     pub fn file_reference_sites_for_ast(
         &self,
         uri: &str,
@@ -704,50 +561,39 @@ impl InfoService {
         logical_path: &str,
     ) -> Vec<IndexedUseSite> {
         let collector = self.file_collector(ruleset);
-        let mut type_refs = Vec::new();
-        collect_type_ref_uses(
-            ast,
-            table,
-            &collector.type_ref_keys,
-            ruleset,
-            logical_path,
-            &mut type_refs,
-        );
-        let mut sites: Vec<IndexedUseSite> = type_refs
-            .into_iter()
-            .map(|reference| IndexedUseSite {
-                type_name: reference.ref_type.to_string(),
-                name: reference.name,
-                case_insensitive: false,
-                site: UseSite {
-                    file: Arc::from(uri),
-                    key: reference.key,
-                    value: reference.value,
-                },
-            })
-            .collect();
+        self.reference_sites(&collector.collect_uses(uri, ast, table, ruleset, logical_path))
+    }
 
-        let mut candidates = Vec::new();
-        collect_alias_key_candidates(
-            &ast.root_children,
-            &ast.arena,
-            table,
-            &collector.schema_keys,
-            &mut candidates,
-        );
-        let alias_refs =
-            classify_alias_key_sites(&candidates, uri, &collector.type_patterns, &self.type_index);
-        sites.extend(alias_refs.into_iter().map(|reference| IndexedUseSite {
-            type_name: reference.ref_type.to_string(),
-            name: reference.name,
-            case_insensitive: true,
-            site: UseSite {
-                file: Arc::from(uri),
-                key: reference.key,
-                value: reference.value,
-            },
-        }));
-        sites
+    fn reference_sites(&self, uses: &FileUses) -> Vec<IndexedUseSite> {
+        let mut found = Vec::new();
+        for uses in uses.groups() {
+            if let Some(kind) = uses.kind {
+                found.extend(uses.sites().map(|site| IndexedUseSite {
+                    type_name: kind.to_string(),
+                    name: uses.name.to_string(),
+                    case_insensitive: false,
+                    site,
+                }));
+                continue;
+            }
+            for pattern in self.type_patterns() {
+                let Some(name) = pattern.name_in(uses.name) else {
+                    continue;
+                };
+                if self.type_index.contains(&pattern.type_name, name) {
+                    found.extend(
+                        self.key_uses(pattern, name, uses)
+                            .map(|site| IndexedUseSite {
+                                type_name: pattern.type_name.to_string(),
+                                name: name.to_string(),
+                                case_insensitive: true,
+                                site,
+                            }),
+                    );
+                }
+            }
+        }
+        found
     }
 
     /// Every name `uri` defines for other files, as stored and with repeats: instances,
@@ -784,9 +630,7 @@ impl InfoService {
     pub fn clear_file(&mut self, uri: &str) {
         if let Some(info) = self.files.remove(uri) {
             Arc::make_mut(&mut self.type_index).remove_file(uri);
-            self.reference_index.remove_file(uri);
-            self.alias_key_index.remove_file(uri);
-            self.alias_key_cache.remove_file(uri);
+            self.uses.remove(&info.uses);
             for et in &info.saved_event_targets {
                 if let Some(count) = self.event_target_counts.get_mut(et) {
                     *count -= 1;
@@ -965,67 +809,6 @@ mod tests {
             InfoService::collect_names(child, &parsed.arena, &table, &mut info);
         }
         info
-    }
-
-    #[test]
-    fn benchmark_collectors_match_file_reference_indexes() {
-        use cwtools_rules::rules_converter::ast_to_ruleset;
-
-        let table = StringTable::new();
-        let ruleset = ast_to_ruleset(
-            &parse_string(
-                r#"
-                types = {
-                    type[scripted_effect] = { path = "common/scripted_effects" }
-                    type[decision] = { path = "common/decisions" }
-                }
-                scripted_effect = { alias_name[effect] = alias_match_left[effect] }
-                decision = { my_ref = <scripted_effect> }
-                alias[effect:<scripted_effect>] = yes
-                "#,
-                &table,
-            ),
-            &table,
-        );
-        let mut info = InfoService::new();
-        info.index_file_with_path(
-            "effects.txt",
-            &parse_string("my_effect = {}", &table),
-            &table,
-            &ruleset,
-            "common/scripted_effects/effects.txt",
-        );
-        let uri = "decisions.txt";
-        let path = "common/decisions/decisions.txt";
-        let ast = parse_string("decision = { my_ref = my_effect my_effect = yes }", &table);
-        info.index_file_with_path(uri, &ast, &table, &ruleset, path);
-
-        let mut collectors = bench_support::FileCollectors::new(&ruleset);
-        let mut refs = ReferenceIndex::default();
-        bench_support::merge(
-            &mut refs,
-            uri,
-            collectors.type_refs(&ast, &table, &ruleset, path),
-        );
-        assert_eq!(refs.references("scripted_effect", "my_effect").len(), 1);
-        assert_eq!(
-            refs.file_fingerprint(uri),
-            info.reference_index.file_fingerprint(uri)
-        );
-
-        assert!(collectors.replace_alias_candidates(uri, &ast, &table) > 0);
-        let mut aliases = ReferenceIndex::default();
-        bench_support::merge(
-            &mut aliases,
-            uri,
-            collectors.alias_refs(uri, &info.type_index),
-        );
-        assert_eq!(aliases.references("scripted_effect", "my_effect").len(), 1);
-        assert_eq!(
-            aliases.file_fingerprint(uri),
-            info.alias_key_index.file_fingerprint(uri)
-        );
-        assert!(!collectors.alias_summary(uri).is_empty());
     }
 
     #[test]
@@ -1728,7 +1511,7 @@ second = {
             &new_rules,
             "common/decisions/new.txt",
         );
-        assert_eq!(service.reference_index.references("focus", "NEW").len(), 1);
+        assert_eq!(service.uses_of("focus", "NEW").count(), 1);
     }
 
     #[test]
@@ -2122,7 +1905,7 @@ alias[effect:set_variable] = {
     }
 
     #[test]
-    fn reference_index_clear_file_removes_only_that_files_sites() {
+    fn clearing_a_file_removes_only_its_own_uses() {
         use cwtools_rules::rules_converter::ast_to_ruleset;
         let table = StringTable::new();
         let rules = ast_to_ruleset(
@@ -2150,10 +1933,10 @@ alias[effect:set_variable] = {
             &rules,
             "common/decisions/b.txt",
         );
-        assert_eq!(svc.reference_index.references("focus", "SHARED").len(), 2);
+        assert_eq!(svc.uses_of("focus", "SHARED").count(), 2);
 
         svc.clear_file("a.txt");
-        let refs = svc.reference_index.references("focus", "SHARED");
+        let refs: Vec<_> = svc.uses_of("focus", "SHARED").collect();
         assert_eq!(refs.len(), 1, "only b's site should remain");
         assert_eq!(refs[0].file.as_ref(), "b.txt");
         // `test = { my_ref = SHARED }` — the leaf key starts at column 9 and
@@ -2169,11 +1952,11 @@ alias[effect:set_variable] = {
             &rules,
             "common/decisions/a.txt",
         );
-        assert_eq!(svc.reference_index.references("focus", "SHARED").len(), 2);
+        assert_eq!(svc.uses_of("focus", "SHARED").count(), 2);
         svc.clear_file("never.txt");
         svc.clear_file("b.txt");
         svc.clear_file("a.txt");
-        assert!(svc.reference_index.references("focus", "SHARED").is_empty());
+        assert_eq!(svc.uses_of("focus", "SHARED").count(), 0);
     }
 
     #[test]

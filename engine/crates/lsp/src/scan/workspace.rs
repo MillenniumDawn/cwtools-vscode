@@ -931,7 +931,7 @@ impl Backend {
             }
         }
         // A file opened since `open_uris` was read was merged from disk. Put its buffer
-        // back, so the alias-key cache knows its unsaved sites (#1674).
+        // back, so the index knows its unsaved uses (#1674).
         tokio::task::block_in_place(|| self.reindex_open_scripts(&open_uris));
         cwtools_profiling::log_rss("index_merge_done");
 
@@ -1290,7 +1290,7 @@ impl Backend {
         tokio::task::block_in_place(|| self.reload_province_snapshot());
         #[cfg(test)]
         self.hold_from_async(crate::state::HoldPoint::ScanAfterVanilla);
-        tokio::task::block_in_place(|| self.rebuild_alias_key_index());
+        tokio::task::block_in_place(|| self.refresh_open_reference_sites());
 
         self.rebuild_modifier_keys();
         cwtools_profiling::log_rss("vanilla_done");

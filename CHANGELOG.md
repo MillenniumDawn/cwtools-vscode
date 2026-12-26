@@ -48,11 +48,12 @@
 * Completing a key that already has its operator inserts only the key. Correcting `add_stabil = 0.05` used to give `add_stability =  = 0.05`, and on a block it inserted a second block. (#1904)
 * Go to Definition works on names that script sets. A variable opens what sets it, starting with the closest `set_temp_variable` in the same block, and an array entry such as `party_pop_array^21` opens what writes that entry. An `@` constant opens its line in the same file. A flag, event target or game rule option opens every place that sets it. In localisation it works on `[?my_var]`, on a scripted text such as `[my_text]` and on `[GER.GetName]`. Before, most of these opened nothing. The game's own values, such as `THIS.id`, still have no definition to open.
 * Go to Definition on a country tag inside a value, such as `influence_target = GER` or `GER.my_var`, opens its line in `common/country_tags` instead of icon or portrait files that use the tag as a name. A scope word such as `FROM` no longer opens a scripted effect of that name.
-* Go to Definition and Find All References no longer list every block named like the key when the value has no definition. In Millennium Dawn, `state = var:target_state` listed all 40,162 `state` blocks. The language server also needs about 40 MB less memory there.
+* Go to Definition and Find All References no longer list every block named like the key when the value has no definition. In Millennium Dawn, `state = var:target_state` listed all 40,162 `state` blocks.
 * Rename, Find All References and the reference counts above definitions find uses they missed before: names in a list (`traits = { a b }`), after `sp:`, `mio:` or `token:`, in `modules = { slot = my_module }` and `random_events = { 100 = my.1 }`, inside a character's block, and after another entry on the same line (`limit = { one = yes two = yes }`). A rename left those uses with the old name.
 * Rename and Go to Definition work on a name inside a longer key, such as `corvette` in `corvette_design_cost_factor`. Rename used to stop with "could not be located in text" for every unit, trait or building with such a use.
 * Find All References and Rename work from the `id` of an event.
 * With the cursor before the first letter of a word, hover, Go to Definition and the other cursor commands use that word. They used to take the entry before it when both are on one line.
+* The language server needs half the memory on a large mod, 650 MB instead of 1,300 MB on Millennium Dawn, and loads it about a quarter faster. (#1424)
 
 ### 4.2.2
 

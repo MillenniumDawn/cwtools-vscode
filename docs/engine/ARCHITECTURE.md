@@ -131,14 +131,16 @@ which doesn't fit `Session`'s load-once ownership. Instead the LSP holds its own
 workspace state and builds a `Prepared` from the same shared primitives per
 validation. Same sequence, different ownership.
 
-Alias-key references use a separate incremental index. `TypeIndex` records each
-distinct instance name that enters or leaves the index, and a file replacement
-that ends with the same names records nothing. `InfoService` keeps a reverse
-map from `(type, lowercased name)` to the cached key sites that can refer to it,
-so an edit reclassifies only the sites of the names that changed. That refresh
-runs under the info write lock, and its cost follows the changed names, not the
-workspace. Initial scans and rules reloads still rebuild the complete alias-key
-index once.
+The LSP finds the uses of a name through `UseIndex` in `cwtools_info`. Each file
+keeps one packed list of its uses, and the index holds only which files have a
+name. A value that the rules read as a `<type>` is stored under that type. A key
+that no rule names, such as the call of a scripted effect, can be an instance of
+several types or of none, and that changes as definitions come and go. It is
+stored as it stands and compared with the type index when someone asks for the
+uses, so neither an edit nor a scan has anything to classify again. Only open
+buffers keep settled references, for CodeLens. `TypeIndex` records the instance
+names that come and go, and those references are renewed when some key has one of
+these names.
 
 Both front ends read the same base-game cache, and both have to consume all of
 it. `vanilla_cache::load` returns the type instances plus a `VanillaCacheAux`,

@@ -1035,9 +1035,8 @@ impl Backend {
                     .find(|t| t.name.eq_ignore_ascii_case(&requested_type))
             });
         // File replacement uses Arc::make_mut. A weak handle detects it without
-        // making a concurrent edit copy the entire index. Alias reclassification
-        // can separately drain pending names after the file write lock drops.
-        let (entity_type, index, aliases_pending) = {
+        // making a concurrent edit copy the entire index.
+        let (entity_type, index) = {
             let info = self.state.info_service.read();
             if info.type_index.map().values().all(Vec::is_empty) {
                 return Err(graph_not_ready(
@@ -1051,11 +1050,7 @@ impl Backend {
                     .find(|k| k.eq_ignore_ascii_case(&requested_type))
                     .cloned()
             });
-            (
-                resolved,
-                Arc::downgrade(&info.type_index),
-                info.type_index.has_instance_name_changes(),
-            )
+            (resolved, Arc::downgrade(&info.type_index))
         };
         let entity_type = entity_type.ok_or_else(|| {
             Error::invalid_params(format!(
@@ -1093,7 +1088,6 @@ impl Backend {
                 .as_ref()
                 .is_none_or(|rs| !Arc::ptr_eq(rs, &ruleset))
                 || !index.ptr_eq(&Arc::downgrade(&info.type_index))
-                || aliases_pending != info.type_index.has_instance_name_changes()
             {
                 return Err(Error {
                     code: ErrorCode::ContentModified,
