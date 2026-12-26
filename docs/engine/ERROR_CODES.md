@@ -174,7 +174,7 @@ These are the core rules-engine codes. A `## severity` option on the rule overri
 | <a id="cw247"></a>CW247 | Error | Trigger/Effect/Modifier {} used in wrong scope. In {} but expect {} | A trigger, effect, or modifier rule was used in the wrong scope. | Emitted |
 | <a id="cw248"></a>CW248 | Error | Invalid scope command {} | A scope command is not valid here. | Emitted (escape hatch `CWTOOLS_NO_SCOPE_CHECKS=1`) |
 
-### CW250-CW253, CW280-CW299 -- Game-specific and cleanup hints
+### CW250-CW253, CW280-CW302 -- Game-specific and cleanup hints
 
 | ID | Severity | Message | Meaning | Status |
 |---|---|---|---|---|
@@ -201,6 +201,14 @@ These are the core rules-engine codes. A `## severity` option on the rule overri
 | <a id="cw297"></a>CW297 | Error | Event namespace {} is not declared with add_namespace | HOI4: an event ID such as `my_mod.1` uses a namespace that no loaded event file declares with `add_namespace`. Reported once per file, on the first event that uses it. | Emitted (needs a base-game index) |
 | <a id="cw298"></a>CW298 | Warning | Array {} is never filled | HOI4: a trigger or effect reads or clears an array that no loaded file fills, for example with `add_to_array` or `set_variable = { my_array^0 = 1 }`, and that is not one of the game's own. The scope in front of the name does not matter, so `my_array` counts for `global.my_array`. | Emitted (needs a base-game index) |
 | <a id="cw299"></a>CW299 | Warning | Event target {} is never saved | HOI4: `event_target:my_target`, `has_event_target` or `clear_global_event_target` names an event target that no loaded file saves with `save_event_target_as` or `save_global_event_target_as`. | Emitted (needs a base-game index) |
+| <a id="cw300"></a>CW300 | Warning | This branch never runs, because {} | HOI4: an `if`, `else_if` or `else` that the game never enters. An earlier branch asks for the same or for less, as with `else_if = { limit = { date > 2012.1.1 } }` after `if = { limit = { date > 2010.1.1 } }`, the branches before it cover every case, or its `limit` contradicts the one around it. | Emitted |
+| <a id="cw301"></a>CW301 | Warning | {} | HOI4: two conditions of a block can't both be true, such as `x > 61` and `x < 39` or `tag = GER` and `tag = FRA`, or an `OR` always is. `set_temp_variable` counts as true, so an `OR` with one always is. | Emitted |
+| <a id="cw302"></a>CW302 | Warning | {} | HOI4: a `swap_ideas` whose `limit` asks for another idea than `remove_idea`, or says that the country lacks that idea, or one that swaps an idea for itself without `days`. The first is reported only when the `limit` asks for nothing but ideas, the branch does nothing else with them, and no condition around it names the removed idea. | Emitted |
+
+**CW300 to CW302** compare the text of conditions: numbers, dates, names, `NOT`, `OR` and
+`AND`. Nothing is reported where an effect in between, a temporary variable, a scripted
+trigger that may write one, or `random` can change the answer. A `NOT` with several
+conditions is left to CW223.
 
 **CW293 to CW295** read one record per line: `<level> <count> <province>...` in
 `map/railways.txt` and `<level> <province>` in `map/supply_nodes.txt`. `#` comments and

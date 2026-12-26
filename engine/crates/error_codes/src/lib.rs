@@ -582,6 +582,28 @@ pub const CW299_EVENT_TARGET_NEVER_SAVED: ErrorCode = ErrorCode {
     message_template: "Event target {} is never saved",
 };
 
+/// A HOI4 `if` or `else_if` whose `limit` can't be true when the game gets there. Rust-only.
+pub const CW300_BRANCH_NEVER_RUNS: ErrorCode = ErrorCode {
+    id: "CW300",
+    severity: ErrorSeverity::Warning,
+    message_template: "This branch never runs, because {}",
+};
+
+/// Two HOI4 conditions that can't both be true, or an `OR` that always is. Rust-only.
+pub const CW301_CONTRADICTION: ErrorCode = ErrorCode {
+    id: "CW301",
+    severity: ErrorSeverity::Warning,
+    message_template: "{}",
+};
+
+/// A HOI4 `swap_ideas` that does nothing, or that removes another idea than its condition asks
+/// for. Rust-only.
+pub const CW302_WRONG_IDEA_SWAP: ErrorCode = ErrorCode {
+    id: "CW302",
+    severity: ErrorSeverity::Warning,
+    message_template: "{}",
+};
+
 // ── Tier B — Stellaris-specific if/else + set_name (per_game::stellaris) ────
 
 /// Nested `if`/`else` in effects, deprecated with Stellaris 2.1. F# `DeprecatedElse`.
@@ -983,6 +1005,9 @@ catalog![
     CW297_UNDECLARED_NAMESPACE,
     CW298_ARRAY_NEVER_FILLED,
     CW299_EVENT_TARGET_NEVER_SAVED,
+    CW300_BRANCH_NEVER_RUNS,
+    CW301_CONTRADICTION,
+    CW302_WRONG_IDEA_SWAP,
     CW500_TYPE_NOT_FOUND,
     CW503_WRONG_SUBTYPE,
     CW504_NAME_NOT_DEFINED,
