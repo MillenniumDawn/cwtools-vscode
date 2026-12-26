@@ -42,7 +42,7 @@
     "@typescript/native": "npm:typescript@^7.0.2",
     "@vitest/coverage-v8": "^5.1.2",
     "@vscode/test-cli": "^0.0.16",
-    "@vscode/test-electron": "^3.1.0",
+    "@vscode/test-electron": "^4.0.0",
     "@vscode/vsce": "^4.1.1",
     "chai": "^6.3.0",
     "esbuild": "^0.28.2",
@@ -52,7 +52,7 @@
     "ovsx": "^1.5.0",
     "sinon": "22.1.0",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "typescript-eslint": "^8.75.0",
+    "typescript-eslint": "^8.76.0",
     "vitest": "^5.0.0"
   },
   "overrides": {

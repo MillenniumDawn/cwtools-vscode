@@ -9,6 +9,8 @@ single_alias[guard_limit] = {
 	alias_name[trigger] = alias_match_left[trigger]
 }
 
+alias[trigger:guard_has_flag] = scalar
+
 alias[effect:guard_set_flag] = scalar
 
 alias[effect:guard_if] = {

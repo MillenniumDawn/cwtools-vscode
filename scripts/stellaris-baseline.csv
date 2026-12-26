@@ -8,7 +8,23 @@
 # rules-source: https://github.com/MillenniumDawn/cwtools-stellaris-config
 # rules-commit: 355458b9ca29f2eeacbee1b0dd5684d66178658a
 file,line,severity,code,message
+common/anomalies_and_archaeology.cwt,67,Warning,CW606,"cwtools cannot read the range of `float[0.0...1.0]`, so numbers outside it can pass. Write it as `float[min..max]`"
 common/common_economic_templates.cwt,280,Warning,CW603,malformed `cardinality` bound `0.inf`
+common/common_economic_templates.cwt,476,Warning,CW607,no rule uses aliases of the category `triggered_planet_modifier_leader`
+common/common_economic_templates.cwt,786,Warning,CW607,no rule uses aliases of the category `triggered_modifier_system`
+common/governments.cwt,343,Warning,CW607,type `civic_or_origin` has no subtype `localised`
+common/traits.cwt,675,Warning,CW603,"missing `=` after `cardinality`, so the directive is ignored"
+common/traits.cwt,678,Warning,CW603,"missing `=` after `cardinality`, so the directive is ignored"
+common/traits.cwt,685,Warning,CW603,"missing `=` after `cardinality`, so the directive is ignored"
+common/traits.cwt,688,Warning,CW603,"missing `=` after `cardinality`, so the directive is ignored"
+common/traits.cwt,694,Warning,CW603,"missing `=` after `cardinality`, so the directive is ignored"
+common/traits.cwt,696,Warning,CW603,"missing `=` after `cardinality`, so the directive is ignored"
+common/traits.cwt,698,Warning,CW603,"missing `=` after `cardinality`, so the directive is ignored"
+effects.cwt,4383,Warning,CW607,type `event` has no subtype `cosmicstorm`
+effects.cwt,4403,Warning,CW607,type `event` has no subtype `cosmicstorminfluence`
+effects.cwt,4513,Warning,CW606,"cwtools cannot read the range of `int_value_field[1...inf]`, so numbers outside it can pass. Write it as `int_value_field[min..max]`"
+effects.cwt,4515,Warning,CW606,"cwtools cannot read the range of `int_value_field[1...99]`, so numbers outside it can pass. Write it as `int_value_field[min..max]`"
+effects.cwt,757,Warning,CW606,"cwtools cannot read the range of `int_value_field[1...99]`, so numbers outside it can pass. Write it as `int_value_field[min..max]`"
 prescripted_countries/ui_civbe_africa.txt,2,Error,CW263,Unexpected field 'key'
 prescripted_countries/ui_civbe_africa.txt,76,Error,CW240,"Field 'leader_class' has value '""governor""', expected one of official, commander, scientist, envoy"
 prescripted_countries/ui_civbe_brasilia.txt,2,Error,CW263,Unexpected field 'key'
@@ -65,3 +81,5 @@ prescripted_countries/ui_starcraft_protoss.txt,2,Error,CW263,Unexpected field 'k
 prescripted_countries/ui_starcraft_protoss.txt,74,Error,CW240,"Field 'leader_class' has value '""admiral""', expected one of official, commander, scientist, envoy"
 prescripted_countries/ui_starcraft_terran.txt,2,Error,CW263,Unexpected field 'key'
 prescripted_countries/ui_starcraft_terran.txt,70,Error,CW240,"Field 'leader_class' has value '""admiral""', expected one of official, commander, scientist, envoy"
+triggers.cwt,164,Warning,CW607,no rule fills the value set `timed_flag`
+triggers.cwt,641,Warning,CW606,cwtools cannot read `scope[any].enum[exe_set_variable]`: `any].enum[exe_set_variable` is not a name

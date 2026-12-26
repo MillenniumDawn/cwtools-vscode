@@ -20,6 +20,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = REPO_ROOT / ".github" / "workflows"
 PUBLISH = WORKFLOWS / "publish.yml"
 RELEASE_PR = WORKFLOWS / "release-pr.yml"
+RETRY = WORKFLOWS / "retry-publish.yml"
 
 # The jobs that talk to a registry or create the tag. Each serializes on its
 # own per-channel group; nothing above them does.
@@ -331,6 +332,69 @@ def test_release_failed_guards_every_job_it_waits_on() -> None:
         assert f"needs.{job}.result == 'failure'" in guard, f"{job} missing from if"
     # A run someone cancelled by hand is not a release that broke.
     assert "cancelled" not in guard
+
+
+def test_only_a_build_without_a_runner_is_retried() -> None:
+    job = job_scope(PUBLISH.read_text(encoding="utf-8"), "retry")
+    guard = " ".join(job.split("    runs-on:", maxsplit=1)[0].split())
+    assert "needs: build-server if:" in guard
+    # GitHub reports a build that found no runner as cancelled and a broken one
+    # as failed. cancelled() is true when someone stopped the whole run.
+    assert "!cancelled() && needs.build-server.result == 'cancelled'" in guard
+    assert "fromJSON(github.run_attempt) < 8" in guard
+    assert "gh workflow run retry-publish.yml --ref main" in job
+    # The inputs it sends are the ones retry-publish.yml takes.
+    inputs = RETRY.read_text(encoding="utf-8").split("\nname:", maxsplit=1)[0]
+    for name in ("run_id", "attempt"):
+        assert f"-f {name}=" in job
+        assert f"      {name}:\n" in inputs
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the step runs in bash on Ubuntu")
+@pytest.mark.parametrize(
+    ("state", "reruns"),
+    [
+        ("completed 2", True),
+        # Someone re-ran it by hand first.
+        ("in_progress 3", False),
+        ("completed 3", False),
+    ],
+)
+def test_retry_leaves_a_run_alone_that_someone_already_re_ran(
+    tmp_path: Path, state: str, reruns: bool
+) -> None:
+    step = workflow_step(
+        RETRY.read_text(encoding="utf-8"),
+        "Re-run the failed jobs once the run has ended",
+    )
+    log = tmp_path / "log"
+    fake = tmp_path / "gh"
+    fake.write_text(
+        f'#!/bin/sh\necho "$@" >> "{log}"\n[ "$1" != api ] || echo "{state}"\n',
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
+    subprocess.run(
+        [
+            "bash",
+            "-e",
+            "-o",
+            "pipefail",
+            "-c",
+            textwrap.dedent(step.split("run: |\n")[1]),
+        ],
+        check=True,
+        env={
+            **os.environ,
+            "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+            "GH_REPO": "o/r",
+            "RUN": "7",
+            "ATTEMPT": "2",
+        },
+    )
+    calls = log.read_text(encoding="utf-8").splitlines()
+    assert calls[0].startswith("run watch 7")
+    assert ("run rerun 7 --failed" in calls) == reruns
 
 
 def test_pre_releases_publish_from_the_daily_schedule() -> None:

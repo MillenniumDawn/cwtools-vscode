@@ -896,8 +896,9 @@ pub const CW602_RULES_UNEXPANDED_ALIAS: ErrorCode = ErrorCode {
     message_template: "{}",
 };
 
-/// A `##` directive whose value the loader can't parse, so the option silently
-/// falls back to its default. The message is built at the emit site.
+/// A `##` directive whose value the loader can't parse, or that has a value but
+/// no `=`, so the option silently falls back to its default. The message is
+/// built at the emit site.
 pub const CW603_RULES_INVALID_DIRECTIVE: ErrorCode = ErrorCode {
     id: "CW603",
     severity: ErrorSeverity::Warning,
@@ -917,6 +918,23 @@ pub const CW604_RULES_SYNTAX_ERROR: ErrorCode = ErrorCode {
 pub const CW605_RULES_MALFORMED_ALIAS: ErrorCode = ErrorCode {
     id: "CW605",
     severity: ErrorSeverity::Error,
+    message_template: "{}",
+};
+
+/// A field in a rule that the loader can't read, such as `vale[flag]`, `int[1-5]` or `scalr`. It
+/// loads as literal text, or without its range, so the rule accepts something else. The message
+/// is built at the emit site.
+pub const CW606_RULES_UNREADABLE_FIELD: ErrorCode = ErrorCode {
+    id: "CW606",
+    severity: ErrorSeverity::Warning,
+    message_template: "{}",
+};
+
+/// A name in the rules that leads nowhere, such as a subtype, an alias category or a scope that
+/// nothing defines, so a check is off without a word. The message is built at the emit site.
+pub const CW607_RULES_DEAD_NAME: ErrorCode = ErrorCode {
+    id: "CW607",
+    severity: ErrorSeverity::Warning,
     message_template: "{}",
 };
 
@@ -1043,6 +1061,8 @@ catalog![
     CW603_RULES_INVALID_DIRECTIVE,
     CW604_RULES_SYNTAX_ERROR,
     CW605_RULES_MALFORMED_ALIAS,
+    CW606_RULES_UNREADABLE_FIELD,
+    CW607_RULES_DEAD_NAME,
 ];
 
 #[cfg(test)]
