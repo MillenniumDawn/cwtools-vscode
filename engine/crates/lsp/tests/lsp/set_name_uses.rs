@@ -45,7 +45,7 @@ alias[effect:add_political_power] = variable_field
 alias[effect:add_manpower] = int
 alias[effect:custom_effect_tooltip] = localisation
 alias[effect:add_ideas] = <idea>
-alias[effect:meta_effect] = { text = ignore_field }
+alias[effect:raw_effect] = { text = ignore_field }
 alias[effect:scope_field] = { alias_name[effect] = alias_match_left[effect] }
 alias[effect:if] = {
     limit = { alias_name[trigger] = alias_match_left[trigger] }
@@ -393,8 +393,8 @@ const REFUSED_FILES: &[(&str, &str)] = &[
 	set_country_flag = shared_text
 	add_ideas = shared_text
 	set_country_flag = a_focus
-	set_variable = { in_meta = 1 }
-	meta_effect = { text = { set_variable = { in_meta = 2 } } }
+	set_variable = { in_raw = 1 }
+	raw_effect = { text = { set_variable = { in_raw = 2 } } }
 	set_variable = { in_unknown = 1 }
 	some_new_effect = { in_unknown = 2 }
 	set_variable = { free = 1 }
@@ -479,8 +479,8 @@ fn a_rename_that_would_miss_a_use_or_change_something_else_is_refused() {
             "something else is called 'a_focus' too, and both show the same text",
         ),
         (
-            "in_meta",
-            "'in_meta' is in line 16 of common/scripted_effects/refused.txt too, and no rule \
+            "in_raw",
+            "'in_raw' is in line 16 of common/scripted_effects/refused.txt too, and no rule \
              says what it is there",
         ),
         (
@@ -496,7 +496,7 @@ fn a_rename_that_would_miss_a_use_or_change_something_else_is_refused() {
         ("free ", "two words", letters),
         ("free ", "GER.free", letters),
         ("free ", "12", letters),
-        ("free ", "in_meta", "'in_meta' already exists"),
+        ("free ", "in_raw", "'in_raw' already exists"),
         ("free ", "vanilla_var", "'vanilla_var' already exists"),
         (
             "free ",
