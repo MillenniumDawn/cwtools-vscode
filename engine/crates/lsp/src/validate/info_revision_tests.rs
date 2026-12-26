@@ -937,7 +937,7 @@ async fn a_loc_key_edited_away_drops_its_text_without_a_rescan() {
         Arc::from("shared_key"),
         &other,
         cwtools_localization::Lang::English,
-        "Elsewhere".to_string(),
+        "Elsewhere".into(),
     );
     let open = |text: &str| {
         let text: Arc<str> = Arc::from(text);

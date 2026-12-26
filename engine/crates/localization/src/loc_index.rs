@@ -1,19 +1,108 @@
-use crate::commands::{Lang, LocEntry, LocFile};
+use crate::commands::{Lang, LocElements, LocFile};
 use crate::service::LocService;
-use rayon::iter::{IntoParallelIterator, IntoParallelRefIterator, ParallelIterator};
+use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cmp::Reverse;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU16, Ordering};
 
 pub type LocKey = Arc<str>;
-pub type LocKeySet = FxHashSet<LocKey>;
 
-#[derive(Debug, Clone, Default)]
+/// Languages, one bit each. Atomic because the index build marks the keys of several
+/// languages at the same time.
+#[derive(Debug, Default)]
+struct LangSet(AtomicU16);
+
+const _: () = assert!((Lang::Default as u32) < u16::BITS);
+
+impl LangSet {
+    fn of(langs: &[Lang]) -> Self {
+        Self(
+            langs
+                .iter()
+                .fold(0, |bits, &lang| bits | Self::bit(lang))
+                .into(),
+        )
+    }
+
+    fn bit(lang: Lang) -> u16 {
+        1 << lang as u16
+    }
+
+    fn bits(&self) -> u16 {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    fn contains(&self, lang: Lang) -> bool {
+        self.bits() & Self::bit(lang) != 0
+    }
+
+    fn add(&self, bits: u16) {
+        if self.bits() & bits != bits {
+            self.0.fetch_or(bits, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Lowercased localisation keys, each with the languages that define it.
+#[derive(Debug, Default)]
+pub struct LocKeySet(FxHashMap<LocKey, LangSet>);
+
+impl LocKeySet {
+    pub fn contains(&self, key_lower: &str) -> bool {
+        self.0.contains_key(key_lower)
+    }
+
+    pub fn get(&self, key_lower: &str) -> Option<&LocKey> {
+        self.0.get_key_value(key_lower).map(|(key, _)| key)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &LocKey> {
+        self.0.keys()
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn contains_in(&self, key_lower: &str, lang: Lang) -> bool {
+        self.0
+            .get(key_lower)
+            .is_some_and(|langs| langs.contains(lang))
+    }
+
+    /// Mark `key_lower` as defined in the languages `bits`, adding it when it is new.
+    fn add(&mut self, key_lower: &str, bits: u16, new_key: impl FnOnce() -> LocKey) {
+        match self.0.get(key_lower) {
+            Some(langs) => langs.add(bits),
+            None => {
+                self.0.insert(new_key(), LangSet(bits.into()));
+            }
+        }
+    }
+}
+
+/// Keys whose language is not known.
+impl FromIterator<LocKey> for LocKeySet {
+    fn from_iter<I: IntoIterator<Item = LocKey>>(keys: I) -> Self {
+        Self(
+            keys.into_iter()
+                .map(|key| (key, LangSet::default()))
+                .collect(),
+        )
+    }
+}
+
+#[derive(Debug, Default)]
 pub struct LocIndex {
-    per_language: FxHashMap<Lang, LocKeySet>,
     union: LocKeySet,
     languages_with_data: Vec<Lang>,
-    entries: FxHashMap<LocKey, LocEntry>,
+    /// The values that hold commands, shared with the entries they were parsed into.
+    commands: FxHashMap<LocKey, Arc<LocElements>>,
 }
 
 impl LocIndex {
@@ -23,11 +112,7 @@ impl LocIndex {
 
     pub fn build_scoped(service: &LocService, langs: Option<&[Lang]>) -> Self {
         let mut index = Self::build_keys(service);
-        index.entries = Self::index_entries(
-            service.files(),
-            &index.union,
-            index.per_language.get(&Lang::English),
-        );
+        index.commands = Self::index_commands(service.files(), &index.union);
         if let Some(set) = langs {
             index.languages_with_data.retain(|l| set.contains(l));
         }
@@ -38,24 +123,19 @@ impl LocIndex {
     /// its texts, so those are not checked where the mod uses them.
     pub fn build_keys(service: &LocService) -> Self {
         let languages_with_data = service.languages();
-        let (union, per_language) = Self::index_keys(service.files(), &languages_with_data);
         Self {
-            per_language,
-            union,
+            union: Self::index_keys(service.files(), &languages_with_data),
             languages_with_data,
-            entries: FxHashMap::default(),
+            commands: FxHashMap::default(),
         }
     }
 
-    /// The union of all lowercased keys and each language's share of it, one `Arc` per key.
+    /// All lowercased keys with their languages, one `Arc` per key.
     ///
-    /// The language with the most entries seeds the union. The others look their keys up in
-    /// it in parallel and only the few it lacks are interned afterwards, in language order,
-    /// so nothing here depends on thread timing.
-    fn index_keys(
-        files: &[LocFile],
-        languages: &[Lang],
-    ) -> (LocKeySet, FxHashMap<Lang, LocKeySet>) {
+    /// The language with the most entries comes first. The others look their keys up in
+    /// parallel and only the few it lacks are added afterwards, in language order, so
+    /// nothing here depends on thread timing.
+    fn index_keys(files: &[LocFile], languages: &[Lang]) -> LocKeySet {
         let mut groups: Vec<(Lang, Vec<&LocFile>)> = languages
             .iter()
             .map(|&lang| {
@@ -65,7 +145,7 @@ impl LocIndex {
             .collect();
         let Some(seed) = (0..groups.len()).min_by_key(|&i| Reverse(entry_count(&groups[i].1)))
         else {
-            return Default::default();
+            return LocKeySet::default();
         };
         let (seed_lang, seed_files) = groups.remove(seed);
 
@@ -81,58 +161,47 @@ impl LocIndex {
                     .collect()
             })
             .collect();
-        let mut union = LocKeySet::with_capacity_and_hasher(
+        let mut keys = LocKeySet(FxHashMap::with_capacity_and_hasher(
             seed_keys.iter().map(Vec::len).sum(),
             Default::default(),
-        );
+        ));
         for key in seed_keys.into_iter().flatten() {
-            union.insert(key);
+            keys.0.insert(key, LangSet::of(&[seed_lang]));
         }
 
-        let (seed_set, others) = rayon::join(
-            || union.clone(),
-            || {
-                groups
-                    .par_iter()
-                    .map(|(lang, files)| {
-                        let capacity = entry_count(files).min(union.len());
-                        let mut set =
-                            LocKeySet::with_capacity_and_hasher(capacity, Default::default());
-                        let mut missing = Vec::new();
-                        let mut buf = String::new();
-                        for entry in files.iter().flat_map(|file| &file.entries) {
-                            match union.get(lowercase(&entry.key, &mut buf)) {
-                                Some(key) => {
-                                    set.insert(Arc::clone(key));
-                                }
-                                None => missing.push(entry.key.as_str()),
-                            }
-                        }
-                        (*lang, set, missing)
-                    })
-                    .collect::<Vec<_>>()
-            },
-        );
-
-        let mut per_language = FxHashMap::from_iter([(seed_lang, seed_set)]);
+        let others: Vec<(u16, &LocFile)> = groups
+            .iter()
+            .flat_map(|(lang, files)| files.iter().map(|&file| (LangSet::bit(*lang), file)))
+            .collect();
+        let missing: Vec<Vec<&str>> = others
+            .par_iter()
+            .map(|&(lang, file)| {
+                let mut buf = String::new();
+                let mut missing = Vec::new();
+                for entry in &file.entries {
+                    match keys.0.get(lowercase(&entry.key, &mut buf)) {
+                        Some(langs) => langs.add(lang),
+                        None => missing.push(entry.key.as_str()),
+                    }
+                }
+                missing
+            })
+            .collect();
         let mut buf = String::new();
-        for (lang, mut set, missing) in others {
+        for (&(lang, _), missing) in others.iter().zip(missing) {
             for raw in missing {
-                set.insert(Self::intern_key(&mut union, lowercase(raw, &mut buf)));
+                let key = lowercase(raw, &mut buf);
+                keys.add(key, lang, || key.into());
             }
-            per_language.insert(lang, set);
         }
-        (union, per_language)
+        keys
     }
 
-    /// One command-bearing entry per key: the last English one, or when English does not
-    /// define the key, the first from another language. Both follow file order.
-    fn index_entries(
-        files: &[LocFile],
-        union: &LocKeySet,
-        english: Option<&LocKeySet>,
-    ) -> FxHashMap<LocKey, LocEntry> {
-        let candidates: Vec<Vec<(&LocKey, &LocEntry)>> = files
+    /// The commands of one entry per key: the last English one that has any, or when
+    /// English does not define the key, the first from another language. Both follow file
+    /// order.
+    fn index_commands(files: &[LocFile], union: &LocKeySet) -> FxHashMap<LocKey, Arc<LocElements>> {
+        let candidates: Vec<Vec<(&LocKey, &Arc<LocElements>)>> = files
             .par_iter()
             .map(|file| {
                 let Some(lang) = file.lang else {
@@ -141,40 +210,33 @@ impl LocIndex {
                 let mut buf = String::new();
                 file.entries
                     .iter()
-                    .filter(|entry| !entry.commands.is_empty() || !entry.jomini_commands.is_empty())
                     .filter_map(|entry| {
-                        let key = union.get(lowercase(&entry.key, &mut buf))?;
-                        let defined_in_english = english.is_some_and(|set| set.contains(key));
-                        (lang == Lang::English || !defined_in_english).then_some((key, entry))
+                        let value = entry.elements.as_ref()?;
+                        if !value.has_commands() {
+                            return None;
+                        }
+                        let (key, langs) =
+                            union.0.get_key_value(lowercase(&entry.key, &mut buf))?;
+                        (lang == Lang::English || !langs.contains(Lang::English))
+                            .then_some((key, value))
                     })
                     .collect()
             })
             .collect();
 
-        let mut winners: FxHashMap<&LocKey, &LocEntry> = FxHashMap::default();
+        let mut commands = FxHashMap::default();
         for (file, candidates) in files.iter().zip(candidates) {
-            for (key, entry) in candidates {
+            for (key, value) in candidates {
                 if file.lang == Some(Lang::English) {
-                    winners.insert(key, entry);
+                    commands.insert(Arc::clone(key), Arc::clone(value));
                 } else {
-                    winners.entry(key).or_insert(entry);
+                    commands
+                        .entry(Arc::clone(key))
+                        .or_insert_with(|| Arc::clone(value));
                 }
             }
         }
-        winners
-            .into_par_iter()
-            .map(|(key, entry)| (Arc::clone(key), entry.clone()))
-            .collect()
-    }
-
-    fn intern_key(union: &mut LocKeySet, key: &str) -> LocKey {
-        if let Some(existing) = union.get(key) {
-            Arc::clone(existing)
-        } else {
-            let key: LocKey = Arc::from(key);
-            union.insert(Arc::clone(&key));
-            key
-        }
+        commands
     }
 
     pub fn merge_cached_keys(
@@ -183,50 +245,40 @@ impl LocIndex {
         langs: Option<&[Lang]>,
     ) {
         for (lang, keys) in per_language {
-            let set = self.per_language.entry(lang).or_default();
             for key in keys {
-                let key = Self::intern_key(&mut self.union, &key);
-                set.insert(key);
+                self.union
+                    .add(&key, LangSet::bit(lang), || key.as_str().into());
             }
-            let allowed = langs.map(|ls| ls.contains(&lang)).unwrap_or(true);
-            if allowed && !self.languages_with_data.contains(&lang) {
-                self.languages_with_data.push(lang);
-            }
+            self.add_language(lang, langs);
         }
     }
 
     pub fn merge_from(&mut self, other: &LocIndex, langs: Option<&[Lang]>) {
-        for (key, entry) in &other.entries {
-            if self
-                .per_language
-                .get(&Lang::English)
-                .is_some_and(|s| s.contains(key))
-            {
-                continue;
+        for (key, value) in &other.commands {
+            if !self.union.contains_in(key, Lang::English) {
+                self.commands
+                    .entry(Arc::clone(key))
+                    .or_insert_with(|| Arc::clone(value));
             }
-            self.entries
-                .entry(Arc::clone(key))
-                .or_insert_with(|| entry.clone());
         }
-        for lang in &other.languages_with_data {
-            let Some(keys) = other.per_language.get(lang) else {
-                continue;
-            };
-            let set = self.per_language.entry(*lang).or_default();
-            for key in keys {
-                let key = match self.union.get(&**key) {
-                    Some(existing) => Arc::clone(existing),
-                    None => {
-                        self.union.insert(Arc::clone(key));
-                        Arc::clone(key)
-                    }
-                };
-                set.insert(key);
+        let merged = LangSet::of(&other.languages_with_data).bits();
+        for (key, langs) in &other.union.0 {
+            let bits = langs.bits() & merged;
+            if bits != 0 {
+                self.union.add(key, bits, || Arc::clone(key));
             }
-            let allowed = langs.map(|ls| ls.contains(lang)).unwrap_or(true);
-            if allowed && !self.languages_with_data.contains(lang) {
-                self.languages_with_data.push(*lang);
-            }
+        }
+        for &lang in &other.languages_with_data {
+            self.add_language(lang, langs);
+        }
+    }
+
+    /// Count `lang` as one with data, unless `langs` leaves it out.
+    fn add_language(&mut self, lang: Lang, langs: Option<&[Lang]>) {
+        if langs.is_none_or(|langs| langs.contains(&lang))
+            && !self.languages_with_data.contains(&lang)
+        {
+            self.languages_with_data.push(lang);
         }
     }
 
@@ -238,17 +290,13 @@ impl LocIndex {
         self.languages_with_data
             .iter()
             .copied()
-            .filter(|lang| {
-                self.per_language
-                    .get(lang)
-                    .map(|set| !set.contains(key_lower))
-                    .unwrap_or(true)
-            })
+            .filter(|&lang| !self.union.contains_in(key_lower, lang))
             .collect()
     }
 
-    pub fn entry(&self, key_lower: &str) -> Option<&LocEntry> {
-        self.entries.get(key_lower)
+    /// The value of `key_lower` when it holds commands.
+    pub fn commands(&self, key_lower: &str) -> Option<&LocElements> {
+        self.commands.get(key_lower).map(Arc::as_ref)
     }
 
     pub fn languages_with_data(&self) -> &[Lang] {
@@ -290,21 +338,16 @@ fn entry_count(files: &[&LocFile]) -> usize {
 }
 
 pub fn per_language_keys(service: &LocService) -> Vec<(String, Vec<String>)> {
-    let mut per: FxHashMap<Lang, LocKeySet> = FxHashMap::default();
+    let mut per: FxHashMap<Lang, FxHashSet<String>> = FxHashMap::default();
     for file in service.files() {
         let Some(lang) = file.lang else { continue };
         let set = per.entry(lang).or_default();
         for entry in &file.entries {
-            set.insert(entry.key.to_lowercase().into());
+            set.insert(entry.key.to_lowercase());
         }
     }
     per.into_iter()
-        .map(|(lang, keys)| {
-            (
-                lang.to_string(),
-                keys.into_iter().map(|key| key.to_string()).collect(),
-            )
-        })
+        .map(|(lang, keys)| (lang.to_string(), keys.into_iter().collect()))
         .collect()
 }
 
@@ -320,6 +363,17 @@ mod tests {
                 .map(|(p, t)| (p.to_string(), t.to_string()))
                 .collect(),
         )
+    }
+
+    /// The commands kept for `key` as they are written, without the brackets.
+    fn command_text(idx: &LocIndex, key: &str) -> Option<String> {
+        let value = idx.commands(key)?;
+        let chains = value.jomini_commands.iter().map(|chain| {
+            let names: Vec<&str> = chain.iter().map(|command| command.key.as_str()).collect();
+            names.join(".")
+        });
+        let texts: Vec<String> = value.commands.iter().cloned().chain(chains).collect();
+        Some(texts.join(" "))
     }
 
     #[test]
@@ -369,27 +423,34 @@ mod tests {
     }
 
     #[test]
-    fn indexed_keys_share_one_allocation() {
+    fn a_key_of_two_languages_is_kept_once() {
         let svc = service_from(&[
             ("a_l_english.yml", "l_english:\n shared_key: \"a\"\n"),
             ("a_l_german.yml", "l_german:\n shared_key: \"b\"\n"),
         ]);
         let idx = LocIndex::build(&svc);
-        let union = idx.union.get("shared_key").unwrap();
-        let english = idx
-            .per_language
-            .get(&Lang::English)
-            .unwrap()
-            .get("shared_key")
-            .unwrap();
-        let german = idx
-            .per_language
-            .get(&Lang::German)
-            .unwrap()
-            .get("shared_key")
-            .unwrap();
-        assert!(Arc::ptr_eq(union, english));
-        assert!(Arc::ptr_eq(union, german));
+        assert_eq!(idx.union.iter().count(), 1);
+        for (lang, defined) in [
+            (Lang::English, true),
+            (Lang::German, true),
+            (Lang::French, false),
+        ] {
+            assert_eq!(idx.union.contains_in("shared_key", lang), defined);
+        }
+    }
+
+    #[test]
+    fn commands_are_shared_with_the_parsed_entry() {
+        let svc = service_from(&[(
+            "a_l_english.yml",
+            "l_english:\n plain: \"a $ref$\"\n key: \"b [GetName]\"\n",
+        )]);
+        let idx = LocIndex::build(&svc);
+        assert!(idx.commands("plain").is_none());
+        assert!(Arc::ptr_eq(
+            &idx.commands["key"],
+            svc.files()[0].entries[1].elements.as_ref().unwrap()
+        ));
     }
 
     #[test]
@@ -410,25 +471,22 @@ mod tests {
         let idx = LocIndex::build(&svc);
         assert_eq!(idx.union.len(), 2);
         assert!(!idx.exists_any("ignored"));
-        assert_eq!(idx.entry("ä_key").unwrap().desc, "\"[Last]\"");
-        assert_eq!(idx.entry("i\u{307}tem").unwrap().key, "İTEM");
+        assert_eq!(command_text(&idx, "ä_key").unwrap(), "Last");
+        assert_eq!(command_text(&idx, "i\u{307}tem").unwrap(), "ROOT.GetName");
         for lang in [Lang::English, Lang::German, Lang::French] {
-            assert!(Arc::ptr_eq(
-                idx.union.get("ä_key").unwrap(),
-                idx.per_language[&lang].get("ä_key").unwrap(),
-            ));
+            assert!(idx.union.contains_in("ä_key", lang));
         }
         assert!(Arc::ptr_eq(
             idx.union.get("ä_key").unwrap(),
-            idx.entries.get_key_value("ä_key").unwrap().0,
+            idx.commands.get_key_value("ä_key").unwrap().0,
         ));
-        assert!(Arc::ptr_eq(
-            idx.union.get("i\u{307}tem").unwrap(),
-            idx.per_language[&Lang::German].get("i\u{307}tem").unwrap(),
-        ));
+        assert!(idx.union.contains_in("i\u{307}tem", Lang::German));
         let english_only = LocIndex::build(&service_from(&[english]));
-        assert_eq!(english_only.union, idx.union);
-        assert_eq!(english_only.entries, idx.entries);
+        assert!(
+            english_only.union.len() == idx.union.len()
+                && english_only.union.iter().all(|key| idx.exists_any(key))
+        );
+        assert_eq!(english_only.commands, idx.commands);
         assert_eq!(english_only.languages_with_data(), &[Lang::English]);
     }
 
@@ -452,14 +510,17 @@ mod tests {
     fn merge_from_folds_a_second_index_under_this_one() {
         let workspace = LocIndex::build(&service_from(&[(
             "ws_l_english.yml",
-            "l_english:\n shared: \"mod [ROOT.GetName]\"\n ws_only: \"w\"\n",
+            "l_english:\n shared: \"mod [ROOT.GetMod]\"\n ws_only: \"w\"\n",
         )]));
         let vanilla = LocIndex::build(&service_from(&[
             (
                 "v_l_english.yml",
                 "l_english:\n shared: \"base [ROOT.GetName]\"\n base_only: \"base [ROOT.GetFlag]\"\n",
             ),
-            ("v_l_german.yml", "l_german:\n base_only: \"b\"\n"),
+            (
+                "v_l_german.yml",
+                "l_german:\n shared: \"b\"\n base_only: \"b\"\n",
+            ),
         ]));
         let mut merged = workspace;
         merged.merge_from(&vanilla, None);
@@ -475,8 +536,9 @@ mod tests {
             merged.missing_synced_languages("ws_only"),
             vec![Lang::German]
         );
-        assert!(merged.entry("shared").unwrap().desc.contains("mod"));
-        assert!(merged.entry("base_only").is_some());
+        assert!(merged.missing_synced_languages("shared").is_empty());
+        assert_eq!(command_text(&merged, "shared").unwrap(), "ROOT.GetMod");
+        assert_eq!(command_text(&merged, "base_only").unwrap(), "ROOT.GetFlag");
         assert!(Arc::ptr_eq(
             merged.union.get("base_only").unwrap(),
             vanilla.union.get("base_only").unwrap()
@@ -496,6 +558,37 @@ mod tests {
         english_only.merge_from(&vanilla, Some(&[Lang::English]));
         assert_eq!(english_only.languages_with_data(), &[Lang::English]);
         assert!(english_only.exists_any("base_only"));
+    }
+
+    #[test]
+    fn merge_from_skips_keys_of_languages_the_other_index_leaves_out() {
+        let mut merged = LocIndex::build(&service_from(&[(
+            "ws_l_english.yml",
+            "l_english:\n ws_only: \"w\"\n",
+        )]));
+        let base = LocIndex::build_scoped(
+            &service_from(&[
+                ("v_l_english.yml", "l_english:\n base_only: \"b\"\n"),
+                ("v_l_german.yml", "l_german:\n german_only: \"b\"\n"),
+            ]),
+            Some(&[Lang::English]),
+        );
+        merged.merge_from(&base, None);
+        assert!(merged.exists_any("base_only"));
+        assert!(!merged.exists_any("german_only"));
+    }
+
+    #[test]
+    fn cached_keys_count_for_their_language() {
+        let mut idx = LocIndex::build(&service_from(&[(
+            "ws_l_english.yml",
+            "l_english:\n both: \"x\"\n english: \"x\"\n",
+        )]));
+        let german = vec!["both".to_string(), "german".to_string()];
+        idx.merge_cached_keys(vec![(Lang::German, german)], None);
+        assert!(idx.missing_synced_languages("both").is_empty());
+        assert_eq!(idx.missing_synced_languages("english"), [Lang::German]);
+        assert_eq!(idx.missing_synced_languages("german"), [Lang::English]);
     }
 
     #[test]
@@ -521,7 +614,7 @@ mod tests {
             let idx = LocIndex::build(&service_from(&files));
             assert!(idx.exists_any("shared"));
             assert!(
-                idx.entry("shared").is_none(),
+                idx.commands("shared").is_none(),
                 "English without commands must not keep another language's, order={files:?}"
             );
         }
@@ -535,19 +628,16 @@ mod tests {
             "l_english:\n shared: \"[ROOT.GetName]\"\n",
         );
         for files in [[braz, eng], [eng, braz]] {
-            let desc = &idx_entry(&service_from(&files)).desc;
-            assert!(
-                desc.contains("ROOT.GetName"),
-                "expected English commands, got {desc:?}, order={files:?}"
+            assert_eq!(
+                shared_commands(&files).as_deref(),
+                Some("ROOT.GetName"),
+                "expected English commands, order={files:?}"
             );
         }
     }
 
-    fn idx_entry(svc: &LocService) -> LocEntry {
-        LocIndex::build(svc)
-            .entry("shared")
-            .cloned()
-            .expect("command-bearing representative")
+    fn shared_commands(files: &[(&str, &str)]) -> Option<String> {
+        command_text(&LocIndex::build(&service_from(files)), "shared")
     }
 
     #[test]
@@ -557,15 +647,10 @@ mod tests {
             "c_l_polish.yml",
             "l_polish:\n shared: \"[GRE.GetNameWithFlag]\"\n",
         );
-        assert!(
-            idx_entry(&service_from(&[braz, pol]))
-                .desc
-                .contains("Grecia")
-        );
-        assert!(
-            idx_entry(&service_from(&[pol, braz]))
-                .desc
-                .contains("GetNameWithFlag")
+        assert_eq!(shared_commands(&[braz, pol]).unwrap(), "Grecia");
+        assert_eq!(
+            shared_commands(&[pol, braz]).unwrap(),
+            "GRE.GetNameWithFlag"
         );
     }
 
@@ -583,87 +668,68 @@ mod tests {
         merged.merge_from(&vanilla, None);
         assert!(merged.exists_any("shared"));
         assert!(
-            merged.entry("shared").is_none(),
+            merged.commands("shared").is_none(),
             "workspace English without commands must not pick up vanilla's"
         );
     }
 
     #[test]
-    fn clone_snapshot_is_independent() {
-        let idx = LocIndex::build(&service_from(&[(
-            "a_l_english.yml",
-            "l_english:\n a_key: \"hi\"\n",
+    fn merge_from_adopts_commands_when_only_another_language_has_the_key() {
+        let mut merged = LocIndex::build(&service_from(&[(
+            "ws_l_german.yml",
+            "l_german:\n shared: \"plain\"\n",
         )]));
-        let snap = idx.clone();
-        let other = LocIndex::build(&service_from(&[(
-            "b_l_english.yml",
-            "l_english:\n b_key: \"hi\"\n",
-        )]));
-        let mut mutated = snap.clone();
-        mutated.merge_from(&other, None);
-        assert!(mutated.exists_any("b_key"));
-        assert!(
-            !snap.exists_any("b_key"),
-            "snapshot must not see merged key"
+        merged.merge_from(
+            &LocIndex::build(&service_from(&[(
+                "v_l_english.yml",
+                "l_english:\n shared: \"[ROOT.GetName]\"\n",
+            )])),
+            None,
         );
-        assert!(!idx.exists_any("b_key"), "original must not see merged key");
-        assert!(snap.exists_any("a_key"));
+        assert_eq!(command_text(&merged, "shared").unwrap(), "ROOT.GetName");
     }
 
-    /// Today's serial build, kept verbatim as the reference the parallel build must match.
-    fn serial_reference(service: &LocService, langs: Option<&[Lang]>) -> LocIndex {
-        let mut per_language: FxHashMap<Lang, LocKeySet> = FxHashMap::default();
-        let mut union = LocKeySet::default();
-        let mut entries: FxHashMap<LocKey, LocEntry> = FxHashMap::default();
+    /// What the build must find, worked out one entry after the other in plain sets.
+    struct Reference {
+        languages_with_data: Vec<Lang>,
+        keys: FxHashMap<String, FxHashSet<Lang>>,
+        commands: FxHashMap<String, Arc<LocElements>>,
+    }
+
+    fn serial_reference(service: &LocService, langs: Option<&[Lang]>) -> Reference {
+        let entries = || {
+            service.files().iter().flat_map(|file| {
+                let entries = file.lang.map(|lang| (lang, &file.entries));
+                entries.into_iter().flat_map(|(lang, entries)| {
+                    entries
+                        .iter()
+                        .map(move |entry| (lang, entry.key.to_lowercase(), entry))
+                })
+            })
+        };
+        let mut keys: FxHashMap<String, FxHashSet<Lang>> = FxHashMap::default();
+        for (lang, key, _) in entries() {
+            keys.entry(key).or_default().insert(lang);
+        }
+        let mut commands = FxHashMap::default();
+        for (lang, key, entry) in entries() {
+            let Some(value) = entry.elements.as_ref().filter(|value| value.has_commands()) else {
+                continue;
+            };
+            if lang == Lang::English {
+                commands.insert(key, Arc::clone(value));
+            } else if !keys[&key].contains(&Lang::English) {
+                commands.entry(key).or_insert_with(|| Arc::clone(value));
+            }
+        }
         let mut languages_with_data = service.languages();
-        let mut normalized =
-            (languages_with_data.len() > 1).then(FxHashMap::<&str, LocKey>::default);
-
-        for file in service.files() {
-            let Some(lang) = file.lang else { continue };
-            let set = per_language.entry(lang).or_default();
-            for entry in &file.entries {
-                let lower = match normalized.as_mut() {
-                    Some(cache) => Arc::clone(cache.entry(&entry.key).or_insert_with(|| {
-                        LocIndex::intern_key(&mut union, &entry.key.to_lowercase())
-                    })),
-                    None => LocIndex::intern_key(&mut union, &entry.key.to_lowercase()),
-                };
-                set.insert(lower);
-            }
-        }
-        let english = per_language.get(&Lang::English);
-        for file in service.files() {
-            let Some(lang) = file.lang else { continue };
-            for entry in &file.entries {
-                if entry.commands.is_empty() && entry.jomini_commands.is_empty() {
-                    continue;
-                }
-                let lower = match normalized.as_ref() {
-                    Some(cache) => cache.get(entry.key.as_str()).cloned(),
-                    None => union.get(entry.key.to_lowercase().as_str()).cloned(),
-                };
-                let Some(lower) = lower else { continue };
-                if lang != Lang::English && english.is_some_and(|s| s.contains(&lower)) {
-                    continue;
-                }
-                match entries.get(&lower) {
-                    Some(_) if lang != Lang::English => {}
-                    _ => {
-                        entries.insert(lower, entry.clone());
-                    }
-                }
-            }
-        }
-
         if let Some(set) = langs {
             languages_with_data.retain(|l| set.contains(l));
         }
-        LocIndex {
-            per_language,
-            union,
+        Reference {
             languages_with_data,
-            entries,
+            keys,
+            commands,
         }
     }
 
@@ -674,31 +740,26 @@ mod tests {
             built.languages_with_data, reference.languages_with_data,
             "{label}"
         );
-        assert!(built.union == reference.union, "{label}: union differs");
-        assert!(
-            built.per_language == reference.per_language,
-            "{label}: per_language differs"
-        );
-        assert!(
-            built.entries == reference.entries,
-            "{label}: entries differ"
-        );
-        // One shared allocation per key, and no owner beyond the ones the reference has.
-        for key in &built.union {
-            let counterpart = reference.union.get(key).unwrap();
-            assert_eq!(
-                Arc::strong_count(key),
-                Arc::strong_count(counterpart),
-                "{label}: owners of {key:?}"
+        assert_eq!(built.union.len(), reference.keys.len(), "{label}");
+        for (key, langs) in &reference.keys {
+            let langs: Vec<Lang> = langs.iter().copied().collect();
+            let built = built.union.0[key.as_str()].bits();
+            assert_eq!(built, LangSet::of(&langs).bits(), "{label}: {key}");
+        }
+        assert_eq!(built.commands.len(), reference.commands.len(), "{label}");
+        for (key, value) in &built.commands {
+            assert!(
+                Arc::ptr_eq(value, &reference.commands[key.as_ref()]),
+                "{label}: another value for {key}"
+            );
+            assert!(
+                Arc::ptr_eq(key, built.union.get(key).unwrap()),
+                "{label}: {key} is kept twice"
             );
         }
-        for set in built.per_language.values() {
-            for key in set {
-                assert!(Arc::ptr_eq(key, built.union.get(key).unwrap()), "{label}");
-            }
-        }
-        for key in built.entries.keys() {
-            assert!(Arc::ptr_eq(key, built.union.get(key).unwrap()), "{label}");
+        for key in built.union.iter() {
+            let owners = 1 + usize::from(built.commands.contains_key(key));
+            assert_eq!(Arc::strong_count(key), owners, "{label}: owners of {key}");
         }
     }
 
@@ -789,11 +850,11 @@ mod tests {
         // Both kinds of representative must occur, or the comparison proves little.
         let sample = serial_reference(&LocService::from_files(files.clone()), None);
         let english_winners = sample
-            .entries
+            .commands
             .values()
-            .filter(|entry| entry.position.stream_name.starts_with("english"))
+            .filter(|value| value.jomini_commands[0][1].key.starts_with("Getenglish"))
             .count();
-        assert!(english_winners > 0 && english_winners < sample.entries.len());
+        assert!(english_winners > 0 && english_winners < sample.commands.len());
 
         for (label, order) in [
             ("forward", files),
@@ -826,14 +887,13 @@ mod tests {
     }
 
     #[test]
-    fn a_language_with_only_a_header_still_gets_an_empty_set() {
+    fn a_language_with_only_a_header_still_counts_as_one_with_data() {
         let svc = service_from(&[
             ("a_l_english.yml", "l_english:\n key: \"a\"\n"),
             ("b_l_german.yml", "l_german:\n"),
         ]);
         let idx = LocIndex::build(&svc);
         assert_eq!(idx.languages_with_data(), &[Lang::English, Lang::German]);
-        assert!(idx.per_language[&Lang::German].is_empty());
         assert_eq!(idx.missing_synced_languages("key"), vec![Lang::German]);
     }
 }

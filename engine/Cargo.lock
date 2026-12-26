@@ -527,6 +527,7 @@ dependencies = [
  "rayon",
  "rustc-hash",
  "serde_json",
+ "smallvec",
  "tempfile",
  "tokio",
  "tower 0.5.3",

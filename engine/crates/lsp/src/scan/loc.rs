@@ -151,6 +151,8 @@ pub(crate) fn collect_loc_display(
     text: &mut LocText,
     locations: &mut LocLocations,
 ) {
+    text.reserve(index.union().len());
+    locations.reserve(index.union().len());
     let mut lower = String::new();
     collect_loc_display_with(
         service,
@@ -178,7 +180,7 @@ pub(crate) fn collect_loc_display_with(
         let file_uri: Arc<str> = path_to_uri(std::path::Path::new(&file.path)).into();
         for entry in &file.entries {
             let key = lookup(&entry.key).unwrap_or_else(|| Arc::from(entry.key.to_lowercase()));
-            let line0 = (entry.position.line.saturating_sub(1)) as u32;
+            let line0 = entry.line.saturating_sub(1);
             if all_sites {
                 locations.insert(Arc::clone(&key), &file_uri, line0, lang == primary_lang);
             } else {
@@ -189,7 +191,7 @@ pub(crate) fn collect_loc_display_with(
             }
             let display = loc_entry_display(file, entry);
             if !display.is_empty() {
-                text.insert(key, &file_uri, lang, display.into_owned());
+                text.insert(key, &file_uri, lang, display);
             }
         }
     }
@@ -526,7 +528,7 @@ impl Backend {
             cwtools_profiling::log_rss("loc_display_done");
             for layer in parent.iter().chain(&vanilla) {
                 for (key, lang, text) in layer.text.entries() {
-                    lt.insert_fallback(key, lang, text);
+                    lt.insert_fallback(key, lang, text.clone());
                 }
                 for (key, (uri, line0)) in layer.locations.iter() {
                     ll.insert_fallback(key, uri, line0);
