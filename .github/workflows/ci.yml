@@ -693,12 +693,26 @@ jobs:
       contents: read
       pull-requests: write
     steps:
-      # A job the change scope left out reports skipped. A job skipped
-      # because something it needs failed leaves that failure in the list.
+      # A job may skip only when the change scope ruled it out. A job that is
+      # not in the list below always has to succeed.
       - name: Require every PR job to succeed or be scoped out
         env:
           RESULTS: ${{ toJSON(needs) }}
-        run: jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$RESULTS"
+        run: |
+          jq -e '
+            .scope.outputs as $scope |
+            {
+              "build": $scope.build,
+              "non-ui-native": $scope.client,
+              "lint-rs": $scope.engine,
+              "test-rs": $scope.engine,
+              "rust-tests": $scope.engine,
+              "guards": $scope.engine
+            } as $wanted |
+            to_entries | all(.[];
+              [$wanted[.key] // "true", .value.result] |
+              . == ["true", "success"] or . == ["false", "skipped"])
+          ' <<< "$RESULTS"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: ${{ !cancelled() }}
         with:

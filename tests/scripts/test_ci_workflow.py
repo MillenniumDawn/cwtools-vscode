@@ -1,5 +1,7 @@
 """Regression guards for the client workflow's host-test gates."""
 
+import itertools
+import json
 import os
 import re
 import subprocess
@@ -96,7 +98,48 @@ def test_pr_gate_requires_all_pr_jobs_including_aggregate_producers() -> None:
         "npm-audit",  # schedule and manual dispatch only
     }
     assert "    if: always() && github.event_name != 'schedule'\n" in gate
-    assert 'all(.[]; .result == "success" or .result == "skipped")' in gate
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Ubuntu workflow uses bash and jq")
+@pytest.mark.parametrize("flags", list(itertools.product(("true", "false"), repeat=3)))
+def test_pr_gate_accepts_a_skip_only_when_the_scope_ruled_the_job_out(
+    flags: tuple[str, ...],
+) -> None:
+    scope = dict(zip(("engine", "client", "build"), flags, strict=True))
+    workflow = CI.read_text(encoding="utf-8")
+    gate = job_scope(workflow, "pr-gate")
+    step = workflow_step(gate, "Require every PR job to succeed or be scoped out")
+    script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+
+    def passes(results: dict[str, str], outputs: dict[str, str]) -> bool:
+        needs = {
+            job: {"result": result, "outputs": outputs if job == "scope" else {}}
+            for job, result in results.items()
+        }
+        gate_run = subprocess.run(
+            ["bash", "-eo", "pipefail", "-c", script],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            env={**os.environ, "RESULTS": json.dumps(needs)},
+        )
+        return gate_run.returncode == 0
+
+    # What each job reports when nothing goes wrong, read from its own `if`.
+    results = {}
+    for job in re.findall(r"^      - ([\w-]+)$", gate, re.M):
+        flag = re.search(
+            r"^    if: .*needs\.scope\.outputs\.(\w+) == 'true'",
+            job_scope(workflow, job),
+            re.M,
+        )
+        wanted = flag is None or scope[flag.group(1)] == "true"
+        results[job] = "success" if wanted else "skipped"
+    assert passes(results, scope)
+    for job, result in results.items():
+        for other in {"success", "skipped", "failure", "cancelled"} - {result}:
+            assert not passes({**results, job: other}, scope), (job, other)
+    # A scope job that reports nothing must not turn the gate green.
+    assert not passes({**results, "guards": "skipped"}, {})
 
 
 def test_scope_keeps_every_event_but_pull_requests_on_the_full_suite() -> None:

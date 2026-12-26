@@ -279,7 +279,7 @@ The Linux client job runs lint, type checks and Node coverage before building th
 server and client. It runs `vscode-floor`, then `rules-sync` against the offline
 fixture, then `watched`, `parent-language`, `gate-descriptor` and `gate-disabled`. The `live` label runs once,
 together with `host`, `restart`, and `multi-root` under coverage; `host` includes the smoke, hover and completion suites against
-the real server. After the first green run, require the GitHub Actions status check `PR checks` on `main`. This aggregate rejects missing, failed and cancelled PR jobs. Bot PRs must run CI too: approve the check run if prompted, or push an update with a maintainer or App token before merging. See [`.github/workflows/ci.yml`](../.github/workflows/ci.yml).
+the real server. After the first green run, require the GitHub Actions status check `PR checks` on `main`. This aggregate rejects missing, failed and cancelled PR jobs, and a skipped job that the change scope did not rule out. Bot PRs must run CI too: approve the check run if prompted, or push an update with a maintainer or App token before merging. See [`.github/workflows/ci.yml`](../.github/workflows/ci.yml).
 
 A pull request runs only the jobs its files can affect. The `Change scope` job
 decides, and a push to `main` always runs all of them:
@@ -293,7 +293,7 @@ decides, and a push to `main` always runs all of them:
 | Rust tests, coverage & fuzz seeds (Linux) | the engine, the guards or a workflow |
 | Rust tests & vanilla guard (Windows) | the engine, the guards or a workflow |
 | Diagnostics guards (vanilla, Stellaris, Millennium Dawn) | the engine, the guards or a workflow |
-| PR checks | anything; it fails when any job above failed |
+| PR checks | anything; it fails unless every job above passed or the change scope ruled it out |
 
 The structural package gate, `python3 scripts/smoke_test_vsix.py artifacts/vsix`,
 requires the exact nonempty executable the host resolves in each platform
