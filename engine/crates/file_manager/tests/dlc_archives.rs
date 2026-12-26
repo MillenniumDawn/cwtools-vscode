@@ -30,12 +30,56 @@ fn names(root: &Path, config: &FileManagerConfig, kinds: &[FileKind]) -> Vec<Str
     names.collect()
 }
 
+/// Hearts of Iron IV has most of its DLC as folders, and says so in the `.dlc` files.
 #[test]
-fn archives_come_from_both_pack_folders_in_order() {
+fn a_pack_that_the_game_mounts_as_a_folder_needs_no_archive() {
+    let install = write_tree(&[
+        (
+            "dlc/dlc036/dlc036.dlc",
+            "name = \"A DLC\"\npath = dlc/dlc036/\n",
+        ),
+        ("dlc/dlc036/interface/a.gfx", "spriteTypes = { }\n"),
+        ("dlc/dlc036/gfx/a.dds", ""),
+        ("integrated_dlc/dlc018/x.DLC", "path = \"dlc/dlc018\"\n"),
+        ("integrated_dlc/dlc018/common/b.txt", ""),
+        // The files next to this archive are not mounted.
+        (
+            "dlc/dlc001/dlc001.dlc",
+            "archive = \"dlc/dlc001/dlc001.zip\"",
+        ),
+        ("dlc/dlc001/interface/c.gfx", ""),
+        ("dlc/dlc002/interface/d.gfx", ""),
+    ]);
+    let root = install.path();
+    let config = config(root);
+    assert_eq!(
+        names(root, &config, &[FileKind::Script]),
+        ["interface/a.gfx", "common/b.txt"]
+    );
+    let resources = names(root, &config, &[FileKind::Resource]);
+    assert!(resources.iter().any(|name| name == "gfx/a.dds"));
+    let script = &discover_packed_paths(&config, &[FileKind::Script]).files[0];
+    assert_eq!(script.path, root.join("dlc/dlc036/interface/a.gfx"));
+
+    let limited = FileManagerConfig {
+        scan_budget: ScanBudget {
+            max_files: 1,
+            ..Default::default()
+        },
+        ..config
+    };
+    let report = discover_packed_paths(&limited, &[FileKind::Script]);
+    assert_eq!(report.files.len(), 1);
+    assert!(report.failures.iter().any(|f| f.is_file_count_budget()));
+}
+
+#[test]
+fn archives_come_from_all_pack_folders_in_order() {
     let install = write_tree(&[
         ("dlc/dlc001/dlc001.dlc", ""),
         ("dlc/loose.zip", ""),
         ("other/dlc001/dlc001.zip", ""),
+        ("builtin_dlc/dlc038/dlc038.zip", ""),
         ("integrated_dlc/dlc003/a.ZIP", ""),
         ("dlc/dlc002/b.zip", ""),
         ("dlc/dlc001/dlc001.zip", ""),
@@ -52,6 +96,7 @@ fn archives_come_from_both_pack_folders_in_order() {
             Path::new("dlc/dlc001/dlc001.zip"),
             Path::new("dlc/dlc002/b.zip"),
             Path::new("integrated_dlc/dlc003/a.ZIP"),
+            Path::new("builtin_dlc/dlc038/dlc038.zip"),
         ]
     );
 }
@@ -208,4 +253,6 @@ fn only_a_pack_folder_holds_archives() {
     }
     assert_eq!(split("mods/old.zip/common/a.txt"), None);
     assert_eq!(split("game/dlc/dlc001/common/a.txt"), None);
+    // Windows would read the file outside of the archive.
+    assert_eq!(split("game/dlc/dlc001/dlc001.zip/../../../a.txt"), None);
 }

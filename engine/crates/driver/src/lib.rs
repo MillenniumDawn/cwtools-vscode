@@ -1846,7 +1846,7 @@ fn index_game_dir_with_cache_and_shadow(
             return Err(FileError::FileCountBudget(dir.to_path_buf()));
         }
         eprintln!(
-            "warn: skipping DLC archive {}: {}",
+            "warn: skipping DLC file {}: {}",
             failure.path.display(),
             failure.error
         );
@@ -2091,7 +2091,7 @@ pub fn discover_workspace(
 }
 
 /// The files of `kinds` under `config.root`: scripts alone, or any of the others. A base game's
-/// also come from its DLC archives.
+/// also come from its DLC packs.
 fn discover_root(
     config: FileManagerConfig,
     kinds: &[FileKind],

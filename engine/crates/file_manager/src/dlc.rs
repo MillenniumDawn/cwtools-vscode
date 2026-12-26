@@ -1,36 +1,72 @@
-//! The files in the DLC archives of a game install.
+//! The files of the DLC packs in a game install.
 //!
 //! The game mounts `dlc/<pack>/<name>.zip` at its root, so `interface/a.gfx` in the archive is
 //! `interface/a.gfx` to every script. The path of such a file is the archive's path with that
 //! name behind it. The capped readers of this crate open it like a file on disk.
+//!
+//! Hearts of Iron IV mounts most packs as a folder instead, as `path = dlc/<pack>` in their `.dlc`
+//! file says.
 
 use std::fs::File;
 use std::io::{self, Read};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use flate2::read::DeflateDecoder;
 use rawzip::{
     CompressionMethod, FileReader, RECOMMENDED_BUFFER_SIZE, ZipArchive, ZipFileHeaderRecord,
 };
 
-const PACK_FOLDERS: [&str; 2] = ["dlc", "integrated_dlc"];
+use crate::file_manager::parse_mod_descriptor;
+
+/// The folders with packs. `builtin_dlc` is Europa Universalis IV's.
+const PACK_FOLDERS: [&str; 3] = ["dlc", "integrated_dlc", "builtin_dlc"];
 
 pub(crate) struct PackedFile {
     pub(crate) name: String,
     pub(crate) size: u64,
 }
 
-/// The DLC archives of the install at `root`: those of `dlc` before those of `integrated_dlc`,
-/// each sorted by path.
-pub fn dlc_archives(root: &Path) -> Vec<PathBuf> {
+fn packs(root: &Path) -> impl Iterator<Item = PathBuf> {
     PACK_FOLDERS
         .iter()
         .flat_map(|folder| sorted_entries(&root.join(folder)))
+}
+
+/// The DLC archives of the install at `root`, in the order of the folders with packs, each sorted
+/// by path.
+pub fn dlc_archives(root: &Path) -> Vec<PathBuf> {
+    packs(root)
         .flat_map(|pack| sorted_entries(&pack))
         .filter(|path| {
             is_archive(path) && std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
         })
         .collect()
+}
+
+/// The packs that the game mounts as a folder, in the same order.
+pub fn dlc_folders(root: &Path) -> Vec<PathBuf> {
+    let mounts_folder = |file: &PathBuf| {
+        file.extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("dlc"))
+            && parse_mod_descriptor(file)
+                .is_ok_and(|pack| pack.path.is_some_and(|path| !is_archive(Path::new(&path))))
+    };
+    packs(root)
+        .filter(|pack| sorted_entries(pack).iter().any(mounts_folder))
+        .collect()
+}
+
+/// What the game calls `dlc/<pack>/<name>`, a path below its root with `/` in it.
+pub(crate) fn name_in_pack(path: &str) -> Option<&str> {
+    let (folder, rest) = path.split_once('/')?;
+    let (_, name) = rest.split_once('/')?;
+    is_pack_folder(folder.as_ref()).then_some(name)
+}
+
+fn is_pack_folder(name: &std::ffi::OsStr) -> bool {
+    PACK_FOLDERS
+        .iter()
+        .any(|folder| name.eq_ignore_ascii_case(folder))
 }
 
 fn sorted_entries(dir: &Path) -> Vec<PathBuf> {
@@ -58,8 +94,14 @@ pub(crate) fn packed_path(archive: &Path, name: &str) -> PathBuf {
 /// The DLC archive `path` lies in and the file's name there, or `None` for a file on disk.
 pub fn split_packed_path(path: &Path) -> Option<(&Path, String)> {
     let archive = path.ancestors().skip(1).find(|dir| is_dlc_archive(dir))?;
-    let name = path.strip_prefix(archive).ok()?;
-    let name: Option<Vec<&str>> = name.iter().map(|part| part.to_str()).collect();
+    let name = path.strip_prefix(archive).ok()?.components();
+    let name: Option<Vec<&str>> = name
+        .map(|part| match part {
+            Component::Normal(part) => part.to_str(),
+            // `..` leads out of the archive.
+            _ => None,
+        })
+        .collect();
     Some((archive, name?.join("/")))
 }
 
@@ -71,11 +113,7 @@ fn is_dlc_archive(path: &Path) -> bool {
             .ancestors()
             .nth(2)
             .and_then(Path::file_name)
-            .is_some_and(|folder| {
-                PACK_FOLDERS
-                    .iter()
-                    .any(|name| folder.eq_ignore_ascii_case(name))
-            })
+            .is_some_and(is_pack_folder)
 }
 
 pub(crate) fn packed_files(archive: &Path) -> io::Result<Vec<PackedFile>> {

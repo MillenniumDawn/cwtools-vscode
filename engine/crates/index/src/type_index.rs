@@ -49,6 +49,9 @@ pub struct TypeInstance {
 pub struct FileIndex {
     files: FxHashSet<String>,
     files_exact: FxHashMap<String, String>,
+    /// Paths that only differ in case from the one in `files_exact`, as in two DLC packs that
+    /// both bring a picture.
+    other_cases: FxHashSet<String>,
     case_sensitive: bool,
     /// Keys the primary workspace supplies; a watched delete drops these first (#1067).
     owned: FxHashSet<String>,
@@ -157,7 +160,7 @@ impl FileIndex {
             }
             let norm_ci = norm.to_ascii_lowercase();
             match self.files_exact.get(&norm_ci) {
-                Some(orig) => orig.as_str() == norm.as_str(),
+                Some(orig) => orig == &*norm || self.other_cases.contains(norm.as_str()),
                 None => self.files.contains(norm_ci.as_str()),
             }
         })
@@ -291,9 +294,15 @@ impl FileIndex {
                 self.overridden.insert(ci.clone());
             }
             if self.case_sensitive {
-                self.files_exact
-                    .entry(ci.clone())
-                    .or_insert_with(move || path.into_owned());
+                match self.files_exact.get(&ci) {
+                    None => {
+                        self.files_exact.insert(ci.clone(), path.into_owned());
+                    }
+                    Some(known) if *known != *path && !self.owned.contains(&ci) => {
+                        self.other_cases.insert(path.into_owned());
+                    }
+                    Some(_) => {}
+                }
             }
             self.files.insert(ci);
         }
@@ -314,7 +323,7 @@ impl FileIndex {
     /// case-sensitive run can restore exact case. Empty unless
     /// [`FileIndex::set_case_sensitive`] was set before the paths were added.
     pub fn paths_exact(&self) -> impl Iterator<Item = &String> {
-        self.files_exact.values()
+        self.files_exact.values().chain(&self.other_cases)
     }
 
     pub fn resolve_relative(&self, referencing_file: &str, value: &str) -> bool {

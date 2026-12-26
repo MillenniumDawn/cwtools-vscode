@@ -76,16 +76,18 @@ pub struct VanillaCacheData {
 /// A stable fingerprint of a base-game install, used to invalidate the cache when the
 /// game updates. It combines a hash of the canonicalized install path with the launcher
 /// version, or the directory's mtime when no version file exists, and with the DLC
-/// archives: buying a DLC adds one without a new version.
+/// packs: buying a DLC adds one without a new version.
 pub fn fingerprint(dir: &Path) -> String {
     let version = version_fingerprint(dir);
-    let archives = cwtools_file_manager::dlc_archives(dir);
-    if archives.is_empty() {
+    let mut packs = cwtools_file_manager::dlc_folders(dir);
+    packs.extend(cwtools_file_manager::dlc_archives(dir));
+    if packs.is_empty() {
         return version;
     }
-    let hash = archives.iter().fold(FNV_OFFSET, |hash, archive| {
-        let name = archive.strip_prefix(dir).unwrap_or(archive);
-        let size = std::fs::metadata(archive).map_or(0, |meta| meta.len());
+    let hash = packs.iter().fold(FNV_OFFSET, |hash, pack| {
+        let name = pack.strip_prefix(dir).unwrap_or(pack);
+        let archive = std::fs::metadata(pack).ok().filter(|meta| meta.is_file());
+        let size = archive.map_or(0, |meta| meta.len());
         fnv1a(format!("{}:{size};", name.display()).as_bytes(), hash)
     });
     format!("{version}-dlc-{hash:016x}")
@@ -695,7 +697,7 @@ mod tests {
     }
 
     #[test]
-    fn fingerprint_changes_with_the_dlc_archives() {
+    fn fingerprint_changes_with_the_dlc_packs() {
         let install = tempfile::tempdir().expect("tmpdir");
         std::fs::write(
             install.path().join("launcher-settings.json"),
@@ -703,17 +705,18 @@ mod tests {
         )
         .unwrap();
         let mut seen = vec![fingerprint(install.path())];
-        for (archive, bytes) in [
+        for (file, bytes) in [
             ("dlc/dlc001/dlc001.zip", "one"),
             ("dlc/dlc001/dlc001.zip", "longer"),
             ("integrated_dlc/dlc002/dlc002.zip", "two"),
+            ("dlc/dlc036/dlc036.dlc", "path = dlc/dlc036"),
         ] {
-            let path = install.path().join(archive);
+            let path = install.path().join(file);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, bytes).unwrap();
             let after = fingerprint(install.path());
             assert_eq!(after, fingerprint(install.path()));
-            assert!(!seen.contains(&after), "{archive} {bytes}");
+            assert!(!seen.contains(&after), "{file} {bytes}");
             seen.push(after);
         }
     }

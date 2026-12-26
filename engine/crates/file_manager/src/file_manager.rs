@@ -8,7 +8,10 @@ use cwtools_string_table::string_table::StringTable;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
-use crate::dlc::{dlc_archives, packed_files, packed_path, read_packed, split_packed_path};
+use crate::dlc::{
+    dlc_archives, dlc_folders, name_in_pack, packed_files, packed_path, read_packed,
+    split_packed_path,
+};
 
 /// A lossless, injective string key for a native filesystem path.
 ///
@@ -748,11 +751,31 @@ pub fn discover_paths(
     Ok(report)
 }
 
-/// The files in the DLC archives of the install at `config.root`, by the path the game mounts
-/// them at. An archive that cannot be read is a failure and does not stop the others. The file
-/// limit counts them apart from the loose files, so `examined` stays zero.
+/// The files of the DLC packs in the install at `config.root`, by the path the game mounts them
+/// at. A pack that cannot be read is a failure and does not stop the others. The file limit counts
+/// them apart from the other files, so `examined` stays zero.
 pub fn discover_packed_paths(config: &FileManagerConfig, kinds: &[FileKind]) -> DiscoveryReport {
     let mut report = DiscoveryReport::default();
+    let limit = config.scan_budget.files_remaining();
+    for folder in dlc_folders(&config.root) {
+        match discover_paths(&[&folder], config, kinds) {
+            Ok(found) => {
+                report.files.extend(found.files);
+                report.failures.extend(found.failures);
+            }
+            Err(error) => report.failures.push(DiscoveryFailure {
+                path: folder.clone(),
+                error: error.to_string(),
+            }),
+        }
+        if report.files.len() > limit {
+            report.files.truncate(limit);
+            report
+                .failures
+                .push(DiscoveryFailure::file_count_budget(folder));
+            return report;
+        }
+    }
     for archive in dlc_archives(&config.root) {
         let files = match packed_files(&archive) {
             Ok(files) => files,
@@ -772,7 +795,7 @@ pub fn discover_packed_paths(config: &FileManagerConfig, kinds: &[FileKind]) -> 
             if found.kind == FileKind::Script && file.size > config.read_cap() {
                 continue;
             }
-            if report.files.len() == config.scan_budget.files_remaining() {
+            if report.files.len() == limit {
                 report
                     .failures
                     .push(DiscoveryFailure::file_count_budget(archive));
@@ -1265,10 +1288,11 @@ impl LayerShadow {
                     .ok()
                     .map(Path::to_path_buf)
             });
-        relative
-            .as_deref()
-            .and_then(Path::to_str)
-            .is_some_and(|logical_path| self.hides(logical_path))
+        let Some(logical_path) = relative.as_deref().and_then(Path::to_str) else {
+            return false;
+        };
+        let logical_path = logical_path.replace('\\', "/");
+        self.hides(name_in_pack(&logical_path).unwrap_or(&logical_path))
     }
 }
 

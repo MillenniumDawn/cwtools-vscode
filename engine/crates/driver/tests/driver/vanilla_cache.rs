@@ -421,6 +421,24 @@ fn packed_dlc_files_count_as_base_game_files() {
         &vanilla.join("integrated_dlc/dlc002/dlc002.zip"),
         &[("gfx/integrated.dds", "")],
     );
+    // Hearts of Iron IV mounts most of its packs as a folder.
+    for (name, text) in [
+        ("dlc003.dlc", "path = dlc/dlc003/"),
+        ("common/things/folder.txt", "folder_thing = { }\n"),
+        (
+            "common/replaced/folder.txt",
+            "replaced_folder_thing = { }\n",
+        ),
+        ("gfx/folder.dds", ""),
+        (
+            "localisation/english/folder_l_english.yml",
+            "\u{feff}l_english:\n folder_key:0 \"Text\"\n",
+        ),
+    ] {
+        let path = vanilla.join("dlc/dlc003").join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
     std::fs::write(vanilla.join("dlc/dlc001/broken.zip"), "not an archive").unwrap();
     // The game mounts the archives of its install only.
     write_zip(
@@ -435,14 +453,18 @@ fn packed_dlc_files_count_as_base_game_files() {
             ("vanilla_thing", true),
             ("packed_thing", true),
             ("replaced_thing", false),
+            ("folder_thing", true),
+            ("replaced_folder_thing", false),
         ] {
             assert_eq!(index.contains("thing", name), known, "{source}: {name}");
         }
-        for file in ["gfx/packed.dds", "gfx/integrated.dds"] {
+        for file in ["gfx/packed.dds", "gfx/integrated.dds", "gfx/folder.dds"] {
             assert!(index.file_index.contains(file), "{source}: {file}");
         }
         assert!(!index.file_index.contains("gfx/own.dds"), "{source}");
-        assert!(session.loc_index().exists_any("packed_key"), "{source}");
+        for key in ["packed_key", "folder_key"] {
+            assert!(session.loc_index().exists_any(key), "{source}: {key}");
+        }
         assert!(!session.is_incomplete(), "{source}");
     }
     assert_eq!(cache_files(&ws.path().join("cache")).len(), 1);
@@ -482,8 +504,10 @@ fn replace_path_hides_files_in_dlc_archives() {
         ("replaced_thing", "common/replaced/gone.txt", true),
     ] {
         assert_eq!(index.contains("thing", name), !hidden, "{name}");
-        let path = archive.join(file);
-        assert_eq!(shadow.hides_file_under(&vanilla, &path), hidden, "{file}");
+        for pack in [&archive, &vanilla.join("dlc/dlc003")] {
+            let path = pack.join(file);
+            assert_eq!(shadow.hides_file_under(&vanilla, &path), hidden, "{path:?}");
+        }
     }
 }
 
