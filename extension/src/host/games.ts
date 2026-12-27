@@ -16,7 +16,7 @@ export interface GameDef {
 	contentHint: string;
 }
 
-export const RULES_MANIFEST_REVISION = 11;
+export const RULES_MANIFEST_REVISION = 12;
 
 // The first game wins where a folder holds the content markers of several.
 export const GAMES: GameDef[] = [
@@ -41,7 +41,7 @@ export const GAMES: GameDef[] = [
 			"https://github.com/MillenniumDawn/cwtools-hoi4-config",
 		repoRef:
 			process.env.CWTOOLS_TEST_HOI4_REF ||
-			"bd2f891beb496f37d45b971a7c8c5af14b93788c", // 2026-12-27
+			"a34fd3e8e3a3616b872d71e86c4369500cb2b1f0", // 2026-12-27
 		exeName: "hoi4",
 		folderHint: /(hoi4|hearts)/,
 		vanillaFolders: ["hearts of iron iv"],
