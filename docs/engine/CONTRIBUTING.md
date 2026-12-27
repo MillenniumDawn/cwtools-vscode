@@ -138,8 +138,8 @@ dir (`XDG_CACHE_HOME`, `LOCALAPPDATA`, else `~/.cache` on every OS), and later
 runs read the cached copy, so the suite needs git and network access once per
 pin. A miss that cannot be fetched fails the test and names the commit. Rules a
 test's assertions spell out stay inline or in that crate's `tests/fixtures/`.
-The extension and engine tests use the same HOI4 pin from the Millennium Dawn
-fork. The guard and benches read the sibling `cwtools-hoi4-config` checkout.
+The engine tests use the HOI4 pin, while the extension follows `master` of the same
+repo. The guard and benches read the sibling `cwtools-hoi4-config` checkout.
 
 A helper that tests in more than one crate need belongs in `cwtools_test_support`
 (`engine/crates/test_support`), added as a dev-dependency where it is used:

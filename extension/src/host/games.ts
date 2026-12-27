@@ -4,9 +4,11 @@ export interface GameDef {
 	id: string;
 	display: string;
 	repo: string;
-	// Rules commit the extension fetches. Bumped by scripts/build/rules_pins.py, never
-	// tracked live, so a push to an upstream repo can't reach users unasked.
+	// Rules commit the extension fetches. Bumped by scripts/build/rules_pins.py.
 	repoRef: string;
+	// Branch whose newest commit replaces repoRef. A version that is out follows it
+	// for good, so rules it cannot read have to go to another branch.
+	repoBranch?: string;
 	exeName: string;
 	// Matched against lowercased folder names.
 	folderHint: RegExp;
@@ -39,6 +41,7 @@ export const GAMES: GameDef[] = [
 		repo:
 			process.env.CWTOOLS_TEST_HOI4_REPO ||
 			"https://github.com/MillenniumDawn/cwtools-hoi4-config",
+		repoBranch: process.env.CWTOOLS_TEST_HOI4_REF ? undefined : "master",
 		repoRef:
 			process.env.CWTOOLS_TEST_HOI4_REF ||
 			"a34fd3e8e3a3616b872d71e86c4369500cb2b1f0", // 2026-12-27
@@ -63,8 +66,12 @@ export const GAMES: GameDef[] = [
 export interface RulesRepo {
 	repo: string;
 	ref: string;
+	branch?: string;
 }
 
 export const LANGUAGE_REPOS: Record<string, RulesRepo> = Object.fromEntries(
-	GAMES.map((g) => [g.id, { repo: g.repo, ref: g.repoRef }]),
+	GAMES.map((g) => [
+		g.id,
+		{ repo: g.repo, ref: g.repoRef, branch: g.repoBranch },
+	]),
 );

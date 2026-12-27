@@ -249,10 +249,32 @@ export function runGit(
 	});
 }
 
-// Git commands that leave `dir` on the pinned rules commit, given the commit it
-// holds now (null when there's no clone yet). Empty when it already holds the
-// pin, which costs no network and no rules reload. A branch tip is never
-// checked out, so unpinned upstream content never reaches disk.
+const RULES_BRANCH_TIMEOUT_MS = 10_000;
+
+/** The newest commit of a branch, without fetching it. */
+export async function rulesBranchHead(
+	repo: string,
+	branch: string,
+): Promise<string> {
+	const name = `refs/heads/${branch}`;
+	const listed = await runGit(
+		["ls-remote", "--", repo, name],
+		undefined,
+		RULES_BRANCH_TIMEOUT_MS,
+	);
+	// git matches the end of a name, so another ref can be listed too.
+	const line = listed.split("\n").find((entry) => entry.endsWith(`\t${name}`));
+	const commit = line?.split("\t")[0] ?? "";
+	if (!/^[0-9a-f]{40}$/.test(commit)) {
+		throw new Error(`${repo} has no branch ${branch}`);
+	}
+	return commit;
+}
+
+// Git commands that leave `dir` on the commit `ref`, given the commit it holds
+// now (null when there's no clone yet). Empty when it already holds that one,
+// which costs no fetch and no rules reload. A followed branch is resolved to its
+// commit before, so what lands on disk can be checked.
 export function rulesFetchCommands(
 	dir: string,
 	{ repo, ref }: RulesRepo,

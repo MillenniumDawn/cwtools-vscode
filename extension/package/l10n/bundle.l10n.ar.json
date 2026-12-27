@@ -6,7 +6,7 @@
   "CWTools server was blocked from running ({0}). This is almost always antivirus (e.g. Windows Defender) quarantining the unsigned server binary. Restore it from quarantine and add an exclusion for the extension's server folder, then reload the window.": "مُنع خادم CWTools من العمل ({0}). يكاد يكون السبب دائمًا أن مكافح الفيروسات (مثل Windows Defender) عزل ملف الخادم غير الموقّع. استعده من الحجر، وأضف استثناءً لمجلد server الخاص بالامتداد، ثم أعد تحميل النافذة.",
   "CWTools language server failed to start: {0}": "تعذّر تشغيل خادم لغة CWTools: {0}",
   "CWTools: updating {0} rules": "CWTools: يجري تحديث قواعد {0}",
-  "CWTools: {0} rules changed from {1} to {2}. Validation may differ under the new pin.": "CWTools: تغيّرت قواعد {0} من {1} إلى {2}. قد تختلف نتائج التحقق مع الإصدار المثبّت الجديد.",
+  "CWTools: {0} rules changed from {1} to {2}. Validation may differ with the new rules.": "CWTools: تغيّرت قواعد {0} من {1} إلى {2}. قد تختلف نتائج التحقق مع القواعد الجديدة.",
   "CWTools needs Git on your PATH to fetch the {0} rules; install Git and reload the window.": "يحتاج CWTools إلى وجود Git في PATH لجلب قواعد {0}؛ ثبّت Git وأعد تحميل النافذة.",
   "CWTools: failed to download the {0} rules ({1}). Validation will be limited until they can be fetched; check your network and reload the window.": "CWTools: فشل تنزيل قواعد {0} ({1}). سيبقى التحقق محدودًا إلى أن يمكن جلبها؛ تحقق من الشبكة وأعد تحميل النافذة.",
   "CWTools: the rules_folder \"{0}\" could not be found (tried \"{1}\"). Falling back to the bundled/upstream rules.": "CWTools: تعذّر العثور على rules_folder «{0}» (جُرِّب «{1}»). سيجري الرجوع إلى القواعد المرفقة أو قواعد المصدر الأصلي.",

@@ -18,6 +18,7 @@ const state = vi.hoisted(() => ({
 	head: null as string | null,
 	checkoutHead: null as string | null,
 	gitMissing: false,
+	branchHead: undefined as string | undefined,
 	hostileResponse: undefined as
 		| "declared-oversized"
 		| "streamed-oversized"
@@ -106,6 +107,12 @@ vi.mock("../../src/host/engine", async (importOriginal) => {
 			state.rulesFetches.push({ ...rules, cacheDir, head });
 			return head === rules.ref ? [] : [["checkout", rules.ref]];
 		},
+		rulesBranchHead: (): Promise<string> =>
+			state.gitMissing || state.branchHead === undefined
+				? Promise.reject(
+						state.gitMissing ? new GitNotFoundError() : new Error("offline"),
+					)
+				: Promise.resolve(state.branchHead),
 		runGit: (args: string[]): Promise<string> => {
 			// A missing git binary fails every invocation, including rev-parse;
 			// the real runGit has no rev-parse special case.
@@ -146,8 +153,11 @@ import {
 const NEXT = RULES_MANIFEST_REVISION + 1;
 const RELOAD = [{ command: "reloadrulesconfig", arguments: [] }];
 const sha = (letter: string) => letter.repeat(40);
+// A game that stays on its pin, and one that follows the branch of its rules.
+const PINNED = "stellaris";
+const FOLLOWING = "hoi4";
 
-function manifest(ref: string, revision = NEXT): RulesManifest {
+function manifest(ref: string, revision = NEXT, game = PINNED): RulesManifest {
 	return {
 		schema: 1,
 		revision,
@@ -155,7 +165,7 @@ function manifest(ref: string, revision = NEXT): RulesManifest {
 			...Object.fromEntries(
 				Object.entries(LANGUAGE_REPOS).map(([id, rules]) => [id, rules.ref]),
 			),
-			hoi4: ref,
+			[game]: ref,
 		},
 	};
 }
@@ -214,6 +224,7 @@ function session(
 	manifestUpdateError?: Error,
 	cachedEtag?: string,
 	otherState: Record<string, unknown> = {},
+	game = PINNED,
 ) {
 	let stored = cached;
 	let etag = cachedEtag;
@@ -262,7 +273,7 @@ function session(
 			deferInitialScan = false,
 			isSelected = () => true,
 		) =>
-			fetchRulesInBackground("hoi4", "/cache", languageClient, globalState, {
+			fetchRulesInBackground(game, "/cache", languageClient, globalState, {
 				initialScanDone,
 				deferInitialScan,
 				isSelected,
@@ -287,6 +298,7 @@ suite("rulesSetup", () => {
 		state.head = null;
 		state.checkoutHead = null;
 		state.gitMissing = false;
+		state.branchHead = undefined;
 		state.hostileResponse = undefined;
 		state.streamedBodyCancelled = false;
 		state.rulesFetches.length = 0;
@@ -504,9 +516,10 @@ suite("rulesSetup", () => {
 		assert.deepStrictEqual(updates, [[RULES_MANIFEST_CACHE_KEY, reviewed]]);
 		assert.deepStrictEqual(state.rulesFetches, [
 			{
-				cacheDir: path.join("/cache", "hoi4"),
-				repo: LANGUAGE_REPOS.hoi4.repo,
+				cacheDir: path.join("/cache", PINNED),
+				repo: LANGUAGE_REPOS[PINNED].repo,
 				ref: sha("f"),
+				branch: undefined,
 				head: null,
 			},
 		]);
@@ -631,7 +644,7 @@ suite("rulesSetup", () => {
 
 		assert.strictEqual(response.bodyUsed, false);
 		assert.deepStrictEqual(updates, []);
-		assert.strictEqual(state.rulesFetches[0]?.ref, LANGUAGE_REPOS.hoi4.ref);
+		assert.strictEqual(state.rulesFetches[0]?.ref, LANGUAGE_REPOS[PINNED].ref);
 		assert.strictEqual(vi.getTimerCount(), 0, "the fetch timeout should be cleared");
 	});
 
@@ -653,7 +666,7 @@ suite("rulesSetup", () => {
 			"streamed oversized response uses the bundled pin",
 			"streamed-oversized",
 			undefined,
-			LANGUAGE_REPOS.hoi4.ref,
+			LANGUAGE_REPOS[PINNED].ref,
 		],
 		[
 			"streamed oversized response preserves the cached pin",
@@ -690,7 +703,7 @@ suite("rulesSetup", () => {
 		["a cached pin beats an invalid remote manifest", manifest(sha("c")), "{", sha("c")],
 		["a newer cached pin beats a stale remote manifest", manifest(sha("c"), NEXT + 1), manifest(sha("d")), sha("c")],
 		["a cached pin beats a conflicting remote at the same revision", manifest(sha("c")), manifest(sha("d")), sha("c")],
-		["the bundled pin is used when no valid manifest exists", undefined, "{", LANGUAGE_REPOS.hoi4.ref],
+		["the bundled pin is used when no valid manifest exists", undefined, "{", LANGUAGE_REPOS[PINNED].ref],
 	])("%s", async (_name, cached, remote, expectedRef) => {
 		stubManifestFetch(remote);
 		const { sync, updates } = session(cached);
@@ -836,7 +849,7 @@ suite("rulesSetup", () => {
 		await settle(sync());
 
 		assert.deepStrictEqual(updates, []);
-		assert.strictEqual(state.rulesFetches[0]?.ref, LANGUAGE_REPOS.hoi4.ref);
+		assert.strictEqual(state.rulesFetches[0]?.ref, LANGUAGE_REPOS[PINNED].ref);
 		assert.deepStrictEqual(logger.logWarn.mock.calls, [
 			[
 				"Rules manifest refresh failed; using bundled pins: Rules manifest is unmodified but no usable manifest is cached.",
@@ -868,7 +881,7 @@ suite("rulesSetup", () => {
 
 		assert.strictEqual(signal?.aborted, true);
 		assert.deepStrictEqual(updates, []);
-		assert.strictEqual(state.rulesFetches[0]?.ref, cached.pins.hoi4);
+		assert.strictEqual(state.rulesFetches[0]?.ref, cached.pins[PINNED]);
 	});
 
 	test("warns about missing git, not the network, on an initial clone", async () => {
@@ -958,5 +971,70 @@ suite("rulesSetup", () => {
 
 		assert.deepStrictEqual(requests, []);
 		assert.deepStrictEqual(warnings(), []);
+	});
+
+	const following = () =>
+		session(undefined, undefined, undefined, undefined, FOLLOWING);
+
+	test("a followed branch moves the rules without asking for the pins", async () => {
+		state.hasGitDirectory = true;
+		state.head = sha("e");
+		state.branchHead = sha("f");
+		const fetch = stubManifestFetch(manifest(sha("c"), NEXT, FOLLOWING));
+		const { sync, requests } = following();
+
+		await settle(sync());
+
+		assert.strictEqual(state.rulesFetches[0]?.ref, sha("f"));
+		assert.deepStrictEqual(requests, RELOAD);
+		assert.strictEqual(fetch.mock.calls.length, 0);
+	});
+
+	test("a followed branch that has not moved changes nothing", async () => {
+		state.hasGitDirectory = true;
+		state.head = sha("f");
+		state.branchHead = sha("f");
+		const { sync, requests } = following();
+
+		await sync();
+
+		assert.deepStrictEqual(requests, []);
+		assert.deepStrictEqual(vscode.showInformationMessage.mock.calls, []);
+	});
+
+	// The pin can be older than the rules that are there.
+	test("an unreachable branch keeps the rules instead of going back to the pin", async () => {
+		state.hasGitDirectory = true;
+		state.head = sha("e");
+		const fetch = stubManifestFetch(manifest(sha("c"), NEXT, FOLLOWING));
+		const { sync, requests } = following();
+
+		await sync();
+
+		assert.deepStrictEqual(state.rulesFetches, []);
+		assert.strictEqual(fetch.mock.calls.length, 0);
+		assert.deepStrictEqual(requests, []);
+		assert.deepStrictEqual(warnings(), []);
+	});
+
+	test("the first download uses the pin when the branch is unreachable", async () => {
+		stubManifestFetch(manifest(sha("c"), NEXT, FOLLOWING));
+		const { sync, requests } = following();
+
+		await settle(sync());
+
+		assert.strictEqual(state.rulesFetches[0]?.ref, sha("c"));
+		assert.deepStrictEqual(requests, RELOAD);
+	});
+
+	test("warns about missing git for a followed branch too", async () => {
+		state.gitMissing = true;
+		stubManifestFetch(manifest(sha("c"), NEXT, FOLLOWING));
+		const { sync } = following();
+
+		await settle(sync());
+
+		assert.strictEqual(warnings().length, 1);
+		assert.match(warnings()[0], /CWTools needs Git on your PATH/);
 	});
 });

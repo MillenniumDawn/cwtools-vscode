@@ -10,6 +10,7 @@ import {
 	LANGUAGE_REPOS,
 	resolveRulesFolder,
 	runGit,
+	rulesBranchHead,
 	rulesFetchCommands,
 	GitNotFoundError,
 } from "./engine";
@@ -110,7 +111,7 @@ export async function resolveRulesCache(
 ): Promise<RulesSetup> {
 	const rules = LANGUAGE_REPOS[language];
 	logInfo(
-		`${language} ${rules ? `${rules.repo}@${rules.ref}` : "(no remote)"}`,
+		`${language} ${rules ? `${rules.repo}@${rules.branch ?? rules.ref}` : "(no remote)"}`,
 	);
 
 	await fsPromises.mkdir(cacheDir, { recursive: true });
@@ -185,7 +186,7 @@ export function fetchRulesInBackground(
 	if (inFlight) return inFlight;
 
 	let fetchPromise = Promise.resolve();
-	fetchPromise = syncReviewedRules(language, cacheDir, client, globalState, sync)
+	fetchPromise = syncRules(language, cacheDir, client, globalState, sync)
 		.catch((err: unknown) => logError(`Rule fetch failed for ${language}`, err))
 		.finally(() => {
 			if (inFlightRulesFetches.get(client) === fetchPromise) {
@@ -196,21 +197,21 @@ export function fetchRulesInBackground(
 	return fetchPromise;
 }
 
-async function syncReviewedRules(
+async function syncRules(
 	language: string,
 	cacheDir: string,
 	client: LanguageClient,
 	globalState: Memento,
 	sync: RulesSync,
 ): Promise<void> {
-	// A first checkout starts the scan itself. A pin change waits for the cached scan.
+	// A first checkout starts the scan itself. Changed rules wait for the cached scan.
 	const start = client.initializeResult;
 	const scan = sync.deferInitialScan ? undefined : sync.initialScanDone();
 	const isCurrent = () =>
 		client.isRunning() && client.initializeResult === start && sync.isSelected();
-	const rules = await reviewedRulesRepo(language, globalState);
+	const rules = await newestRulesRepo(language, cacheDir, globalState);
 	if (!rules) return;
-	const changed = await syncPinnedRules(rules, language, cacheDir, () =>
+	const changed = await checkOutRules(rules, language, cacheDir, () =>
 		isCurrent() ? sync.pauseWatcher() : undefined,
 	);
 	if (!changed) return;
@@ -307,6 +308,27 @@ async function fetchRemoteRulesManifest(
 	}
 }
 
+// The rules to have on disk, or undefined to keep the ones that are there.
+async function newestRulesRepo(
+	language: string,
+	cacheDir: string,
+	globalState: Memento,
+): Promise<RulesRepo | undefined> {
+	const { repo, branch } = LANGUAGE_REPOS[language];
+	if (branch) {
+		try {
+			return { repo, ref: await rulesBranchHead(repo, branch) };
+		} catch (err) {
+			logWarn(`Could not look up the ${language} rules: ${errorMessage(err)}`);
+			// The pin can be older than the rules that are there.
+			if (await currentRulesHead(managedRulesDir(cacheDir, language))) {
+				return undefined;
+			}
+		}
+	}
+	return reviewedRulesRepo(language, globalState);
+}
+
 async function reviewedRulesRepo(
 	language: string,
 	globalState: Memento,
@@ -379,7 +401,7 @@ async function currentRulesHead(dir: string): Promise<string | null> {
 	}
 }
 
-async function syncPinnedRules(
+async function checkOutRules(
 	rules: RulesRepo,
 	language: string,
 	cacheDir: string,
@@ -425,7 +447,7 @@ async function syncPinnedRules(
 					// change rather than claim a direction.
 					void window.showInformationMessage(
 						l10n.t(
-							"CWTools: {0} rules changed from {1} to {2}. Validation may differ under the new pin.",
+							"CWTools: {0} rules changed from {1} to {2}. Validation may differ with the new rules.",
 							language,
 							head,
 							rules.ref,
@@ -438,7 +460,7 @@ async function syncPinnedRules(
 				logError(`Rule fetch failed for ${language}`, msg);
 				// A failed initial clone leaves the extension with no rules at all, so
 				// warn loudly. A failed bump (rules already present) just keeps the
-				// previous pin and stays log-only.
+				// previous rules and stays log-only.
 				if (isInitialClone) {
 					// Missing-git is a setup problem, not a network one; point the user at
 					// the actual fix instead of the generic fetch-failure wording.

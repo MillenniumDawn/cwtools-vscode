@@ -79,9 +79,21 @@ copying them across.
 
 Each game in `extension/src/host/games.ts` names its rules repo and a bundled
 fallback commit (`repoRef`). `rules-pins-v2.json` is the reviewed runtime manifest:
-it carries the revision and the exact commit for every supported game. Nothing
-tracks a branch. A fresh cache is a `git init` plus a shallow fetch of that one
-commit, and a cache already holding the selected pin is left alone.
+it carries the revision and the exact commit for every supported game. A fresh cache is
+a `git init` plus a shallow fetch of one commit, and a cache already holding that one is
+left alone.
+
+Hearts of Iron IV also has a `repoBranch`. Versions after 4.2.2 look up the newest commit
+of `master` in `cwtools-hoi4-config` at each start and use that instead of the pin. When
+the lookup fails they keep the rules they have, and only a first download falls back to the
+pin. The HOI4 pin is still what 4.2.1, 4.2.2 and the engine tests use.
+
+So a merge into `master` of `cwtools-hoi4-config` is a release:
+
+- It has to work with every version that follows `master`. Merge rules that need a newer
+  engine only after its release.
+- To change the rules in a way that older versions cannot read, leave `master` as it is.
+  Start a new branch, and set `repoBranch` to it in the release that can read it.
 
 `rules-pins.json` is the same thing for versions up to 4.2.0 and stays as it is. They
 cannot read the HOI4 rules from `5b29d97` on, and they fetch Stellaris and EU4 from the
@@ -93,8 +105,8 @@ them reject a manifest with any other list of games, so keep all nine pins.
 On activation, the extension checks the reviewed manifest in the background
 and uses the newest valid result. The manifest can change only a known game's
 full commit SHA, never a repo URL or a branch. A failed or invalid refresh
-keeps the cached manifest (or the bundled fallback), so an upstream push cannot
-reach users on its own and an offline activation cannot move a cache backwards.
+keeps the cached manifest (or the bundled fallback), so an offline activation cannot
+move a cache backwards. A push to the Stellaris or EU4 rules cannot reach users on its own.
 
 Refresh the pins with:
 
@@ -110,11 +122,13 @@ before merging: the commits in the manifest are what installed extensions fetch
 on their next activation. Nothing auto-merges here.
 
 Pass `--game hoi4`, or fill in the workflow's **game** input, to refresh one game. Use
-it to ship a merged `cwtools-hoi4-config` change without waiting for the Monday run.
+it to ship a merged `cwtools-hoi4-config` change to 4.2.1 and 4.2.2 without waiting for the
+Monday run.
 
-Before you move the HOI4 pin, validate a mod and the base game's own files with the old
-and the new rules, using the latest released `cwtools` and `--vanilla`. CI has no base
-game, so it cannot notice rules that report script the game itself uses.
+Before you merge a change to the HOI4 rules or move their pin, validate a mod and the base
+game's own files with the old and the new rules, using the latest released `cwtools` and
+`--vanilla`. CI has no base game, so it cannot notice rules that report script the game
+itself uses.
 
 The workflow opens no PR when the engine tests reject the new rules, and one game's bad
 commit holds back all of them. Fix the rules in that game's repo, or refresh the other
