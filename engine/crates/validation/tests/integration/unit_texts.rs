@@ -110,6 +110,8 @@ fn a_right_text_passes() {
     for text in [
         r#"name = \"1st\" division_template = \"marines\" start_experience_factor = 0.5"#,
         r#"division_template = \"[TEMPLATE]\""#,
+        // The parameters of a `meta_effect` can bring their own quotes.
+        "name = [NAME] division_template = [TEMPLATE] start_experience_factor = 0.5",
     ] {
         assert_eq!(findings(&in_create_unit(text)), [], "{text}");
     }

@@ -976,6 +976,44 @@ fn var_index_at_suffix_reads_back_expanded() {
 }
 
 #[test]
+fn var_index_a_part_in_brackets_can_be_anything() {
+    let mut vi = VarIndex::new();
+    vi.add_name("PREV.picked_[OPTION]");
+    vi.add_name("option_[?x.GetName]_id@ROOT");
+    vi.add_name("[ROOT.GetTag]_bonus");
+    vi.add_name("[NAME]");
+    for name in ["picked_1", "ROOT.Picked_2", "option_1_id", "GER_bonus"] {
+        assert!(vi.contains(name), "{name}");
+    }
+    for name in ["pickd_1", "option_1_ids", "GER_bonuses", "GetTag", "other"] {
+        assert!(!vi.contains(name), "{name}");
+    }
+}
+
+#[test]
+fn var_index_forgets_a_name_with_brackets_once_nothing_sets_it() {
+    let mut vi = VarIndex::new();
+    vi.add_name("a_[X]");
+    vi.add_name("a_[X]");
+    vi.set_vanilla_names(&["a_[X]".to_string(), "b_[X]".to_string()]);
+    vi.remove_name("a_[X]");
+    vi.clear_vanilla_names();
+    assert!(vi.contains("a_1"));
+    assert!(!vi.contains("b_1"));
+
+    vi.set_vanilla_names(&["a_[X]".to_string()]);
+    vi.remove_name("a_[X]");
+    assert!(vi.contains("a_1"));
+    vi.clear_vanilla_names();
+    assert!(!vi.contains("a_1"));
+
+    let mut merged = VarIndex::new();
+    vi.add_name("c_[X]");
+    merged.merge(&vi);
+    assert!(merged.contains("c_1"));
+}
+
+#[test]
 fn var_index_vanilla_empty_and_whitespace_skipped() {
     let mut vi = VarIndex::new();
     vi.set_vanilla_names(&["   ".to_string(), "".to_string()]);

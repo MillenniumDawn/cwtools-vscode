@@ -461,11 +461,6 @@ pub(super) fn is_uncollected_enum_name(ctx: &ValidationCtx, field: &NewField, na
     let NewField::ValueField(ValueType::Enum(enum_name)) = field else {
         return false;
     };
-    // Values the config lists itself decide, in `field_matches_value`.
-    let listed = || {
-        let position = ctx.ruleset.enum_by_name().get(enum_name);
-        position.is_some_and(|&i| !ctx.ruleset.enums[i].values.is_empty())
-    };
     // Constants, variables and parameters name the value only at run time.
     let dynamic = || {
         name.is_empty()
@@ -476,7 +471,7 @@ pub(super) fn is_uncollected_enum_name(ctx: &ValidationCtx, field: &NewField, na
     if ctx.game != Some(Game::Hoi4)
         || enum_name == COUNTRY_TAGS
         || enum_name == PROVINCES_ENUM
-        || listed()
+        || is_listed_enum(ctx, enum_name)
         || dynamic()
     {
         return false;
@@ -484,6 +479,25 @@ pub(super) fn is_uncollected_enum_name(ctx: &ValidationCtx, field: &NewField, na
     ctx.type_index
         .filter(|idx| idx.complete)
         .is_some_and(|idx| collected_enum_match(idx, enum_name, name) == PatternMatch::No)
+}
+
+/// Whether the config lists the values of an enum itself. They decide in `field_matches_value`.
+fn is_listed_enum(ctx: &ValidationCtx, enum_name: &str) -> bool {
+    let position = ctx.ruleset.enum_by_name().get(enum_name);
+    position.is_some_and(|&i| !ctx.ruleset.enums[i].values.is_empty())
+}
+
+/// Whether `field` takes the key `name` only because the base game is not loaded, which may define
+/// it as something else.
+pub(super) fn may_be_another_name(ctx: &ValidationCtx, field: &NewField, name: &str) -> bool {
+    let NewField::ValueField(ValueType::Enum(enum_name)) = field else {
+        return false;
+    };
+    ctx.game == Some(Game::Hoi4)
+        && !is_listed_enum(ctx, enum_name)
+        && ctx.type_index.is_none_or(|idx| {
+            !idx.complete && collected_enum_match(idx, enum_name, name) != PatternMatch::Confident
+        })
 }
 
 /// Whether no block with `alias_name[category]` can have the key `name`.

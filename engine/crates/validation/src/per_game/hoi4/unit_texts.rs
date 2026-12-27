@@ -60,6 +60,8 @@ fn check_text(
         .collect();
     if found.is_empty() {
         let (script, begin) = (ctx.for_inline_body(&ast), (start.line, start.col));
+        // Only a `meta_effect` can have a `[NAME]` in here, so there is no need to look for one.
+        script.in_meta_text.set(true);
         let fields = &ast.root_children;
         validate_children(&script, fields, rules, &mut None, begin, &mut found);
     }

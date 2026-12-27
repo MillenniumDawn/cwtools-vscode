@@ -33,6 +33,10 @@ enums = {
 
 /// The findings for `thing = { <script> }` where a thing takes any number of `rule`.
 fn errors(rule: &str, script: &str) -> Vec<ValidationError> {
+    errors_in(rule, script, true)
+}
+
+fn errors_in(rule: &str, script: &str, base_game: bool) -> Vec<ValidationError> {
     let rules = format!("{ENUMS}\nthing = {{ {rule} }}\n");
     let mut index = TypeIndex::new();
     let categories = ["ship_engine", "ship_armor", "plane_engine"].map(String::from);
@@ -48,7 +52,7 @@ fn errors(rule: &str, script: &str) -> Vec<ValidationError> {
         .complex_enum_values
         .merge_file("file://categories.txt", enums);
     index.provinces = ProvinceTable::parse("111;0;0;0;land").map(Arc::new);
-    index.complete = true;
+    index.complete = base_game;
     let opts = Opts {
         path: "common/things/a.txt",
         game: Some(Game::Hoi4),
@@ -362,6 +366,21 @@ fn another_field_does_not_hide_the_mistakes_in_a_formula() {
                 "{rule}"
             );
         }
+    }
+}
+
+#[test]
+fn a_key_that_may_be_a_name_of_the_base_game_can_have_a_block() {
+    let rule = "enum[category] = variable_field";
+    // Such as a terrain, which only the base game defines.
+    assert_eq!(errors_in(rule, "urban = { attack = 0.1 }", false).len(), 0);
+    for (key, base_game) in [
+        ("ship_engine", false),
+        ("ship_engine", true),
+        ("urban", true),
+    ] {
+        let found = errors_in(rule, &format!("{key} = {{ attack = 0.1 }}"), base_game);
+        assert_eq!(found.len(), 1, "{key}: {found:?}");
     }
 }
 

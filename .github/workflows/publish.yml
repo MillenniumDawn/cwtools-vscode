@@ -419,14 +419,16 @@ jobs:
 
   # GitHub cancels a macOS build that finds no runner in about 15 minutes. That
   # hit 8 of the 15 publishing runs from 12 to 26 December 2026. A run can't
-  # re-run itself before it has ended, so retry-publish.yml does it. A broken
-  # build is a failure, not a cancel, and `cancelled()` covers a run someone
-  # stopped, so neither of those is retried.
+  # re-run itself before it has ended, so retry-publish.yml does it. Only the API
+  # calls such a build cancelled: in `needs` its result was not 'cancelled' in run
+  # 52097728625 and not 'failure' in 51686187692, so the step asks the API. It
+  # leaves a broken build alone, and `cancelled()` covers a run someone stopped.
   retry:
     name: Ask for a macOS runner again
-    needs: build-server
+    needs: [verify, build-server]
     if: >-
-      ${{ !cancelled() && needs.build-server.result == 'cancelled'
+      ${{ !cancelled() && needs.verify.result == 'success'
+      && needs.build-server.result != 'success'
       && fromJSON(github.run_attempt) < 8 }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -437,9 +439,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: >-
-          gh workflow run retry-publish.yml --ref main
-          -f run_id="$GITHUB_RUN_ID" -f attempt="$GITHUB_RUN_ATTEMPT"
+        run: |
+          url="repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID"
+          builds=$(gh api --paginate \
+            --jq '.jobs[] | select(.name | startswith("Build server and CLI"))
+              | "\(.name): \(.conclusion)"' \
+            "$url/attempts/$GITHUB_RUN_ATTEMPT/jobs")
+          echo "$builds"
+          if grep -q ': failure$' <<< "$builds" ||
+            ! grep -q ': cancelled$' <<< "$builds"; then
+            echo "No build waits for a runner."
+            exit 0
+          fi
+          gh workflow run retry-publish.yml --ref main \
+            -f run_id="$GITHUB_RUN_ID" -f attempt="$GITHUB_RUN_ATTEMPT"
 
   # One vsix per platform plus a universal fallback. package-prebuilt takes its
   # identity from the environment, so this job is channel-agnostic: `check`
