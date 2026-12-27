@@ -11,7 +11,7 @@ use smallvec::SmallVec;
 
 use crate::ctx::ValidationCtx;
 use crate::per_game::common::{Block, as_block, key_len};
-use crate::rule_core::alias_overloads;
+use crate::rule_core::alias_overloads_with_confidence;
 use crate::{ValidationError, error_codes};
 use logic::{Condition, Logic};
 
@@ -21,8 +21,8 @@ pub(crate) struct Keys {
     else_: StringId,
     limit: StringId,
     or: StringId,
-    /// Blocks that don't need all of their conditions.
-    counting: [StringId; 2],
+    /// Blocks that don't need all of their conditions. Each `tag` of an `ai_strategy` is a target.
+    counting: [StringId; 3],
     hidden_effect: StringId,
     effect_tooltip: StringId,
     swap_ideas: StringId,
@@ -43,7 +43,7 @@ impl Keys {
             else_: key("else"),
             limit: key("limit"),
             or: key("or"),
-            counting: ["not", "count_triggers"].map(key),
+            counting: ["not", "count_triggers", "ai_strategy"].map(key),
             hidden_effect: key("hidden_effect"),
             effect_tooltip: key("effect_tooltip"),
             swap_ideas: key("swap_ideas"),
@@ -390,7 +390,11 @@ impl<'a> Walk<'a, '_> {
     fn is_trigger(&self, leaf: &Leaf) -> bool {
         let name = self.logic.table.get_string(leaf.key.normal);
         name.is_some_and(|name| {
-            !alias_overloads(self.ruleset, self.logic.index, "trigger", &name).is_empty()
+            let (rules, index) = (self.ruleset, self.logic.index);
+            // Without the base game, any name could be one of its scripted triggers.
+            alias_overloads_with_confidence(rules, index, "trigger", &name, false)
+                .iter()
+                .any(|&(_, confident)| confident)
         })
     }
 

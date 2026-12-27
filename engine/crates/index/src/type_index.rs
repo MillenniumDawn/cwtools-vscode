@@ -49,6 +49,19 @@ pub struct VarIndex {
     /// from `names` so a `clear_file` on a mod file sharing a name does not strip the
     /// base-game definition, and a re-merge replaces the previous contribution (#306).
     vanilla_names: FxHashSet<String>,
+    /// The names in either with a part that the game fills in, such as `bonus_[tag]`.
+    open_names: FxHashSet<String>,
+}
+
+/// Whether the game can make `name` out of `open`, where `[...]` stands for any text.
+fn can_become(open: &str, name: &str) -> bool {
+    let start = open.split('[').next().unwrap_or_default();
+    let end = open.rsplit_once(']').map_or("", |(_, end)| end);
+    // A name that is nothing but `[...]` would hide every misspelled one.
+    !(start.is_empty() && end.is_empty())
+        && name.len() >= start.len() + end.len()
+        && name.starts_with(start)
+        && name.ends_with(end)
 }
 
 impl VarIndex {
@@ -73,7 +86,7 @@ impl VarIndex {
     /// Normalized lookup key for a raw variable token: lowercased, unquoted, and the last
     /// `.`- or `:`-segment of what precedes any `@`-concatenation and `?`/`^` selector.
     /// Mirrors F# `getVariableFromString` plus the read-side split: `GER.x`, `var:x`,
-    /// `my_card:x` and `x^GER.y` all name `x`, in a scope read another way.
+    /// `my_card:x` and `x^GER.y` all name `x`, in a scope read another way. A `[...]` stays whole.
     pub fn normalize(raw: &str) -> String {
         let mut buf = String::new();
         Self::normalize_into(raw, &mut buf);
@@ -82,22 +95,49 @@ impl VarIndex {
 
     pub fn normalize_into(raw: &str, buf: &mut String) {
         let s = raw.trim().trim_matches('"');
-        let base = s.split(['@', '?', '^']).next().unwrap_or(s);
-        let last_seg = base.rsplit(['.', ':']).next().unwrap_or(base);
+        let (mut start, mut end, mut depth) = (0, s.len(), 0_u32);
+        for (at, c) in s.char_indices() {
+            match c {
+                '[' => depth += 1,
+                ']' => depth = depth.saturating_sub(1),
+                _ if depth > 0 => {}
+                '.' | ':' => start = at + 1,
+                '@' | '?' | '^' => {
+                    end = at;
+                    break;
+                }
+                _ => {}
+            }
+        }
         buf.clear();
-        buf.extend(last_seg.trim().chars().map(|c| c.to_ascii_lowercase()));
+        buf.extend(s[start..end].trim().chars().map(|c| c.to_ascii_lowercase()));
     }
 
     pub fn add_name(&mut self, raw: &str) {
         let n = Self::normalize(raw);
         if !n.is_empty() {
+            self.note_open(&n);
             *self.names.entry(n).or_insert(0) += 1;
         }
+    }
+
+    fn note_open(&mut self, normalized: &str) {
+        if normalized.contains('[') {
+            self.open_names.insert(normalized.to_string());
+        }
+    }
+
+    fn forget_unset_open_names(&mut self) {
+        let (names, vanilla) = (&self.names, &self.vanilla_names);
+        (self.open_names).retain(|name| names.contains_key(name) || vanilla.contains(name));
     }
 
     pub fn remove_name(&mut self, raw: &str) {
         let n = Self::normalize(raw);
         dec_ref(&mut self.names, n.as_str());
+        if n.contains('[') {
+            self.forget_unset_open_names();
+        }
     }
 
     pub fn contains(&self, raw: &str) -> bool {
@@ -107,8 +147,11 @@ impl VarIndex {
         NORM_BUF.with(|buf| {
             let mut buf = buf.borrow_mut();
             Self::normalize_into(raw, &mut buf);
-            let known =
-                |name: &str| self.names.contains_key(name) || self.vanilla_names.contains(name);
+            let known = |name: &str| {
+                self.names.contains_key(name)
+                    || self.vanilla_names.contains(name)
+                    || self.open_names.iter().any(|open| can_become(open, name))
+            };
             // `area_@GER` is kept as `area_`, and the game reads it back as `area_GER`.
             known(&buf) || buf.rfind('_').is_some_and(|i| known(&buf[..=i]))
         })
@@ -117,10 +160,11 @@ impl VarIndex {
     /// Replace the base-game contribution with `names` (normalized). A re-merge drops
     /// the previous set, and a name the mod also defines survives a `clear_file` (#306).
     pub fn set_vanilla_names(&mut self, names: &[String]) {
-        self.vanilla_names.clear();
+        self.clear_vanilla_names();
         for raw in names {
             let n = Self::normalize(raw);
             if !n.is_empty() {
+                self.note_open(&n);
                 self.vanilla_names.insert(n);
             }
         }
@@ -128,6 +172,7 @@ impl VarIndex {
 
     pub fn clear_vanilla_names(&mut self) {
         self.vanilla_names.clear();
+        self.forget_unset_open_names();
     }
 
     /// Whether the base game sets the variable `raw`.
@@ -137,6 +182,7 @@ impl VarIndex {
 
     pub fn merge(&mut self, other: &VarIndex) {
         for (name, count) in &other.names {
+            self.note_open(name);
             *self.names.entry(name.clone()).or_insert(0) += count;
         }
     }

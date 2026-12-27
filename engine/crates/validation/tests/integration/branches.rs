@@ -24,6 +24,8 @@ alias[trigger:has_war] = bool
 alias[trigger:tag] = scalar
 alias[trigger:date] = scalar
 alias[trigger:<scripted_trigger>] = bool
+# Nothing collects this one, so any name may be in it.
+alias[trigger:enum[other_name]] = bool
 "#;
 
 const DEFINED: [(&str, &str, &str); 4] = [
@@ -458,6 +460,20 @@ fn conditions_stand_in_many_blocks_but_only_in_hoi4() {
     let first = &error.related[0];
     assert_eq!((first.line, first.col), pos_of(script, "date >"));
     assert!(errors(script, path, Game::Stellaris).is_empty());
+}
+
+#[test]
+fn the_targets_of_an_ai_strategy_are_no_conditions() {
+    let findings = |trigger: &str| {
+        let script = format!(
+            "s = {{ ai_strategy = {{ type = front_control tag = GER tag = FRA\n\
+             country_trigger = {{ {trigger} }} }} }}"
+        );
+        let found = errors(&script, "common/ai_strategy/a.txt", Game::Hoi4);
+        found.iter().map(|e| e.line).collect::<Vec<_>>()
+    };
+    assert!(findings("tag = GER").is_empty());
+    assert_eq!(findings("tag = GER tag = FRA"), [2]);
 }
 
 #[test]

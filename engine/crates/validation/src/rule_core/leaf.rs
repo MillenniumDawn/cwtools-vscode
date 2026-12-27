@@ -21,7 +21,7 @@ use cwtools_error_codes as error_codes;
 use super::children::validate_math_clause;
 use super::definitions::{is_defined, undefined_name_error};
 use super::expected::{enum_names, expected};
-use super::matching::{is_scope_key, is_uncollected_enum_value};
+use super::matching::{is_scope_key, is_uncollected_enum_value, may_be_another_name};
 use super::suggest::best_suggestion;
 
 /// The `complex_enum` holding every HOI4 country tag and tag alias.
@@ -211,7 +211,14 @@ pub(super) fn validate_leaf(
     let table = ctx.table;
     let file_path = ctx.file_path;
     let type_index = ctx.type_index;
-    if let RuleType::LeafRule { right, .. } = rule_type {
+    if let RuleType::LeafRule { left, right } = rule_type {
+        // Such as the terrain `urban = { attack = 0.1 }` among the stats of a unit.
+        if matches!(leaf.value, Value::Clause(_))
+            && table.with_string(leaf.key.normal, |key| may_be_another_name(ctx, left, key))
+                == Some(true)
+        {
+            return;
+        }
         if missing_value_quotes(opts, &leaf.value) {
             errors.push(value_quote_error(ctx, leaf.value_pos));
             return;

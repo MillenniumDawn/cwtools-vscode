@@ -635,9 +635,10 @@ foo = {
 }
 "#;
 
-/// The findings for `foo = { body }`, where only `my_var` and `area_@FROM` are set.
+/// The findings for `foo = { body }`, where only `my_var`, `area_@FROM` and `picked_[OPTION]`
+/// are set.
 fn key_findings(body: &str, base_game: bool) -> Vec<ValidationError> {
-    let mut idx = vars(&["my_var", "area_@FROM"]);
+    let mut idx = vars(&["my_var", "area_@FROM", "PREV.picked_[OPTION]"]);
     idx.complete = base_game;
     let script = format!("foo = {{ {body} }}");
     validate(KEY_RULES, &script, &with_index(&idx))
@@ -675,6 +676,7 @@ fn a_key_that_may_name_a_variable_is_clean() {
         "my_var^ROOT.my_vra",
         "my_var?0",
         "area_GER",
+        "PREV.picked_1",
         "num_days",
         "global.num_days",
         "GER.party_popularity@democratic",
