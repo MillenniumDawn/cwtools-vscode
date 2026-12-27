@@ -39,6 +39,31 @@ RELEASE_PATH_JOBS = (
 )
 
 
+def run_with_fake_gh(
+    tmp_path: Path, step: str, api_answer: str, env: dict[str, str]
+) -> list[str]:
+    """Run a step where `gh api` prints `api_answer`; return the calls of `gh`."""
+    log = tmp_path / "log"
+    fake = tmp_path / "gh"
+    fake.write_text(
+        f'#!/bin/sh\necho "$@" >> "{log}"\n[ "$1" != api ] || echo "{api_answer}"\n',
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
+    script = textwrap.dedent(step.split("run: |\n")[1])
+    subprocess.run(
+        ["bash", "-e", "-o", "pipefail", "-c", script],
+        check=True,
+        env={
+            **os.environ,
+            "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+            "GH_REPO": "o/r",
+            **env,
+        },
+    )
+    return log.read_text(encoding="utf-8").splitlines()
+
+
 def test_publish_replaced_the_workflows_it_merged() -> None:
     assert PUBLISH.is_file()
     # publish-marketplace.yml was the hand-dispatched fallback: it published
@@ -334,15 +359,44 @@ def test_release_failed_guards_every_job_it_waits_on() -> None:
     assert "cancelled" not in guard
 
 
-def test_only_a_build_without_a_runner_is_retried() -> None:
+@pytest.mark.skipif(sys.platform != "linux", reason="the step runs in bash on Ubuntu")
+@pytest.mark.parametrize(
+    ("builds", "retries"),
+    [
+        # Run 52097728625, which was not retried.
+        (("success", "cancelled", "cancelled"), True),
+        (("success", "cancelled"), True),
+        (("success", "failure"), False),
+        (("failure", "cancelled"), False),
+        (("success", "timed_out"), False),
+    ],
+)
+def test_only_a_build_without_a_runner_is_retried(
+    tmp_path: Path, builds: tuple[str, ...], retries: bool
+) -> None:
+    job = job_scope(PUBLISH.read_text(encoding="utf-8"), "retry")
+    listing = "\n".join(f"Build server and CLI (x): {build}" for build in builds)
+    calls = run_with_fake_gh(
+        tmp_path,
+        workflow_step(job, "Start the retry"),
+        listing,
+        {"GITHUB_RUN_ID": "7", "GITHUB_RUN_ATTEMPT": "2"},
+    )
+    assert "repos/o/r/actions/runs/7/attempts/2/jobs" in " ".join(calls)
+    dispatch = "workflow run retry-publish.yml --ref main -f run_id=7 -f attempt=2"
+    assert (dispatch in calls) == retries
+
+
+def test_the_retry_does_not_trust_the_result_of_the_builds() -> None:
     job = job_scope(PUBLISH.read_text(encoding="utf-8"), "retry")
     guard = " ".join(job.split("    runs-on:", maxsplit=1)[0].split())
-    assert "needs: build-server if:" in guard
-    # GitHub reports a build that found no runner as cancelled and a broken one
-    # as failed. cancelled() is true when someone stopped the whole run.
-    assert "!cancelled() && needs.build-server.result == 'cancelled'" in guard
+    # The result in `needs` of a build without a runner matched neither
+    # 'cancelled' nor 'failure', so the guard only asks for one that did not succeed.
+    # cancelled() is true when someone stopped the whole run.
+    assert "!cancelled() && needs.verify.result == 'success'" in guard
+    assert "needs.build-server.result != 'success'" in guard
+    assert "build-server.result ==" not in guard
     assert "fromJSON(github.run_attempt) < 8" in guard
-    assert "gh workflow run retry-publish.yml --ref main" in job
     # The inputs it sends are the ones retry-publish.yml takes.
     inputs = RETRY.read_text(encoding="utf-8").split("\nname:", maxsplit=1)[0]
     for name in ("run_id", "attempt"):
@@ -367,32 +421,7 @@ def test_retry_leaves_a_run_alone_that_someone_already_re_ran(
         RETRY.read_text(encoding="utf-8"),
         "Re-run the failed jobs once the run has ended",
     )
-    log = tmp_path / "log"
-    fake = tmp_path / "gh"
-    fake.write_text(
-        f'#!/bin/sh\necho "$@" >> "{log}"\n[ "$1" != api ] || echo "{state}"\n',
-        encoding="utf-8",
-    )
-    fake.chmod(0o755)
-    subprocess.run(
-        [
-            "bash",
-            "-e",
-            "-o",
-            "pipefail",
-            "-c",
-            textwrap.dedent(step.split("run: |\n")[1]),
-        ],
-        check=True,
-        env={
-            **os.environ,
-            "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
-            "GH_REPO": "o/r",
-            "RUN": "7",
-            "ATTEMPT": "2",
-        },
-    )
-    calls = log.read_text(encoding="utf-8").splitlines()
+    calls = run_with_fake_gh(tmp_path, step, state, {"RUN": "7", "ATTEMPT": "2"})
     assert calls[0].startswith("run watch 7")
     assert ("run rerun 7 --failed" in calls) == reruns
 
