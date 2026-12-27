@@ -20,6 +20,7 @@ import {
 	resolveRulesFolder,
 	serverExe,
 	runGit,
+	rulesBranchHead,
 	rulesFetchCommands,
 	GitNotFoundError,
 } from "../../src/host/engine";
@@ -39,8 +40,16 @@ suite("engine — game table", () => {
 			assert.deepStrictEqual(LANGUAGE_REPOS[g.id], {
 				repo: g.repo,
 				ref: g.repoRef,
+				branch: g.repoBranch,
 			});
 		}
+	});
+
+	test("only HOI4 follows the branch of its rules", () => {
+		assert.deepStrictEqual(
+			GAMES.filter((g) => g.repoBranch).map((g) => [g.id, g.repoBranch]),
+			[["hoi4", "master"]],
+		);
 	});
 });
 
@@ -358,6 +367,25 @@ suite("engine — runGit", () => {
 	});
 });
 
+suite("engine — rulesBranchHead", () => {
+	const repo = path.resolve(__dirname, "../fixtures/hoi4-rules.git");
+
+	test("reads the newest commit of exactly that branch", async () => {
+		assert.strictEqual(
+			await rulesBranchHead(repo, "main"),
+			"3f03757a6f15565f763434e5752021c3ba8c0c3e",
+		);
+	});
+
+	test.each([
+		["a branch that does not exist", repo, "mai"],
+		["a repo that does not exist", `${repo}-missing`, "main"],
+		["an option as the repo", "--upload-pack=evil", "main"],
+	])("rejects %s", async (_name, from, branch) => {
+		await assert.rejects(rulesBranchHead(from, branch));
+	});
+});
+
 suite("engine — rulesFetchCommands", () => {
 	const pin = {
 		repo: "https://github.com/cwtools/cwtools-hoi4-config",
@@ -368,7 +396,7 @@ suite("engine — rulesFetchCommands", () => {
 		["-C", "/cache/hoi4", "checkout", "--detach", pin.ref],
 	];
 
-	// The whole point of the pin: no command may name a branch or a remote HEAD.
+	// A branch is resolved to a commit first: no command may name one or a remote HEAD.
 	test("builds an empty repo, then fetches and checks out the pin, never a branch tip", () => {
 		const commands = rulesFetchCommands("/cache/hoi4", pin, null);
 		assert.deepStrictEqual(commands, [
