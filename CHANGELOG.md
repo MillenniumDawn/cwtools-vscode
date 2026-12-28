@@ -1,5 +1,7 @@
 ### Unreleased
 
+### 4.2.3
+
 * The Hearts of Iron IV rules update on their own. The extension looks for new rules at each start and downloads them, instead of waiting until someone moves a pinned version. Without a connection it keeps the ones it has. The Stellaris and Europa Universalis IV rules stay on a reviewed version.
 * A rule option written without its `=`, such as `## cardinality 0..1`, gets a warning (CW603). It used to be ignored in silence, and the rule kept its default. (#1885)
 * New Hearts of Iron IV rules. Versions 4.2.1 and 4.2.2 get them on the next start, without an update of the extension. Versions 4.2.0 and older keep their rules. This is the rules update that some entries below wait for. With the base game loaded, 4.2.2 reports 170 more problems in Millennium Dawn and 20 fewer. The changes that do not need a newer version:
