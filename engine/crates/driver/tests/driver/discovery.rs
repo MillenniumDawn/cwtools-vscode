@@ -17,6 +17,15 @@ fn search_config_known_folder_searches_directly() {
     assert_eq!(config.include_dirs, vec![".".to_string()]);
 }
 
+#[test]
+fn search_config_finds_nested_scripts_below_default_folders() {
+    let tmp = write_tree(&[("modroot/common/traits/nested/keep.txt", "x = 1\n")]);
+    let dir = tmp.path().join("modroot/common/traits");
+    let files = discover_workspace_files(search_config_for(&dir)).unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].logical_path, "nested/keep.txt");
+}
+
 /// A mod root (no top-level script files, name not a known folder) is searched
 /// as a workspace: the engine's default subfolder list, not `["."]`.
 #[test]
