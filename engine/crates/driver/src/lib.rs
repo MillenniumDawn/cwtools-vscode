@@ -1817,8 +1817,7 @@ fn index_game_dir_with_cache_and_shadow(
     cache: Option<&ParseCache>,
     shadow: Option<&LayerShadow>,
 ) -> Result<TypeIndex, FileError> {
-    let mut config = search_config_for_paths(dir, &ruleset.folders, script_type_paths(ruleset));
-    apply_config_folders(&mut config, &ruleset.folders);
+    let config = search_config_for_paths(dir, &ruleset.folders, script_type_paths(ruleset));
     let mgr = FileManager::with_string_table(config, table.clone());
     let mut discovered = mgr.discover_files()?;
     let packed = discover_packed_paths(&mgr.config, &[FileKind::Script]);
@@ -1859,15 +1858,6 @@ fn index_game_dir_with_cache_and_shadow(
         Some(var_effects),
         Some(cwtools_validation::subtype_membership_for_instance),
     ))
-}
-
-pub(crate) fn apply_config_folders(config: &mut FileManagerConfig, folders: &[String]) {
-    if folders.is_empty() {
-        return;
-    }
-    if folders.iter().any(|f| config.root.join(f).is_dir()) {
-        config.include_dirs = outermost_folders(folders);
-    }
 }
 
 /// `folders` without those inside another listed one, whose walk finds their files
@@ -1930,7 +1920,6 @@ fn workspace_config_for_paths<'a>(
     type_paths: impl Iterator<Item = &'a String>,
 ) -> FileManagerConfig {
     let mut config = search_config_for_paths(root, folders, type_paths);
-    apply_config_folders(&mut config, folders);
     if !folders.is_empty() && classify_directory(root) == DirectoryType::MultipleMod {
         config.include_dirs = outermost_folders(folders);
     }
@@ -2183,25 +2172,47 @@ fn search_config_for_paths<'a>(
         root: directory.to_path_buf(),
         ..Default::default()
     };
-    let absolute = std::path::absolute(directory).ok();
-    let path = absolute.as_deref().unwrap_or(directory);
-    let dir_name = directory.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    let mut listed = folders.iter().chain(&config.include_dirs);
-    let matches_folder = |folder: &String| {
-        // A rule for map/galaxy also identifies map as a script folder.
-        Path::new(folder)
-            .ancestors()
-            .any(|prefix| prefix.file_name().is_some() && path.ends_with(prefix))
-    };
-    let is_listed = listed.clone().any(matches_folder) || type_paths.any(matches_folder);
-    let mut is_nested = || {
-        listed.clone().any(|folder| {
-            Path::new(folder).file_name().is_some()
-                && path
-                    .ancestors()
-                    .skip(1)
-                    .any(|parent| parent.ends_with(folder))
-        }) && !listed.any(|folder| directory.join(folder).is_dir())
+    let marked_root = ["descriptor.mod", "launcher-settings.json"]
+        .iter()
+        .any(|marker| directory.join(marker).is_file());
+    let mut is_script_subfolder = || {
+        let absolute = directory
+            .canonicalize()
+            .or_else(|_| std::path::absolute(directory))
+            .ok();
+        let mut path = absolute.as_deref().unwrap_or(directory);
+        // Drop the Steam install container and the game directory name before
+        // looking for script folders such as common inside the installation.
+        if let Some(container) = path.ancestors().find(|ancestor| {
+            ancestor
+                .file_name()
+                .is_some_and(|name| name.eq_ignore_ascii_case("common"))
+                && ancestor
+                    .parent()
+                    .and_then(Path::file_name)
+                    .is_some_and(|name| name.eq_ignore_ascii_case("steamapps"))
+        }) {
+            let mut relative = path.strip_prefix(container).unwrap().components();
+            relative.next();
+            path = relative.as_path();
+        }
+        // For a rule path like map/galaxy, allow selecting map itself and any
+        // directory at or below map/galaxy. A matching child doesn't turn
+        // that selection back into a mod root.
+        let contains_folder = |folder: &String| {
+            let folder = Path::new(folder);
+            folder.file_name().is_some()
+                && (path.ancestors().any(|ancestor| ancestor.ends_with(folder))
+                    || folder
+                        .ancestors()
+                        .skip(1)
+                        .any(|prefix| prefix.file_name().is_some() && path.ends_with(prefix)))
+        };
+        folders
+            .iter()
+            .chain(&config.include_dirs)
+            .any(contains_folder)
+            || type_paths.any(contains_folder)
     };
 
     let script_exts = cwtools_file_manager::file_manager::SCRIPT_EXTENSIONS;
@@ -2217,7 +2228,16 @@ fn search_config_for_paths<'a>(
         })
     };
 
-    if is_listed || dir_name.ends_with(".txt") || has_script_files() || is_nested() {
+    let has_folder = |paths: &[String]| paths.iter().any(|folder| directory.join(folder).is_dir());
+    let dir_name = directory.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    if !marked_root && is_script_subfolder() {
+        config.include_dirs = vec![".".into()];
+    } else if has_folder(folders) {
+        config.include_dirs = outermost_folders(folders);
+    } else if (!marked_root || !has_folder(&config.include_dirs))
+        && (dir_name.ends_with(".txt") || has_script_files())
+    {
+        // Some mods ship only loose scripts even with a descriptor.
         config.include_dirs = vec![".".into()];
     }
     config
