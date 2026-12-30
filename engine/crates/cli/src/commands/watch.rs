@@ -12,8 +12,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use cwtools_driver::{
-    DiscoveryPolicy, WorkspaceDiscoveryRequest, discover_workspace, province_map_file,
-    workspace_discovery_config,
+    DiscoveryPolicy, ScriptFolders, WorkspaceDiscoveryRequest, discover_workspace,
+    province_map_file,
 };
 use cwtools_file_manager::{
     DiscoveredPath, DiscoveryReport, FileError, FileKind, ScanBudget, path_identity,
@@ -84,7 +84,7 @@ pub(crate) fn roots(
 pub(crate) struct Poller {
     roots: Vec<Root>,
     /// The loaded ruleset's folders; empty until the first load reports them.
-    folders: Vec<String>,
+    folders: ScriptFolders,
     seen: u64,
     /// The attempt's snapshot, adjusted when watched roots change.
     handoff: Option<u64>,
@@ -94,10 +94,11 @@ impl Poller {
     /// Snapshot the roots. Take it before the first load starts, so an edit
     /// saved while that load runs is still seen as a change afterwards.
     pub(crate) fn new(roots: Vec<Root>) -> Self {
-        let seen = fingerprint(&roots, &[]);
+        let folders = ScriptFolders::default();
+        let seen = fingerprint(&roots, &folders);
         Self {
             roots,
-            folders: Vec::new(),
+            folders,
             seen,
             handoff: None,
         }
@@ -106,7 +107,8 @@ impl Poller {
     /// Poll under the folders the latest load reported. Folders change which
     /// files discovery lists, so when nothing changed since the last snapshot
     /// the baseline moves to the new policy; a pending edit stays pending.
-    pub(crate) fn retune(&mut self, folders: Vec<String>) {
+    pub(crate) fn retune(&mut self, ruleset: &RuleSet) {
+        let folders = ScriptFolders::from(ruleset);
         if folders == self.folders {
             return;
         }
@@ -209,14 +211,12 @@ fn retry<T>(
 /// Order-independent digest of what the loaders read under `roots`, as their
 /// own discovery lists it under `folders`. A root that cannot be read adds a
 /// marker of the failure; the pass that follows reports it.
-fn fingerprint(roots: &[Root], folders: &[String]) -> u64 {
-    let mut ruleset = RuleSet::new();
-    ruleset.folders = folders.to_vec();
+fn fingerprint(roots: &[Root], folders: &ScriptFolders) -> u64 {
     roots
         .iter()
         .map(|root| match root.role {
             RootRole::Rules => rules_digest(&root.path),
-            RootRole::Workspace | RootRole::Vanilla => mods_digest(root, &ruleset),
+            RootRole::Workspace | RootRole::Vanilla => mods_digest(root, folders),
         })
         .fold(0, u64::wrapping_add)
 }
@@ -237,8 +237,8 @@ fn rules_digest(path: &Path) -> u64 {
         .fold(0, u64::wrapping_add)
 }
 
-fn mods_digest(root: &Root, ruleset: &RuleSet) -> u64 {
-    let discovered = match discover(root, ruleset) {
+fn mods_digest(root: &Root, folders: &ScriptFolders) -> u64 {
+    let discovered = match discover(root, folders) {
         Ok(DiscoveryReport {
             files, failures, ..
         }) => {
@@ -267,8 +267,8 @@ fn province_map_digest(root: &Path) -> u64 {
 
 /// The files the session loads from `root`: the call, config and policy that
 /// `Session::load` makes for the workspace and its parents, plus resources.
-fn discover(root: &Root, ruleset: &RuleSet) -> Result<DiscoveryReport, FileError> {
-    let mut config = workspace_discovery_config(&root.path, Some(ruleset));
+fn discover(root: &Root, folders: &ScriptFolders) -> Result<DiscoveryReport, FileError> {
+    let mut config = folders.workspace_config(&root.path);
     config
         .exclude_patterns
         .extend(root.ignore_files.iter().cloned());
@@ -641,6 +641,19 @@ mod tests {
         items.into_iter().map(String::from).collect()
     }
 
+    fn rules_with_folders(folders: Vec<String>) -> RuleSet {
+        let mut ruleset = RuleSet::new();
+        ruleset.folders = folders;
+        ruleset
+    }
+
+    fn fingerprint(roots: &[Root], folders: &[String]) -> u64 {
+        super::fingerprint(
+            roots,
+            &ScriptFolders::from(&rules_with_folders(folders.to_vec())),
+        )
+    }
+
     fn plain_root(path: &Path, role: RootRole) -> Root {
         Root {
             path: path.to_path_buf(),
@@ -665,9 +678,8 @@ mod tests {
     }
 
     fn discovers(watched: &Root, folders: &[String], file: &Path) -> bool {
-        let mut ruleset = RuleSet::new();
-        ruleset.folders = folders.to_vec();
-        let report = discover(watched, &ruleset).unwrap();
+        let folders = ScriptFolders::from(&rules_with_folders(folders.to_vec()));
+        let report = discover(watched, &folders).unwrap();
         report.files.iter().any(|found| found.path == file)
     }
 
@@ -1161,8 +1173,31 @@ mod tests {
     #[test]
     fn learning_the_folders_is_not_a_change() {
         let (_dir, mut poller) = map_workspace();
-        poller.retune(strings(["common", "map"]));
+        poller.retune(&rules_with_folders(strings(["common", "map"])));
         assert_eq!(poller.current(), poller.seen);
+    }
+
+    #[test]
+    fn poller_watches_scripts_in_a_folder_declared_by_a_type() {
+        let dir = tempfile::tempdir().unwrap();
+        let rule_file = dir.path().join("types.cwt");
+        write(
+            &rule_file,
+            "types = { type[example] = { path = game/custom_scripts/inner } }\nexample = {}\n",
+        );
+        let (ruleset, _) = cwtools_driver::load_rules(
+            &cwtools_driver::RulesInput::File(rule_file),
+            &cwtools_string_table::string_table::StringTable::new(),
+        )
+        .unwrap();
+        let root = dir.path().join("custom_scripts");
+        let script = root.join("inner/input.txt");
+        write(&script, "example = 1\n");
+        let mut poller = Poller::new(vec![plain_root(&root, RootRole::Workspace)]);
+        poller.retune(&ruleset);
+
+        write(&script, "example = 123\n");
+        assert_ne!(poller.current(), poller.seen);
     }
 
     #[test]
@@ -1172,7 +1207,7 @@ mod tests {
             &dir.path().join("common/a.txt"),
             "a = 1 # edited during the load\n",
         );
-        poller.retune(strings(["common", "map"]));
+        poller.retune(&rules_with_folders(strings(["common", "map"])));
         assert_ne!(poller.current(), poller.seen);
     }
 
@@ -1183,7 +1218,7 @@ mod tests {
         let parent = tempfile::tempdir().unwrap();
         write(&parent.path().join("common/existing.txt"), "a = 1\n");
         let mut poller = Poller::new(roots(rules.path(), dir.path(), &[], None, &[], &[]));
-        poller.retune(strings(["common"]));
+        poller.retune(&rules_with_folders(strings(["common"])));
         write(&dir.path().join("common/dep.txt"), "a = 1\n");
         let snapshot = poller.wait_with(|_| {});
         assert_ne!(snapshot, poller.seen);
@@ -1220,7 +1255,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let parent = tempfile::tempdir().unwrap();
         let mut poller = Poller::new(roots(rules.path(), dir.path(), &[], None, &[], &[]));
-        poller.retune(strings(["common"]));
+        poller.retune(&rules_with_folders(strings(["common"])));
         write(&dir.path().join("common/dep.txt"), "a = 1\n");
         let snapshot = poller.wait_with(|_| {});
 
@@ -1255,7 +1290,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let parent = tempfile::tempdir().unwrap();
         let mut poller = Poller::new(roots(rules.path(), dir.path(), &[], None, &[], &[]));
-        poller.retune(strings(["common"]));
+        poller.retune(&rules_with_folders(strings(["common"])));
         write(&dir.path().join("common/dep.txt"), "a = 1\n");
         let snapshot = poller.wait_with(|_| {});
 
@@ -1292,7 +1327,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let parent = tempfile::tempdir().unwrap();
         let mut poller = Poller::new(roots(rules.path(), dir.path(), &[], None, &[], &[]));
-        poller.retune(strings(["common"]));
+        poller.retune(&rules_with_folders(strings(["common"])));
         write(&dir.path().join("common/dep.txt"), "a = 1\n");
         let snapshot = poller.wait_with(|_| {});
 

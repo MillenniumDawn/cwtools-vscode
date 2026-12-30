@@ -193,7 +193,7 @@ pub(super) fn run(args: ValidateArgs) {
     } = analyze(&job, true);
 
     if let Some(poller) = poller.as_mut() {
-        poller.retune(session.ruleset().folders.clone());
+        poller.retune(session.ruleset());
     }
 
     let totals = report::ReportTotals::new(&diags, baseline_suppressed);
@@ -292,7 +292,7 @@ pub(super) fn run(args: ValidateArgs) {
                 eprintln!("warn: could not read the inputs; keeping the previous results");
                 return None;
             }
-            poller.retune(rerun.session.ruleset().folders.clone());
+            poller.retune(rerun.session.ruleset());
             Some(rerun.diags)
         });
     }

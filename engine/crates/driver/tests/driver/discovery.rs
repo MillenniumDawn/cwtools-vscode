@@ -17,6 +17,21 @@ fn search_config_known_folder_searches_directly() {
     assert_eq!(config.include_dirs, vec![".".to_string()]);
 }
 
+#[test]
+fn search_config_finds_nested_scripts_below_default_folders() {
+    let tmp = write_tree(&[
+        ("modroot/common/traits/nested/keep.txt", "x = 1\n"),
+        ("modroot/common/traits/decisions/keep.txt", "x = 1\n"),
+    ]);
+    let dir = tmp.path().join("modroot/common/traits");
+    let files = discover_workspace_files(search_config_for(&dir)).unwrap();
+    let paths: Vec<_> = files
+        .iter()
+        .map(|file| file.logical_path.as_str())
+        .collect();
+    assert_eq!(paths, ["decisions/keep.txt", "nested/keep.txt"]);
+}
+
 /// A mod root (no top-level script files, name not a known folder) is searched
 /// as a workspace: the engine's default subfolder list, not `["."]`.
 #[test]
@@ -97,6 +112,87 @@ fn workspace_discovery_narrows_to_folders_when_root_contains_one() {
     assert_eq!(cfg.include_dirs, vec!["common".to_string()]);
 }
 
+#[test]
+fn a_described_mod_named_like_a_script_folder_still_uses_workspace_folders() {
+    let tmp = write_tree(&[
+        ("projects/events/descriptor.mod", "name = Example\n"),
+        ("projects/events/events/keep.txt", "x = 1\n"),
+        ("projects/events/docs/example.txt", "not a script {\n"),
+        ("projects/events/generated/report.txt", "not a script {\n"),
+        ("projects/events/notes.txt", "not a script {\n"),
+    ]);
+    let root = tmp.path().join("projects/events");
+    let rules = ruleset_with_folders(&["events"]);
+    for config in [
+        search_config_for(&root),
+        workspace_discovery_config(&root, Some(&rules)),
+    ] {
+        let files = discover_workspace_files(config).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].logical_path, "events/keep.txt");
+    }
+}
+
+#[test]
+fn steam_common_is_not_a_game_script_folder() {
+    let tmp = write_tree(&[
+        (
+            "steamapps/common/game/common/traits/nested/keep.txt",
+            "x = 1\n",
+        ),
+        ("steamapps/common/game/docs/example.txt", "not a script {\n"),
+    ]);
+    let root = tmp.path().join("steamapps/common/game");
+    let rules = ruleset_with_folders(&["common"]);
+    for (directory, expected) in [
+        (root.clone(), "common/traits/nested/keep.txt"),
+        (root.join("common/traits"), "nested/keep.txt"),
+    ] {
+        let config = workspace_discovery_config(&directory, Some(&rules));
+        let files = discover_workspace_files(config).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].logical_path, expected);
+    }
+}
+
+#[test]
+fn a_type_path_does_not_match_unrelated_subtrees() {
+    use cwtools_driver::{RulesInput, load_rules};
+    use cwtools_string_table::string_table::StringTable;
+
+    let tmp = write_tree(&[
+        (
+            "rules.cwt",
+            "types = { type[example] = { path = game/custom_scripts/inner } }\nexample = {}\n",
+        ),
+        ("custom_scripts/inner/sub/deeper/keep.txt", "x = 1\n"),
+        (
+            "another/custom_scripts/workspace/common/keep.txt",
+            "x = 1\n",
+        ),
+        (
+            "another/custom_scripts/workspace/docs/example.txt",
+            "not a script {\n",
+        ),
+    ]);
+    let (rules, errors) = load_rules(
+        &RulesInput::File(tmp.path().join("rules.cwt")),
+        &StringTable::new(),
+    )
+    .unwrap();
+    assert!(errors.is_empty(), "{errors:?}");
+    for (directory, expected) in [
+        ("custom_scripts", "inner/sub/deeper/keep.txt"),
+        ("custom_scripts/inner/sub", "deeper/keep.txt"),
+        ("another/custom_scripts/workspace", "common/keep.txt"),
+    ] {
+        let config = workspace_discovery_config(&tmp.path().join(directory), Some(&rules));
+        let files = discover_workspace_files(config).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].logical_path, expected);
+    }
+}
+
 /// The EU4 rules list `common` after most of the folders in it.
 #[test]
 fn a_folder_inside_another_listed_one_is_walked_once() {
@@ -124,7 +220,7 @@ fn workspace_discovery_keeps_defaults_when_root_lacks_folders() {
     let base = search_config_for(&root);
     assert_eq!(
         cfg.include_dirs, base.include_dirs,
-        "apply_config_folders must not fire when no listed folder exists on disk"
+        "ruleset folders must not override defaults when none exist on disk"
     );
 }
 

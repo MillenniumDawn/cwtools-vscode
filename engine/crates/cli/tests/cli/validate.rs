@@ -1,4 +1,6 @@
-use crate::common::{broken_rules_dir, cwtools, fixtures_dir, validate_dir, write_tree};
+use crate::common::{
+    broken_rules_dir, cwtools, fixture_text, fixtures_dir, validate_dir, write_tree,
+};
 use predicates::prelude::*;
 
 // ── Validate ─────────────────────────────────────────────────────────────────
@@ -53,6 +55,52 @@ fn test_validate_with_rules() {
         .assert()
         .success()
         .stdout(predicate::str::contains("Validation complete"));
+}
+
+#[test]
+fn test_validate_reads_malformed_sibling_in_a_script_subfolder() {
+    // Both a default-only folder and a ruleset folder can occur as children of
+    // a script subtree. Neither should hide the other children.
+    for child in ["decisions", "events"] {
+        let recognized = format!("mod/events/nested/{child}/ok.txt");
+        let tmp = write_tree(&[
+            ("rules/folders.cwt", "events\n"),
+            ("rules/test.cwt", &fixture_text("rules/test.cwt")),
+            (&recognized, "add_namespace = example\n"),
+            ("mod/events/nested/misc/broken.txt", "country_event = {\n"),
+        ]);
+        cwtools()
+            .current_dir(tmp.path())
+            .args([
+                "validate",
+                "--game",
+                "hoi4",
+                "--directory",
+                "mod/events/nested",
+                "--rules",
+                "rules",
+                "--inventory",
+                "inventory.json",
+            ])
+            .assert()
+            .code(1)
+            .stdout(predicate::str::contains("unclosed clause"));
+
+        let inventory: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(tmp.path().join("inventory.json")).unwrap())
+                .unwrap();
+        let mut paths: Vec<_> = inventory["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|file| file["path"].as_str().unwrap())
+            .collect();
+        paths.sort_unstable();
+        assert_eq!(
+            paths,
+            [format!("{child}/ok.txt").as_str(), "misc/broken.txt"]
+        );
+    }
 }
 
 #[test]
@@ -529,6 +577,48 @@ fn test_validate_watch_applies_ignore_files_to_files_not_directories() {
     watch_added_file_prints_its_delta(&["--ignore-file", "nested"], "events/nested/second.txt");
 }
 
+#[cfg(unix)]
+#[test]
+fn test_validate_watch_checks_siblings_in_a_script_subfolder() {
+    use std::time::{Duration, Instant};
+
+    let tmp = write_tree(&[
+        ("rules/folders.cwt", "events\n"),
+        ("rules/test.cwt", &fixture_text("rules/test.cwt")),
+        (
+            "mod/events/nested/events/ok.txt",
+            "add_namespace = example\n",
+        ),
+        ("mod/events/nested/misc/edited.txt", "# initially clean\n"),
+    ]);
+    let (child, lines) = spawn_hoi4_watch(
+        &tmp.path().join("mod/events/nested"),
+        &tmp.path().join("rules"),
+        |command| {
+            command.arg("--no-vanilla-cache");
+        },
+    );
+    let _child = WatcherGuard(child);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    assert!(wait_for_streamed_line(
+        &lines,
+        "Watching for changes",
+        deadline
+    ));
+
+    let edited = tmp.path().join("mod/events/nested/misc/edited.txt");
+    std::fs::write(&edited, "country_event = {\n").unwrap();
+    assert!(
+        wait_for_streamed_line(&lines, "-0 +1 diagnostics", deadline),
+        "the malformed sibling was omitted from the watch"
+    );
+    std::fs::write(edited, "# fixed\n").unwrap();
+    assert!(
+        wait_for_streamed_line(&lines, "-1 +0 diagnostics", deadline),
+        "the correction was omitted from the watch"
+    );
+}
+
 /// The watch loop end to end: an added file prints its delta, and Ctrl-C exits 0.
 /// Each wait is for an output line, bounded by one deadline, never a fixed sleep.
 #[cfg(unix)]
@@ -654,9 +744,6 @@ fn watch_parent_fixture(
     (mod_dir, rules_dir, parent_dir, home)
 }
 
-/// Spawn `validate --watch` over the parent fixture, streaming merged stdout
-/// and stderr as lines. `HOME` and `USERPROFILE` point at `home`, so launcher
-/// discovery is deterministic; the scratch env still guards the cwtools cache.
 #[cfg(unix)]
 fn spawn_watch_parents(
     mod_dir: &std::path::Path,
@@ -664,6 +751,24 @@ fn spawn_watch_parents(
     vanilla_dir: &std::path::Path,
     home: &std::path::Path,
     extra_args: &[&str],
+) -> (std::process::Child, std::sync::mpsc::Receiver<String>) {
+    spawn_hoi4_watch(mod_dir, rules_dir, |command| {
+        // Redirect launcher discovery while leaving the scratch cache in place.
+        command
+            .env("HOME", home)
+            .env("USERPROFILE", home)
+            .arg("--vanilla")
+            .arg(vanilla_dir)
+            .args(extra_args);
+    })
+}
+
+/// Spawn `validate --watch`, streaming merged stdout and stderr as lines.
+#[cfg(unix)]
+fn spawn_hoi4_watch(
+    mod_dir: &std::path::Path,
+    rules_dir: &std::path::Path,
+    configure: impl FnOnce(&mut std::process::Command),
 ) -> (std::process::Child, std::sync::mpsc::Receiver<String>) {
     use crate::common::INHERITED_GIT_ENV;
     use std::io::{BufRead, BufReader, Read};
@@ -673,20 +778,17 @@ fn spawn_watch_parents(
     let mut command = Command::new(env!("CARGO_BIN_EXE_cwtools"));
     command
         .env("RUST_LOG", "")
-        .envs(cwtools_test_support::scratch_home_env())
-        .env("HOME", home)
-        .env("USERPROFILE", home);
+        .envs(cwtools_test_support::scratch_home_env());
     for key in INHERITED_GIT_ENV {
         command.env_remove(key);
     }
-    let mut child = command
+    command
         .args(["validate", "--game", "hoi4", "--watch", "--directory"])
         .arg(mod_dir)
         .arg("--rules")
-        .arg(rules_dir)
-        .arg("--vanilla")
-        .arg(vanilla_dir)
-        .args(extra_args)
+        .arg(rules_dir);
+    configure(&mut command);
+    let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
