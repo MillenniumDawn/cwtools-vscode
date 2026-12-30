@@ -1,5 +1,8 @@
+use std::collections::HashSet;
+
 use cwtools_game::scope_engine::ScopeContext;
 use cwtools_game::scope_registry::ScopeRegistry;
+use cwtools_index::TypeIndex;
 use cwtools_parser::ast::Value;
 use cwtools_rules::rules_types::*;
 
@@ -8,13 +11,35 @@ use crate::ctx::ValidationCtx;
 use crate::rule_core::is_builtin_variable;
 use cwtools_error_codes as error_codes;
 
-pub fn build_modifier_keys(
+pub fn build_modifier_keys(ruleset: &RuleSet, type_index: &TypeIndex) -> HashSet<String> {
+    let mut keys = HashSet::new();
+    for_each_modifier(ruleset, type_index, |name, _, _| {
+        keys.insert(name.to_lowercase());
+    });
+    keys
+}
+
+pub enum ModifierOrigin {
+    Global,
+    TypeTemplate,
+}
+
+fn expand_name<'a>(buffer: &'a mut String, prefix: &str, name: &str, suffix: &str) -> &'a str {
+    buffer.clear();
+    buffer.push_str(prefix);
+    buffer.push_str(name);
+    buffer.push_str(suffix);
+    buffer
+}
+
+/// Visit modifier spellings and their categories, with global definitions first.
+pub fn for_each_modifier(
     ruleset: &RuleSet,
-    type_index: &cwtools_index::TypeIndex,
-) -> std::collections::HashSet<String> {
-    let mut mk = std::collections::HashSet::new();
+    type_index: &TypeIndex,
+    mut visit: impl FnMut(&str, &str, ModifierOrigin),
+) {
     let mut expanded = String::new();
-    for (m, _category) in &ruleset.modifiers {
+    for (m, category) in &ruleset.modifiers {
         if let Some((pre, rest)) = m.split_once("enum[")
             && let Some((name, suf)) = rest.split_once(']')
         {
@@ -24,7 +49,11 @@ pub fn build_modifier_keys(
                 .map_or(&[][..], |&idx| ruleset.enums[idx].values.as_slice());
             let collected = type_index.complex_enum_members(name);
             for value in listed.iter().map(String::as_str).chain(collected) {
-                mk.insert(format!("{pre}{value}{suf}").to_lowercase());
+                visit(
+                    expand_name(&mut expanded, pre, value, suf),
+                    category,
+                    ModifierOrigin::Global,
+                );
             }
             continue;
         }
@@ -33,17 +62,15 @@ pub fn build_modifier_keys(
                 let tn = &m[open + 1..close];
                 let pre = &m[..open];
                 let suf = &m[close + 1..];
-                for (_uri, inst) in type_index.instances(tn) {
-                    expanded.clear();
-                    expanded.push_str(pre);
-                    expanded.push_str(&inst.name);
-                    expanded.push_str(suf);
-                    mk.insert(expanded.to_lowercase());
+                for (_, inst) in type_index.instances(tn) {
+                    visit(
+                        expand_name(&mut expanded, pre, &inst.name, suf),
+                        category,
+                        ModifierOrigin::Global,
+                    );
                 }
             }
-            _ => {
-                mk.insert(m.to_lowercase());
-            }
+            _ => visit(m, category, ModifierOrigin::Global),
         }
     }
     for td in &ruleset.types {
@@ -54,15 +81,19 @@ pub fn build_modifier_keys(
                 continue;
             }
             for (_, inst) in type_index.instances(&td.name) {
-                expanded.clear();
-                expanded.push_str(&modifier.prefix);
-                expanded.push_str(&inst.name);
-                expanded.push_str(&modifier.suffix);
-                mk.insert(expanded.to_lowercase());
+                visit(
+                    expand_name(
+                        &mut expanded,
+                        &modifier.prefix,
+                        &inst.name,
+                        &modifier.suffix,
+                    ),
+                    &modifier.category,
+                    ModifierOrigin::TypeTemplate,
+                );
             }
         }
     }
-    mk
 }
 
 pub(crate) fn validate_localisation_field(

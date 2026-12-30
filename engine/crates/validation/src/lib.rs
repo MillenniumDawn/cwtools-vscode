@@ -29,7 +29,7 @@ mod subtype;
 
 pub use common::{ErrorSeverity, FilePath, RelatedSpan, ValidationError, error_hash};
 pub use inline_script::InlineScripts;
-pub use loc_field::build_modifier_keys;
+pub use loc_field::{ModifierOrigin, build_modifier_keys, for_each_modifier};
 pub use scope::scope_matches_required;
 pub use subtype::{collect_subtype_instances, subtype_membership_for_instance};
 

@@ -38,8 +38,8 @@ use cwtools_game::constants::Game;
 use cwtools_game::scope_registry::{LinkInput, ScopeInput, ScopeRegistry};
 use cwtools_lsp::bench_support::{
     CONTEXT_CAP, CONTEXT_COMPLETE_THRESHOLD, LineIndex, LocKeyIndex, ValueCompletionSets,
-    completion_cursor_context, completions_from_rules, expanded_modifier_scopes,
-    prepare_context_items, select_loc_keys, value_completions,
+    build_modifier_data, completion_cursor_context, completions_from_rules, prepare_context_items,
+    select_loc_keys, value_completions,
 };
 use cwtools_rules::rules_types::{
     EnumDefinition, NewField, NewRule, Options, RuleSet, RuleType, TypeType, ValueType,
@@ -210,7 +210,7 @@ fn bench_completion_synthetic(c: &mut Criterion) {
     let info = synthetic_info();
     let reg = country_registry();
     let country = reg.id_of("country").expect("country scope");
-    let modifier_keys = cwtools_validation::build_modifier_keys(&rs, &info.type_index);
+    let (modifier_keys, modifier_scopes) = build_modifier_data(&rs, &info.type_index);
     eprintln!(
         "completion_synthetic: {} aliases, {} modifier keys, {SCRIPTED_EFFECTS} scripted \
          effects, {STATES} states",
@@ -218,7 +218,6 @@ fn bench_completion_synthetic(c: &mut Criterion) {
         modifier_keys.len(),
     );
 
-    let modifier_scopes = expanded_modifier_scopes(&rs, &info.type_index);
     let effect_rules = alias_usage("effect");
     let modifier_rules = alias_usage("modifier");
     let effect_rules_dup: Vec<NewRule> = effect_rules
@@ -276,12 +275,7 @@ fn bench_completion_synthetic(c: &mut Criterion) {
         b.iter(|| key_items(&modifier_rules, ""))
     });
     group.bench_function("modifier_data/build", |b| {
-        b.iter(|| {
-            (
-                cwtools_validation::build_modifier_keys(&rs, &info.type_index),
-                expanded_modifier_scopes(&rs, &info.type_index),
-            )
-        })
+        b.iter(|| build_modifier_data(&rs, &info.type_index))
     });
     group.bench_function("state_value/token_28", |b| {
         b.iter(|| {

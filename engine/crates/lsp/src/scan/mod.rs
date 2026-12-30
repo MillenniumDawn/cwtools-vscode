@@ -6,8 +6,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tower_lsp::Client;
 use tower_lsp::lsp_types::*;
 
-use cwtools_validation::build_modifier_keys;
-
 use crate::command_progress::{CommandProgress, ScanOutcome};
 use crate::{Backend, DocumentState, LoadingBar, UpdateFileList};
 
@@ -444,10 +442,7 @@ impl Backend {
         let (keys, scopes) = match snapshot.as_deref() {
             Some(rs) => {
                 let info_guard = self.state.info_service.read();
-                (
-                    build_modifier_keys(rs, &info_guard.type_index),
-                    crate::completion::expanded_modifier_scopes(rs, &info_guard.type_index),
-                )
+                crate::completion::build_modifier_data(rs, &info_guard.type_index)
             }
             None => Default::default(),
         };

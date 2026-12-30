@@ -18,7 +18,7 @@ use cwtools_rules::rules_types::{
     SubTypeDefinition, TypeDefinition, TypeType, ValueType,
 };
 use cwtools_string_table::string_table::StringTable;
-use cwtools_validation::scope_matches_required;
+use cwtools_validation::{ModifierOrigin, for_each_modifier, scope_matches_required};
 
 use super::filter::{after_scope, is_global, item_rank_key, kind_prefix, rank_key};
 use super::generate_node_snippet;
@@ -1262,75 +1262,34 @@ fn push_alias_keys<'a>(
     ));
 }
 
-/// The [`ModifierScopes`] entry for a key defined as `defined`.
-fn modifier_entry(defined: String, scopes: &Arc<[String]>) -> (String, Modifier) {
-    let key = defined.to_lowercase();
-    let spelling = (key != defined).then(|| defined.into());
-    let scopes = Arc::clone(scopes);
-    (key, Modifier { spelling, scopes })
-}
-
-pub fn expanded_modifier_scopes(
+pub fn build_modifier_data(
     ruleset: &RuleSet,
     type_index: &cwtools_info::TypeIndex,
-) -> ModifierScopes {
+) -> (HashSet<String>, ModifierScopes) {
     let by_category: HashMap<_, Arc<[String]>> = ruleset
         .modifier_categories
         .iter()
-        .map(|(category, scopes)| (category, Arc::from(scopes.as_slice())))
+        .map(|(category, scopes)| (category.as_str(), Arc::from(scopes.as_slice())))
         .collect();
     let unknown = Arc::default();
     let mut map = ModifierScopes::new();
-    for (name, category) in &ruleset.modifiers {
-        let scopes = by_category.get(category).unwrap_or(&unknown);
-        // Mirrors `build_modifier_keys`, so every offered key finds its scopes (#1685).
-        if let Some((pre, rest)) = name.split_once("enum[")
-            && let Some((enum_name, suf)) = rest.split_once(']')
-        {
-            let listed = ruleset
-                .enum_by_name()
-                .get(enum_name)
-                .map_or(&[][..], |&idx| ruleset.enums[idx].values.as_slice());
-            let collected = type_index.complex_enum_members(enum_name);
-            for value in listed.iter().map(String::as_str).chain(collected) {
-                let (key, entry) = modifier_entry(format!("{pre}{value}{suf}"), scopes);
+    for_each_modifier(ruleset, type_index, |name, category, origin| {
+        let key = name.to_lowercase();
+        let entry = Modifier {
+            spelling: (key != name).then(|| name.into()),
+            scopes: Arc::clone(by_category.get(category).unwrap_or(&unknown)),
+        };
+        match origin {
+            ModifierOrigin::Global => {
                 map.insert(key, entry);
             }
-            continue;
-        }
-        match (name.find('<'), name.find('>')) {
-            (Some(open), Some(close)) if open < close => {
-                let tn = &name[open + 1..close];
-                let pre = &name[..open];
-                let suf = &name[close + 1..];
-                for (_, inst) in type_index.instances(tn) {
-                    let (key, entry) = modifier_entry(format!("{pre}{}{suf}", inst.name), scopes);
-                    map.insert(key, entry);
-                }
-            }
-            _ => {
-                let (key, entry) = modifier_entry(name.clone(), scopes);
-                map.insert(key, entry);
-            }
-        }
-    }
-    for td in &ruleset.types {
-        for modifier in &td.modifiers {
-            if !modifier.is_template {
-                continue;
-            }
-            let scopes = by_category.get(&modifier.category).unwrap_or(&unknown);
-            for (_, inst) in type_index.instances(&td.name) {
-                let name = format!("{}{}{}", modifier.prefix, inst.name, modifier.suffix);
-                let (key, entry) = modifier_entry(name, scopes);
-                // A concrete key can be declared both globally and from a
-                // type template. Preserve the established global entry when
-                // present; only add scope metadata for generated-only keys.
+            ModifierOrigin::TypeTemplate => {
+                // A global definition keeps its metadata when a type template collides.
                 map.entry(key).or_insert(entry);
             }
         }
-    }
-    map
+    });
+    (map.keys().cloned().collect(), map)
 }
 
 pub(crate) fn alias_documentation(ruleset: &RuleSet, cat: &str, name: &str) -> Option<String> {
@@ -3393,9 +3352,10 @@ mod cap_tests {
             ),
         ));
         ruleset.reindex();
+        let (modifier_keys, modifier_scopes) = build_modifier_data(&ruleset, &info.type_index);
         let sets = ValueCompletionSets {
-            modifier_keys: &cwtools_validation::build_modifier_keys(&ruleset, &info.type_index),
-            modifier_scopes: &expanded_modifier_scopes(&ruleset, &info.type_index),
+            modifier_keys: &modifier_keys,
+            modifier_scopes: &modifier_scopes,
             loc_keys: &HashSet::new(),
             constants: &[],
         };
@@ -3757,8 +3717,7 @@ mod cap_tests {
             Game::Stellaris,
         );
         let country = registry.id_of("country").expect("country scope");
-        let modifier_keys = cwtools_validation::build_modifier_keys(&ruleset, &info.type_index);
-        let modifier_scopes = expanded_modifier_scopes(&ruleset, &info.type_index);
+        let (modifier_keys, modifier_scopes) = build_modifier_data(&ruleset, &info.type_index);
 
         // Keys that repeat a candidate the cap cuts, from a bucket that ranks ahead of it.
         let key = |name: &str| {
@@ -3854,8 +3813,7 @@ mod cap_tests {
             vec!["corruption".into(), "economy".into()],
             vec![("unit", vec!["infantry".into(), "Heavy_Tank".into()])],
         );
-        let modifier_keys = cwtools_validation::build_modifier_keys(&ruleset, &info.type_index);
-        let modifier_scopes = expanded_modifier_scopes(&ruleset, &info.type_index);
+        let (modifier_keys, modifier_scopes) = build_modifier_data(&ruleset, &info.type_index);
         let rules = vec![alias_rule("modifier")];
         let offered = |token: &str| {
             let mut sort_texts: Vec<_> = completions_from_rules(
