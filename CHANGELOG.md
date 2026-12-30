@@ -1,8 +1,7 @@
 ### Unreleased
 
-#### Engine
-
 * `cwtools validate --directory` uses `folders.cwt` and type paths to find scripts when pointed at a mod's subfolder, including nested siblings when a child happens to share the name of a game folder. (#2019)
+* The diagnostics guard shares report preparation between current and comparison runs. (#2030)
 
 ### 4.2.3
 
