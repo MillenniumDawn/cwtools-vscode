@@ -71,3 +71,39 @@ fn cli_validates_every_supported_game_against_its_pinned_rules() {
         );
     }
 }
+
+#[test]
+fn cli_discovers_nested_scripts_from_a_mod_subfolder() {
+    for profile in cross_game_profiles() {
+        let (folder, script) = match profile.game {
+            "hoi4" => ("common/scorers", "country/keep.txt"),
+            "stellaris" => ("map", "galaxy/keep.txt"),
+            "eu4" => ("history", "wars/keep.txt"),
+            game => panic!("missing discovery fixture for {game}"),
+        };
+        let workspace = TempDir::new().unwrap();
+        let directory = workspace.path().join(folder);
+        let source = directory.join(script);
+        std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+        std::fs::write(source, "example = {}\n").unwrap();
+        let inventory = workspace.path().join("inventory.json");
+
+        Command::cargo_bin("cwtools")
+            .unwrap()
+            .args(["validate", "--game", profile.game, "--directory"])
+            .arg(&directory)
+            .arg("--rules")
+            .arg(profile.config)
+            .args(["--fail-on", "none", "--no-vanilla-cache", "--inventory"])
+            .arg(&inventory)
+            .envs(scratch_home_env())
+            .timeout(std::time::Duration::from_secs(120))
+            .assert()
+            .success();
+
+        let inventory: Value = serde_json::from_slice(&std::fs::read(inventory).unwrap()).unwrap();
+        let files = inventory["files"].as_array().unwrap();
+        assert_eq!(files.len(), 1, "{}: {files:?}", profile.game);
+        assert_eq!(files[0]["path"], script, "{}", profile.game);
+    }
+}

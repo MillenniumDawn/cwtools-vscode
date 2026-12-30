@@ -1817,8 +1817,7 @@ fn index_game_dir_with_cache_and_shadow(
     cache: Option<&ParseCache>,
     shadow: Option<&LayerShadow>,
 ) -> Result<TypeIndex, FileError> {
-    let mut config = search_config_for(dir);
-    apply_config_folders(&mut config, &ruleset.folders);
+    let config = search_config_for_paths(dir, &ruleset.folders, script_type_paths(ruleset));
     let mgr = FileManager::with_string_table(config, table.clone());
     let mut discovered = mgr.discover_files()?;
     let packed = discover_packed_paths(&mgr.config, &[FileKind::Script]);
@@ -1861,15 +1860,6 @@ fn index_game_dir_with_cache_and_shadow(
     ))
 }
 
-pub(crate) fn apply_config_folders(config: &mut FileManagerConfig, folders: &[String]) {
-    if folders.is_empty() {
-        return;
-    }
-    if folders.iter().any(|f| config.root.join(f).is_dir()) {
-        config.include_dirs = outermost_folders(folders);
-    }
-}
-
 /// `folders` without those inside another listed one, whose walk finds their files
 /// already. The EU4 rules list `common` and most folders in it.
 fn outermost_folders(folders: &[String]) -> Vec<String> {
@@ -1890,12 +1880,48 @@ fn outermost_folders(folders: &[String]) -> Vec<String> {
 /// `folders`. A multi-mod workspace gets exactly those folders, since its root lacks the
 /// game folders themselves. Shared so the CLI and the editor discover the same files (#284).
 pub fn workspace_discovery_config(root: &Path, ruleset: Option<&RuleSet>) -> FileManagerConfig {
-    let mut config = search_config_for(root);
-    if let Some(ruleset) = ruleset {
-        apply_config_folders(&mut config, &ruleset.folders);
-        if classify_directory(root) == DirectoryType::MultipleMod && !ruleset.folders.is_empty() {
-            config.include_dirs = outermost_folders(&ruleset.folders);
+    match ruleset {
+        Some(ruleset) => {
+            workspace_config_for_paths(root, &ruleset.folders, script_type_paths(ruleset))
         }
+        None => search_config_for(root),
+    }
+}
+
+/// The paths needed to keep discovering files after the loaded rules are dropped.
+#[derive(Default, PartialEq)]
+pub struct ScriptFolders {
+    folders: Vec<String>,
+    type_paths: Vec<String>,
+}
+
+impl From<&RuleSet> for ScriptFolders {
+    fn from(ruleset: &RuleSet) -> Self {
+        Self {
+            folders: ruleset.folders.clone(),
+            type_paths: script_type_paths(ruleset).cloned().collect(),
+        }
+    }
+}
+
+impl ScriptFolders {
+    pub fn workspace_config(&self, root: &Path) -> FileManagerConfig {
+        workspace_config_for_paths(root, &self.folders, self.type_paths.iter())
+    }
+}
+
+fn script_type_paths(ruleset: &RuleSet) -> impl Iterator<Item = &String> {
+    ruleset.types.iter().flat_map(|ty| &ty.path_options.paths)
+}
+
+fn workspace_config_for_paths<'a>(
+    root: &Path,
+    folders: &[String],
+    type_paths: impl Iterator<Item = &'a String>,
+) -> FileManagerConfig {
+    let mut config = search_config_for_paths(root, folders, type_paths);
+    if !folders.is_empty() && classify_directory(root) == DirectoryType::MultipleMod {
+        config.include_dirs = outermost_folders(folders);
     }
     config
 }
@@ -2134,92 +2160,87 @@ pub fn discover_localisation_files(
 }
 
 pub fn search_config_for(directory: &Path) -> FileManagerConfig {
-    let known_script_folders = [
-        "common",
-        "events",
-        "history",
-        "interface",
-        "decisions",
-        "missions",
-        "gfx",
-        "sound",
-        "music",
-        "static_modifiers",
-        "buildings",
-        "technologies",
-        "ethics",
-        "policies",
-        "ship_sizes",
-        "pop_faction",
-        "starbases_consolidated",
-        "traits",
-        "edicts",
-        "traditions",
-        "ascension_perks",
-        "governments",
-        "country_types",
-        "bypass",
-        "dlc_list",
-        "subject_types",
-        "casus_belli",
-        "war_goals",
-        "bombardment_stances",
-        "armies",
-        "deposits",
-        "planet_classes",
-        "tile_blockers",
-        "species_rights",
-        "observation_station_missions",
-        "star_classes",
-        "ambient_objects",
-        "name_lists",
-        "notification_modifier",
-        "component_tags",
-        "event_chains",
-        "personalities",
-        "global_ship_designs",
-        "graphical_cultures",
-        "species_archetypes",
-        "resources",
-        "species_classes",
-        "buildable_pops",
-        "opinion_modifiers",
-        "leader_class_enum",
-        "asteroid_belt",
-        "solar_system_initializers",
-        "fallen_empires",
-    ];
-    let dir_name = directory.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    search_config_for_paths(directory, &[], std::iter::empty())
+}
+
+fn search_config_for_paths<'a>(
+    directory: &Path,
+    folders: &[String],
+    mut type_paths: impl Iterator<Item = &'a String>,
+) -> FileManagerConfig {
+    let mut config = FileManagerConfig {
+        root: directory.to_path_buf(),
+        ..Default::default()
+    };
+    let marked_root = ["descriptor.mod", "launcher-settings.json"]
+        .iter()
+        .any(|marker| directory.join(marker).is_file());
+    let mut is_script_subfolder = || {
+        let absolute = directory
+            .canonicalize()
+            .or_else(|_| std::path::absolute(directory))
+            .ok();
+        let mut path = absolute.as_deref().unwrap_or(directory);
+        // Drop the Steam install container and the game directory name before
+        // looking for script folders such as common inside the installation.
+        if let Some(container) = path.ancestors().find(|ancestor| {
+            ancestor
+                .file_name()
+                .is_some_and(|name| name.eq_ignore_ascii_case("common"))
+                && ancestor
+                    .parent()
+                    .and_then(Path::file_name)
+                    .is_some_and(|name| name.eq_ignore_ascii_case("steamapps"))
+        }) {
+            let mut relative = path.strip_prefix(container).unwrap().components();
+            relative.next();
+            path = relative.as_path();
+        }
+        // For a rule path like map/galaxy, allow selecting map itself and any
+        // directory at or below map/galaxy. A matching child doesn't turn
+        // that selection back into a mod root.
+        let contains_folder = |folder: &String| {
+            let folder = Path::new(folder);
+            folder.file_name().is_some()
+                && (path.ancestors().any(|ancestor| ancestor.ends_with(folder))
+                    || folder
+                        .ancestors()
+                        .skip(1)
+                        .any(|prefix| prefix.file_name().is_some() && path.ends_with(prefix)))
+        };
+        folders
+            .iter()
+            .chain(&config.include_dirs)
+            .any(contains_folder)
+            || type_paths.any(contains_folder)
+    };
 
     let script_exts = cwtools_file_manager::file_manager::SCRIPT_EXTENSIONS;
-    let has_script_files = std::fs::read_dir(directory)
-        .ok()
-        .is_some_and(|mut entries| {
-            entries.any(|e| {
-                if let Ok(entry) = e {
-                    entry
-                        .path()
-                        .extension()
-                        .and_then(|ext| ext.to_str())
-                        .is_some_and(|ext| script_exts.contains(&ext))
-                } else {
-                    false
-                }
+    let has_script_files = || {
+        std::fs::read_dir(directory).ok().is_some_and(|entries| {
+            entries.flatten().any(|entry| {
+                entry
+                    .path()
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| script_exts.contains(&ext))
             })
-        });
+        })
+    };
 
-    if known_script_folders.contains(&dir_name) || dir_name.ends_with(".txt") || has_script_files {
-        FileManagerConfig {
-            root: directory.to_path_buf(),
-            include_dirs: vec![".".into()],
-            ..Default::default()
-        }
-    } else {
-        FileManagerConfig {
-            root: directory.to_path_buf(),
-            ..Default::default()
-        }
+    let has_folder = |paths: &[String]| paths.iter().any(|folder| directory.join(folder).is_dir());
+    let dir_name = directory.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    if !marked_root && is_script_subfolder() {
+        config.include_dirs = vec![".".into()];
+    } else if has_folder(folders) {
+        config.include_dirs = outermost_folders(folders);
+    } else if (!marked_root || !has_folder(&config.include_dirs))
+        && (dir_name.ends_with(".txt") || has_script_files())
+    {
+        // Some mods ship only loose scripts even with a descriptor.
+        config.include_dirs = vec![".".into()];
     }
+    config
 }
 
 pub fn load_rules(
