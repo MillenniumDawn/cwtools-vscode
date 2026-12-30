@@ -552,6 +552,39 @@ def validation_env(cache: Path, exact_inputs: bool = False) -> dict[str, str]:
     return env
 
 
+def validate_rows(
+    config: Config,
+    binary: Path,
+    report: Path,
+    log: Path,
+    cache: Path,
+    *,
+    strict_config: list[str],
+) -> tuple[list[str], str | None]:
+    cmd = [str(binary), "validate", "--game", config.game]
+    cmd += ["--directory", str(config.corpus), "--rules", str(config.rules)]
+    cmd += ["--report-type", "csv", "--output-file", str(report)]
+    cmd += strict_config
+    if config.vanilla is not None:
+        cmd += ["--vanilla", str(config.vanilla), "--no-vanilla-cache"]
+    failure = run_validate(cmd, report, log, validation_env(cache, config.exact_inputs))
+    if failure is not None:
+        return [], failure
+    raw = report.read_text(encoding="utf-8", errors="surrogateescape")
+    return normalize_rows(raw, config.corpus, config.rules), None
+
+
+def read_baseline(
+    path: Path, current: str
+) -> tuple[list[str], list[tuple[str, str, str]], str | None]:
+    text = path.read_text(encoding="utf-8", errors="surrogateescape")
+    return (
+        report_body(text),
+        compare_pins(parse_pins(text), parse_pins(current)),
+        recorded_fingerprint(text),
+    )
+
+
 def run_guard(config: Config) -> int:
     if not config.corpus.is_dir():
         if config.preset == "md":
@@ -636,9 +669,7 @@ def run_guard(config: Config) -> int:
     comparison_revision: str | None = None
     comparison_bin: Path | None = None
     try:
-        raw_path = work / "report.csv"
         current_path = work / "current.csv"
-        log_path = work / "validate.log"
 
         if config.compare is not None:
             comparison_revision = resolve_compare_revision(
@@ -689,29 +720,20 @@ def run_guard(config: Config) -> int:
         print(f"guard: {corpus} [{corpus_rev}]")
         print(f"guard: {rules} [{rules_rev}]")
 
-        def validate_cmd(binary: Path, report: Path) -> list[str]:
-            cmd = [str(binary), "validate", "--game", config.game]
-            cmd += ["--directory", str(corpus), "--rules", str(rules)]
-            cmd += ["--report-type", "csv", "--output-file", str(report)]
-            cmd += strict_config
-            if vanilla is not None:
-                cmd += ["--vanilla", str(vanilla), "--no-vanilla-cache"]
-            return cmd
-
         if vanilla is not None:
             print(f"guard: {vanilla} [{vanilla_rev}]")
-        failure = run_validate(
-            validate_cmd(config.bin, raw_path),
-            raw_path,
-            log_path,
-            validation_env(work / "current-cache", config.exact_inputs),
+        rows, failure = validate_rows(
+            config,
+            config.bin,
+            work / "report.csv",
+            work / "validate.log",
+            work / "current-cache",
+            strict_config=strict_config,
         )
         if failure is not None:
             keep = True
             die(failure)
 
-        raw = raw_path.read_text(encoding="utf-8", errors="surrogateescape")
-        rows = normalize_rows(raw, corpus, rules)
         current = compose_current(
             rows, config, corpus_rev, rules_rev, vanilla_rev, fingerprint=fingerprint
         )
@@ -721,21 +743,17 @@ def run_guard(config: Config) -> int:
         if config.compare is not None:
             if comparison_bin is None or comparison_revision is None:
                 die("comparison binary was not prepared")
-            comparison_raw_path = work / "comparison-report.csv"
-            comparison_log_path = work / "comparison-validate.log"
-            failure = run_validate(
-                validate_cmd(comparison_bin, comparison_raw_path),
-                comparison_raw_path,
-                comparison_log_path,
-                validation_env(work / "comparison-cache", config.exact_inputs),
+            comparison_rows, failure = validate_rows(
+                config,
+                comparison_bin,
+                work / "comparison-report.csv",
+                work / "comparison-validate.log",
+                work / "comparison-cache",
+                strict_config=strict_config,
             )
             if failure is not None:
                 keep = True
                 die(f"comparison {failure}")
-            comparison_raw = comparison_raw_path.read_text(
-                encoding="utf-8", errors="surrogateescape"
-            )
-            comparison_rows = normalize_rows(comparison_raw, corpus, rules)
             comparison = compose_current(
                 comparison_rows, config, corpus_rev, rules_rev, vanilla_rev
             )
@@ -751,14 +769,10 @@ def run_guard(config: Config) -> int:
             baseline_body: list[str] | None = None
             bless_pin_mismatches: list[tuple[str, str, str]] = []
             if config.baseline.is_file():
-                baseline_text = config.baseline.read_text(
-                    encoding="utf-8", errors="surrogateescape"
+                baseline_body, bless_pin_mismatches, _ = read_baseline(
+                    config.baseline, current
                 )
-                baseline_body = report_body(baseline_text)
                 before = max(len(baseline_body) - 1, 0)
-                bless_pin_mismatches = compare_pins(
-                    parse_pins(baseline_text), parse_pins(current)
-                )
             else:
                 before = 0
             after = max(len(current_body) - 1, 0)
@@ -816,14 +830,9 @@ def run_guard(config: Config) -> int:
             if not config.baseline.is_file():
                 die(f"no baseline at {config.baseline} (create one with --bless)")
 
-            baseline_text = config.baseline.read_text(
-                encoding="utf-8", errors="surrogateescape"
+            baseline_body, pin_mismatches, baseline_fingerprint = read_baseline(
+                config.baseline, current
             )
-            baseline_body = report_body(baseline_text)
-            pin_mismatches = compare_pins(
-                parse_pins(baseline_text), parse_pins(current)
-            )
-            baseline_fingerprint = recorded_fingerprint(baseline_text)
         if fingerprint is not None:
             if baseline_fingerprint is None:
                 die(

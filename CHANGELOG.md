@@ -1,5 +1,6 @@
 ### Unreleased
 
+* The diagnostics guard shares report preparation between current and comparison runs. (#2030)
 * Navigation and workspace edits share document snapshot preparation. (#2029)
 
 ### 4.2.3
