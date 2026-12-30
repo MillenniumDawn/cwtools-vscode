@@ -1,5 +1,7 @@
 ### Unreleased
 
+* Navigation and workspace edits share document snapshot preparation. (#2029)
+
 ### 4.2.3
 
 * The Hearts of Iron IV rules update on their own. The extension looks for new rules at each start and downloads them, instead of waiting until someone moves a pinned version. Without a connection it keeps the ones it has. The Stellaris and Europa Universalis IV rules stay on a reviewed version.

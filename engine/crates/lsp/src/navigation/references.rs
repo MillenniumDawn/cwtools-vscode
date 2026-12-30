@@ -7,6 +7,7 @@ use cwtools_parser::ast::ParsedFile;
 use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::*;
 
+use crate::access::ReadBudget;
 use crate::lines::{DocLines, index_snapshots};
 use crate::navigation::helpers::{
     REQUEST_FAILED, TokenCase, code_token_cols_in_line, loc_def_site, word_in_line,
@@ -17,6 +18,14 @@ use cwtools_info::ReferenceHint;
 
 use super::{FileStamp, PreparedOpenSites, WordFilter, scan_use_sites};
 use super::{dedup_locations, locations_at_with_lines, source_range_without_text};
+
+fn disk_text_snapshot(text: String) -> FileTextSnapshot {
+    FileTextSnapshot {
+        content_hash: cwtools_cache::workspace::content_hash(&text),
+        text: Arc::from(text),
+        version: None,
+    }
+}
 
 fn navigation_snapshot_budget_error() -> tower_lsp::jsonrpc::Error {
     tower_lsp::jsonrpc::Error {
@@ -896,35 +905,43 @@ impl Backend {
             .await
     }
 
+    fn collect_text_snapshot_sources(
+        &self,
+        uris: &[String],
+        budget: Option<&ReadBudget>,
+    ) -> Result<(HashMap<String, FileTextSnapshot>, Vec<String>)> {
+        let mut snapshots = HashMap::new();
+        let mut closed = Vec::new();
+        let mut seen = HashSet::with_capacity(uris.len());
+        let docs = self.state.documents.lock();
+        for uri in uris {
+            if !seen.insert(uri.as_str()) {
+                continue;
+            }
+            if let Some(snapshot) = docs.text_snapshot(uri) {
+                if let Some(budget) = budget
+                    && !budget.reserve_retained(snapshot.text.len())
+                {
+                    return Err(navigation_snapshot_budget_error());
+                }
+                snapshots.insert(uri.clone(), snapshot);
+            } else {
+                closed.push(uri.clone());
+            }
+        }
+        Ok((snapshots, closed))
+    }
+
     async fn file_text_snapshots_for_navigation_with_limit(
         &self,
         uris: &[String],
         limit: usize,
     ) -> Result<HashMap<String, FileTextSnapshot>> {
-        let budget = crate::access::ReadBudget::new(limit);
+        let budget = ReadBudget::new(limit);
         let (mut snapshots, closed) = tokio::task::block_in_place(|| {
             #[cfg(test)]
             self.hold(crate::state::HoldPoint::NavigationTextSnapshotWalk);
-            let mut snapshots = HashMap::new();
-            let mut closed = Vec::new();
-            let mut seen = HashSet::with_capacity(uris.len());
-            {
-                let docs = self.state.documents.lock();
-                for uri in uris {
-                    if !seen.insert(uri.as_str()) {
-                        continue;
-                    }
-                    if let Some(snapshot) = docs.text_snapshot(uri) {
-                        if !budget.reserve_retained(snapshot.text.len()) {
-                            return Err(navigation_snapshot_budget_error());
-                        }
-                        snapshots.insert(uri.clone(), snapshot);
-                    } else {
-                        closed.push(uri.clone());
-                    }
-                }
-            }
-            Ok::<_, tower_lsp::jsonrpc::Error>((snapshots, closed))
+            self.collect_text_snapshot_sources(uris, Some(&budget))
         })?;
         crate::scan::hold_for_tests(
             "CWTOOLS_NAV_SNAPSHOT_HOLD_FILE",
@@ -947,16 +964,7 @@ impl Backend {
                         &budget,
                     )
                     .map_err(|_| navigation_snapshot_budget_error())?;
-                    Ok(text.map(|text| {
-                        (
-                            uri,
-                            FileTextSnapshot {
-                                content_hash: cwtools_cache::workspace::content_hash(&text),
-                                text: Arc::from(text),
-                                version: None,
-                            },
-                        )
-                    }))
+                    Ok(text.map(|text| (uri, disk_text_snapshot(text))))
                 })
                 .collect::<Result<Vec<_>>>()
         })
@@ -970,19 +978,9 @@ impl Backend {
         &self,
         uris: &[String],
     ) -> HashMap<String, FileTextSnapshot> {
-        let mut snapshots = HashMap::new();
-        let mut closed = Vec::new();
-        let mut seen_closed = HashSet::new();
-        {
-            let docs = self.state.documents.lock();
-            for uri in uris {
-                if let Some(snapshot) = docs.text_snapshot(uri) {
-                    snapshots.insert(uri.clone(), snapshot);
-                } else if seen_closed.insert(uri.clone()) {
-                    closed.push(uri.clone());
-                }
-            }
-        }
+        let (mut snapshots, closed) = self
+            .collect_text_snapshot_sources(uris, None)
+            .expect("open snapshots without a budget cannot fail");
         if closed.is_empty() {
             return snapshots;
         }
@@ -997,14 +995,7 @@ impl Backend {
                         &roots,
                         crate::access::MAX_URI_READ_BYTES,
                     )?;
-                    Some((
-                        uri,
-                        FileTextSnapshot {
-                            content_hash: cwtools_cache::workspace::content_hash(&text),
-                            text: Arc::from(text),
-                            version: None,
-                        },
-                    ))
+                    Some((uri, disk_text_snapshot(text)))
                 })
                 .collect::<HashMap<_, _>>()
         })
@@ -2168,7 +2159,7 @@ mod tests {
             )
             .expect("the store accepts another small doc");
 
-        let uris = vec![
+        let mut uris = vec![
             open_uri.clone(),
             open_uri.clone(),
             closed_uri.clone(),
@@ -2181,6 +2172,11 @@ mod tests {
         assert_eq!(snapshots.len(), 2, "duplicate URIs get one snapshot");
         assert_eq!(&*snapshots[&open_uri].text, "open");
         assert_eq!(&*snapshots[&closed_uri].text, "c");
+        assert_eq!(snapshots[&closed_uri].version, None);
+        assert_eq!(
+            snapshots[&closed_uri].content_hash,
+            cwtools_cache::workspace::content_hash("c")
+        );
 
         let error = backend
             .file_text_snapshots_for_navigation_with_limit(&uris, 13)
@@ -2188,6 +2184,17 @@ mod tests {
             .err()
             .expect("one byte below the required peak must refuse the request");
         assert!(error.message.contains("total text read budget exceeded"));
+
+        let missing_uri = uri_of(&ws.path().join("missing.txt"));
+        uris.push(missing_uri.clone());
+        let best_effort = backend.file_text_snapshots_for(&uris).await;
+        assert_eq!(best_effort.len(), 2);
+        assert!(!best_effort.contains_key(&missing_uri));
+        assert_eq!(
+            best_effort[&closed_uri].content_hash,
+            snapshots[&closed_uri].content_hash
+        );
+        assert_eq!(best_effort[&closed_uri].version, None);
 
         let open_uris = vec![
             open_uri.clone(),
