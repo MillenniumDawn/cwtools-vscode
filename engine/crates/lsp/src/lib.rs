@@ -65,7 +65,7 @@ pub mod bench_support {
     pub use crate::code_action::single_file_actions;
     pub use crate::completion::{
         CONTEXT_CAP, CONTEXT_COMPLETE_THRESHOLD, LocKeyIndex, ValueCompletionSets,
-        completions_from_rules, expanded_modifier_scopes, prepare_context_items, select_loc_keys,
+        build_modifier_data, completions_from_rules, prepare_context_items, select_loc_keys,
         value_completions,
     };
     pub use crate::graph::{BenchGraph, BenchGraphRequest};

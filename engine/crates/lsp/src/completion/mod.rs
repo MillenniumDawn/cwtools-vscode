@@ -14,7 +14,7 @@ pub(crate) use builders::{
     root_type_snippets, value_rules_need_loc_keys, variable_names,
 };
 pub use builders::{
-    ValueCompletionSets, completions_from_rules, expanded_modifier_scopes, value_completions,
+    ValueCompletionSets, build_modifier_data, completions_from_rules, value_completions,
 };
 pub use loc_keys::{LocKeyIndex, select_loc_keys};
 pub(crate) use scope_names::loc_completions;
@@ -921,8 +921,7 @@ mod tests {
             rs.modifiers.push((name.to_string(), "country".to_string()));
         }
         let info = cwtools_info::InfoService::new();
-        let modifier_keys = cwtools_validation::build_modifier_keys(&rs, &info.type_index);
-        let modifier_scopes = expanded_modifier_scopes(&rs, &info.type_index);
+        let (modifier_keys, modifier_scopes) = build_modifier_data(&rs, &info.type_index);
         let rules = vec![(
             RuleType::LeafRule {
                 left: NewField::AliasValueKeysField("modifier".to_string()),
@@ -1007,12 +1006,10 @@ mod tests {
                 }],
             )]),
         );
-        let modifier_keys = cwtools_validation::build_modifier_keys(&ruleset, &type_index);
-        let modifier_scopes = expanded_modifier_scopes(&ruleset, &type_index);
-        // Validation accepts the first set and completion offers the second.
+        let (modifier_keys, modifier_scopes) = build_modifier_data(&ruleset, &type_index);
         assert_eq!(
-            modifier_scopes.keys().cloned().collect::<HashSet<_>>(),
-            modifier_keys
+            modifier_keys,
+            cwtools_validation::build_modifier_keys(&ruleset, &type_index)
         );
         let registry = cwtools_validation::build_scope_registry_arc(
             &ruleset,
@@ -1104,7 +1101,8 @@ modifier_categories = {
 }
 modifiers = {
     job_farmer_add = UnknownCategory
-    job_farmer_cost = Countries
+    job_farmer_cost = Planets
+    Job_Farmer_Cost = Countries
 }
 "#,
                 &table,
@@ -1129,9 +1127,14 @@ modifiers = {
             )]),
         );
 
-        let scopes = expanded_modifier_scopes(&ruleset, &type_index);
+        let (keys, scopes) = build_modifier_data(&ruleset, &type_index);
+        assert_eq!(keys.len(), 2);
         assert!(scopes["job_farmer_add"].scopes.is_empty());
         assert_eq!(scopes["job_farmer_cost"].scopes.as_ref(), ["country"]);
+        assert_eq!(
+            scopes["job_farmer_cost"].spelling.as_deref(),
+            Some("Job_Farmer_Cost")
+        );
     }
 
     #[test]
@@ -1166,7 +1169,7 @@ modifiers = {
             "file:///game/common/jobs/jobs.txt",
             cwtools_info::collect_type_instances(&ruleset, &jobs, "common/jobs/jobs.txt", &table),
         );
-        let scopes = expanded_modifier_scopes(&ruleset, &index);
+        let (_, scopes) = build_modifier_data(&ruleset, &index);
         let planets = &scopes["population"].scopes;
         assert_eq!(planets.as_ref(), ["planet", "country"]);
         for key in [
@@ -1212,8 +1215,7 @@ modifiers = {
                 vec!["sp_tag_Radar".to_string()],
             )]),
         );
-        let modifier_keys = cwtools_validation::build_modifier_keys(&ruleset, &type_index);
-        let modifier_scopes = expanded_modifier_scopes(&ruleset, &type_index);
+        let (modifier_keys, modifier_scopes) = build_modifier_data(&ruleset, &type_index);
 
         let mut offered: Vec<_> = modifier_scopes.keys().map(String::as_str).collect();
         offered.sort_unstable();
@@ -1320,8 +1322,7 @@ modifiers = {
                 &table,
             ),
         );
-        let modifier_keys = cwtools_validation::build_modifier_keys(&ruleset, &index);
-        let modifier_scopes = expanded_modifier_scopes(&ruleset, &index);
+        let (modifier_keys, modifier_scopes) = build_modifier_data(&ruleset, &index);
         let offered = |token: &str| {
             let alias = || NewField::AliasField("modifier".to_string());
             let (left, right) = (alias(), alias());
