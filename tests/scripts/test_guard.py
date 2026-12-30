@@ -622,40 +622,62 @@ def test_run_guard_missing_vanilla_fixture_does_not_recommend_ignored_env(
     assert "CWTOOLS_VANILLA" not in error
 
 
+@pytest.mark.parametrize("compare", [False, True])
 def test_run_guard_timeout_keeps_log_and_prints_tail(
     guard: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
+    compare: bool,
 ) -> None:
-    config = guard.build_config(_config_args(tmp_path), {})
+    args = _compare_args(tmp_path, REVISION) if compare else _config_args(tmp_path)
+    config = guard.build_config(args, {})
     work = tmp_path / "work"
     _fixed_work_dir(monkeypatch, guard, work)
     monkeypatch.setattr(guard, "revision", lambda _directory, **_kwargs: REVISION)
 
-    def timeout(
-        command: list[str], **kwargs: object
-    ) -> subprocess.CompletedProcess[str]:
+    def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if command[0] == "git":
+            if "add" in command:
+                binary = work / "comparison-worktree/engine/target/release/cwtools"
+                binary.parent.mkdir(parents=True)
+                binary.write_text("comparison", encoding="utf-8")
+            return subprocess.CompletedProcess(command, 0, stdout=f"{REVISION}\n")
+        if command[0] == "cargo":
+            return subprocess.CompletedProcess(command, 0)
+        if compare and command[0] == str(config.bin):
+            output = Path(command[command.index("--output-file") + 1])
+            output.write_text(
+                "file,line,severity,code,message,hash\n", encoding="utf-8"
+            )
+            return subprocess.CompletedProcess(command, 0)
+
         assert kwargs["timeout"] == guard.VALIDATE_TIMEOUT_SECONDS
         log = cast(TextIO, kwargs["stdout"])
         for index in range(45):
             log.write(f"line {index}\n")
         raise subprocess.TimeoutExpired(command, guard.VALIDATE_TIMEOUT_SECONDS)
 
-    monkeypatch.setattr(guard.subprocess, "run", timeout)
+    monkeypatch.setattr(guard.subprocess, "run", run)
 
     with pytest.raises(SystemExit, match="2"):
         guard.run_guard(config)
 
     captured = capsys.readouterr()
+    log_name = "comparison-validate.log" if compare else "validate.log"
+    failure_prefix = "comparison " if compare else ""
     assert "validate timed out after" in captured.err
-    assert "last 40 lines of validate.log" in captured.err
+    assert f"last 40 lines of {log_name}" in captured.err
+    assert f"guard: {failure_prefix}validate timed out, no report" in captured.err
     assert "line 44" in captured.err
     assert "\nline 4\n" not in captured.err
     assert f"guard: artifacts in {work}" in captured.out
-    assert (work / "validate.log").read_text(encoding="utf-8") == "".join(
+    assert (work / log_name).read_text(encoding="utf-8") == "".join(
         f"line {index}\n" for index in range(45)
     )
+    assert not (work / "comparison-worktree").exists()
+    assert not (work / "current-cache").exists()
+    assert not (work / "comparison-cache").exists()
 
 
 def test_normalize_strips_prefix_and_hash(guard: ModuleType) -> None:
