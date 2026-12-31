@@ -19,7 +19,7 @@ const state = vi.hoisted(() => ({
 	ctx: {
 		save: vi.fn(), restore: vi.fn(), setTransform: vi.fn(),
 		clearRect: vi.fn(), translate: vi.fn(), scale: vi.fn(),
-		beginPath: vi.fn(), rect: vi.fn(), clip: vi.fn(), drawImage: vi.fn(), arc: vi.fn(), fill: vi.fn(), stroke: vi.fn(),
+		beginPath: vi.fn(), arc: vi.fn(), fill: vi.fn(), stroke: vi.fn(),
 		fillText: vi.fn(), shadowBlur: 0, globalAlpha: 1,
 	},
 	container: {
@@ -30,7 +30,7 @@ const state = vi.hoisted(() => ({
 	dom: new Map<string, FakeElement>(),
 	activeElement: null as FakeElement | null,
 	tips: [] as { show: ReturnType<typeof vi.fn>; hide: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn>; setProps: (next: Record<string, unknown>) => void; props: Record<string, unknown> }[],
-	encodeImage: vi.fn<() => Promise<Blob>>(),
+	encodeImage: vi.fn<(width: number, height: number) => Promise<Blob>>(),
 	fileReaderFailure: undefined as Error | undefined,
 }));
 
@@ -181,10 +181,11 @@ export async function installGraph() {
 		disconnect() {}
 	});
 	vi.stubGlobal("acquireVsCodeApi", () => ({ postMessage: state.postMessage, setState: state.setState }));
-	// exportImage composites through OffscreenCanvas. This runtime has no renderer.
+	// exportImage draws on an OffscreenCanvas. This runtime has no renderer.
 	vi.stubGlobal("OffscreenCanvas", class {
+		constructor(readonly width: number, readonly height: number) {}
 		getContext() { return state.ctx; }
-		convertToBlob() { return state.encodeImage(); }
+		convertToBlob() { return state.encodeImage(this.width, this.height); }
 	});
 	vi.stubGlobal("FileReader", class {
 		result = "";

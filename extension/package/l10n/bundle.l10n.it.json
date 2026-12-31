@@ -38,7 +38,6 @@
   "Please enter a whole number of at least 1": "Inserisci un numero intero pari ad almeno 1",
   "CWTools: this language server doesn't provide graph data, so the graph can't be restored.": "CWTools: questo server di linguaggio non fornisce dati per il grafo, quindi il grafo non si può ripristinare.",
   "CWTools: graph data from a JSON export isn't persisted across reloads. Run 'CWTools: Recreate graph from json' to rebuild it.": "CWTools: i dati del grafo presi da un export JSON non sopravvivono a un ricaricamento. Esegui «CWTools: Ricrea il grafo da un JSON» per ricostruirlo.",
-  "CWTools: graph data isn't persisted across reloads. Run 'CWTools: Show graph' to rebuild the graph.": "CWTools: i dati del grafo non sopravvivono a un ricaricamento. Esegui «CWTools: Mostra il grafo» per ricostruirlo.",
   "CWTools: Export profiling log": "CWTools: esporta il log di profilazione",
   "CWTools: could not fetch profiling log: {0}": "CWTools: impossibile recuperare il log di profilazione: {0}",
   "CWTools: profiling log is empty. Turn on 'cwtools.profiling', reload the window, reproduce the slowdown, then export.": "CWTools: il log di profilazione è vuoto. Attiva «cwtools.profiling», ricarica la finestra, riproduci il rallentamento e poi esporta.",

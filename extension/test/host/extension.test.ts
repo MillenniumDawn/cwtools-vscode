@@ -4,6 +4,7 @@ import * as vscode from "vscode";
 import {
 	activate,
 	graphPanelModule,
+	openDocumentAndShow,
 	waitForServerReady,
 	waitUntil,
 	EXTENSION_ID,
@@ -407,11 +408,49 @@ suite("GraphPanel", function () {
 
 		revived.initialiseGraph(graphData, 1.0, {
 			source: "server",
-			entityType: "test",
+			start: { entityType: "test", rootInstance: "test1" },
 			depth: 3,
 		});
 
 		await assertRenderedGraph(revived);
+	});
+
+	test("Show graph draws the events of the open file, and a new depth redraws them", async function () {
+		const api = await activate();
+		assert.ok(api && (await waitForServerReady(api)), "the first scan should finish");
+		const document = await openDocumentAndShow(
+			vscode.Uri.file(path.join(root, "events", "irm.txt")),
+		);
+		const drawn = sandbox.spy(gp.GraphPanel.prototype, "initialiseGraph");
+		sandbox.stub(vscode.window, "showInformationMessage");
+		// The server names the file's type shortly after the editor opens.
+		assert.ok(
+			await waitUntil(async () => {
+				await vscode.commands.executeCommand("cwtools.showGraph");
+				return drawn.called;
+			}, 30_000),
+			"Show graph should draw a graph",
+		);
+		await waitForRenderedGraph(gp.GraphPanel.currentPanel!);
+		// The panel has the focus now, so no text editor is active.
+		assert.ok(await waitUntil(() => vscode.window.activeTextEditor === undefined));
+
+		sandbox.stub(vscode.window, "showInputBox").resolves("1");
+		await vscode.commands.executeCommand("cwtools.setGraphDepth");
+
+		const start = { entityType: "event", file: document.uri.toString() };
+		assert.deepStrictEqual(
+			drawn.getCalls().map((call) => call.args[2]),
+			[3, 1].map((depth) => ({ source: "server", start, depth })),
+		);
+		for (const call of drawn.getCalls()) {
+			const nodes = call.args[0] as GraphData;
+			assert.deepStrictEqual(
+				nodes.filter((node) => node.isPrimary).map((node) => node.id).sort(),
+				["irm.1", "irm.100", "irm.2", "irm.3"],
+			);
+			assert.ok(nodes.some((node) => node.id === "irm_sector.101"));
+		}
 	});
 
 	for (const [name, json] of [
@@ -603,8 +642,8 @@ suite("GraphPanel", function () {
 				(_message: string, _options: vscode.MessageOptions, ...items: string[]) =>
 					Promise.resolve(items[0]),
 			);
-			show.callsFake(async () => {
-				const editor = await originalShow(vscode.Uri.file(tempFile));
+			show.callsFake(async (uri: vscode.Uri, options: vscode.TextDocumentShowOptions) => {
+				const editor = await originalShow(uri, options);
 				// VS Code freezes TextEditor API objects, so observe the call through
 				// a delegating facade instead of trying to replace editor.revealRange.
 				actualReveal = sandbox.spy(
@@ -646,6 +685,7 @@ suite("GraphPanel", function () {
 				range.isEqual(new vscode.Range(4, 2, 4, 2)),
 				`expected 4:2, got ${range.start.line}:${range.start.character}`,
 			);
+			assert.deepStrictEqual(show.firstCall.args[1], { selection: range });
 			assert.strictEqual(revealType, vscode.TextEditorRevealType.AtTop);
 		});
 

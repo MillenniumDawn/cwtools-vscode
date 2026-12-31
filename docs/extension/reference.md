@@ -66,9 +66,9 @@ Source: `extension/package/package.json` `contributes.commands`.
     report's title bar and is hidden everywhere else.
 
 - `cwtools.showGraph` (`Show graph`)
-  - Opens the dependency graph panel for the current file type. Needs the
-    server's `getGraphData` command, so the command is hidden from the palette
-    unless the running server advertises it.
+  - Opens the dependency graph panel for the current file. Needs the server's
+    `getGraphData` command, so the command is hidden from the palette unless the
+    running server advertises it.
 
 - `cwtools.showGraphFromHere` (`Show graph from here`)
   - Opens the graph rooted at the definition under the cursor. It is in the
@@ -76,8 +76,8 @@ Source: `extension/package/package.json` `contributes.commands`.
     server can name the entity at a position.
 
 - `cwtools.setGraphDepth` (`Set graph depth`)
-  - Sets how many link hops from the current file to include in the graph.
-    Hidden alongside `cwtools.showGraph`, for the same reason.
+  - Sets how many link hops from its start the graph includes, and redraws the
+    graph in the panel. Hidden alongside `cwtools.showGraph`, for the same reason.
 
 - `cwtools.graphFromJson` (`Recreate graph from json`)
   - Loads graph data from a JSON export and renders it.
@@ -227,7 +227,12 @@ Source: `extension/package/package.json` `contributes.configuration`.
 
 ## Graph view
 
-The graph panel shows file/entity references as nodes and references as edges. Primary nodes are shown as the core set for the current file context; references are followed to build neighboring nodes.
+The graph panel shows definitions as nodes and references as edges.
+
+- `cwtools.showGraph` starts from every definition in the open file, the primary nodes. It follows what uses them, and what they use where that is of a type the file defines or of one that the rules relate to it (`## graph_related_types`).
+- `cwtools.showGraphFromHere` starts from the definition under the cursor and follows what uses it.
+
+A graph has at most 500 nodes. A notice above it says when something is left out.
 
 Building a graph live needs the server-side `getGraphData` command. The engine
 has implemented it, but an installed extension is only as new as the server it
@@ -238,13 +243,12 @@ always works. The client checks the server's `executeCommandProvider` at startup
 and sets the `cwtoolsGraphAvailable` context from it, so the commands appear on
 their own once the bundled engine carries the command.
 
-Open the graph with `cwtools.showGraph`.
-
-- Double-click a node in the graph to jump to its referenced file and position.
-- Use `cwtools.setGraphDepth` to adjust hop distance and reopen the graph.
+- Double-click a node in the graph to put the cursor on its definition.
+- Use `cwtools.setGraphDepth` to redraw the graph with another hop distance.
 - Export the rendered graph from the panel with:
   - `cwtools.saveGraphImage`
   - `cwtools.saveGraphJson`
 - Restore a graph from a previous export with `cwtools.graphFromJson`.
+- After a window reload the panel draws its graph again as soon as the first scan is done.
 
 Graph actions above are in the command palette. Image/JSON export actions are tied to the graph view context.

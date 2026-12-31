@@ -236,7 +236,15 @@ export async function activate(context: ExtensionContext): Promise<CwtoolsApi> {
 		statusText = notifications.statusText;
 		notifyStopped = notifications.markStopped;
 
-		registerCommands(context, client, tracker, serverExe, language, workspaceFolder);
+		registerCommands(
+			context,
+			client,
+			tracker,
+			serverExe,
+			language,
+			notifications.initialScanDone,
+			workspaceFolder,
+		);
 		// Activation returns before this point when CWTools is disabled, has no
 		// descriptor, or has no server binary. The palette hides the client-owned
 		// commands until they exist, so they cannot dead-end in "command not found".

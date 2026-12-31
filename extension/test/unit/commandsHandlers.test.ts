@@ -7,6 +7,7 @@ import type { ExtensionContext, LogOutputChannel, WebviewPanel } from "vscode";
 import type * as VscodeStub from "./_stubs/vscode";
 import type * as BaseGame from "../../src/host/baseGame";
 import type { EditorTracker } from "../../src/host/documentLanguage";
+import type { InitialScanOutcome } from "../../src/host/serverNotifications";
 import type { LanguageClient } from "vscode-languageclient/node";
 
 interface Serializer {
@@ -51,10 +52,7 @@ const state = vi.hoisted(() => {
 		showErrorMessage: vi.fn(),
 		showInputBox: vi.fn(),
 		showSaveDialog: vi.fn(),
-		activeTextEditor: {
-			selection: { active: { line: 2, character: 12 } },
-			document: { uri: { toString: () => "file:///test.txt" } },
-		},
+		activeTextEditor: undefined as object | undefined,
 		resolvedGraphEntity: undefined as { entityType: string; name: string } | undefined,
 		writeFile: vi.fn(),
 		updateConfiguration: vi.fn(),
@@ -165,7 +163,14 @@ function fakeClient(commands: string[], workDoneProgress = false): FakeClient {
 	};
 }
 
-function register(client: FakeClient, latestType = "", activeGame = "hoi4"): void {
+const READY: InitialScanOutcome = { kind: "ready", isCurrent: () => true };
+
+function register(
+	client: FakeClient,
+	latestType = "",
+	activeGame = "hoi4",
+	initialScanDone = () => Promise.resolve(READY),
+): void {
 	const context = {
 		extensionPath: "/ext",
 		subscriptions: [],
@@ -179,6 +184,7 @@ function register(client: FakeClient, latestType = "", activeGame = "hoi4"): voi
 		tracker,
 		undefined,
 		activeGame,
+		initialScanDone,
 	);
 }
 
@@ -208,13 +214,27 @@ interface GraphRequest {
 	entityType: unknown;
 	depth: unknown;
 	rootInstance: unknown;
+	file: unknown;
 	result: Deferred<unknown[]>;
 }
+
+// The state of a graph that starts from the open file.
+const fileGraph = (entityType: string, depth: number) => ({
+	source: "server",
+	start: { entityType, file: "file:///test.txt" },
+	depth,
+});
 
 function mockGraphRequests(): GraphRequest[] {
 	const requests: GraphRequest[] = [];
 	state.executeCommand.mockImplementation(
-		(command: unknown, entityType: unknown, depth: unknown, rootInstance: unknown) => {
+		(
+			command: unknown,
+			entityType: unknown,
+			depth: unknown,
+			rootInstance: unknown,
+			file: unknown,
+		) => {
 			if (command === "getGraphEntityAtPosition") {
 				return Promise.resolve(state.resolvedGraphEntity);
 			}
@@ -222,7 +242,7 @@ function mockGraphRequests(): GraphRequest[] {
 				return undefined;
 			}
 			const result = deferred<unknown[]>();
-			requests.push({ entityType, depth, rootInstance, result });
+			requests.push({ entityType, depth, rootInstance, file, result });
 			return result.promise;
 		},
 	);
@@ -235,6 +255,10 @@ const bytes = (text: string) => new TextEncoder().encode(text);
 
 suite("registered workspace commands", () => {
 	beforeEach(() => {
+		state.activeTextEditor = {
+			selection: { active: { line: 2, character: 12 } },
+			document: { uri: { toString: () => "file:///test.txt" } },
+		};
 		state.executeCommand.mockReset();
 		state.resolvedGraphEntity = undefined;
 		state.showInputBox.mockReset();
@@ -403,6 +427,77 @@ suite("registered workspace commands", () => {
 			await pending;
 		});
 
+		test("showGraph starts from the open file, and a new depth redraws that graph", async () => {
+			const requests = mockGraphRequests();
+			register(fakeClient(["getGraphData"]), "event");
+
+			const shown = handler("cwtools.showGraph")();
+			await vi.waitFor(() => assert.strictEqual(requests.length, 1));
+			requests[0].result.resolve([{ id: "test.1" }]);
+			await shown;
+			// VS Code has no active text editor while the graph has the focus.
+			state.activeTextEditor = undefined;
+			state.showInputBox.mockResolvedValue("1");
+			const recut = handler("cwtools.setGraphDepth")();
+			await vi.waitFor(() => assert.strictEqual(requests.length, 2));
+			requests[1].result.resolve([{ id: "test.1" }]);
+			await recut;
+
+			assert.deepStrictEqual(
+				requests.map(({ entityType, depth, rootInstance, file }) => [
+					entityType,
+					depth,
+					rootInstance,
+					file,
+				]),
+				[
+					["event", 3, null, "file:///test.txt"],
+					["event", 1, null, "file:///test.txt"],
+				],
+			);
+			assert.deepStrictEqual(
+				state.initialiseGraph.mock.calls.map(([, , persisted]) => persisted as unknown),
+				[fileGraph("event", 3), fileGraph("event", 1)],
+			);
+		});
+
+		test("a new depth does not bring back the graph that an import replaced", async () => {
+			const requests = mockGraphRequests();
+			register(fakeClient(["getGraphData"]), "event");
+			const shown = handler("cwtools.showGraph")();
+			await vi.waitFor(() => assert.strictEqual(requests.length, 1));
+			requests[0].result.resolve([{ id: "test.1" }]);
+			await shown;
+			state.showOpenDialog.mockResolvedValue([{ fsPath: "/tmp/graph.json" }]);
+			state.readFile.mockResolvedValue(bytes("imported"));
+			await handler("cwtools.graphFromJson")();
+
+			state.activeTextEditor = undefined;
+			state.showInputBox.mockResolvedValue("1");
+			await handler("cwtools.setGraphDepth")();
+
+			assert.strictEqual(requests.length, 1);
+			assert.deepStrictEqual(state.showInformationMessage.mock.calls, [
+				["CWTools: no graph for this file."],
+			]);
+		});
+
+		test("showGraph leaves the panel alone when the file has nothing to draw", async () => {
+			const requests = mockGraphRequests();
+			register(fakeClient(["getGraphData"]), "event");
+
+			const shown = handler("cwtools.showGraph")();
+			await vi.waitFor(() => assert.strictEqual(requests.length, 1));
+			requests[0].result.resolve([]);
+			await shown;
+
+			assert.deepStrictEqual(state.showInformationMessage.mock.calls, [
+				["CWTools: no graph for this file."],
+			]);
+			assert.deepStrictEqual(createPanel.mock.calls, []);
+			assert.deepStrictEqual(state.initialiseGraph.mock.calls, []);
+		});
+
 		test("showGraph reports that the server stopped instead of loading graph data", async () => {
 			const client = fakeClient(["getGraphData"]);
 			client.isRunning.mockReturnValue(false);
@@ -437,7 +532,7 @@ suite("registered workspace commands", () => {
 			await oldRequest;
 
 			assert.deepStrictEqual(state.initialiseGraph.mock.calls, [
-				[[{ id: "new" }], 1, { source: "server", entityType: "event", depth: 1 }],
+				[[{ id: "new" }], 1, fileGraph("event", 1)],
 			]);
 		});
 
@@ -493,7 +588,7 @@ suite("registered workspace commands", () => {
 			await oldRequest;
 
 			assert.deepStrictEqual(state.initialiseGraph.mock.calls, [
-				[[{ id: "new" }], 1, { source: "server", entityType: "event", depth: 1 }],
+				[[{ id: "new" }], 1, fileGraph("event", 1)],
 			]);
 		});
 
@@ -531,7 +626,7 @@ suite("registered workspace commands", () => {
 			await imported;
 
 			assert.deepStrictEqual(state.initialiseGraph.mock.calls, [
-				[[{ id: "new" }], 1, { source: "server", entityType: "event", depth: 3 }],
+				[[{ id: "new" }], 1, fileGraph("event", 3)],
 			]);
 		});
 
@@ -573,7 +668,7 @@ suite("registered workspace commands", () => {
 
 			assert.deepStrictEqual(state.readFile.mock.calls, []);
 			assert.deepStrictEqual(state.initialiseGraph.mock.calls, [
-				[[{ id: "pending" }], 1, { source: "server", entityType: "event", depth: 3 }],
+				[[{ id: "pending" }], 1, fileGraph("event", 3)],
 			]);
 		});
 
@@ -682,29 +777,140 @@ suite("registered workspace commands", () => {
 		async function serializerFor(
 			client: FakeClient,
 			latestType = "event",
+			initialScanDone?: () => Promise<InitialScanOutcome>,
 		): Promise<Serializer> {
 			state.serializers.length = 0;
-			register(client, latestType);
+			register(client, latestType, "hoi4", initialScanDone);
 			await vi.waitFor(() => assert.strictEqual(state.serializers.length, 1));
 			return state.serializers[0];
 		}
 
-		test("re-requests a persisted server graph with its entity type and depth", async () => {
+		test.each([
+			[
+				{ entityType: "idea", file: "file:///ideas.txt" },
+				["getGraphData", "idea", 4, null, "file:///ideas.txt"],
+				["getGraphData", "idea", 2, null, "file:///ideas.txt"],
+			],
+			[
+				{ entityType: "focus", rootInstance: "FOCUS_B" },
+				["getGraphData", "focus", 4, "FOCUS_B"],
+				["getGraphData", "focus", 2, "FOCUS_B"],
+			],
+		])("draws the persisted graph %j again, also at a new depth", async (start, request, recut) => {
 			state.executeCommand.mockResolvedValue([{ id: "restored" }]);
 			const serializer = await serializerFor(fakeClient(["getGraphData"]));
 
 			await serializer.deserializeWebviewPanel(webviewPanel, {
 				source: "server",
-				entityType: "idea",
+				start,
 				depth: 4,
 			});
 
 			assert.deepStrictEqual(restorePanel.mock.calls, [["/ext", webviewPanel]]);
-			assert.deepStrictEqual(state.executeCommand.mock.calls, [
-				["getGraphData", "idea", 4],
-			]);
+			assert.deepStrictEqual(state.executeCommand.mock.calls, [request]);
 			assert.deepStrictEqual(state.initialiseGraph.mock.calls, [
-				[[{ id: "restored" }], 1, { source: "server", entityType: "idea", depth: 4 }],
+				[[{ id: "restored" }], 1, { source: "server", start, depth: 4 }],
+			]);
+
+			state.showInputBox.mockResolvedValue("2");
+			await handler("cwtools.setGraphDepth")();
+
+			const [[prompt]] = state.showInputBox.mock.calls as [[{ value: string }]];
+			assert.strictEqual(prompt.value, "4");
+			assert.deepStrictEqual(state.executeCommand.mock.calls, [request, recut]);
+		});
+
+		// VS Code revives the panel while the server is still starting.
+		test("waits for the first scan before it asks for the graph", async () => {
+			const scan = deferred<InitialScanOutcome>();
+			state.executeCommand.mockResolvedValue([{ id: "restored" }]);
+			const serializer = await serializerFor(
+				fakeClient(["getGraphData"]), "", () => scan.promise,
+			);
+
+			const restoring = serializer.deserializeWebviewPanel(
+				webviewPanel,
+				fileGraph("idea", 4),
+			);
+			await new Promise((resolve) => setImmediate(resolve));
+			assert.deepStrictEqual(state.executeCommand.mock.calls, []);
+			scan.resolve(READY);
+			await restoring;
+
+			assert.deepStrictEqual(state.initialiseGraph.mock.calls, [
+				[[{ id: "restored" }], 1, fileGraph("idea", 4)],
+			]);
+			assert.deepStrictEqual(channelError.mock.calls, []);
+		});
+
+		test("stays quiet when the server stops before its first scan ends", async () => {
+			const serializer = await serializerFor(fakeClient([]), "event", () =>
+				Promise.resolve({ kind: "stopped", isCurrent: () => false }),
+			);
+
+			await serializer.deserializeWebviewPanel(webviewPanel, fileGraph("idea", 4));
+
+			assert.deepStrictEqual(state.showWarningMessage.mock.calls, []);
+			assert.deepStrictEqual(state.executeCommand.mock.calls, []);
+			assert.deepStrictEqual(state.initialiseGraph.mock.calls, []);
+		});
+
+		test("asks for nothing when the panel is closed during the first scan", async () => {
+			const scan = deferred<InitialScanOutcome>();
+			const serializer = await serializerFor(
+				fakeClient(["getGraphData"]), "event", () => scan.promise,
+			);
+
+			const restoring = serializer.deserializeWebviewPanel(
+				webviewPanel,
+				fileGraph("idea", 4),
+			);
+			GraphPanel.currentPanel = undefined;
+			scan.resolve(READY);
+			await restoring;
+
+			assert.deepStrictEqual(state.executeCommand.mock.calls, []);
+			assert.deepStrictEqual(state.initialiseGraph.mock.calls, []);
+		});
+
+		test("draws nothing when the panel is closed while the server builds the graph", async () => {
+			const requests = mockGraphRequests();
+			const serializer = await serializerFor(fakeClient(["getGraphData"]));
+
+			const restoring = serializer.deserializeWebviewPanel(
+				webviewPanel,
+				fileGraph("idea", 4),
+			);
+			await vi.waitFor(() => assert.strictEqual(requests.length, 1));
+			GraphPanel.currentPanel = undefined;
+			requests[0].result.resolve([{ id: "restored" }]);
+			await restoring;
+
+			assert.deepStrictEqual(state.initialiseGraph.mock.calls, []);
+		});
+
+		test("keeps a graph that was imported during the first scan", async () => {
+			const scan = deferred<InitialScanOutcome>();
+			const serializer = await serializerFor(
+				fakeClient(["getGraphData"]), "event", () => scan.promise,
+			);
+			const restoring = serializer.deserializeWebviewPanel(
+				webviewPanel,
+				fileGraph("idea", 4),
+			);
+			const revived = GraphPanel.currentPanel;
+			state.showOpenDialog.mockResolvedValue([{ fsPath: "/tmp/graph.json" }]);
+			state.readFile.mockResolvedValue(bytes("imported"));
+			createPanel.mockImplementationOnce(() => {
+				GraphPanel.currentPanel = revived;
+			});
+			await handler("cwtools.graphFromJson")();
+			scan.resolve(READY);
+			await restoring;
+
+			assert.deepStrictEqual(state.executeCommand.mock.calls, []);
+			assert.deepStrictEqual(state.initialiseGraph.mock.calls, [
+				["imported", 1, { source: "json", fileName: "graph.json" }],
 			]);
 		});
 
@@ -729,6 +935,28 @@ suite("registered workspace commands", () => {
 				[],
 				"a reload renders in the revived panel instead of revealing another",
 			);
+		});
+
+		test("a new depth does not bring back a graph that was shown before the export was picked", async () => {
+			const requests = mockGraphRequests();
+			const serializer = await serializerFor(fakeClient(["getGraphData"]));
+			const selection = deferred<object[]>();
+			state.showOpenDialog.mockReturnValue(selection.promise);
+			state.readFile.mockResolvedValue(bytes("exported json"));
+			const restoring = serializer.deserializeWebviewPanel(webviewPanel, { source: "json" });
+			const shown = handler("cwtools.showGraph")();
+			await vi.waitFor(() => assert.strictEqual(requests.length, 1));
+			requests[0].result.resolve([{ id: "test.1" }]);
+			await shown;
+			selection.resolve([{ fsPath: "/tmp/graph.json" }]);
+			await restoring;
+
+			state.activeTextEditor = undefined;
+			state.showInputBox.mockResolvedValue("1");
+			await handler("cwtools.setGraphDepth")();
+
+			assert.strictEqual(requests.length, 1);
+			assert.strictEqual(state.initialiseGraph.mock.calls.length, 2);
 		});
 
 		test("tells the user and sends no request when nothing was persisted and no file type is active", async () => {
@@ -773,7 +1001,9 @@ suite("registered workspace commands", () => {
 			requests[0].result.resolve([{ id: "FOCUS_B" }]);
 			await pending;
 			assert.deepStrictEqual(state.initialiseGraph.mock.calls[0][2], {
-				source: "server", entityType: "focus", depth: 3, rootInstance: "FOCUS_B",
+				source: "server",
+				start: { entityType: "focus", rootInstance: "FOCUS_B" },
+				depth: 3,
 			});
 			selection.resolve(undefined);
 			await restoring;
@@ -785,7 +1015,7 @@ suite("registered workspace commands", () => {
 			await recut;
 		});
 
-		test("falls back to the latest entity type and current depth when state is absent", async () => {
+		test("falls back to the open file and the current depth when state is absent", async () => {
 			const requests = mockGraphRequests();
 			const client = fakeClient(["getGraphData"]);
 			const serializer = await serializerFor(client, "latest-type");
@@ -798,49 +1028,25 @@ suite("registered workspace commands", () => {
 			const restoring = serializer.deserializeWebviewPanel(webviewPanel, undefined);
 			await vi.waitFor(() => assert.strictEqual(requests.length, 2));
 			assert.deepStrictEqual(
-				[requests[1].entityType, requests[1].depth],
-				["latest-type", 2],
+				[requests[1].entityType, requests[1].depth, requests[1].file],
+				["latest-type", 2, "file:///test.txt"],
 			);
 			requests[1].result.resolve([{ id: "fallback" }]);
 			await restoring;
 
 			assert.deepStrictEqual(state.initialiseGraph.mock.calls, [
-				[[{ id: "depth-update" }], 1, {
-					source: "server",
-					entityType: "latest-type",
-					depth: 2,
-				}],
-				[[{ id: "fallback" }], 1, {
-					source: "server",
-					entityType: "latest-type",
-					depth: 2,
-				}],
+				[[{ id: "depth-update" }], 1, fileGraph("latest-type", 2)],
+				[[{ id: "fallback" }], 1, fileGraph("latest-type", 2)],
 			]);
 		});
 
 		test("warns when the restored server does not provide graph data", async () => {
 			const serializer = await serializerFor(fakeClient([]));
 
-			await serializer.deserializeWebviewPanel(webviewPanel, {
-				source: "server",
-				entityType: "saved-type",
-				depth: 5,
-			});
+			await serializer.deserializeWebviewPanel(webviewPanel, fileGraph("saved-type", 5));
 
 			assert.deepStrictEqual(state.showWarningMessage.mock.calls, [[
 				"CWTools: this language server doesn't provide graph data, so the graph can't be restored.",
-			]]);
-			assert.deepStrictEqual(state.executeCommand.mock.calls, []);
-			assert.deepStrictEqual(state.initialiseGraph.mock.calls, []);
-		});
-
-		test("explains the missing saved graph when the server cannot rebuild it", async () => {
-			const serializer = await serializerFor(fakeClient([]), "latest-type");
-
-			await serializer.deserializeWebviewPanel(webviewPanel, undefined);
-
-			assert.deepStrictEqual(state.showInformationMessage.mock.calls, [[
-				"CWTools: graph data isn't persisted across reloads. Run 'CWTools: Show graph' to rebuild the graph.",
 			]]);
 			assert.deepStrictEqual(state.executeCommand.mock.calls, []);
 			assert.deepStrictEqual(state.initialiseGraph.mock.calls, []);
@@ -867,11 +1073,7 @@ suite("registered workspace commands", () => {
 		test("keeps a newer show graph when the restore finishes later", async () => {
 			const requests = mockGraphRequests();
 			const serializer = await serializerFor(fakeClient(["getGraphData"]));
-			const restore = serializer.deserializeWebviewPanel(webviewPanel, {
-				source: "server",
-				entityType: "idea",
-				depth: 4,
-			});
+			const restore = serializer.deserializeWebviewPanel(webviewPanel, fileGraph("idea", 4));
 			await vi.waitFor(() => assert.strictEqual(requests.length, 1));
 			const show = handler("cwtools.showGraph")();
 			await vi.waitFor(() => assert.strictEqual(requests.length, 2));
@@ -882,7 +1084,7 @@ suite("registered workspace commands", () => {
 			await restore;
 
 			assert.deepStrictEqual(state.initialiseGraph.mock.calls, [
-				[[{ id: "new" }], 1, { source: "server", entityType: "event", depth: 3 }],
+				[[{ id: "new" }], 1, fileGraph("event", 3)],
 			]);
 		});
 
@@ -891,11 +1093,7 @@ suite("registered workspace commands", () => {
 			const serializer = await serializerFor(fakeClient(["getGraphData"]));
 
 			await assert.doesNotReject(
-				serializer.deserializeWebviewPanel(webviewPanel, {
-					source: "server",
-					entityType: "idea",
-					depth: 3,
-				}),
+				serializer.deserializeWebviewPanel(webviewPanel, fileGraph("idea", 3)),
 			);
 
 			assert.deepStrictEqual(channelError.mock.calls, [

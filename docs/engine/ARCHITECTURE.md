@@ -220,13 +220,19 @@ the same name. Rename answers `RequestFailed` when it could miss a use: the game
 sets the name too, the game or the script completes it (`my_flag_@ROOT`,
 `my_[TYPE]_flag`), or it stands in a place that no rule describes.
 
-### Graph request readiness
+### Graph requests
 
-The `getGraphData` executeCommand requires a completed initial scan, loaded
-rules, and an index containing entities. After initialization, a refusal for
-any of these prerequisites returns LSP `RequestFailed` (-32803) with a message
-naming the missing prerequisite. `ServerNotInitialized` (-32002) remains the
-transport's rejection for requests received before `initialize` completes.
+The `getGraphData` executeCommand takes an entity type, a depth and the start of
+the graph: a root instance, or `null` and a file URI. A root is followed to its
+users. The definitions of a file are followed both ways, to their users and to
+the names they use, and a file that defines nothing gives an empty list. Without a
+start, the graph begins at the first instances of the type in the workspace.
+
+The command requires a completed initial scan, loaded rules, and an index
+containing entities. After initialization, a refusal for any of these
+prerequisites returns LSP `RequestFailed` (-32803) with a message naming the
+missing prerequisite. `ServerNotInitialized` (-32002) remains the transport's
+rejection for requests received before `initialize` completes.
 Invalid graph arguments and unknown entity types return `InvalidParams`
 (-32602).
 
