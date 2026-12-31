@@ -241,6 +241,9 @@ pub struct ParsedFile {
     /// Line of the first quoted string parsed in leaf-value position that ran
     /// unclosed with its diagnostic suppressed; the parse cache does not carry it.
     pub(crate) unclosed_leaf_value_quote_line: Option<u32>,
+    /// The first character that starts neither a statement nor a value, with its
+    /// line. The parser skips it without a diagnostic.
+    pub(crate) stray_character: Option<(u32, char)>,
     /// Keeps alive the overlay region this file's ids were interned into, if any.
     /// Private so out-of-crate construction has to go through [`ParsedFile::new`]
     /// rather than silently defaulting it (#475).
@@ -254,6 +257,7 @@ impl ParsedFile {
             root_children,
             errors,
             unclosed_leaf_value_quote_line: None,
+            stray_character: None,
             overlay: None,
         }
     }

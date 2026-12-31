@@ -126,6 +126,30 @@ fn test_did_open_burst_stops_at_the_document_count_limit() {
     assert_eq!(validations, MAX_OPEN_DOCUMENTS);
 }
 
+/// The editor's answer to a refresh stands behind all it has already sent. A notification that
+/// waits for the answer waits for those messages, and they wait for it.
+#[test]
+fn test_an_unanswered_refresh_does_not_hold_up_later_notifications() {
+    let mut server = storm_builder()
+        .capabilities(json!({
+            "workspace": {
+                "semanticTokens": { "refreshSupport": true },
+                "codeLens": { "refreshSupport": true },
+            },
+        }))
+        .spawn();
+    server.initialized();
+    server.wait_for_scan_done();
+
+    server.open_and_wait("common/decisions/a.txt", "a = 1\n");
+    server.close("common/decisions/a.txt");
+    server.read_until("a code lens refresh", |frame| {
+        frame["method"] == "workspace/codeLens/refresh"
+    });
+    server.open_and_wait("common/decisions/b.txt", "b = 1\n");
+    server.stop();
+}
+
 /// Toasts seen, and refuses of the refused buffer, before the diagnostics for
 /// `suffix` publish. The server handles notifications in order, so that publish
 /// proves every toast from the refused opens and changes sent before it was

@@ -272,6 +272,14 @@ impl CommandProgress {
         }
     }
 
+    pub(crate) async fn report_files(&self, done: usize, total: usize) {
+        if let Some(sink) = self.sink.as_ref() {
+            let percentage = done * 100 / total.max(1);
+            sink.report(&format!("{done} / {total}"), Some(percentage as u32))
+                .await;
+        }
+    }
+
     pub(crate) async fn finish(mut self, message: Option<String>) {
         self.ended = true;
         self.deregister();

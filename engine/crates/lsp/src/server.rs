@@ -186,28 +186,26 @@ impl Backend {
         self.state.semantic_tokens_cache.lock().clear();
     }
 
-    pub(crate) async fn request_semantic_refresh(&self) {
-        if !self
+    /// Asks without waiting for the answer, like [`Self::request_code_lens_refresh`].
+    pub(crate) fn request_semantic_refresh(&self) {
+        if self
             .state
             .semantic_tokens_refresh_support
             .load(Ordering::Relaxed)
         {
-            return;
+            let client = self.client.clone();
+            tokio::spawn(async move { client.semantic_tokens_refresh().await });
         }
-        let client = self.client.clone();
-        let refresh = async move { client.semantic_tokens_refresh().await };
-        let _ = crate::scan::detached_client_request(refresh).await;
     }
 
-    pub(crate) async fn request_code_lens_refresh(&self) {
-        if !self.state.code_lens_refresh_support.load(Ordering::Relaxed) {
-            return;
+    /// Asks without waiting for the answer. It stands behind all the client has already sent, and
+    /// a notification job that waits for it stops the server once those messages fill the queue.
+    /// On its own task the request also outlives a validation that the next edit aborts (#675).
+    pub(crate) fn request_code_lens_refresh(&self) {
+        if self.state.code_lens_refresh_support.load(Ordering::Relaxed) {
+            let client = self.client.clone();
+            tokio::spawn(async move { client.code_lens_refresh().await });
         }
-        // The debounced validation that ends here is aborted by the next edit,
-        // so the request has to outlive it (#675).
-        let client = self.client.clone();
-        let refresh = async move { client.code_lens_refresh().await };
-        let _ = crate::scan::detached_client_request(refresh).await;
     }
 
     pub(crate) async fn on_did_focus_file(&self, _params: Value) {
@@ -950,6 +948,7 @@ impl Backend {
         canonicalize_url(&mut params.text_document.uri);
         let uri = params.text_document.uri.to_string();
         self.state.clear_document_refusal(&uri);
+        self.state.clear_format_refusal(&uri);
         self.invalidate_semantic_tokens(&uri);
         tracing::debug!(%uri, "did_close");
         let publication = self.state.diagnostic_publication_lock.lock().await;
@@ -985,7 +984,7 @@ impl Backend {
                 self.publish_if_closed(params.text_document.uri, vec![], None)
                     .await;
             }
-            self.request_code_lens_refresh().await;
+            self.request_code_lens_refresh();
             return;
         }
         let disk_loc_text = if crate::paths::is_loc_file(&uri) {
@@ -1026,7 +1025,7 @@ impl Backend {
                 use crate::access::{FileRead, MAX_URI_READ_BYTES, read_authorized};
                 match read_authorized(&uri, &roots, MAX_URI_READ_BYTES) {
                     FileRead::Text(text) => DiskState::Parsed {
-                        parsed: cwtools_parser::parser::parse_string(&text, &table),
+                        parsed: Box::new(cwtools_parser::parser::parse_string(&text, &table)),
                         discarded_edits: text != *buffer_text,
                         text,
                     },
@@ -1193,7 +1192,7 @@ impl Backend {
         }
         self.sweep_pending_exports(generation).await;
         self.refresh_province_report(&uri).await;
-        self.request_code_lens_refresh().await;
+        self.request_code_lens_refresh();
     }
 }
 
@@ -1601,7 +1600,7 @@ impl LanguageServer for Backend {
                 canonicalize_uri_string(&mut f.uri);
                 backend.invalidate_semantic_tokens(f.uri.as_str());
             }
-            backend.request_semantic_refresh().await;
+            backend.request_semantic_refresh();
         })
         .await;
     }
@@ -1642,8 +1641,8 @@ impl LanguageServer for Backend {
                     backend.publish_if_closed(old_url, Vec::new(), None).await;
                 }
             }
-            backend.request_semantic_refresh().await;
-            backend.request_code_lens_refresh().await;
+            backend.request_semantic_refresh();
+            backend.request_code_lens_refresh();
         })
         .await;
     }
@@ -1655,8 +1654,8 @@ impl LanguageServer for Backend {
                 canonicalize_uri_string(&mut f.uri);
                 backend.invalidate_semantic_tokens(f.uri.as_str());
             }
-            backend.request_semantic_refresh().await;
-            backend.request_code_lens_refresh().await;
+            backend.request_semantic_refresh();
+            backend.request_code_lens_refresh();
         })
         .await;
     }

@@ -511,10 +511,11 @@
             "scope": "window",
             "type": "string",
             "enum": [
+              "auto",
               "space",
               "tab"
             ],
-            "default": "space",
+            "default": "auto",
             "description": "%configuration.cwtools.formatting.indentStyle.description%"
           },
           "cwtools.formatting.indentSize": {
@@ -719,7 +720,7 @@
           "comments": false,
           "strings": true
         },
-        "editor.insertSpaces": true,
+        "editor.insertSpaces": false,
         "editor.tabSize": 4,
         "editor.acceptSuggestionOnEnter": "off",
         "editor.suggest.insertMode": "replace",

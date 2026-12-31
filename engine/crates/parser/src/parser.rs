@@ -32,6 +32,8 @@ struct Parser<'a> {
     /// Line of the first leaf-value quote read to end of line unclosed; the
     /// formatter refuses files carrying one.
     unclosed_leaf_value_quote_line: Option<u32>,
+    /// See [`ParsedFile::stray_character`].
+    stray_character: Option<(u32, char)>,
     /// Line and byte offset of an `@\[` whose line has no `]` after it. A later
     /// `@\[` on that line cannot close either, so it is not scanned again.
     unclosed_meta_from: Option<(u32, usize)>,
@@ -68,6 +70,7 @@ impl<'a> Parser<'a> {
             depth: 0,
             open_conditional_params: 0,
             unclosed_leaf_value_quote_line: None,
+            stray_character: None,
             unclosed_meta_from: None,
             comment_pool: String::new(),
         }
@@ -712,6 +715,8 @@ impl<'a> Parser<'a> {
                 pos.col,
                 "unexpected '}': no open clause to close".to_string(),
             ));
+        } else if let Some(c) = self.peek() {
+            self.stray_character.get_or_insert((self.line, c));
         }
         self.advance();
     }
@@ -863,6 +868,7 @@ impl<'a> Parser<'a> {
             root_children,
             errors: self.errors,
             unclosed_leaf_value_quote_line: self.unclosed_leaf_value_quote_line,
+            stray_character: self.stray_character,
             overlay: self.table.overlay_guard(),
         }
     }
@@ -920,15 +926,20 @@ fn conditional_header_len(text: &str) -> Option<usize> {
     (name_len > 0 && name.starts_with(']')).then_some(2 + negated_len + name_len + 1)
 }
 
-/// Whether a quote still open at the end of its line closes later in `rest`. When
-/// the next quote opens another string, this one only lost its closing quote.
-fn closes_on_a_later_line(rest: &str) -> bool {
+/// The first quote in `rest` that no backslash escapes.
+pub(crate) fn closing_quote(rest: &str) -> Option<usize> {
     let mut escaped = false;
-    let Some(quote) = rest.bytes().position(|b| {
+    rest.bytes().position(|b| {
         let closes = b == b'"' && !escaped;
         escaped = b == b'\\' && !escaped;
         closes
-    }) else {
+    })
+}
+
+/// Whether a quote still open at the end of its line closes later in `rest`. When
+/// the next quote opens another string, this one only lost its closing quote.
+fn closes_on_a_later_line(rest: &str) -> bool {
+    let Some(quote) = closing_quote(rest) else {
         return false;
     };
     let before = rest[..quote].trim_end_matches([' ', '\t']);

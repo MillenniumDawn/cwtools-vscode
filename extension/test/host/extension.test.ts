@@ -24,6 +24,49 @@ const root = SAMPLE_ROOT;
 const isRulesConfigSummaryNotification = (message: string): boolean =>
 	/^CWTools: \d+ rules-config error\(s\), first:/.test(message);
 
+/** The files of the sample mod and what they hold. */
+function sampleFiles(): Map<string, Buffer> {
+	return new Map(
+		fs
+			.readdirSync(root, { recursive: true, withFileTypes: true })
+			.filter((entry) => entry.isFile())
+			.map((entry) => path.join(entry.parentPath, entry.name))
+			.map((file) => [file, fs.readFileSync(file)]),
+	);
+}
+
+/**
+ * Put the sample mod back to `before` and return the files that had changed.
+ * The suites after this one rely on the positions in these files.
+ */
+async function restoreSampleFiles(
+	before: Map<string, Buffer>,
+): Promise<string[]> {
+	const changed = [...before].filter(
+		([file, content]) => !fs.readFileSync(file).equals(content),
+	);
+	for (const [file, content] of changed) {
+		fs.writeFileSync(file, content);
+	}
+	const texts = new Map(
+		changed.map(([file, content]) => [
+			file,
+			content.toString("utf8").replace(/^\uFEFF/, ""),
+		]),
+	);
+	assert.ok(
+		await waitUntil(() =>
+			vscode.workspace.textDocuments.every(
+				(document) =>
+					document.getText() ===
+					(texts.get(document.uri.fsPath) ?? document.getText()),
+			),
+		),
+		"VS Code should read the restored files again",
+	);
+	return changed.map(([file]) => path.relative(root, file));
+}
+
 suite("Activation", function () {
 	this.timeout(2 * 60 * 1000);
 
@@ -85,10 +128,10 @@ suite("Activation", function () {
 	// unit-tested in graphAvailability.test.ts. This pins which branch the
 	// bundled engine takes, so a pin that loses the command fails here rather
 	// than reaching users as a raw protocol error.
-	for (const [command, unsupported] of [
-		["fixAllWorkspace", "doesn't support fixing the workspace"],
-		["formatWorkspace", "doesn't support formatting the workspace"],
-	]) {
+	for (const [command, unsupported, changesFiles] of [
+		["fixAllWorkspace", "doesn't support fixing the workspace", false],
+		["formatWorkspace", "doesn't support formatting the workspace", true],
+	] as const) {
 		test(`${command} runs against the pinned server without a protocol error`, async function () {
 			const api = await activate();
 			assert.ok(api, "activation API should be exposed");
@@ -107,6 +150,8 @@ suite("Activation", function () {
 				`server never finished its initial scan, last status: ${api.serverStatusText()}`,
 			);
 
+			const before = sampleFiles();
+			let changed: string[];
 			const sandbox = sinon.createSandbox();
 			const warn = sandbox.stub(vscode.window, "showWarningMessage");
 			const err = sandbox.stub(vscode.window, "showErrorMessage");
@@ -114,7 +159,15 @@ suite("Activation", function () {
 				await vscode.commands.executeCommand(`cwtools.${command}`);
 			} finally {
 				sandbox.restore();
+				changed = await restoreSampleFiles(before);
 			}
+			// Nothing in the sample mod has a fix, and none of it is formatted.
+			// Edits that stay in memory leave the files as they were.
+			assert.strictEqual(
+				changed.length > 0,
+				changesFiles,
+				`files changed on disk: ${changed.join(", ") || "none"}`,
+			);
 			const warnings = warn.getCalls().map((c) => String(c.args[0]));
 			assert.deepStrictEqual(
 				warnings.filter((m) => m.includes(unsupported)),

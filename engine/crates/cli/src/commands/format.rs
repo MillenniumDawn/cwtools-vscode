@@ -41,10 +41,7 @@ pub(super) fn run(args: FormatArgs) {
     let indent_style = match indent_style.as_str() {
         "space" => IndentStyle::Space,
         "tab" => IndentStyle::Tab,
-        other => {
-            eprintln!("error: invalid --indent-style '{other}': expected space or tab");
-            std::process::exit(EXIT_USAGE);
-        }
+        _ => IndentStyle::Auto,
     };
     let opts = FormatOptions {
         indent_style,
@@ -93,7 +90,7 @@ pub(super) fn run(args: FormatArgs) {
                 eprintln!("warn: {} failed to parse; skipping", path.display());
                 skipped += 1;
             }
-            Err(refusal @ FormatRefusal::UnclosedQuote { .. }) => {
+            Err(refusal) => {
                 eprintln!("warn: {}: {refusal}; skipping", path.display());
                 skipped += 1;
             }
@@ -126,7 +123,7 @@ pub(super) fn run(args: FormatArgs) {
         println!("\nDry run: {files_changed} file(s) would be formatted (pass --apply to write)");
     }
     if skipped > 0 {
-        eprintln!("skipped {skipped} file(s) (unreadable, parse errors or unclosed quotes)");
+        eprintln!("skipped {skipped} file(s), see the warnings above");
     }
     if write_failed {
         std::process::exit(EXIT_USAGE);

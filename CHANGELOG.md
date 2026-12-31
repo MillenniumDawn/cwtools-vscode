@@ -1,6 +1,11 @@
 ### Unreleased
 
 * Validation and editor completion share one modifier name expansion. (#2028)
+* "Format workspace" and "Fix all" save the files they change, 50 at a time, and Cancel stops in between. They used to open every changed file as an unsaved tab, 7,095 on Millennium Dawn, and VS Code did not react for minutes. (#2059)
+* "Format workspace" and `cwtools format` keep the tabs or spaces of each file, and a new script file gets tabs. They used to turn tabs into spaces. `auto` is the new default of `cwtools.formatting.indentStyle` and `--indent-style`. (#2060)
+* The formatter keeps a comment between `=` and the value and puts it above the entry. It used to delete it. (#2053)
+* The formatter leaves a file alone, and says so, when it would lose a part of it: the second `=` of `a = b = c`, or the end of a line with more than 65,535 characters. With `cwtools.formatting.trimTrailingWhitespace` off, spaces at the end of a line stay. (#2084)
+* The language server can no longer hang when an editor changes hundreds of files at once.
 * `cwtools validate --directory` uses `folders.cwt` and type paths to find scripts when pointed at a mod's subfolder, including nested siblings when a child happens to share the name of a game folder. (#2019)
 * The diagnostics guard shares report preparation between current and comparison runs. (#2030)
 * Navigation and workspace edits share document snapshot preparation. (#2029)

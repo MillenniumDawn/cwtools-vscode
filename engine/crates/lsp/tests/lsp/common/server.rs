@@ -386,18 +386,36 @@ impl TestServer {
     /// assert on its contents. `fixAllWorkspace` and `formatWorkspace` are the
     /// server's requests to the client, so the harness acts as an LSP client.
     pub fn read_response_answering_apply_edit(&mut self, id: i64) -> (Value, Option<Value>) {
+        let mut last = None;
+        let response = self.read_response_answering_edits(id, |_, edit| {
+            last = Some(edit.clone());
+            true
+        });
+        (response, last)
+    }
+
+    /// Read until the response to request `id`, handing the edit of every
+    /// `workspace/applyEdit` request on the way to `answer`, which says whether
+    /// it was applied.
+    pub fn read_response_answering_edits(
+        &mut self,
+        id: i64,
+        mut answer: impl FnMut(&mut Self, &Value) -> bool,
+    ) -> Value {
         let until = self.horizon();
         let what = format!("the response to request {id}");
-        let mut edit = None;
         loop {
             let frame = self.expect_frame(until, &what);
             if frame["method"] == "workspace/applyEdit" {
-                edit = Some(frame["params"]["edit"].clone());
-                let reply =
-                    json!({ "jsonrpc": "2.0", "id": frame["id"], "result": { "applied": true } });
+                let applied = answer(self, &frame["params"]["edit"]);
+                let reply = json!({
+                    "jsonrpc": "2.0",
+                    "id": frame["id"],
+                    "result": { "applied": applied },
+                });
                 self.send(&reply.to_string());
             } else if is_response(&frame) && frame["id"] == id {
-                return (frame, edit);
+                return frame;
             }
         }
     }

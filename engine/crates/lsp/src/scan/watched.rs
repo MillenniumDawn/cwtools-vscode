@@ -408,8 +408,8 @@ impl Backend {
             self.refresh_province_report("").await;
             if refresh_features {
                 self.invalidate_all_semantic_tokens();
-                self.request_semantic_refresh().await;
-                self.request_code_lens_refresh().await;
+                self.request_semantic_refresh();
+                self.request_code_lens_refresh();
             }
         }
         *self.state.watched_debounce.lock() = None;

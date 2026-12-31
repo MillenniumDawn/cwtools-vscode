@@ -19,10 +19,7 @@ import {
 import type { EditorTracker } from "./documentLanguage";
 import { errorMessage, logError, outputChannel } from "./logger";
 import { hostTimings, profilingReport, webviewTimings } from "./hostTimings";
-import {
-	runCancellableExecuteCommand,
-	type CommandProgressOptions,
-} from "./commandProgress";
+import { runCancellableExecuteCommand } from "./commandProgress";
 import { showServerBlockedDialog } from "./serverBlockedDialog";
 import { GAMES } from "./games";
 import { findVanillaInstallations } from "./baseGame";
@@ -112,7 +109,6 @@ interface WorkspaceCommand {
 	unsupported: string;
 	title: string;
 	failed: (message: string) => string;
-	progress?: CommandProgressOptions;
 }
 
 // Runs one server command over the whole workspace and shows its reply.
@@ -133,7 +129,6 @@ async function runWorkspaceCommand(
 			spec.command,
 			[],
 			spec.title,
-			spec.progress,
 		);
 		if (typeof result === "string" && result.length > 0) {
 			window.showInformationMessage(`CWTools: ${result}`);
@@ -708,10 +703,6 @@ export function registerCommands(
 				),
 				title: l10n.t("CWTools: Fix all auto-fixable problems in workspace"),
 				failed: (msg) => l10n.t("CWTools: fixAllWorkspace failed: {0}", msg),
-				// Lands as a single workspace edit from an already-computed
-				// snapshot: there is no half-applied state to stop in, so
-				// Cancel stays the `$/cancelRequest` fallback.
-				progress: { serverProgress: false },
 			}),
 		),
 	);

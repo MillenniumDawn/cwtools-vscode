@@ -14,6 +14,7 @@ use tracing::Instrument as _;
 
 use cwtools_info::{IndexedUseSite, TypeInstance, UseSite};
 use cwtools_parser::ast::ParsedFile;
+use cwtools_parser::format::FormatRefusal;
 use cwtools_rules::rules_types::RuleSet;
 use cwtools_string_table::string_table::StringTable;
 use cwtools_validation::{CancelFlag, InlineScripts, references};
@@ -479,8 +480,8 @@ pub(crate) struct DocumentState {
     /// the same way as the diagnostics above (#98).
     pub(crate) deferred_rules_messages: parking_lot::Mutex<Vec<DeferredRulesMessage>>,
     pub(crate) last_rules_toast: parking_lot::Mutex<Option<String>>,
-    /// Unclosed-quote format refusals already shown, so format on save does not repeat the toast.
-    pub(crate) format_refusal_toasts: parking_lot::Mutex<HashSet<(String, u32)>>,
+    /// Last format warning per file, so repeated saves do not repeat the toast.
+    format_refusal_toasts: parking_lot::Mutex<HashMap<String, FormatRefusal>>,
     /// Document open/change refusals already warned about, keyed by URI and reason, so one
     /// refusal toasts once (#1137). An entry is dropped when the URI is admitted or closed.
     pub(crate) document_refusal_toasts: parking_lot::Mutex<HashSet<(String, &'static str)>>,
@@ -1923,7 +1924,7 @@ impl ValidateTrigger {
 
 pub(crate) enum DiskState {
     Parsed {
-        parsed: ParsedFile,
+        parsed: Box<ParsedFile>,
         discarded_edits: bool,
         text: String,
     },
@@ -2321,7 +2322,7 @@ impl DocumentState {
             deferred_rule_diagnostics: parking_lot::Mutex::new(Vec::new()),
             deferred_rules_messages: parking_lot::Mutex::new(Vec::new()),
             last_rules_toast: parking_lot::Mutex::new(None),
-            format_refusal_toasts: parking_lot::Mutex::new(HashSet::new()),
+            format_refusal_toasts: parking_lot::Mutex::new(HashMap::new()),
             document_refusal_toasts: parking_lot::Mutex::new(HashSet::new()),
             rule_diagnostics: parking_lot::Mutex::new(HashMap::new()),
             published_loc_uris: parking_lot::Mutex::new(HashSet::new()),
@@ -2398,6 +2399,22 @@ impl DocumentState {
             }
             return documents.open_indexed(uri, document, content_hash);
         }
+    }
+
+    pub(crate) fn record_format_refusal(&self, uri: &str, reason: FormatRefusal) -> bool {
+        let mut toasts = self.format_refusal_toasts.lock();
+        if let Some(previous) = toasts.get_mut(uri) {
+            return std::mem::replace(previous, reason) != reason;
+        }
+        if toasts.len() >= MAX_DOCUMENT_REFUSAL_TOASTS {
+            return false;
+        }
+        toasts.insert(uri.to_owned(), reason);
+        true
+    }
+
+    pub(crate) fn clear_format_refusal(&self, uri: &str) {
+        self.format_refusal_toasts.lock().remove(uri);
     }
 
     /// Record a refusal of `key` for `reason`. False when it is already recorded
