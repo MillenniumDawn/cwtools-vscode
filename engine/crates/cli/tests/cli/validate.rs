@@ -552,6 +552,22 @@ fn test_validate_default_run_has_no_code_filter() {
         .stdout(predicate::str::contains(",CW107,"));
 }
 
+/// A script the size limit leaves out is named, and the run does not pass for a whole one.
+#[test]
+fn test_validate_names_a_script_over_the_size_limit() {
+    let tmp = write_tree(&[("common/ok.txt", "x = 1\n")]);
+    let limit = cwtools_file_manager::file_manager::ScanBudget::default().max_file_size;
+    std::fs::File::create(tmp.path().join("common/huge.txt"))
+        .unwrap()
+        .set_len(limit + 1)
+        .unwrap();
+    validate_dir(tmp.path(), &[])
+        .failure()
+        .code(3)
+        .stderr(predicate::str::contains("huge.txt: file exceeds the"))
+        .stderr(predicate::str::contains("validation is incomplete"));
+}
+
 // ── Watch ────────────────────────────────────────────────────────────────────
 
 #[test]

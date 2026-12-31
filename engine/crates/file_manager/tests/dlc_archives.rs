@@ -151,9 +151,6 @@ fn a_packed_file_obeys_the_size_cap() {
         read("common/b.txt"),
         Err(FileError::OverLimit { .. })
     ));
-    let mut config = config(install.path());
-    config.max_file_size = 6;
-    assert_eq!(names(install.path(), &config, &KINDS), ["common/a.txt"]);
 }
 
 #[test]

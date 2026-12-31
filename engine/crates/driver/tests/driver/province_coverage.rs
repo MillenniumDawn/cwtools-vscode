@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use cwtools_driver::{Session, SessionWithFiles};
+use cwtools_file_manager::file_manager::ScanBudget;
 use cwtools_index::ProvinceGroup;
 use cwtools_test_support::write_tree;
 use tempfile::TempDir;
@@ -238,7 +239,6 @@ fn a_sea_province_in_a_state_is_reported_at_the_entry() {
 fn a_file_that_may_list_more_than_it_shows_keeps_its_group_quiet() {
     assert_eq!(codes(&found_in(&lacking(&[]))), ["CW288", "CW289"]);
 
-    let oversized = format!("{}#{}\n", state("1"), "x".repeat(2 * 1024 * 1024));
     for (name, text) in [
         (
             "a syntax error",
@@ -265,11 +265,19 @@ fn a_file_that_may_list_more_than_it_shows_keeps_its_group_quiet() {
             "two lists",
             "state = {\n    provinces = { 1 }\n    provinces = { 2 }\n}\n",
         ),
-        ("a file over the read cap", &oversized),
     ] {
         let found = found_in(&lacking(&[(STATE, text)]));
         assert_eq!(codes(&found), ["CW288"], "{name}: {found:?}");
     }
+
+    let oversized = lacking(&[]);
+    std::fs::File::options()
+        .write(true)
+        .open(oversized.path().join(STATE))
+        .unwrap()
+        .set_len(ScanBudget::default().max_file_size + 1)
+        .unwrap();
+    assert_eq!(codes(&found_in(&oversized)), ["CW288"]);
 }
 
 #[test]

@@ -244,17 +244,28 @@ fn default_excludes_match_the_shared_static() {
     let cfg = FileManagerConfig::default();
     assert_eq!(cfg.exclude_patterns, DEFAULT_EXCLUDE_PATTERNS);
     for pat in DEFAULT_EXCLUDE_PATTERNS {
-        let sample = pat.replace('*', "notes");
+        let mut sample = pat.replace('*', "notes");
+        if !sample.contains('/') {
+            sample.insert_str(0, "common/");
+        }
         assert!(
-            is_ignored_logical_path(&format!("common/{sample}"), &[]),
+            is_ignored_logical_path(&sample, &[]),
             "{sample} should be ignored"
         );
         assert!(
-            is_ignored_logical_path(&format!("common\\{sample}"), &[]),
+            is_ignored_logical_path(&sample.replace('/', "\\"), &[]),
             "{sample} should be ignored behind a backslash too"
         );
     }
-    assert!(!is_ignored_logical_path("common/ideas/usa.txt", &[]));
+    for (path, ignored) in [
+        ("map/buildings.txt", true),
+        ("map/unitstacks.txt", true),
+        ("map/railways.txt", false),
+        ("common/map/buildings.txt", false),
+        ("common/ideas/usa.txt", false),
+    ] {
+        assert_eq!(is_ignored_logical_path(path, &[]), ignored, "{path}");
+    }
 }
 
 #[test]
@@ -300,6 +311,71 @@ fn exclude_dir_patterns_skips_matching_dirs() {
         !names.iter().any(|n| n.ends_with("notes/Changelog.txt")),
         "Changelog.txt should be skipped by default exclude_patterns"
     );
+}
+
+/// A pattern also covers the folders a walk starts in and those above them (#2044).
+#[test]
+fn exclude_dir_patterns_cover_the_included_folders() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let mod_root = tmp.path().join("alpha");
+    for file in ["common/a.txt", "events/b.txt", "map/galaxy/c.txt"] {
+        let path = mod_root.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "x = 1").unwrap();
+    }
+    std::fs::create_dir(tmp.path().join("mod")).unwrap();
+    std::fs::write(tmp.path().join("mod/alpha.mod"), "path = \"alpha\"").unwrap();
+    let found = |pattern: &str| {
+        let manager = |root: &Path| {
+            FileManager::new(FileManagerConfig {
+                root: root.to_path_buf(),
+                include_dirs: ["common", "events", "map/galaxy"].map(Into::into).into(),
+                exclude_dir_patterns: vec![pattern.into()],
+                ..Default::default()
+            })
+        };
+        let names = |files: Vec<DiscoveredFile>| -> Vec<String> {
+            files.into_iter().map(|file| file.logical_path).collect()
+        };
+        let single = names(manager(&mod_root).discover_files().unwrap());
+        let multi = names(manager(tmp.path()).discover_files_multi_mod().unwrap());
+        assert_eq!(single, multi, "{pattern}");
+        single
+    };
+    for pattern in ["events", "events/", "**/events", "ev*"] {
+        assert_eq!(
+            found(pattern),
+            ["common/a.txt", "map/galaxy/c.txt"],
+            "{pattern}"
+        );
+    }
+    for pattern in ["map", "galaxy", "map/galaxy", "map/*"] {
+        assert_eq!(
+            found(pattern),
+            ["common/a.txt", "events/b.txt"],
+            "{pattern}"
+        );
+    }
+    assert_eq!(found("event").len(), 3);
+}
+
+/// The whole root is no folder that a pattern can name.
+#[test]
+fn exclude_dir_patterns_spare_the_root() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    std::fs::create_dir(tmp.path().join(".hidden")).unwrap();
+    for file in ["a.txt", ".hidden/b.txt"] {
+        std::fs::write(tmp.path().join(file), "x = 1").unwrap();
+    }
+    let manager = FileManager::new(FileManagerConfig {
+        root: tmp.path().to_path_buf(),
+        include_dirs: vec![".".into()],
+        exclude_dir_patterns: vec![".*".into()],
+        ..Default::default()
+    });
+    let files = manager.discover_files().unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].logical_path, "a.txt");
 }
 
 /// `exclude_dir_patterns` (`ignoreDirectories`) must prune an ignored subtree in a
@@ -817,7 +893,10 @@ fn multi_mod_parsing_preserves_errors_and_read_limits() {
     std::fs::write(root.join("alpha/common/large.txt"), "x".repeat(100)).unwrap();
     let mut fm = FileManager::new(FileManagerConfig {
         root: root.to_path_buf(),
-        max_file_size: 50,
+        scan_budget: ScanBudget {
+            max_file_size: 50,
+            ..Default::default()
+        },
         ..Default::default()
     });
 
@@ -1128,14 +1207,13 @@ fn multi_mod_walk_rejects_symlinks() {
 }
 
 #[test]
-fn multi_mod_budget_ignores_excluded_files_and_keeps_shadowing() {
+fn multi_mod_budget_ignores_excluded_files() {
     let tmp = tempfile::tempdir().unwrap();
     let roots = [tmp.path().join("a"), tmp.path().join("b")];
     for root in &roots {
         std::fs::create_dir_all(root.join("common")).unwrap();
+        std::fs::write(root.join("common/shared.txt"), "x").unwrap();
     }
-    std::fs::write(roots[0].join("common/shared.txt"), "x").unwrap();
-    std::fs::write(roots[1].join("common/shared.txt"), "too large").unwrap();
     std::fs::write(roots[1].join("common/ignored.txt"), "x").unwrap();
     let mods: Vec<_> = roots
         .iter()
@@ -1151,44 +1229,33 @@ fn multi_mod_budget_ignores_excluded_files_and_keeps_shadowing() {
         .collect();
     let config = FileManagerConfig {
         include_dirs: vec!["common".into()],
-        max_file_size: 1,
         exclude_patterns: vec!["ignored.txt".into()],
         ..Default::default()
     };
-    let (files, failures, _) = discover_files_multi_mod_with_failures(
-        None,
-        &mods,
-        &config.include_dirs,
-        &[],
-        ScanBudget {
-            max_files: 1,
-            max_bytes: 0,
-            max_file_size: 0,
-        },
-        &|path, logical| accept_script_file(&config, path, logical),
-    );
-    assert!(
-        files.is_empty(),
-        "the rejected higher layer still shadows the lower one"
-    );
+    let discover = || {
+        discover_files_multi_mod_with_failures(
+            None,
+            &mods,
+            &config.include_dirs,
+            &[],
+            ScanBudget {
+                max_files: 2,
+                max_bytes: 0,
+                max_file_size: 0,
+            },
+            &|path, logical| accept_script_file(&config, path, logical),
+        )
+    };
+    let (files, failures, _) = discover();
+    let paths: Vec<PathBuf> = files.into_iter().map(|(path, _)| path).collect();
+    assert_eq!(paths, [roots[1].join("common/shared.txt")]);
     assert!(
         failures.is_empty(),
         "excluded files do not exhaust an exact budget"
     );
 
     std::fs::write(roots[1].join("common/extra.txt"), "x").unwrap();
-    let (_, failures, _) = discover_files_multi_mod_with_failures(
-        None,
-        &mods,
-        &config.include_dirs,
-        &[],
-        ScanBudget {
-            max_files: 1,
-            max_bytes: 0,
-            max_file_size: 0,
-        },
-        &|path, logical| accept_script_file(&config, path, logical),
-    );
+    let (_, failures, _) = discover();
     assert!(failures.iter().any(DiscoveryFailure::is_file_count_budget));
 }
 
@@ -1278,7 +1345,10 @@ fn discover_and_parse_skips_over_limit_file() {
     let mut fm = FileManager::new(FileManagerConfig {
         root: root.to_path_buf(),
         include_dirs: vec![".".into()],
-        max_file_size: 100,
+        scan_budget: ScanBudget {
+            max_file_size: 100,
+            ..Default::default()
+        },
         ..Default::default()
     });
     let files = fm.discover_and_parse().expect("discover");
@@ -1299,7 +1369,10 @@ fn discover_and_parse_treats_a_zero_cap_as_unlimited() {
     let mut fm = FileManager::new(FileManagerConfig {
         root: root.to_path_buf(),
         include_dirs: vec![".".into()],
-        max_file_size: 0,
+        scan_budget: ScanBudget {
+            max_file_size: 0,
+            ..Default::default()
+        },
         ..Default::default()
     });
     let files = fm.discover_and_parse().expect("discover");
@@ -1324,7 +1397,10 @@ fn parse_files_rejects_whole_input_over_a_positive_cap() {
     let fm = FileManager::new(FileManagerConfig {
         root: tmp.path().to_path_buf(),
         include_dirs: vec![".".into()],
-        max_file_size: 2,
+        scan_budget: ScanBudget {
+            max_file_size: 2,
+            ..Default::default()
+        },
         ..Default::default()
     });
     let files = fm.parse_files(vec![DiscoveredFile {

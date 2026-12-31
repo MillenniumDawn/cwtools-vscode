@@ -469,3 +469,40 @@ fn test_format_rejects_an_unknown_indent_style() {
         .code(2)
         .stderr(predicate::str::contains("indent-style"));
 }
+
+/// `--ignore-dir` keeps both writing commands out of a top-level folder too (#2044).
+#[test]
+fn test_ignore_dir_covers_a_top_level_folder() {
+    let original = "x={ if={ } }\n";
+    let tmp = write_tree(&[
+        ("common/a.txt", original),
+        ("events/b.txt", original),
+        ("events/deep/c.txt", original),
+    ]);
+    let directory = tmp.path().to_str().unwrap();
+    let rules = fixtures_dir().join("rules");
+    let ignored = [
+        "--directory",
+        directory,
+        "--ignore-dir",
+        "events",
+        "--apply",
+    ];
+    cwtools()
+        .args(["fix", "--game", "stellaris", "--rules"])
+        .arg(&rules)
+        .args(ignored)
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Applied 1 fix(es) across 1 file"));
+    cwtools()
+        .arg("format")
+        .args(ignored)
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Formatted 1 file"));
+    let text = |file: &str| std::fs::read_to_string(tmp.path().join(file)).unwrap();
+    assert_ne!(text("common/a.txt"), original);
+    assert_eq!(text("events/b.txt"), original);
+    assert_eq!(text("events/deep/c.txt"), original);
+}

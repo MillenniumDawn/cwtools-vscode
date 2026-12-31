@@ -779,10 +779,11 @@ mod tests {
             &dir.path().join("common/docs/kept.txt")
         ));
 
-        // An explicit include folder is entered even when its name is ignored.
-        let included = dir.path().join("archive/included.txt");
-        assert!(!edit_moves(&watched, &[], &included));
-        assert!(edit_moves(&watched, &strings(["archive"]), &included));
+        // An ignored name wins over the ruleset's folder list.
+        let folders = strings(["archive"]);
+        let listed = dir.path().join("archive/listed.txt");
+        assert!(!edit_moves(&watched, &folders, &listed));
+        assert!(edit_moves(&[unfiltered], &folders, &listed));
     }
 
     #[test]

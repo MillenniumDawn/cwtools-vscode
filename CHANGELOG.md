@@ -3,6 +3,8 @@
 * Validation and editor completion share one modifier name expansion. (#2028)
 * `cwtools validate --directory` uses `folders.cwt` and type paths to find scripts when pointed at a mod's subfolder, including nested siblings when a child happens to share the name of a game folder. (#2019)
 * The diagnostics guard shares report preparation between current and comparison runs. (#2030)
+* Script files over 2 MB are checked. They were left out without a word, so a sprite in Millennium Dawn's `MD_goals_shine.gfx` (9 MB) counted as missing and nothing in that file was checked. A file over 64 MB is still left out, but a warning names it. (#2051)
+* `cwtools validate`, `fix` and `format` skip a top folder such as `events` or `common` when `--ignore-dir` or `ignore-dirs` names it. Only the folders inside it could be skipped. (#2044)
 * Navigation and workspace edits share document snapshot preparation. (#2029)
 
 ### 4.2.3

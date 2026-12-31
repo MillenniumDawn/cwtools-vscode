@@ -237,6 +237,9 @@ pub const DEFAULT_EXCLUDE_PATTERNS: &[&str] = &[
     "README.md",
     "LICENSE.md",
     "*.md",
+    // Millions of coordinates that no rule checks, not script.
+    "map/buildings.txt",
+    "map/unitstacks.txt",
 ];
 
 pub fn is_excluded_dir(name: &str) -> bool {
@@ -268,12 +271,6 @@ fn accept_script_file(cfg: &FileManagerConfig, path: &Path, relative: &str) -> b
     {
         return false;
     }
-    if cfg.max_file_size > 0
-        && let Ok(meta) = path.metadata()
-        && meta.len() > cfg.max_file_size
-    {
-        return false;
-    }
     true
 }
 
@@ -287,7 +284,7 @@ pub enum FileError {
     FileCountBudget(PathBuf),
     /// A file exceeded the hard read cap for a scan. Distinct from a parse error: a
     /// special file that reports length 0 (e.g. `/dev/zero`) is refused, not read to EOF.
-    #[error("file exceeds the {limit} byte read cap: {path}")]
+    #[error("file exceeds the {limit} byte read cap")]
     OverLimit { path: PathBuf, limit: u64 },
 }
 
@@ -363,7 +360,6 @@ pub struct FileManagerConfig {
     pub exclude_dirs: Vec<String>,
     pub exclude_dir_patterns: Vec<String>,
     pub exclude_root_dirs: Vec<String>,
-    pub max_file_size: u64,
     /// Per-scan resource budget (file count and total bytes).
     pub scan_budget: ScanBudget,
 }
@@ -384,9 +380,7 @@ impl Default for ScanBudget {
         Self {
             max_files: 100_000,
             max_bytes: 2 * 1024 * 1024 * 1024, // 2 GiB
-            // Loc and rules files can legitimately run to a few MB. The CLI's script
-            // cap (2 MB) is a separate field, `FileManagerConfig::max_file_size`.
-            max_file_size: 64 * 1024 * 1024, // 64 MB
+            max_file_size: 64 * 1024 * 1024,   // 64 MB
         }
     }
 }
@@ -402,17 +396,6 @@ impl ScanBudget {
     }
 
     /// Convert a zero per-file limit to an unlimited hard read cap.
-    pub fn read_cap(&self) -> u64 {
-        if self.max_file_size == 0 {
-            u64::MAX
-        } else {
-            self.max_file_size
-        }
-    }
-}
-
-impl FileManagerConfig {
-    /// Zero means unlimited, matching the no-filter discovery check.
     pub fn read_cap(&self) -> u64 {
         if self.max_file_size == 0 {
             u64::MAX
@@ -478,7 +461,6 @@ impl Default for FileManagerConfig {
             exclude_dirs: EXCLUDED_DIRS.iter().map(|s| s.to_string()).collect(),
             exclude_dir_patterns: vec![],
             exclude_root_dirs: EXCLUDED_ROOT_DIRS.iter().map(|s| s.to_string()).collect(),
-            max_file_size: 2 * 1024 * 1024, // 2 MB
             scan_budget: ScanBudget::default(),
         }
     }
@@ -528,7 +510,9 @@ impl FileManager {
             } else {
                 root.join(include_dir)
             };
-            if !dir.exists() {
+            if !dir.exists()
+                || is_ignored_include_dir(include_dir, &self.config.exclude_dir_patterns)
+            {
                 continue;
             }
             if self.collect_paths(&dir, &mut paths, &mut failures)? {
@@ -557,7 +541,7 @@ impl FileManager {
         use rayon::prelude::*;
 
         let table = &self.string_table;
-        let max_file_size = self.config.read_cap();
+        let max_file_size = self.config.scan_budget.read_cap();
         let max_bytes = self.config.scan_budget.max_bytes;
         let bytes = ScanBytes::new();
         files
@@ -774,8 +758,8 @@ pub fn discover_packed_paths(config: &FileManagerConfig, kinds: &[FileKind]) -> 
         }
     }
     for archive in dlc_archives(&config.root) {
-        let files = match packed_files(&archive) {
-            Ok(files) => files,
+        let names = match packed_files(&archive) {
+            Ok(names) => names,
             Err(error) => {
                 report.failures.push(DiscoveryFailure {
                     path: archive,
@@ -784,14 +768,11 @@ pub fn discover_packed_paths(config: &FileManagerConfig, kinds: &[FileKind]) -> 
                 continue;
             }
         };
-        for file in files {
-            let path = packed_path(&archive, &file.name);
-            let Some(found) = accept_discovered_path(config, kinds, &path, file.name) else {
+        for name in names {
+            let path = packed_path(&archive, &name);
+            let Some(found) = accept_discovered_path(config, kinds, &path, name) else {
                 continue;
             };
-            if found.kind == FileKind::Script && file.size > config.read_cap() {
-                continue;
-            }
             if report.files.len() == limit {
                 report
                     .failures
@@ -1119,6 +1100,9 @@ fn discover_files_multi_mod_with_failures(
             if exhausted {
                 break;
             }
+            if is_ignored_include_dir(include_dir, exclude_dir_patterns) {
+                continue;
+            }
             let dir = if *include_dir == "." {
                 root.to_path_buf()
             } else {
@@ -1366,14 +1350,6 @@ fn collect_files_recursive(
         } else {
             let logical = compute_logical_path_with_root(&path, root_prefix);
             if !(state.eligible)(&path, &logical) {
-                // A rejected higher-priority file still shadows the lower layer.
-                if state
-                    .out
-                    .get(&logical)
-                    .is_some_and(|(_, old_priority)| priority > *old_priority)
-                {
-                    state.out.remove(&logical);
-                }
                 continue;
             }
             if *state.remaining_files == 0 {
@@ -1616,25 +1592,31 @@ pub fn is_ignored_path(
     extra_dir_globs: &[String],
 ) -> bool {
     let normalized = normalize_slashes(std::borrow::Cow::Borrowed(logical_path));
-    if is_ignored_logical_path(&normalized, extra_file_globs) {
-        return true;
-    }
-    if extra_dir_globs.is_empty() {
-        return false;
-    }
-    let mut segment_start = 0;
-    for (separator, _) in normalized.match_indices('/') {
-        let dir_name = &normalized[segment_start..separator];
-        let dir_relative = &normalized[..separator];
-        if extra_dir_globs
+    is_ignored_logical_path(&normalized, extra_file_globs)
+        || normalized
+            .rsplit_once('/')
+            .is_some_and(|(folder, _)| is_ignored_folder(folder, extra_dir_globs))
+}
+
+/// Whether a pattern matches `folder`, a path below the mod's root, or a folder it is in.
+fn is_ignored_folder(folder: &str, dir_globs: &[String]) -> bool {
+    let mut start = 0;
+    let mut ends = folder
+        .match_indices('/')
+        .map(|(separator, _)| separator)
+        .chain([folder.len()]);
+    ends.any(|end| {
+        let name = &folder[start..end];
+        start = end + 1;
+        dir_globs
             .iter()
-            .any(|pat| ignore_glob_match(pat, dir_name, dir_relative))
-        {
-            return true;
-        }
-        segment_start = separator + 1;
-    }
-    false
+            .any(|pat| ignore_glob_match(pat, name, &folder[..end]))
+    })
+}
+
+/// A walk starts inside an included folder and only tests the ones below it.
+fn is_ignored_include_dir(include_dir: &str, dir_globs: &[String]) -> bool {
+    include_dir != "." && is_ignored_folder(include_dir, dir_globs)
 }
 
 fn path_glob_match(pattern: &str, path: &str) -> bool {

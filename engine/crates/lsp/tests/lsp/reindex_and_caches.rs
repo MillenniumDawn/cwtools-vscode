@@ -55,6 +55,39 @@ fn test_rescan_prunes_deleted_file_from_index() {
     );
 }
 
+/// The names in a file that was not read are unknown, not missing (#2051).
+#[test]
+fn test_scan_names_a_file_it_leaves_out_and_reports_no_missing_name() {
+    let mut server = TestServer::builder()
+        .rules(
+            "types = { type[thing] = { path = \"game/common/things\" } }\n\
+             thing = { uses = <thing> }\n",
+        )
+        .vanilla() // empty dir -> index marked complete
+        .file("common/things/large.txt", "")
+        .file("common/things/small.txt", "small = { uses = large }\n")
+        .spawn();
+    let limit = cwtools_file_manager::file_manager::ScanBudget::default().max_file_size;
+    std::fs::File::options()
+        .write(true)
+        .open(server.path("common/things/large.txt"))
+        .unwrap()
+        .set_len(limit + 1)
+        .unwrap();
+    server.initialized();
+
+    let warning = server.read_until("the warning about the large file", |v| {
+        v["method"] == "window/logMessage"
+            && v["params"]["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("large.txt: file exceeds the"))
+    });
+    let codes = server.diag_codes_for("small.txt", 1);
+    server.stop();
+    assert_eq!(warning["params"]["type"], 2, "a warning: {warning}");
+    assert!(codes.is_empty(), "{codes:?}");
+}
+
 #[test]
 fn test_clear_all_caches_only_deletes_cwtools_caches() {
     // #159: `cacheDir` is client input, and the purge used to recursively delete

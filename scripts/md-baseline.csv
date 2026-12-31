@@ -17558,6 +17558,12 @@ interface/goals.gfx,41293,Error,CW261,Key Grey_Wolves of type spriteType is defi
 interface/goals.gfx,6872,Error,CW261,Key BeNeLux of type spriteType is defined multiple times
 interface/goals.gfx,8016,Error,CW261,Key facebook of type spriteType is defined multiple times
 interface/goals.gfx,8896,Error,CW261,Key Focus_GER_total_control_over_domestic_affairs of type spriteType is defined multiple times
+interface/goals_shine.gfx,159244,Error,CW261,Key focus_GER_total_control_over_domestic_affairs_shine of type spriteType is defined multiple times
+interface/goals_shine.gfx,280027,Error,CW261,Key grey_wolves_shine of type spriteType is defined multiple times
+interface/goals_shine.gfx,29194,Error,CW261,Key benelux_shine of type spriteType is defined multiple times
+interface/goals_shine.gfx,309731,Error,CW261,Key Grey_Wolves_shine of type spriteType is defined multiple times
+interface/goals_shine.gfx,51514,Error,CW261,Key BeNeLux_shine of type spriteType is defined multiple times
+interface/goals_shine.gfx,66694,Error,CW261,Key Focus_GER_total_control_over_domestic_affairs_shine of type spriteType is defined multiple times
 interface/ingamemenu.gui,144,Warning,CW100,Localisation key MENU_PRIVACY_POLICY is not defined for any language
 interface/ingamemenu.gui,166,Warning,CW100,Localisation key MENU_X is not defined for any language
 interface/ingamemenu.gui,184,Warning,CW100,Localisation key MENU_INSTAGRAM is not defined for any language
