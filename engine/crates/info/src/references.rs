@@ -1,11 +1,12 @@
 //! Which names a file uses, and which keys name a type instance: collected here for the
 //! [`UseIndex`](crate::use_index::UseIndex) behind find references, rename and code lenses.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use cwtools_index::base_type_name;
-use cwtools_parser::ast::{Arena, Child, ParsedFile, SourceRange, Value};
+use cwtools_parser::ast::{Arena, Child, Leaf, ParsedFile, SourceRange, Value};
 use cwtools_rules::rules_types::{
     NewField, NewRule, PatternKind, RootRule, RuleSet, RuleType, TypeType, nested_type_references,
 };
@@ -13,8 +14,8 @@ use cwtools_string_table::string_table::{StringTable, StringTokens};
 use cwtools_validation::Prepared;
 use cwtools_validation::position::{FilePositionResolver, RuleBodyMatcher};
 
-use crate::use_index::{NameUses, UseCollector};
-use crate::{SourceLocation, path_matcher};
+use crate::use_index::UseCollector;
+use crate::{FileCollector, SourceLocation, path_matcher};
 
 /// One use of a name: the file, where the `key = value` it stands in starts, and
 /// where the name itself starts, inside the quotes of a quoted value. Neither
@@ -32,24 +33,14 @@ pub struct UseSite {
 pub struct IndexedUseSite {
     pub type_name: String,
     pub name: String,
-    /// Keys name an instance in any case, values only in its own spelling.
-    pub case_insensitive: bool,
     pub site: UseSite,
 }
 
-/// Where a reference's name starts, `skip` characters into the parser's value
-/// range: past the opening quote, which the range includes, and past a prefix
-/// such as `sp:` or `GFX_idea_`, so a rename keeps both. The end is left equal
-/// to the start: callers size the range from the name they are looking for, the
-/// way `source_range_*` already does.
-fn value_location(value_pos: &SourceRange, skip: usize) -> SourceLocation {
-    let line = value_pos.start.line;
-    let col = value_pos.start.col.saturating_add(skip as u16);
-    SourceLocation {
-        line,
-        col,
-        end: (line, col),
-    }
+/// How many characters of the token `raw` come before the byte `start` of the text inside its
+/// quotes. A rename keeps them: the opening quote and a prefix such as `sp:` or `GFX_idea_`.
+fn chars_before(raw: &str, start: usize) -> usize {
+    let text = cwtools_parser::unquote(raw);
+    usize::from(text.len() != raw.len()) + text[..start].chars().count()
 }
 
 /// A `leaf_key = <type>` mapping extracted from the ruleset's root rules, used
@@ -154,16 +145,16 @@ pub(crate) fn build_type_ref_keys(ruleset: &RuleSet) -> HashMap<String, Vec<Type
 }
 
 /// Walk a file's AST recording every type-instance reference made by a value: a
-/// leaf's or a list entry's where the rules take a `<type>`, and any that starts
-/// with a link prefix, as `sp:my_project` does, and by an outermost block that is named
-/// after an instance. Other keys that are references go through
-/// [`collect_key_uses`]. Records the KEY location and the position of the
-/// referenced name itself, so callers never have to re-read the file to recover the
-/// value column (#472).
+/// leaf's or a list entry's where the rules take a `<type>`, and any with a name behind
+/// a prefix, as `sp:my_project` and `party_popularity@communism` have. So are the keys
+/// that a block's rules take as a `<type>`, and an outermost block that is named after an
+/// instance. Other keys that are references go through [`collect_key_uses`]. Records the
+/// KEY location and the position of the referenced name itself, so callers never have to
+/// re-read the file to recover the value column (#472).
 pub(crate) fn collect_type_ref_uses(
+    lookup: &FileCollector,
     ast: &ParsedFile,
     table: &StringTable,
-    map: &HashMap<String, Vec<TypeRefRule>>,
     ruleset: &RuleSet,
     logical_path: &str,
     out: &mut UseCollector,
@@ -183,7 +174,7 @@ pub(crate) fn collect_type_ref_uses(
     };
     let mut keys = HashMap::new();
     let matches_path = path_matcher(logical_path);
-    for (key, entries) in map {
+    for (key, entries) in &lookup.type_ref_keys {
         let mut candidates = entries.iter().filter(|entry| match &entry.root_type {
             None => true,
             Some(root) => ruleset
@@ -205,7 +196,7 @@ pub(crate) fn collect_type_ref_uses(
         keys.insert(key.as_str(), kind);
     }
     let mut contextual = vec![false; ast.arena.leaves.len()];
-    let needs_context = mark_contextual_refs(
+    let mut needs_context = mark_contextual_refs(
         &ast.root_children,
         ast,
         table,
@@ -213,7 +204,15 @@ pub(crate) fn collect_type_ref_uses(
         &keys,
         &mut contextual,
     );
+    let listing = ruleset
+        .types_that_list_names()
+        .filter(|td| matches_path(&td.path_options));
+    if let Some(depth) = listing.map(|td| td.skip_root_key.len()).max() {
+        mark_definitions(&ast.root_children, ast, depth, &mut contextual);
+        needs_context = true;
+    }
     let collector = TypeRefCollector {
+        lookup,
         ast,
         prepared: &prepared,
         resolver: FilePositionResolver::new(logical_path, &prepared),
@@ -251,35 +250,10 @@ fn collect_outermost_blocks(
             continue;
         }
         table.with_string(leaf.key.normal, |raw| {
-            let name = cwtools_parser::unquote(raw);
-            let start = value_location(&leaf.pos, usize::from(name.len() != raw.len()));
-            out.add_value(leaf.key.normal, kind, name, &leaf.pos, start);
+            let name = (chars_before(raw, 0), cwtools_parser::unquote(raw));
+            out.add_typed(leaf.key.normal, kind, name, &leaf.pos, &leaf.pos);
         });
     }
-}
-
-/// Where `ast` references `instance_name` as `ref_type`, as the key and value
-/// locations the reference index records. Use it to check an open buffer against
-/// the same rules as the index, so a field name shared between rules, such as
-/// `id`, counts only where its enclosing rule makes it a reference. Builds the key
-/// map per call, so it suits a one-off lookup rather than indexing.
-pub fn type_ref_locations(
-    ast: &ParsedFile,
-    table: &StringTable,
-    ruleset: &RuleSet,
-    logical_path: &str,
-    ref_type: &str,
-    instance_name: &str,
-) -> Vec<(SourceLocation, SourceLocation)> {
-    let map = build_type_ref_keys(ruleset);
-    let mut uses = UseCollector::default();
-    collect_type_ref_uses(ast, table, &map, ruleset, logical_path, &mut uses);
-    uses.finish("")
-        .groups()
-        .filter(|uses| uses.kind == Some(ref_type) && uses.name == instance_name)
-        .flat_map(NameUses::sites)
-        .map(|site| (site.key, site.value))
-        .collect()
 }
 
 #[derive(Clone, Copy)]
@@ -332,7 +306,21 @@ fn mark_contextual_refs(
     needed
 }
 
+/// Mark the definitions, which are in `depth` other blocks, and the blocks around them.
+fn mark_definitions(children: &[Child], ast: &ParsedFile, depth: usize, contextual: &mut [bool]) {
+    for child in children {
+        let Child::Leaf(idx) = child else { continue };
+        contextual[*idx as usize] = true;
+        if let Value::Clause(nested) = &ast.arena.leaves[*idx as usize].value
+            && let Some(depth) = depth.checked_sub(1)
+        {
+            mark_definitions(nested, ast, depth, contextual);
+        }
+    }
+}
+
 struct TypeRefCollector<'a> {
+    lookup: &'a FileCollector,
     ast: &'a ParsedFile,
     prepared: &'a Prepared<'a>,
     resolver: FilePositionResolver<'a>,
@@ -382,10 +370,11 @@ impl TypeRefCollector<'_> {
                     _ => None,
                 }),
         );
-        let open_keys = rules
-            .into_iter()
-            .flatten()
-            .any(|(rule, _)| rule.is_open_key_type_reference());
+        let any_rule =
+            |holds: fn(&RuleType) -> bool| rules.into_iter().flatten().any(|(rule, _)| holds(rule));
+        let open_keys = any_rule(RuleType::is_open_key_type_reference);
+        let typed_keys = any_rule(|rule| rule.key_type().is_some());
+        let open_lists = any_rule(RuleType::is_open_key_type_list);
         for child in children {
             let (idx, leaf) = match child {
                 Child::Leaf(idx) => (*idx as usize, &self.ast.arena.leaves[*idx as usize]),
@@ -404,8 +393,13 @@ impl TypeRefCollector<'_> {
                     matcher.value_rules_for_key(ruleset, None, cwtools_parser::unquote(key))
                 })
             };
+            let named = typed_keys.then(matched).flatten();
+            if let Some(rules) = &named {
+                self.push_key_refs(leaf, rules, out);
+            }
+            let matched = || named.or_else(matched);
             if let Value::Clause(nested) = &leaf.value {
-                let needed = self.contextual[idx];
+                let needed = self.contextual[idx] || open_lists;
                 let inner_rules = needed.then(matched).flatten().map(|matched| {
                     if matched.is_empty() {
                         return scope_rules(rules.unwrap_or_default(), ruleset);
@@ -443,8 +437,37 @@ impl TypeRefCollector<'_> {
         }
     }
 
-    /// The references a text value makes: to the types of the link it starts
-    /// with, else to `types`, the ones the rules take there.
+    /// The references the key of `leaf` makes by `rules`, the ones that take it. A key that
+    /// one of them spells out names nothing. [`collect_key_uses`] has the names behind a
+    /// prefix, and those that are an alias too, as `<building>` is a trigger.
+    fn push_key_refs(&self, leaf: &Leaf, rules: &[&NewRule], out: &mut UseCollector) {
+        let mut types: Vec<&str> = Vec::new();
+        for (rule, _) in rules {
+            let kind = rule.key_type().map(base_type_name);
+            types.extend(kind.filter(|kind| !types.contains(kind)));
+        }
+        let ruleset = self.prepared.ruleset;
+        self.prepared.table.with_string(leaf.key.normal, |raw| {
+            let key = cwtools_parser::unquote(raw);
+            if ruleset.prefixed_name(key).is_some()
+                || rules.iter().any(|(rule, _)| spells_out(rule, key))
+            {
+                return;
+            }
+            let lookup = self.lookup;
+            let is_collected = !is_schema_key(&lookup.schema_keys, key);
+            let is_alias = |kind| lookup.type_patterns.iter().any(|it| it.is_only(kind));
+            types.retain(|kind| !(is_collected && is_alias(kind)));
+            for kind in types {
+                let name = ruleset.unprefixed_name(kind, key);
+                let name = (chars_before(raw, key.len() - name.len()), name);
+                out.add_typed(leaf.key.normal, kind, name, &leaf.pos, &leaf.pos);
+            }
+        });
+    }
+
+    /// The references a text value makes: the name behind its prefix, else the text itself as
+    /// one of `types`, the ones the rules take there.
     fn push_refs(
         &self,
         value: &StringTokens,
@@ -459,22 +482,42 @@ impl TypeRefCollector<'_> {
             if text.is_empty() {
                 return;
             }
-            let quote = usize::from(text.len() != raw.len());
-            let mut add = |kind: &str, name: &str| {
-                let start = value_location(value_pos, quote + text.len() - name.len());
-                out.add_value(value.normal, kind, name, key, start);
-            };
-            if let Some((name, types)) = ruleset.linked_instance(text) {
+            let Some(found) = ruleset.prefixed_name(text) else {
                 for kind in types {
-                    add(base_type_name(kind), name);
+                    let name = ruleset.unprefixed_name(kind, text);
+                    let name = (chars_before(raw, text.len() - name.len()), name);
+                    out.add_typed(value.normal, kind, name, key, value_pos);
                 }
                 return;
+            };
+            let name = (chars_before(raw, found.start), found.name);
+            if found.prefix.takes_keys {
+                let read = || Some((name.0, name.1.to_string()));
+                out.add_key(value.normal, key, value_pos, read);
+                return;
             }
-            for kind in types {
-                add(kind, ruleset.unprefixed_name(kind, text));
+            for kind in &found.prefix.types {
+                out.add_typed(value.normal, base_type_name(kind), name, key, value_pos);
             }
         });
     }
+}
+
+/// Whether `rule` has `key` itself as its key, for an alias inside its brackets, and not a
+/// pattern that takes it.
+fn spells_out(rule: &RuleType, key: &str) -> bool {
+    let (RuleType::LeafRule { left, .. } | RuleType::NodeRule { left, .. }) = rule else {
+        return false;
+    };
+    let NewField::SpecificField(own) = left else {
+        return false;
+    };
+    let alias = own
+        .strip_prefix("alias[")
+        .and_then(|alias| alias.strip_suffix(']')?.split_once(':'));
+    alias
+        .map_or(own.as_str(), |(_, own)| own)
+        .eq_ignore_ascii_case(key)
 }
 
 /// The types of the plain `<type>` fields in `fields`, without subtypes, each once.
@@ -524,13 +567,18 @@ fn flatten_type_ref_rules<'a>(rules: &'a [NewRule], out: &mut Vec<&'a NewRule>) 
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct TypePatternAlias {
-    pub prefix: String,
-    pub suffix: String,
-    pub type_name: Arc<str>,
+pub(crate) struct TypePatternAlias {
+    pub(crate) prefix: String,
+    pub(crate) suffix: String,
+    pub(crate) type_name: Arc<str>,
 }
 
 impl TypePatternAlias {
+    /// Whether an instance's name alone is the key.
+    fn is_only(&self, type_name: &str) -> bool {
+        self.prefix.is_empty() && self.suffix.is_empty() && *self.type_name == *type_name
+    }
+
     /// The key that names the instance `name`.
     pub(crate) fn key_for(&self, name: &str) -> String {
         [&self.prefix, name, &self.suffix].concat()
@@ -544,7 +592,7 @@ impl TypePatternAlias {
     }
 
     /// Where the instance's name starts in a key that starts at `key`.
-    pub fn name_location(&self, key: SourceLocation) -> SourceLocation {
+    pub(crate) fn name_location(&self, key: SourceLocation) -> SourceLocation {
         SourceLocation {
             col: key.col.saturating_add(self.prefix.chars().count() as u16),
             ..key
@@ -552,22 +600,23 @@ impl TypePatternAlias {
     }
 }
 
-/// The keys that name an instance of a type: an alias such as `<scripted_effect>`
-/// or `<building>_max_level`, and a link prefix, as in `sp:my_project = { }`.
-pub fn build_type_patterns(ruleset: &RuleSet) -> Vec<TypePatternAlias> {
+/// The keys that name an instance of a type: an alias such as `<scripted_effect>` or
+/// `<building>_max_level`, and one with a prefix, as in `sp:my_project = { }`. Compare them
+/// with the [`pattern_text`] of a key.
+pub(crate) fn build_type_patterns(ruleset: &RuleSet) -> Vec<TypePatternAlias> {
     let aliases = ruleset
         .alias_categories()
         .values()
         .flat_map(|cat| &cat.parsed_patterns)
         .filter(|pat| pat.kind == PatternKind::Type)
         .map(|pat| (&*pat.prefix, &*pat.suffix, &*pat.placeholder_name));
-    let links = ruleset
-        .type_links()
-        .iter()
-        .flat_map(|(prefix, types)| types.iter().map(move |kind| (&**prefix, "", &**kind)));
+    let prefixed = ruleset.name_prefixes().iter().flat_map(|prefix| {
+        let text = if prefix.takes_keys { "" } else { &prefix.text };
+        prefix.types.iter().map(move |kind| (text, "", &**kind))
+    });
     let mut seen = HashSet::new();
     aliases
-        .chain(links)
+        .chain(prefixed)
         .filter_map(|(prefix, suffix, kind)| {
             let type_name = base_type_name(kind);
             let pattern = TypePatternAlias {
@@ -581,22 +630,48 @@ pub fn build_type_patterns(ruleset: &RuleSet) -> Vec<TypePatternAlias> {
         .collect()
 }
 
-/// Where in `key` the pattern of `type_name` that it matches puts `instance_name`.
-pub fn name_in_type_pattern(
-    patterns: &[TypePatternAlias],
-    type_name: &str,
-    instance_name: &str,
-    key: &str,
-    at: SourceLocation,
-) -> Option<SourceLocation> {
-    patterns
-        .iter()
-        .filter(|pat| *pat.type_name == *type_name)
-        .find(|pat| {
-            pat.name_in(key)
-                .is_some_and(|name| name.eq_ignore_ascii_case(instance_name))
+/// The part of `text` that the patterns of [`build_type_patterns`] describe, and where it
+/// starts: without the scope in front of `ROOT.party_popularity@communism`, and only what
+/// stands behind the `@` of `modifier@stability_factor`.
+fn pattern_text<'t>(ruleset: &RuleSet, text: &'t str) -> (usize, Cow<'t, str>) {
+    match ruleset.prefixed_name(text) {
+        None => (0, Cow::Borrowed(text)),
+        Some(found) if found.prefix.takes_keys => (found.start, Cow::Borrowed(found.name)),
+        // A prefix counts in any case, the text of a pattern only in its own.
+        Some(found) => {
+            let prefix = &found.prefix.text;
+            let key = [prefix, found.name].concat();
+            (found.start - prefix.len(), Cow::Owned(key))
+        }
+    }
+}
+
+/// An instance that a text can name, going by the text alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NameInText<'a> {
+    pub type_name: &'a str,
+    pub name: &'a str,
+    /// How many characters come before the name, the opening quote included.
+    pub start: usize,
+}
+
+/// What `raw`, a key that `patterns` describe or a value with a prefix, can name.
+pub(crate) fn names_in_text<'a>(
+    patterns: &'a [TypePatternAlias],
+    ruleset: &RuleSet,
+    raw: &'a str,
+) -> impl Iterator<Item = NameInText<'a>> {
+    let text = cwtools_parser::unquote(raw);
+    let (start, key) = pattern_text(ruleset, text);
+    patterns.iter().filter_map(move |pattern| {
+        let len = pattern.name_in(&key)?.len();
+        let start = start + pattern.prefix.len();
+        Some(NameInText {
+            type_name: &pattern.type_name,
+            name: &text[start..start + len],
+            start: chars_before(raw, start),
         })
-        .map(|pat| pat.name_location(at))
+    })
 }
 
 fn add_schema_field(field: &NewField, keys: &mut HashSet<String>) {
@@ -665,19 +740,21 @@ pub(crate) fn collect_key_uses(
     children: &[Child],
     arena: &Arena,
     table: &StringTable,
+    ruleset: &RuleSet,
     schema: &HashSet<String>,
     out: &mut UseCollector,
 ) {
     for child in children {
         let Child::Leaf(idx) = child else { continue };
         let leaf = &arena.leaves[*idx as usize];
-        out.add_key(leaf.key.normal, &leaf.pos, || {
-            table
-                .get_string(leaf.key.normal)
-                .filter(|key| !key.is_empty() && !is_schema_key(schema, key))
+        out.add_key(leaf.key.normal, &leaf.pos, &leaf.pos, || {
+            let raw = table.get_string(leaf.key.normal)?;
+            let (start, key) = pattern_text(ruleset, cwtools_parser::unquote(&raw));
+            (!key.is_empty() && !is_schema_key(schema, &key))
+                .then(|| (chars_before(&raw, start), key.into_owned()))
         });
         if let Value::Clause(ch) = &leaf.value {
-            collect_key_uses(ch, arena, table, schema, out);
+            collect_key_uses(ch, arena, table, ruleset, schema, out);
         }
     }
 }
@@ -696,13 +773,10 @@ mod tests {
     use cwtools_validation::Prepared;
     use cwtools_validation::position::FilePositionResolver;
 
-    use super::{
-        TypeRefKind, build_type_ref_keys, collect_type_ref_uses, mark_contextual_refs,
-        value_location,
-    };
+    use super::{TypeRefKind, collect_type_ref_uses, mark_contextual_refs};
     use crate::use_index::UseCollector;
     use crate::{
-        CollectedTypeInstances, InfoService, SourceLocation, TypeInstance, UseSite,
+        CollectedTypeInstances, FileCollector, InfoService, SourceLocation, TypeInstance, UseSite,
         collect_type_instances,
     };
 
@@ -716,8 +790,8 @@ mod tests {
         path: &str,
     ) -> Vec<TypeRef> {
         let mut uses = UseCollector::default();
-        let keys = build_type_ref_keys(rules);
-        collect_type_ref_uses(ast, table, &keys, rules, path, &mut uses);
+        let lookup = FileCollector::new(rules, Arc::default());
+        collect_type_ref_uses(&lookup, ast, table, rules, path, &mut uses);
         let mut found = Vec::new();
         for uses in uses.finish("a.txt").groups() {
             let kind = uses.kind.expect("a value has a type");
@@ -895,18 +969,19 @@ mod tests {
         } } }";
         let rules = ast_to_ruleset(&parse_string(schema, &table), &table);
         let ast = parse_string(source, &table);
-        let lines: Vec<u32> = super::type_ref_locations(
-            &ast,
-            &table,
-            &rules,
-            "common/national_focus/a.txt",
-            "idea",
-            "my_idea",
-        )
-        .iter()
-        .map(|(key, _)| key.line)
-        .collect();
-        assert_eq!(lines, [3, 4]);
+        let refs = type_refs(&ast, &table, &rules, "common/national_focus/a.txt");
+        let found: Vec<_> = refs
+            .iter()
+            .map(|(kind, name, key, _)| (kind.as_str(), name.as_str(), key.0))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("idea", "my_idea", 3),
+                ("idea", "my_idea", 4),
+                ("idea", "other", 4)
+            ]
+        );
     }
 
     #[test]
@@ -1058,6 +1133,35 @@ mod tests {
             }"#,
                 3,
             ),
+            (
+                "keys that are names",
+                "",
+                "events/a.txt",
+                r#"obj = {
+                metadata = { first = 1 set_ideas = { not_a_reference = 1 } }
+                immediate = {
+                    set_ideas = { first = 1 "second" = 1 popup = yes }
+                    wings = { third = { fourth = { amount = 1 } } }
+                    parts = { fifth = 1 }
+                }
+            }"#,
+                4,
+            ),
+            (
+                "keys that are names right below a definition",
+                "",
+                "techs/a.txt",
+                r#"technologies = {
+                obj = {
+                    first = { need = { second = 1 } }
+                    dependencies = { third = 1 }
+                    cost = 4
+                    country_event = { id = fourth }
+                }
+                other = { fifth = { size = 1 } }
+            }"#,
+                5,
+            ),
         ];
         for (case, options, path, source, count) in cases {
             let table = StringTable::new();
@@ -1067,6 +1171,13 @@ mod tests {
                     type[event] = {{ path = "events" name_field = id {options} }}
                     type[idea] = {{ path = "ideas" }}
                     type[planet] = {{ path = "planets" }}
+                    type[tech] = {{ path = "techs" skip_root_key = technologies }}
+                }}
+                tech = {{
+                    cost = int
+                    dependencies = {{ <tech> = int }}
+                    <planet.gas> = {{ size = int need = {{ <idea> = int }} }}
+                    alias_name[effect] = alias_match_left[effect]
                 }}
                 event = {{
                     id = scalar
@@ -1085,6 +1196,8 @@ mod tests {
                 alias[effect:add_all] = {{ subtype[a] = {{ <idea> }} }}
                 alias[effect:create] = {{ parts = {{ enum[slot] = <planet.gas> }} }}
                 alias[effect:random_events] = {{ int = <event.country> }}
+                alias[effect:set_ideas] = {{ <idea> = int popup = bool }}
+                alias[effect:wings] = {{ <planet> = {{ <idea> = {{ amount = int }} }} }}
                 enums = {{ enum[slot] = {{ front rear }} }}
                 alias[country_effect:send] = {{ id = <event.country> }}
                 alias[planet_effect:send] = {{ id = <planet.gas> }}
@@ -1107,6 +1220,28 @@ mod tests {
             };
             let resolver = FilePositionResolver::new(path, &prepared);
             let mut expected = Vec::new();
+            for leaf in &ast.arena.leaves {
+                let at = (leaf.pos.start.line, leaf.pos.start.col);
+                let context = resolver.rules_at_pos(&ast, &prepared, at.0, at.1, false);
+                let rules = context.map(|context| context.value_rules);
+                let raw = table.get_string(leaf.key.normal).expect("interned key");
+                let name = cwtools_parser::unquote(&raw);
+                // An effect or a field of that name.
+                if ["country_event", "cost", "dependencies"].contains(&name) {
+                    continue;
+                }
+                for (rule, _) in rules.iter().flatten() {
+                    if let Some(kind) = rule.key_type() {
+                        let start = at.1 + u16::from(name.len() != raw.len());
+                        expected.push((
+                            base_type_name(kind).to_string(),
+                            name.to_string(),
+                            at,
+                            (at.0, start),
+                        ));
+                    }
+                }
+            }
             let mut children: Vec<_> = ast.root_children.iter().rev().collect();
             while let Some(child) = children.pop() {
                 let (value, pos, value_pos) = match child {
@@ -1147,12 +1282,12 @@ mod tests {
                         && let NewField::TypeField(TypeType::Simple(kind)) = right
                         && kinds.insert(kind.clone())
                     {
-                        let value = value_location(value_pos, usize::from(name.len() != raw.len()));
+                        let start = value_pos.start.col + u16::from(name.len() != raw.len());
                         expected.push((
                             base_type_name(&kind).to_string(),
                             name.to_string(),
                             (pos.start.line, pos.start.col),
-                            (value.line, value.col),
+                            (value_pos.start.line, start),
                         ));
                     }
                 }
@@ -1339,6 +1474,159 @@ alias[effect:log] = scalar
         assert_eq!(uses(&service, "scripted_effect", "my_se"), []);
     }
 
+    /// `<building> = int` and `alias[trigger:<building>]` both take the key, and a name that
+    /// the rules spell out somewhere is no key for the alias.
+    #[test]
+    fn a_key_that_a_rule_and_an_alias_take_is_one_use() {
+        let table = StringTable::new();
+        let schema = r#"
+            types = {
+                type[building] = { path = "buildings" }
+                type[state] = { path = "states" }
+            }
+            building = { }
+            state = {
+                buildings = { <building> = int }
+                limit = { alias_name[trigger] = alias_match_left[trigger] }
+            }
+            alias[trigger:<building>] = int
+            alias[trigger:dam] = int
+        "#;
+        let rules = ast_to_ruleset(&parse_string(schema, &table), &table);
+        let mut service = InfoService::new();
+        for (path, source) in [
+            ("buildings/a.txt", "mill = { }\ndam = { }\n"),
+            (
+                "states/a.txt",
+                "a = {\nbuildings = { mill = 1 dam = 1 }\nlimit = { mill = 1 dam = 1 }\n}\n",
+            ),
+        ] {
+            service.index_file_with_path(path, &parse_string(source, &table), &table, &rules, path);
+        }
+        let used = |lines: &[u32]| {
+            lines
+                .iter()
+                .map(|line| ("states/a.txt".to_string(), *line))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(uses(&service, "building", "mill"), used(&[2, 3]));
+        assert_eq!(uses(&service, "building", "dam"), used(&[2]));
+        assert_eq!(service.file_reference_sites("states/a.txt").len(), 3);
+    }
+
+    /// The name behind a prefix is a use in a value and in a key, whatever scope or default
+    /// value stands around it. Names are the same in any spelling.
+    #[test]
+    fn a_name_behind_a_prefix_is_a_use_in_values_and_keys() {
+        let table = StringTable::new();
+        let schema = r#"
+            types = {
+                type[party] = { path = "parties" }
+                type[building] = { path = "buildings" }
+                type[project] = { path = "projects" }
+                type[action] = { path = "actions" }
+            }
+            party = { }
+            building = { }
+            project = { }
+            action = { alias_name[effect] = alias_match_left[effect] }
+            alias[effect:log] = scalar
+            alias[effect:sp:<project>] = { alias_name[effect] = alias_match_left[effect] }
+            alias[effect:value_field] = scalar
+            alias[effect:<building>_cost] = scalar
+            links = { sp = { from_data = yes prefix = sp: data_source = <project> } }
+            enums = { enum[modifier] = { <building>_cost speed } }
+            values = { value[variable] = { popularity@<party> modifier@enum[modifier] } }
+        "#;
+        let rules = ast_to_ruleset(&parse_string(schema, &table), &table);
+        let action = "act = {\n\
+            log = popularity@left\n\
+            log = \"ROOT.Popularity@LEFT?0\"\n\
+            popularity@left = 1\n\
+            var:popularity@Left^1 = 1\n\
+            my_popularity@left = 1\n\
+            log = left\n\
+            log = sp:laser\n\
+            SP:laser = { \"sp:LASER\" = { } }\n\
+            log = modifier@mill_cost\n\
+            ROOT.modifier@mill_cost = 1\n\
+            mill_cost = 1\n\
+            log = mill_cost\n\
+        }\n";
+        let ast = parse_string(action, &table);
+        let mut service = InfoService::new();
+        for (path, source) in [
+            ("parties/a.txt", "Left = { }\n"),
+            ("buildings/a.txt", "mill = { }\n"),
+            ("projects/a.txt", "laser = { }\n"),
+        ] {
+            service.index_file_with_path(path, &parse_string(source, &table), &table, &rules, path);
+        }
+        service.index_file_with_path("act.txt", &ast, &table, &rules, "actions/a.txt");
+        let mut current = service.current_uses(&rules);
+        current.add("act.txt", &ast, &table, &rules, "actions/a.txt");
+
+        let places = |sites: &mut dyn Iterator<Item = UseSite>| {
+            let mut places: Vec<_> = sites
+                .map(|site| (site.value.line, site.value.col))
+                .collect();
+            places.sort_unstable();
+            places
+        };
+        let party = vec![(2, 17), (3, 23), (4, 11), (5, 15)];
+        let project = vec![(8, 9), (9, 3), (9, 17)];
+        let building = vec![(10, 15), (11, 14), (12, 0)];
+        let mut by_name = Vec::new();
+        for (kind, name, expected) in [
+            ("party", "left", party),
+            ("project", "laser", project),
+            ("building", "mill", building),
+        ] {
+            assert_eq!(places(&mut service.uses_of(kind, name)), expected, "{kind}");
+            let open = &mut service.current_uses_of(&current, kind, name);
+            assert_eq!(places(open), expected, "{kind} as it is now");
+            by_name.extend(expected.into_iter().map(|place| (kind.to_string(), place)));
+        }
+        let mut by_file: Vec<_> = service
+            .file_reference_sites("act.txt")
+            .into_iter()
+            .map(|found| {
+                (
+                    found.type_name,
+                    (found.site.value.line, found.site.value.col),
+                )
+            })
+            .collect();
+        by_file.sort();
+        by_name.sort();
+        assert_eq!(by_file, by_name);
+
+        // The same names, found from the text of one place.
+        let collector = service.file_collector(&rules);
+        for (raw, is_key, expected) in [
+            ("popularity@left", false, Some(("party", "left", 11))),
+            (
+                "\"ROOT.Popularity@LEFT?0\"",
+                false,
+                Some(("party", "LEFT", 17)),
+            ),
+            ("SP:laser", true, Some(("project", "laser", 3))),
+            (
+                "ROOT.modifier@mill_cost",
+                false,
+                Some(("building", "mill", 14)),
+            ),
+            ("mill_cost", true, Some(("building", "mill", 0))),
+            ("mill_cost", false, None),
+            ("left", true, None),
+        ] {
+            let mut found = collector.names_in_text(&rules, raw, is_key);
+            let first = found.next().map(|it| (it.type_name, it.name, it.start));
+            assert_eq!(first, expected, "{raw}");
+            assert_eq!(found.next(), None, "{raw}");
+        }
+    }
+
     /// A key names an instance in any case, but the text around the name only in its
     /// own, and the same key can name an instance of two types.
     #[test]
@@ -1390,7 +1678,6 @@ alias[effect:log] = scalar
             .into_iter()
             .flat_map(|uri| service.file_reference_sites(uri))
             .map(|found| {
-                assert!(found.case_insensitive);
                 let (line, col) = (found.site.value.line, found.site.value.col);
                 let name = found.name.to_ascii_lowercase();
                 (found.type_name, name, found.site.file, line, col)

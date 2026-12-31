@@ -483,6 +483,15 @@ impl TypeIndex {
         origins
     }
 
+    /// The names that HOI4's `duplicate_archetypes` makes out of `name` and that nothing else
+    /// defines. They change or go with it.
+    pub fn copies_of(&self, type_name: &str, name: &str) -> Vec<String> {
+        self.derived
+            .copies_of(type_name, name, self.instances(base_type_name(type_name)))
+            .filter(|copy| !self.contains_declared(type_name, &copy.to_ascii_lowercase()))
+            .collect()
+    }
+
     /// Store every derived membership as a plain instance, for an index that
     /// is about to lose its derivation records (the base-game cache keeps only
     /// instances).

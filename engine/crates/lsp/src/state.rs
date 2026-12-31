@@ -617,22 +617,15 @@ pub(crate) struct DocumentStore {
 
 #[derive(Default)]
 struct OpenUseSiteIndex {
-    by_key: HashMap<(String, String), HashMap<String, Vec<OpenUseSite>>>,
+    by_key: HashMap<(String, String), HashMap<String, Vec<UseSite>>>,
     file_keys: HashMap<String, Vec<(String, String)>>,
     file_bytes: HashMap<String, usize>,
     capacity_bytes: usize,
 }
 
-#[derive(Clone)]
-struct OpenUseSite {
-    name: String,
-    case_insensitive: bool,
-    site: UseSite,
-}
-
 /// One file's use sites grouped by `(type, lowercased name)`, so each name is
 /// lowercased once and the key is moved into the index.
-type GroupedSites = HashMap<(String, String), Vec<OpenUseSite>>;
+type GroupedSites = HashMap<(String, String), Vec<UseSite>>;
 
 impl OpenUseSiteIndex {
     fn string_arc_bytes(len: usize) -> usize {
@@ -667,19 +660,9 @@ impl OpenUseSiteIndex {
 
     fn group(sites: Vec<IndexedUseSite>) -> GroupedSites {
         let mut grouped = GroupedSites::new();
-        for IndexedUseSite {
-            type_name,
-            name,
-            case_insensitive,
-            site,
-        } in sites
-        {
-            let key = (type_name, name.to_ascii_lowercase());
-            grouped.entry(key).or_default().push(OpenUseSite {
-                name,
-                case_insensitive,
-                site,
-            });
+        for found in sites {
+            let key = (found.type_name, found.name.to_ascii_lowercase());
+            grouped.entry(key).or_default().push(found.site);
         }
         grouped
     }
@@ -695,12 +678,8 @@ impl OpenUseSiteIndex {
                 .saturating_add(type_name.len())
                 .saturating_add(lower.capacity())
                 .saturating_add(lower.len())
-                .saturating_add(uri.len());
-            for site in group {
-                bytes = bytes
-                    .saturating_add(site.name.capacity())
-                    .saturating_add(Self::string_arc_bytes(uri.len()));
-            }
+                .saturating_add(uri.len())
+                .saturating_add(group.len() * Self::string_arc_bytes(uri.len()));
         }
         bytes
     }
@@ -712,11 +691,11 @@ impl OpenUseSiteIndex {
             .saturating_add(Self::hash_bytes::<String, Vec<(String, String)>>(4))
             .saturating_add(Self::hash_bytes::<
                 (String, String),
-                HashMap<String, Vec<OpenUseSite>>,
+                HashMap<String, Vec<UseSite>>,
             >(buckets))
-            .saturating_add(Self::hash_bytes::<String, Vec<OpenUseSite>>(buckets))
+            .saturating_add(Self::hash_bytes::<String, Vec<UseSite>>(buckets))
             .saturating_add(Self::vec_bytes::<(String, String)>(buckets))
-            .saturating_add(Self::vec_bytes::<OpenUseSite>(sites))
+            .saturating_add(Self::vec_bytes::<UseSite>(sites))
     }
 
     fn capacity_bound_for_sites(sites: &GroupedSites) -> usize {
@@ -765,18 +744,17 @@ impl OpenUseSiteIndex {
             ))
             .saturating_add(Self::hash_bytes::<
                 (String, String),
-                HashMap<String, Vec<OpenUseSite>>,
+                HashMap<String, Vec<UseSite>>,
             >(self.by_key.capacity()));
         if let Some(file_keys) = self.file_keys.get(uri) {
             bytes = bytes.saturating_add(Self::vec_bytes::<(String, String)>(file_keys.capacity()));
         }
         for key in keys {
             if let Some(files) = self.by_key.get(key) {
-                bytes = bytes.saturating_add(Self::hash_bytes::<String, Vec<OpenUseSite>>(
-                    files.capacity(),
-                ));
+                bytes = bytes
+                    .saturating_add(Self::hash_bytes::<String, Vec<UseSite>>(files.capacity()));
                 for sites in files.values() {
-                    bytes = bytes.saturating_add(Self::vec_bytes::<OpenUseSite>(sites.capacity()));
+                    bytes = bytes.saturating_add(Self::vec_bytes::<UseSite>(sites.capacity()));
                 }
             }
         }
@@ -858,8 +836,7 @@ impl OpenUseSiteIndex {
             .into_iter()
             .flat_map(HashMap::values)
             .flatten()
-            .filter(|site| site.case_insensitive || site.name == name)
-            .map(|site| site.site.clone())
+            .cloned()
             .collect()
     }
 }
@@ -1503,7 +1480,6 @@ mod semantic_line_index_tests {
         let site = IndexedUseSite {
             type_name: "focus".to_string(),
             name: "first".to_string(),
-            case_insensitive: false,
             site: UseSite {
                 file: Arc::from(uri),
                 key: location,

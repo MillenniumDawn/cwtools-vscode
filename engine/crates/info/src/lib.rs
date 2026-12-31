@@ -3,6 +3,7 @@
 
 // stripped to WHY-only — see git history for full docs
 use cwtools_parser::ast::{Arena, Child, ParsedFile, Value};
+use cwtools_parser::unquote;
 use cwtools_rules::rules_types::RuleSet;
 use cwtools_string_table::string_table::StringTable;
 use std::borrow::Cow;
@@ -19,12 +20,10 @@ mod use_index;
 pub use position::{
     PositionElement, ReferenceHint, element_at_position, leaf_at_position, position_is_on_key,
 };
-pub use references::{
-    IndexedUseSite, TypePatternAlias, UseSite, build_type_patterns, name_in_type_pattern,
-    outermost_block_type, type_ref_locations,
-};
+pub use references::{IndexedUseSite, NameInText, UseSite, outermost_block_type};
 use references::{
-    TypeRefRule, build_schema_keys, build_type_ref_keys, collect_key_uses, collect_type_ref_uses,
+    TypePatternAlias, TypeRefRule, build_schema_keys, build_type_patterns, build_type_ref_keys,
+    collect_key_uses, collect_type_ref_uses, names_in_text,
 };
 pub use use_index::FileUses;
 use use_index::{NameUses, UseCollector, UseIndex};
@@ -220,6 +219,20 @@ impl FileCollector {
         }
     }
 
+    /// What `raw`, a value or a key with its quotes, can name by a prefix in it, whatever the
+    /// rules take in its place: `sp:my_project`, `ROOT.party_popularity@communism`. For a key
+    /// that also is what an alias pattern takes, such as `<building>_max_level`.
+    pub fn names_in_text<'a>(
+        &'a self,
+        ruleset: &RuleSet,
+        raw: &'a str,
+        is_key: bool,
+    ) -> impl Iterator<Item = NameInText<'a>> {
+        let has_name = is_key || ruleset.prefixed_name(unquote(raw)).is_some();
+        let names = has_name.then(|| names_in_text(&self.type_patterns, ruleset, raw));
+        names.into_iter().flatten()
+    }
+
     fn collect_uses(
         &self,
         uri: &str,
@@ -229,22 +242,39 @@ impl FileCollector {
         logical_path: &str,
     ) -> FileUses {
         let mut uses = UseCollector::default();
-        collect_type_ref_uses(
-            ast,
-            table,
-            &self.type_ref_keys,
-            ruleset,
-            logical_path,
-            &mut uses,
-        );
+        collect_type_ref_uses(self, ast, table, ruleset, logical_path, &mut uses);
         collect_key_uses(
             &ast.root_children,
             &ast.arena,
             table,
+            ruleset,
             &self.schema_keys,
             &mut uses,
         );
         uses.finish(uri)
+    }
+}
+
+/// The names that files use as they are now, which the index may have in another state: the
+/// text of an open buffer changes before the index does.
+pub struct CurrentUses {
+    collector: Arc<FileCollector>,
+    uses: UseIndex,
+}
+
+impl CurrentUses {
+    pub fn add(
+        &mut self,
+        uri: &str,
+        ast: &ParsedFile,
+        table: &StringTable,
+        ruleset: &RuleSet,
+        logical_path: &str,
+    ) {
+        let uses = self
+            .collector
+            .collect_uses(uri, ast, table, ruleset, logical_path);
+        self.uses.add(&Arc::new(uses));
     }
 }
 
@@ -346,6 +376,15 @@ impl InfoService {
             self.file_collector(ruleset)
                 .collect(uri, ast, table, ruleset, logical_path, types);
         self.merge_current(collected, base_game);
+    }
+
+    /// Collects the uses in files as they are now, for
+    /// [`current_uses_of`](Self::current_uses_of).
+    pub fn current_uses(&self, ruleset: &RuleSet) -> CurrentUses {
+        CurrentUses {
+            collector: self.file_collector(ruleset),
+            uses: UseIndex::default(),
+        }
     }
 
     /// The collector for `ruleset`, built on first use and kept until
@@ -465,31 +504,51 @@ impl InfoService {
         hasher.finish()
     }
 
-    /// Where files use the instance `name` of `type_name`, without the places that
-    /// define it. Values come first, in the order the files were indexed, then keys.
+    /// Where files use the instance `name` of `type_name` in any spelling, without the
+    /// places that define it. Uses that the rules give the type come first, in the order the
+    /// files were indexed, then keys.
     pub fn uses_of<'a>(
         &'a self,
         type_name: &'a str,
         name: &'a str,
     ) -> impl Iterator<Item = UseSite> + 'a {
-        let values = self
-            .uses
+        self.uses_in(&self.uses, type_name, name)
+    }
+
+    /// [`uses_of`](Self::uses_of) in the files of `current` instead.
+    pub fn current_uses_of<'a>(
+        &'a self,
+        current: &'a CurrentUses,
+        type_name: &'a str,
+        name: &'a str,
+    ) -> impl Iterator<Item = UseSite> + 'a {
+        self.uses_in(&current.uses, type_name, name)
+    }
+
+    fn uses_in<'a>(
+        &'a self,
+        index: &'a UseIndex,
+        type_name: &'a str,
+        name: &'a str,
+    ) -> impl Iterator<Item = UseSite> + 'a {
+        let typed = index
             .named(name)
-            .filter(move |uses| uses.kind == Some(type_name) && uses.name == name)
+            .filter(move |uses| uses.kind == Some(type_name))
             .flat_map(NameUses::sites);
         let keys = self
             .type_index
             .contains(type_name, name)
-            .then(|| self.keys_naming(type_name, name))
+            .then(|| self.keys_naming(index, type_name, name))
             .into_iter()
             .flatten()
             .flat_map(move |(pattern, uses)| self.key_uses(pattern, name, uses));
-        values.chain(keys)
+        typed.chain(keys)
     }
 
-    /// The keys that name `name` in any case, if `type_name` has such an instance.
+    /// The keys that name `name`, if `type_name` has such an instance.
     fn keys_naming<'a>(
         &'a self,
+        index: &'a UseIndex,
         type_name: &'a str,
         name: &'a str,
     ) -> impl Iterator<Item = (&'a TypePatternAlias, NameUses<'a>)> {
@@ -497,7 +556,7 @@ impl InfoService {
             .iter()
             .filter(move |pattern| *pattern.type_name == *type_name)
             .flat_map(move |pattern| {
-                self.uses
+                index
                     .named(&pattern.key_for(name))
                     .filter(|uses| uses.kind.is_none() && pattern.name_in(uses.name).is_some())
                     .map(move |uses| (pattern, uses))
@@ -519,7 +578,7 @@ impl InfoService {
                     .is_instance_at(&pattern.type_name, file, name, key.line, key.col)
             })
             .map(|site| UseSite {
-                value: pattern.name_location(site.key),
+                value: pattern.name_location(site.value),
                 ..site
             })
     }
@@ -535,9 +594,11 @@ impl InfoService {
     pub fn take_key_name_changes(&self) -> bool {
         let changes = self.type_index.take_instance_name_changes();
         changes.iter().any(|(type_name, names)| {
-            names
-                .iter()
-                .any(|name| self.keys_naming(type_name, name).next().is_some())
+            names.iter().any(|name| {
+                self.keys_naming(&self.uses, type_name, name)
+                    .next()
+                    .is_some()
+            })
         })
     }
 
@@ -571,7 +632,6 @@ impl InfoService {
                 found.extend(uses.sites().map(|site| IndexedUseSite {
                     type_name: kind.to_string(),
                     name: uses.name.to_string(),
-                    case_insensitive: false,
                     site,
                 }));
                 continue;
@@ -586,7 +646,6 @@ impl InfoService {
                             .map(|site| IndexedUseSite {
                                 type_name: pattern.type_name.to_string(),
                                 name: name.to_string(),
-                                case_insensitive: true,
                                 site,
                             }),
                     );

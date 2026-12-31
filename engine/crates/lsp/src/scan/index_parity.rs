@@ -233,12 +233,8 @@ fn snapshot(info: &InfoService) -> Snapshot {
                 .iter()
                 .map(|site| {
                     format!(
-                        "use {} {} {}:{} {}",
-                        site.type_name,
-                        site.name,
-                        site.site.key.line,
-                        site.site.key.col,
-                        site.case_insensitive
+                        "use {} {} {}:{}",
+                        site.type_name, site.name, site.site.key.line, site.site.key.col
                     )
                 })
                 .collect(),
@@ -344,17 +340,13 @@ fn assert_collectors_ran(snapshot: &Snapshot, root: &std::path::Path) {
     );
     let decision = path_to_uri(&root.join("common/decisions/dec_00.txt"));
     let decision_file = section(snapshot, &format!("file:{decision}"));
-    assert!(
-        decision_file
-            .iter()
-            .any(|line| line.starts_with("use effect_def se_01 ")),
-        "a type reference is indexed: {decision_file:?}"
-    );
-    assert!(
-        decision_file
-            .iter()
-            .any(|line| line.starts_with("use effect_def se_01 ") && line.ends_with(" true")),
-        "an alias-key reference is classified: {decision_file:?}"
+    let uses = decision_file
+        .iter()
+        .filter(|line| line.starts_with("use effect_def se_01 "));
+    assert_eq!(
+        uses.count(),
+        2,
+        "a value and a key name the effect: {decision_file:?}"
     );
     let effect = path_to_uri(&root.join("common/scripted_effects/se_00.txt"));
     let effect_file = section(snapshot, &format!("file:{effect}"));

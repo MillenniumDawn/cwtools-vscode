@@ -191,7 +191,7 @@ type[idea_picture] = {
 ```
 
 `picture = <idea_picture>` then offers and accepts `egy_corrupt_army_idea` for
-the sprite `GFX_idea_egy_corrupt_army_idea`, and a rename keeps the prefix. An
+the sprite `GFX_idea_egy_corrupt_army_idea`, and a rename of one changes both. An
 older engine ignores the option and then finds no instance under the short
 name, so rules that use it report every value as unknown there.
 

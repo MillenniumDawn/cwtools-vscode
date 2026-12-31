@@ -536,7 +536,6 @@ mod tests {
         IndexedUseSite {
             type_name: "focus".to_string(),
             name: name.to_string(),
-            case_insensitive: false,
             site: UseSite {
                 file: Arc::from(uri),
                 key: SourceLocation {
@@ -761,7 +760,6 @@ mod tests {
         let first = IndexedUseSite {
             type_name: "focus".to_string(),
             name: "first".to_string(),
-            case_insensitive: false,
             site: UseSite {
                 file: Arc::from(uri),
                 key: SourceLocation {
@@ -786,13 +784,12 @@ mod tests {
         assert!(one_site_bytes > "old = { base = first }".len());
         let alias = IndexedUseSite {
             name: "FIRST".to_string(),
-            case_insensitive: true,
             ..first.clone()
         };
         assert!(store.replace_reference_sites(uri, 1, vec![first.clone(), alias.clone()]));
         assert!(store.retained_text_bytes > one_site_bytes);
         assert_eq!(store.reference_sites("focus", "first").len(), 2);
-        assert_eq!(store.reference_sites("focus", "FIRST").len(), 1);
+        assert_eq!(store.reference_sites("focus", "FIRST").len(), 2);
         assert!(store.replace_reference_sites(uri, 1, vec![first.clone()]));
         assert_eq!(store.retained_text_bytes, one_site_bytes);
         assert!(store.replace_reference_sites(uri, 1, vec![first.clone(), alias]));
@@ -811,7 +808,7 @@ mod tests {
         );
         assert_eq!(
             store.reference_sites("focus", "FIRST").len(),
-            1,
+            2,
             "the last accepted overlay remains available while the new version is parsed"
         );
         let second = IndexedUseSite {

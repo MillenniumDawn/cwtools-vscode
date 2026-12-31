@@ -305,11 +305,11 @@ impl Backend {
                 let value = unquote(value);
                 let (defs, copied_from) = {
                     let svc = self.state.info_service.read();
-                    let defs: Vec<_> = svc
-                        .type_index
-                        .instances_named(type_name, value)
+                    let named = svc.type_index.instances_named(type_name, value);
+                    let is_exact = named.iter().any(|(_, inst)| inst.name == value);
+                    let defs: Vec<_> = named
                         .into_iter()
-                        .filter(|(_, inst)| inst.name == value)
+                        .filter(|(_, inst)| !is_exact || inst.name == value)
                         .map(|(file_uri, inst)| (file_uri.to_string(), inst.location))
                         .collect();
                     let copied_from = if defs.is_empty() {

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use cwtools_info::{PositionElement, ReferenceHint};
+use cwtools_info::{FileCollector, NameInText, PositionElement, ReferenceHint};
 use cwtools_parser::ast::{Child, ParsedFile, SourcePos, Value};
 use cwtools_rules::rules_types::{
     NewField, NewRule, Options, RuleSet, RuleType, TypeType, ValueType,
@@ -11,6 +11,8 @@ use cwtools_validation::position::{LeafAtPos, RuleContext};
 pub(crate) struct CursorResolution {
     pub(crate) rctx: RuleContext,
     pub(crate) ruleset: Arc<RuleSet>,
+    /// How many characters of the key or value are in front of the cursor.
+    pub(crate) offset: usize,
 }
 
 /// The rule for the outermost block whose key is at `(line, col)`, where such blocks are
@@ -106,6 +108,51 @@ impl RuleCursorInfo {
         let quoted = line[start..].split('"').next()?;
         (quoted == cwtools_parser::unquote(value)).then_some(quoted)
     }
+}
+
+/// What the text at a position names by its rules: the key when the cursor is on it and
+/// something has that name, else the value, else the key.
+pub(crate) fn hint_from_rules(
+    leaf: &LeafAtPos,
+    rules: &[NewRule],
+    ruleset: &RuleSet,
+    type_index: &cwtools_info::TypeIndex,
+) -> ReferenceHint {
+    let known = |hint: &ReferenceHint| names_something(hint, ruleset, type_index);
+    let of_key = rules
+        .iter()
+        .map(|(rule, _)| hint_from_rule_left(rule, &leaf.key));
+    let of_value = rules
+        .iter()
+        .map(|(rule, _)| hint_from_rule_right(rule, &leaf.value, ruleset));
+    let key = (!leaf.key.is_empty()).then(|| first_known(of_key, known));
+    let key = key.flatten();
+    match key {
+        Some(key) if !leaf.in_value && known(&key) => key,
+        key => first_known(of_value, known)
+            .or(key)
+            .unwrap_or(ReferenceHint::Unknown),
+    }
+}
+
+/// The first of `hints`, unless it is a name that nothing has and another one is `known`: a
+/// subdoctrine takes both `enum[unit_category]` and `<unit>` as keys, and `remove_idea` both a
+/// variable and an idea.
+fn first_known(
+    mut hints: impl Iterator<Item = ReferenceHint>,
+    known: impl Fn(&ReferenceHint) -> bool,
+) -> Option<ReferenceHint> {
+    let first = hints.find(|hint| !matches!(hint, ReferenceHint::Unknown))?;
+    let is_name = matches!(
+        first,
+        ReferenceHint::TypeRef { .. }
+            | ReferenceHint::EnumRef { .. }
+            | ReferenceHint::Variable { .. }
+    );
+    if !is_name || known(&first) {
+        return Some(first);
+    }
+    hints.find(known).or(Some(first))
 }
 
 pub(crate) fn hint_from_rule_right(
@@ -235,22 +282,85 @@ fn field_to_hint(field: &NewField, value: &str, ruleset: &RuleSet) -> ReferenceH
     }
 }
 
-/// The instance `text` names after a link prefix: `sp:my_project` is the special
-/// project `my_project`, and `token:my_idea` whichever of the types with tokens
-/// has a `my_idea`.
-pub(crate) fn linked_type_ref(
-    text: &str,
+/// The instances that the text at a position can name by itself: behind a prefix, as in
+/// `sp:my_project` and `party_popularity@communism`, or in a key of a block that takes the
+/// keys of an alias as names, as a dynamic modifier takes `communism_drift`.
+fn names_in_leaf<'a>(
+    leaf: &'a LeafAtPos,
+    rules: &[NewRule],
+    collector: &'a FileCollector,
+    ruleset: &RuleSet,
+) -> impl Iterator<Item = NameInText<'a>> {
+    let takes_alias_keys = |(rule, _): &NewRule| {
+        let (RuleType::LeafRule { left, .. } | RuleType::NodeRule { left, .. }) = rule else {
+            return false;
+        };
+        matches!(left, NewField::AliasValueKeysField(_))
+    };
+    let (text, is_key) = if leaf.in_value {
+        (&leaf.value, false)
+    } else {
+        (&leaf.key, rules.iter().any(takes_alias_keys))
+    };
+    collector.names_in_text(ruleset, text, is_key)
+}
+
+/// The existing instance that the text at a position names by itself, as [`names_in_leaf`]
+/// tells, when the cursor is on that name, `offset` characters into the text. The whole word
+/// counts, and so does the `sp` of `sp:my_project`.
+pub(crate) fn named_hint(
+    leaf: &LeafAtPos,
+    rules: &[NewRule],
+    offset: usize,
+    collector: &FileCollector,
     ruleset: &RuleSet,
     type_index: &cwtools_info::TypeIndex,
 ) -> Option<ReferenceHint> {
-    let (name, types) = ruleset.linked_instance(cwtools_parser::unquote(text))?;
-    let type_name = types
-        .iter()
-        .find(|type_name| type_index.contains(type_name, name))?;
+    let text = if leaf.in_value {
+        &leaf.value
+    } else {
+        &leaf.key
+    };
+    let text: Vec<char> = text.chars().collect();
+    let is_word = |c: &&char| c.is_alphanumeric() || **c == '_';
+    let words_before = |end: usize| text[..end].iter().rev().take_while(is_word).count();
+    let found = names_in_leaf(leaf, rules, collector, ruleset).find(|found| {
+        let mut start = found.start - words_before(found.start);
+        if start > 0 && text[start - 1] == ':' {
+            start -= 1 + words_before(start - 1);
+        }
+        let end = found.start + text[found.start..].iter().take_while(is_word).count();
+        (start..=end).contains(&offset) && type_index.contains(found.type_name, found.name)
+    })?;
     Some(ReferenceHint::TypeRef {
-        type_name: type_name.clone(),
-        value: name.to_string(),
+        type_name: found.type_name.to_string(),
+        value: found.name.to_string(),
     })
+}
+
+/// Whether the text at a position refers to an instance of `type_name`, by the rules that
+/// take it or by itself.
+pub(crate) fn refers_to(
+    context: &RuleContext,
+    type_name: &str,
+    collector: &FileCollector,
+    ruleset: &RuleSet,
+) -> bool {
+    let Some(leaf) = &context.leaf else {
+        return false;
+    };
+    let by_rule = |(rule, _): &NewRule| {
+        let hint = if leaf.in_value {
+            hint_from_rule_right(rule, &leaf.value, ruleset)
+        } else {
+            hint_from_rule_left(rule, &leaf.key)
+        };
+        matches!(hint, ReferenceHint::TypeRef { type_name: found, .. }
+            if cwtools_info::base_type_name(&found) == type_name)
+    };
+    context.value_rules.iter().any(by_rule)
+        || names_in_leaf(leaf, &context.value_rules, collector, ruleset)
+            .any(|found| found.type_name == type_name)
 }
 
 /// The instance a value names where a rule takes it as a scope: `state = 698`
@@ -307,18 +417,32 @@ pub(crate) fn enum_has_value(
             .any(|e| e.key == name && e.values.iter().any(|v| v.eq_ignore_ascii_case(value)))
 }
 
-/// What a key names when a link takes it as data: `sp:my_project = { }` is a
-/// special project, `669 = { }` is state 669 through the prefixless `<state>`
-/// link, and `UKR = { }` is the country tag through the `enum[country_tags]` one.
+/// Whether `hint` is a name that the index or the rules know.
+pub(crate) fn names_something(
+    hint: &ReferenceHint,
+    ruleset: &RuleSet,
+    type_index: &cwtools_info::TypeIndex,
+) -> bool {
+    match hint {
+        ReferenceHint::TypeRef { type_name, value } => {
+            type_index.contains(type_name, cwtools_parser::unquote(value))
+        }
+        ReferenceHint::EnumRef { enum_name, value } => {
+            let value = cwtools_parser::unquote(value);
+            enum_has_value(ruleset, type_index, enum_name, value)
+        }
+        _ => false,
+    }
+}
+
+/// What a key names when a link without a prefix takes it as data: `669 = { }` is state 669
+/// through the `<state>` link, and `UKR = { }` is the country tag through the
+/// `enum[country_tags]` one.
 pub(crate) fn scope_link_key_hint(
     ruleset: &RuleSet,
     type_index: &cwtools_info::TypeIndex,
     key: &str,
 ) -> Option<ReferenceHint> {
-    let linked = linked_type_ref(key, ruleset, type_index);
-    if linked.is_some() {
-        return linked;
-    }
     ruleset
         .link_inputs
         .iter()

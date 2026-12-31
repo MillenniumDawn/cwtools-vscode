@@ -360,6 +360,10 @@ pub(crate) fn at_var_at_cursor(text: &str, line0: u32, col: u32) -> Option<(Stri
     if start == end || start == 0 || chars[start - 1] != '@' {
         return None;
     }
+    // `communism` in `party_popularity@communism` is no constant.
+    if start > 1 && is_ident_char(chars[start - 2]) {
+        return None;
+    }
     let name: String = std::iter::once('@')
         .chain(chars[start..end].iter().copied())
         .collect();
@@ -1138,6 +1142,7 @@ mod tests {
         assert_eq!(at_var_at_cursor(text, 0, 8), Some(("@foo".to_string(), 4)));
         assert_eq!(at_var_at_cursor("y = foo\n", 0, 5), None);
         assert_eq!(at_var_at_cursor("y = @\n", 0, 4), None);
+        assert_eq!(at_var_at_cursor("y = foo@bar\n", 0, 9), None);
     }
 
     #[test]

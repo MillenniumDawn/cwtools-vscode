@@ -491,7 +491,7 @@ fn test_graph_duplicate_names_collapse_to_one_node() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn graph_prepares_open_sites_once_and_sees_edits_on_the_next_request() {
-    use crate::navigation::GRAPH_PREPARATIONS;
+    use crate::navigation::READ_FILES;
     use cwtools_parser::parser::parse_string;
 
     const URI: &str = "file:///mod/common/national_focus/2.txt";
@@ -503,7 +503,7 @@ async fn graph_prepares_open_sites_once_and_sees_edits_on_the_next_request() {
     let ast = parse_string(text, &state.string_table.with_overlay());
     crate::testing::open_document(&graph.backend, URI, text);
     assert!(state.documents.lock().set_ast(URI, 1, Arc::new(ast)));
-    GRAPH_PREPARATIONS.set(0);
+    READ_FILES.set(0);
     AFTER_FIRST_LOOKUP.set(Some(|backend| {
         let text = "focus = { id = f_2 }";
         let ast = parse_string(text, &backend.state.string_table.with_overlay());
@@ -517,10 +517,10 @@ async fn graph_prepares_open_sites_once_and_sees_edits_on_the_next_request() {
     }));
     let first = graph.run().await;
     assert_eq!(first.as_array().unwrap().len(), 6);
-    assert_eq!(GRAPH_PREPARATIONS.get(), 1);
+    assert_eq!(READ_FILES.get(), 6, "each open file once");
     let second = graph.run().await;
     assert_eq!(second.as_array().unwrap().len(), 2);
-    assert_eq!(GRAPH_PREPARATIONS.get(), 2);
+    assert_eq!(READ_FILES.get(), 12);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -570,10 +570,9 @@ fn backend_graph_counts_only_closed_and_live_sites_under_the_cap() {
             .unwrap();
     }
     let rules = backend.state.rules.read().ruleset.clone().unwrap();
-    let prefix = backend.state.config.read().workspace_prefix.clone();
     let source = BackendGraphSource {
         backend,
-        open: backend.prepare_graph_sites(&rules, &prefix),
+        open: backend.open_uses(&rules, None),
     };
     let mut req = rooted("focus", "f_0");
     req.max_use_sites_per_node = 1;
@@ -620,7 +619,7 @@ fn backend_graph_source_bounds_high_fanout_before_graph_walk() {
 
     let source = BackendGraphSource {
         backend: &backend,
-        open: backend.prepare_graph_sites(&rules, &None),
+        open: backend.open_uses(&rules, None),
     };
     let bounded = source.use_sites("my_type", "my_instance", 3);
 
@@ -1330,7 +1329,7 @@ fn backend_graph_source_roots_on_the_first_case_insensitive_match() {
 
     let source = BackendGraphSource {
         backend: &backend,
-        open: backend.prepare_graph_sites(&rules, &None),
+        open: backend.open_uses(&rules, None),
     };
     let mut named: Vec<(String, String)> = source
         .instances_named("my_type", "mY_iNsTaNcE")

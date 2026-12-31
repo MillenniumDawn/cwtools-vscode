@@ -4,6 +4,7 @@
 * `cwtools validate --directory` uses `folders.cwt` and type paths to find scripts when pointed at a mod's subfolder, including nested siblings when a child happens to share the name of a game folder. (#2019)
 * The diagnostics guard shares report preparation between current and comparison runs. (#2030)
 * Navigation and workspace edits share document snapshot preparation. (#2029)
+* Rename, "Find all references" and the reference counts catch a name that stands as a key or inside a longer name: `set_technology = { my_tech = 1 }`, the units of a division template, `communism_drift`, `party_popularity@communism`, and other spellings such as `has_government = Communism`. A rename used to leave those places behind. Where names would be left without a definition, such as the copies that `duplicate_archetypes` makes, the rename stops and says why. (#2046)
 
 ### 4.2.3
 

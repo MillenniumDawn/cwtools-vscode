@@ -880,10 +880,10 @@ fn test_rename_does_not_edit_through_a_symlink() {
     );
 }
 
-/// The game makes `flame_chassis_1` from `tank_chassis_1`. A rename would change its uses
-/// and leave them without a definition, so both requests refuse and say why.
+/// The game makes `flame_chassis_1` from `tank_chassis_1`. A rename of either would leave the
+/// uses of `flame_chassis_1` without a definition, so the requests refuse and say why.
 #[test]
-fn test_rename_refuses_a_name_that_duplicate_archetypes_makes() {
+fn test_rename_refuses_names_that_duplicate_archetypes_makes_or_copies() {
     const RULES: &str = r#"
 types = {
     type[equipment] = {
@@ -896,12 +896,17 @@ types = {
 dec = { equipment = <equipment> }
 "#;
     let rel = "common/decisions/a.txt";
-    let text = "d = {\n    equipment = flame_chassis_1\n    equipment = tank_chassis_1\n}\n";
+    let text = "d = {\n    equipment = flame_chassis_1\n    equipment = tank_chassis_1\n    \
+                equipment = tank_chassis_2\n}\n";
     let mut server = TestServer::builder()
         .rules_file("r.cwt", RULES)
         .file(
             "common/units/equipment/a.txt",
-            "equipments = { tank_chassis = { } tank_chassis_1 = { archetype = tank_chassis } }\n\
+            "equipments = {\n\
+             tank_chassis = { }\n\
+             tank_chassis_1 = { archetype = tank_chassis }\n\
+             tank_chassis_2 = { archetype = tank_chassis }\n\
+             }\n\
              duplicate_archetypes = { flame_chassis = { archetype = tank_chassis } }\n",
         )
         .file(rel, text)
@@ -909,27 +914,33 @@ dec = { equipment = <equipment> }
     server.initialized();
     server.wait_for_scan_done();
     server.open_and_wait(rel, text);
-    let request = |line: u32| {
-        json!({
+    let mut answers = Vec::new();
+    for line in 1..=3 {
+        let params = json!({
             "textDocument": { "uri": server.uri(rel) },
             "position": { "line": line, "character": 20 },
             "newName": "new_chassis_1",
-        })
-    };
-    let (copy, declared) = (request(1), request(2));
-    let refused = ["textDocument/prepareRename", "textDocument/rename"]
-        .map(|method| server.call(method, copy.clone()));
-    let renamed = server.call("textDocument/rename", declared);
+        });
+        for method in ["textDocument/prepareRename", "textDocument/rename"] {
+            answers.push(server.call(method, params.clone()));
+        }
+    }
     server.stop();
 
-    for response in refused {
-        let message = response["error"]["message"].as_str().unwrap_or_default();
-        assert!(
-            message
-                .contains("'flame_chassis_1' for the duplicate_archetypes entry 'flame_chassis'"),
-            "{response}"
-        );
+    let refusals = [
+        "'flame_chassis_1' for the duplicate_archetypes entry 'flame_chassis'",
+        "'flame_chassis_1' out of 'tank_chassis_1', and 1 reference(s)",
+    ];
+    for (refusal, responses) in refusals.iter().zip(answers.chunks(2)) {
+        for response in responses {
+            let message = response["error"]["message"].as_str().unwrap_or_default();
+            assert!(message.contains(refusal), "{response}");
+        }
     }
+    let [prepared, renamed] = &answers[4..] else {
+        unreachable!("two answers a line")
+    };
+    assert_eq!(prepared["result"]["start"]["character"], 16, "{prepared}");
     let changes = renamed["result"]["changes"].as_object();
     assert_eq!(changes.map(|files| files.len()), Some(2), "{renamed}");
 }
@@ -1948,6 +1959,109 @@ fn test_a_prefixed_sprite_written_in_full_is_found_and_renamed() {
     );
 }
 
+/// A sprite whose name starts with `GFX_idea_` is an idea picture under the rest of the name.
+#[test]
+fn a_sprite_that_is_an_idea_picture_too_is_renamed_as_both() {
+    let rules = IDEA_PICTURE_RULES.replace(
+        "types = {",
+        "decision = { icon = <sprite> }\n\
+         types = {\n\
+         type[decision] = { path = \"game/common/decisions\" }\n\
+         type[sprite] = {\n\
+         path = \"game/interface\" skip_root_key = spriteTypes name_field = \"name\"\n\
+         }",
+    );
+    let files = [
+        (
+            "interface/ideas.gfx",
+            "spriteTypes = {\n\
+             \tspriteType = { name = \"GFX_idea_gold\" }\n\
+             \tspriteType = { name = GFX_idea_iron }\n\
+             }\n",
+        ),
+        ("common/ideas/i.txt", "my_idea = {\n\tpicture = gold\n}\n"),
+        (
+            "common/decisions/d.txt",
+            "first = {\n\ticon = GFX_idea_gold\n}\nsecond = {\n\ticon = GFX_idea_iron\n}\n",
+        ),
+    ];
+    let builder = feature_builder(&rules, &files, json!({}));
+    let mut server = feature_start(builder, &files, &[files[1].0, files[2].0]);
+    let mut ask = |method: &str, file: usize, (line, character): (u32, u32), extra: Value| {
+        let mut params = extra;
+        params["textDocument"] = json!({ "uri": server.uri(files[file].0) });
+        params["position"] = json!({ "line": line, "character": character });
+        server.call(method, params)
+    };
+    let (gold, gold_icon, iron_icon) = ((1, 12), (1, 10), (4, 10));
+
+    let from_idea = ask(
+        "textDocument/rename",
+        1,
+        gold,
+        json!({ "newName": "silver" }),
+    );
+    let from_icon = ask(
+        "textDocument/rename",
+        2,
+        gold_icon,
+        json!({ "newName": "GFX_idea_silver" }),
+    );
+    for renamed in [from_idea, from_icon] {
+        let rewritten = apply_rename_changes(&renamed["result"], &files);
+        // Where the whole name changes, its quotes go.
+        let bare = |text: &str| text.replace('"', "");
+        for (path, text) in &files {
+            let expected = bare(&text.replace("gold", "silver"));
+            assert_eq!(bare(&rewritten[*path]), expected, "{path}");
+        }
+    }
+
+    let refused = ask(
+        "textDocument/rename",
+        2,
+        gold_icon,
+        json!({ "newName": "GFX_silver" }),
+    );
+    let message = refused["error"]["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("the idea_picture 'gold' too") && message.contains("'GFX_idea_'"),
+        "{refused}"
+    );
+    // No idea has this one as its picture.
+    let renamed = ask(
+        "textDocument/rename",
+        2,
+        iron_icon,
+        json!({ "newName": "GFX_steel" }),
+    );
+    let rewritten = apply_rename_changes(&renamed["result"], &files);
+    for path in [files[0].0, files[2].0] {
+        assert!(rewritten[path].contains("= GFX_steel"), "{renamed}");
+    }
+
+    let context = json!({ "context": { "includeDeclaration": true } });
+    let found = ask("textDocument/references", 1, gold, context);
+    server.stop();
+    let mut starts: Vec<(&str, u64)> = found["result"]
+        .as_array()
+        .expect("references")
+        .iter()
+        .map(|place| {
+            let uri = place["uri"].as_str().unwrap();
+            let (path, _) = files.iter().find(|(path, _)| uri.ends_with(path)).unwrap();
+            let start = &place["range"]["start"]["character"];
+            (*path, start.as_u64().unwrap())
+        })
+        .collect();
+    starts.sort_unstable();
+    assert_eq!(
+        starts,
+        [(files[2].0, 8), (files[1].0, 11), (files[0].0, 1)],
+        "{found}"
+    );
+}
+
 const LISTED_AND_LINKED_RULES: &str = r#"
 types = {
     type[idea] = { path = "game/common/ideas" }
@@ -2138,8 +2252,18 @@ types = {
     type[scripted_trigger] = { path = "game/common/scripted_triggers" }
     type[decision_category] = { path = "game/common/decisions/categories" }
     type[decision] = { path = "game/common/decisions" path_strict = yes skip_root_key = any }
+    type[technology] = { path = "game/common/technologies" skip_root_key = technologies }
+    type[ideology] = { path = "game/common/ideologies" }
+    type[dynamic_modifier] = { path = "game/common/dynamic_modifiers" }
+    type[unit] = { path = "game/common/units" }
+    type[subdoctrine] = { path = "game/common/doctrines" }
 }
 links = { character = { output_scope = character from_data = yes data_source = <character> } }
+values = { value[variable] = { party_popularity@<ideology> modifier@enum[modifier_name] } }
+enums = {
+    enum[modifier_name] = { <ideology>_drift }
+    complex_enum[unit_category] = { path = "game/common/unit_tags" name = { enum_name } }
+}
 event = {
     id = scalar
     trigger = { alias_name[trigger] = alias_match_left[trigger] }
@@ -2151,7 +2275,23 @@ building = { }
 scripted_trigger = { alias_name[trigger] = alias_match_left[trigger] }
 decision_category = { }
 decision = { available = { alias_name[trigger] = alias_match_left[trigger] } }
+technology = {
+    dependencies = { <technology> = int }
+    <unit> = { attack = int }
+}
+ideology = { }
+dynamic_modifier = { alias_keys_field[modifier] = variable_field }
+unit = { need = { <unit> = int } }
+subdoctrine = {
+    enum[unit_category] = { attack = int }
+    <unit> = { attack = int }
+    rewards = { scalar = { <unit> = { attack = int } } }
+}
 alias[trigger:<scripted_trigger>] = bool
+alias[trigger:<ideology>] = <ideology>
+alias[trigger:<ideology>] = variable_field
+alias[trigger:has_government] = <ideology>
+alias[trigger:check_variable] = { variable_field = variable_field }
 alias[trigger:always] = bool
 alias[effect:country_event] = <event.country_event>
 alias[effect:country_event] = { id = <event.country_event> days = int }
@@ -2160,8 +2300,12 @@ alias[effect:any_event] = <event>
 alias[effect:add_trait] = <trait>
 alias[effect:unlock_category] = <decision_category>
 alias[effect:add_modifier] = { alias_name[modifier] = alias_match_left[modifier] }
+alias[effect:set_technology] = { <technology> = int popup = bool }
+alias[effect:set_variable] = { scalar = variable_field }
+alias[effect:swap_trait] = { remove = value[variable] remove = <trait> }
 alias[modifier:<building>_max_level] = int
 alias[modifier:repair_<building>_speed] = int
+alias[modifier:<ideology>_drift] = int
 alias[effect:scope_field] = { alias_name[effect] = alias_match_left[effect] }
 "#;
 
@@ -2244,6 +2388,15 @@ fn assert_every_use_is_found(marked: &[(&str, &str)]) {
             found.len() + 1 == uses.len() && missing.len() == 1,
             "references at {at}: {found:?}"
         );
+        let &(defined_in, defined_at, _) = missing[0];
+        if *missing[0] != (path, line, character) {
+            let leads_to = positions(&ask("textDocument/definition", json!({})));
+            assert!(
+                // An event starts above its `id`.
+                matches!(leads_to[..], [(to, start, _)] if to == defined_in && start <= defined_at),
+                "definition at {at}: {leads_to:?}"
+            );
+        }
     }
 }
 
@@ -2342,6 +2495,120 @@ fn a_decision_category_is_found_around_its_decisions() {
         (
             "events/a.txt",
             "country_event = { id = my.1 immediate = { unlock_category = |economy } }\n",
+        ),
+    ]);
+}
+
+#[test]
+fn names_used_as_a_key_are_found() {
+    assert_every_use_is_found(&[
+        (
+            "common/technologies/a.txt",
+            "technologies = {\n\
+             \t|radio = { tank = { attack = 1 } }\n\
+             \tradar = { dependencies = { |radio = 1 } }\n\
+             }\n",
+        ),
+        (
+            "events/a.txt",
+            "country_event = {\n\
+             \tid = my.1\n\
+             \timmediate = { set_technology = { radar = 1 |Radio = 1 popup = no } }\n\
+             }\n",
+        ),
+        ("common/units/a.txt", "tank = { }\nradio = { }\n"),
+    ]);
+    assert_every_use_is_found(&[
+        (
+            "common/units/a.txt",
+            "|tank = { }\ntank_two = { need = { |tank = 2 } }\n",
+        ),
+        ("common/unit_tags/a.txt", "armor = { }\n"),
+        (
+            "common/doctrines/a.txt",
+            "my_doctrine = {\n\
+             \tarmor = { attack = 1 }\n\
+             \t|tank = { attack = 1 }\n\
+             \trewards = { tank = { |tank = { attack = 1 } } }\n\
+             }\n",
+        ),
+        (
+            "common/technologies/a.txt",
+            "technologies = { radio = { |tank = { attack = 1 } } }\n",
+        ),
+    ]);
+}
+
+#[test]
+fn names_behind_a_prefix_and_in_modifiers_are_found() {
+    assert_every_use_is_found(&[
+        ("common/ideologies/a.txt", "|left = { }\nright = { }\n"),
+        (
+            "common/dynamic_modifiers/a.txt",
+            "my_modifier = { |left_drift = my_variable right_drift = 1 }\n",
+        ),
+        (
+            "events/a.txt",
+            "country_event = {\n\
+             \tid = my.1\n\
+             \ttrigger = {\n\
+             \t\thas_government = |Left |left = right |left < 0.5\n\
+             \t\tcheck_variable = { ROOT.party_popularity@|left > party_popularity@right }\n\
+             \t}\n\
+             \timmediate = {\n\
+             \t\tset_variable = { my_variable = party_popularity@|left }\n\
+             \t\tset_variable = { my_variable = modifier@|left_drift }\n\
+             \t\tadd_modifier = { |left_drift = 1 }\n\
+             \t}\n\
+             }\n",
+        ),
+    ]);
+}
+
+/// The text of an ideology has its name. The text is used where the whole name stands, the
+/// ideology also in a longer name.
+#[test]
+fn a_name_with_a_text_is_found_in_longer_names_too() {
+    let event = "country_event = { id = my.1 trigger = { has_government = left } }\n";
+    let files = [
+        (
+            "common/dynamic_modifiers/a.txt",
+            "my_modifier = { left_drift = 1 }\n",
+        ),
+        ("common/ideologies/a.txt", "left = { }\n"),
+        ("events/a.txt", event),
+        (
+            "localisation/a_l_english.yml",
+            "l_english:\n left:0 \"Left\"\n",
+        ),
+    ];
+    let found = feature_request_once(
+        EVENT_AND_TRIGGER_RULES,
+        &files,
+        &["events/a.txt"],
+        json!({}),
+        "events/a.txt",
+        "textDocument/references",
+        json!({
+            "position": { "line": 0, "character": event.find("left").unwrap() },
+            "context": { "includeDeclaration": true },
+        }),
+    );
+    let mut found = locations(&found);
+    found.sort_unstable();
+    assert_eq!(found.len(), files.len(), "{found:?}");
+    for ((uri, _), (path, _)) in found.iter().zip(files) {
+        assert!(uri.ends_with(path), "{path} in {found:?}");
+    }
+}
+
+#[test]
+fn a_name_that_could_also_be_a_variable_is_found() {
+    assert_every_use_is_found(&[
+        ("common/traits/a.txt", "|brave = { }\n"),
+        (
+            "events/a.txt",
+            "country_event = { id = my.1 immediate = { swap_trait = { remove = |brave } } }\n",
         ),
     ]);
 }

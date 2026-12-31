@@ -278,3 +278,22 @@ fn a_copied_name_leads_to_its_variant_and_the_entry_that_copies_it() {
         assert!(idx.copied_from("equipment", other).is_empty(), "{other}");
     }
 }
+
+#[test]
+fn a_name_leads_to_the_copies_that_the_game_makes_out_of_it() {
+    let (table, ruleset) = ruleset(CWT);
+    let idx = build_index(&ruleset, &table);
+    let copies = [
+        "medium_tank_artillery_chassis_1",
+        "Medium_Tank_AA_Chassis_1",
+    ];
+    for (name, copies) in [
+        ("medium_tank_chassis", &copies[..]),
+        ("Medium_Tank_Chassis_1", &copies),
+        ("medium_tank_aa_chassis", &copies[1..]),
+        ("medium_tank_aa_chassis_1", &[]),
+        ("corvette_hull_1", &[]),
+    ] {
+        assert_eq!(idx.copies_of("equipment", name), copies, "{name}");
+    }
+}

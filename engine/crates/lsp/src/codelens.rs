@@ -201,8 +201,8 @@ mod tests {
     use super::*;
     use crate::Backend;
     use crate::access::recorded_reads_under;
+    use crate::navigation::READ_FILES;
     use crate::navigation::test_rules::type_ref_ruleset;
-    use crate::navigation::{ast_leaf_visits, reset_ast_leaf_visits};
     use crate::paths::{path_to_uri, workspace_prefix_of};
     use crate::state::ParsedDoc;
     use crate::testing::test_backend;
@@ -431,7 +431,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn ordinary_open_reference_case_matching_matches_the_closed_index() {
+    async fn a_reference_in_another_spelling_counts_open_and_closed() {
         let fixture = fixture();
         let uri = "file:///events/case-mismatch.txt";
         let text = REFERENCE.replace("my_instance", "MY_INSTANCE");
@@ -462,7 +462,6 @@ mod tests {
             .file_reference_sites(uri);
         assert_eq!(indexed_sites.len(), 1);
         assert_eq!(indexed_sites[0].name, "MY_INSTANCE");
-        assert!(!indexed_sites[0].case_insensitive);
         fixture
             .backend
             .state
@@ -475,7 +474,7 @@ mod tests {
             .backend
             .indexed_code_lens_use_sites("my_type", "my_instance");
         assert_eq!(open_indexed.len(), open_legacy.len());
-        assert!(open_indexed.iter().all(|site| site.file.as_ref() != uri));
+        assert!(open_indexed.iter().any(|site| site.file.as_ref() == uri));
 
         fixture.backend.state.documents.lock().remove(uri);
         let closed_legacy = fixture.backend.collect_use_sites("my_type", "my_instance");
@@ -483,7 +482,7 @@ mod tests {
             .backend
             .indexed_code_lens_use_sites("my_type", "my_instance");
         assert_eq!(closed_indexed.len(), closed_legacy.len());
-        assert!(closed_indexed.iter().all(|site| site.file.as_ref() != uri));
+        assert!(closed_indexed.iter().any(|site| site.file.as_ref() == uri));
     }
 
     #[tokio::test]
@@ -1126,7 +1125,7 @@ mod tests {
             "open reference overlay entry"
         );
 
-        reset_ast_leaf_visits();
+        READ_FILES.set(0);
         let (title, locations) = resolve(&fixture).await;
         assert_eq!(title, "2 references");
         assert_eq!(locations.len(), 2);
@@ -1138,11 +1137,7 @@ mod tests {
             1,
             "indexed references from an open document must be included"
         );
-        assert_eq!(
-            ast_leaf_visits(),
-            0,
-            "resolving one lens must not visit leaves in any open AST"
-        );
+        assert_eq!(READ_FILES.get(), 0, "resolving one lens reads no open file");
     }
 
     #[test]
