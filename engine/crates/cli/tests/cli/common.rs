@@ -1,4 +1,5 @@
 use assert_cmd::Command;
+use cwtools_info::vanilla_cache::{self, VanillaCacheData};
 use cwtools_test_support::scratch_home_env;
 pub(crate) use cwtools_test_support::write_tree;
 use std::path::{Path, PathBuf};
@@ -27,6 +28,12 @@ pub(crate) fn fixtures_dir() -> PathBuf {
 /// The text of the fixture at `rel`, to hand to [`write_tree`].
 pub(crate) fn fixture_text(rel: &str) -> String {
     std::fs::read_to_string(fixtures_dir().join(rel)).unwrap()
+}
+
+/// The fingerprint of the base-game cache at `path`, and every name in it.
+pub(crate) fn cached_names(path: &Path) -> (String, VanillaCacheData) {
+    let (_, fingerprint, base_game) = vanilla_cache::load(path).unwrap();
+    (fingerprint, base_game.visible(|_| false))
 }
 
 /// Variables git exports to a hook. The pre-push hook runs `cargo test

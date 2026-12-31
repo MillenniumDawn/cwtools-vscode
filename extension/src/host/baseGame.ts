@@ -1,6 +1,6 @@
 import * as os from "os";
 import * as path from "path";
-import { readFile, readdir } from "fs/promises";
+import { access, readFile, readdir } from "fs/promises";
 import type { GameDef } from "./games";
 
 // Steam writes each library as a quoted `"path"` line with `\\` and `\"` escapes.
@@ -49,4 +49,12 @@ export async function findVanillaInstallations(
 		}
 	}
 	return [...found];
+}
+
+// Whether `folder` is the game's own, and not one inside or around it.
+export async function holdsGame(folder: string, game: GameDef): Promise<boolean> {
+	return access(path.join(folder, game.contentHint)).then(
+		() => true,
+		() => false,
+	);
 }

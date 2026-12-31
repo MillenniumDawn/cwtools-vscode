@@ -16,6 +16,10 @@ pub(crate) static UI: &[(&str, &str)] = &[
         "command.cachesClearedWithErrors",
         "已清除缓存（{} 个文件），有 {} 个错误；{}。失败：{}",
     ),
+    (
+        "command.noBaseGame",
+        "没有设置或找到可用的基础游戏文件夹，因此没有重建任何内容。请用“选择基础游戏安装位置”进行设置。",
+    ),
     ("command.noRulesDirectory", "未配置规则目录，无需重新加载。"),
     ("command.noRulesLoaded", "未从 {} 加载任何规则；{}。"),
     ("command.reindexCancelled", "重新索引已取消。"),
@@ -27,6 +31,10 @@ pub(crate) static UI: &[(&str, &str)] = &[
     ("hover.requiredScopes", "所需作用域"),
     ("hover.resolvesTo", "解析为"),
     ("hover.scope", "作用域"),
+    (
+        "notice.wrongBaseGameFolder",
+        "CWTools：{} 中没有游戏文件。请将 {} 设为游戏本身的文件夹，即包含 `common` 的文件夹。",
+    ),
     ("progress.cancelled", "已取消。"),
     ("progress.discover", "正在扫描工作区…"),
     ("progress.localisation", "正在构建本地化索引…"),

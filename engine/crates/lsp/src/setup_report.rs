@@ -3,12 +3,13 @@ use std::sync::atomic::Ordering;
 
 use serde_json::{Map, Value, json};
 
+use cwtools_driver::replacement_aware_vanilla_fingerprint;
+use cwtools_file_manager::file_manager::LayerShadow;
 use cwtools_info::vanilla_cache::{self, CacheStatus};
 use cwtools_rules::rules_types::RuleSet;
 
 use crate::Backend;
 use crate::paths::discover_vanilla_dir;
-use crate::scan::vanilla_fingerprint;
 
 fn path_strings(paths: &[PathBuf]) -> Vec<String> {
     paths.iter().map(|p| p.display().to_string()).collect()
@@ -63,9 +64,7 @@ impl Backend {
                 }),
                 cfg.vanilla_dir.clone(),
                 cfg.rules_dir.clone(),
-                cfg.workspace_roots.first().map(|primary| {
-                    cwtools_driver::vanilla_replacement_shadow(primary, &cfg.parent_roots)
-                }),
+                cfg.replacement_shadow(),
             )
         };
         let ruleset = self.state.rules.read().ruleset.clone();
@@ -75,8 +74,7 @@ impl Backend {
             "loaded": ruleset.is_some(),
             "types": ruleset.as_ref().map_or(0, |r| r.types.len()),
         });
-        let vanilla =
-            self.vanilla_report(&language, vanilla_dir, ruleset.as_deref(), shadow.as_ref());
+        let vanilla = self.vanilla_report(&language, vanilla_dir, ruleset.as_deref(), &shadow);
 
         let index = {
             let info = self.state.info_service.read();
@@ -125,7 +123,7 @@ impl Backend {
         language: &str,
         configured: Option<PathBuf>,
         ruleset: Option<&RuleSet>,
-        shadow: Option<&cwtools_file_manager::file_manager::LayerShadow>,
+        shadow: &LayerShadow,
     ) -> Value {
         let dir = configured.or_else(|| discover_vanilla_dir(language));
         let dir_exists = dir.as_deref().is_some_and(Path::is_dir);
@@ -134,7 +132,7 @@ impl Backend {
             (Some(_), _) if !dir_exists => unavailable("the base-game directory does not exist"),
             (_, None) => unavailable("no rules are loaded, so the cache fingerprint is unknown"),
             (Some(dir), Some(ruleset)) => {
-                let fingerprint = vanilla_fingerprint(dir, ruleset, shadow);
+                let fingerprint = replacement_aware_vanilla_fingerprint(dir, ruleset, shadow);
                 match self.vanilla_cache_path(language, &fingerprint) {
                     None => unavailable("no cache directory is available"),
                     Some(path) => Value::Object(cache_report(
@@ -157,8 +155,6 @@ impl Backend {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    use cwtools_info::vanilla_cache::VanillaCacheAux;
 
     use crate::testing::test_backend;
 
@@ -184,21 +180,15 @@ mod tests {
     }
 
     fn expected_cache_path(backend: &crate::Backend, tmp: &tempfile::TempDir) -> PathBuf {
-        let fingerprint = vanilla_fingerprint(&tmp.path().join("install"), &RuleSet::new(), None);
+        let install = tmp.path().join("install");
+        let fingerprint = vanilla_cache::combined_fingerprint(&install, &RuleSet::new());
         backend
             .vanilla_cache_path("hoi4", &fingerprint)
             .expect("configured cache directory")
     }
 
     fn write_cache(path: &Path, fingerprint: &str) {
-        vanilla_cache::save_per_type(
-            &std::collections::HashMap::new(),
-            "hoi4",
-            fingerprint,
-            path,
-            VanillaCacheAux::default(),
-        )
-        .unwrap();
+        vanilla_cache::save(&Default::default(), "hoi4", fingerprint, path).unwrap();
     }
 
     #[test]

@@ -58,13 +58,10 @@ pub(crate) fn purge_caches(cache_dir: &Path) -> (usize, Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
 
     fn write_vanilla_cache(dir: &Path, fingerprint: &str) -> std::path::PathBuf {
         let path = dir.join(vanilla_cache::cache_file_name("hoi4", fingerprint));
-        let empty = HashMap::new();
-        vanilla_cache::save_per_type(&empty, "hoi4", fingerprint, &path, Default::default())
-            .unwrap();
+        vanilla_cache::save(&Default::default(), "hoi4", fingerprint, &path).unwrap();
         path
     }
 

@@ -7,9 +7,8 @@ use std::collections::{HashMap, HashSet};
 use crate::dynamic_values;
 use crate::variables::named_variable;
 use crate::{
-    DefinedVariable, DerivedNames, DuplicateArchetype, FileSymbols, NormalizedPath, SourceLocation,
-    TypeIndex, TypeInstance, VariableWrite, check_path_dir_norm, get_string_or_empty,
-    leaf_value_string,
+    DefinedVariable, DerivedNames, DuplicateArchetype, NormalizedPath, SourceLocation,
+    TypeInstance, VariableWrite, check_path_dir_norm, get_string_or_empty, leaf_value_string,
 };
 
 pub fn skip_root_key_matches(srk: &SkipRootKey, key: &str) -> bool {
@@ -694,53 +693,10 @@ fn walk_variables_and_value_sets(
     }
 }
 
-pub fn index_discovered_files(
-    files: impl IntoIterator<Item = cwtools_file_manager::file_manager::ParsedFile>,
-    ruleset: &RuleSet,
-    table: &StringTable,
-    var_effects: Option<&HashSet<String>>,
-    subtype_collector: Option<SubtypeCollector>,
-) -> TypeIndex {
-    use rayon::prelude::*;
-
-    let files: Vec<cwtools_file_manager::file_manager::ParsedFile> = files.into_iter().collect();
-
-    let per_file: Vec<(String, FileSymbols)> = files
-        .into_par_iter()
-        .map(|file| {
-            let path = cwtools_file_manager::path_identity(&file.path).into_owned();
-            // Workspace-scan files, always parsed on the base table.
-            let pf = ParsedFile::new(file.arena, file.root_children, vec![]);
-            let types = match subtype_collector {
-                Some(hook) => collect_type_instances_with_subtypes(
-                    ruleset,
-                    &pf,
-                    &file.logical_path,
-                    table,
-                    hook,
-                ),
-                None => CollectedTypeInstances {
-                    instances: collect_type_instances(ruleset, &pf, &file.logical_path, table),
-                    ..CollectedTypeInstances::default()
-                },
-            };
-            let symbols =
-                FileSymbols::collect(ruleset, &pf, &file.logical_path, table, var_effects, types);
-            (path, symbols)
-        })
-        .collect();
-
-    let mut index = TypeIndex::new();
-    for (path, symbols) in per_file {
-        index.merge_file_symbols(&path, symbols, false);
-    }
-    index.materialize_derived();
-    index
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::TypeIndex;
     use cwtools_parser::parser::parse_string;
     use cwtools_rules::rules_types::PathOptions;
 
@@ -847,71 +803,6 @@ mod tests {
 
         let result = collect_type_instances(&rs, &parsed, "common/things/00_things.txt", &table);
         assert_eq!(names(&result, "thing"), vec!["MY_thing", "NOPE_thing"]);
-    }
-
-    #[cfg(unix)]
-    #[cfg_attr(
-        target_os = "macos",
-        ignore = "macOS rejects non-UTF-8 filenames with EILSEQ"
-    )]
-    #[test]
-    fn non_utf8_paths_keep_distinct_file_index_entries() {
-        use std::os::unix::ffi::OsStringExt;
-
-        let root = tempfile::tempdir().unwrap();
-        let first_path = root
-            .path()
-            .join(std::ffi::OsString::from_vec(b"same\x80.txt".to_vec()));
-        let second_path = root
-            .path()
-            .join(std::ffi::OsString::from_vec(b"same\x81.txt".to_vec()));
-        assert_ne!(first_path, second_path);
-        assert_eq!(
-            first_path.file_name().unwrap().to_string_lossy(),
-            second_path.file_name().unwrap().to_string_lossy(),
-            "the fixture paths must collide under lossy display",
-        );
-        std::fs::write(&first_path, "first = { }").unwrap();
-        std::fs::write(&second_path, "second = { }").unwrap();
-
-        let table = StringTable::new();
-        let first = parse_string("first = { }", &table);
-        let second = parse_string("second = { }", &table);
-        let files = [
-            cwtools_file_manager::file_manager::ParsedFile {
-                path: first_path.clone(),
-                logical_path: "common/things/first.txt".into(),
-                arena: first.arena,
-                root_children: first.root_children,
-                errors: first.errors,
-            },
-            cwtools_file_manager::file_manager::ParsedFile {
-                path: second_path.clone(),
-                logical_path: "common/things/second.txt".into(),
-                arena: second.arena,
-                root_children: second.root_children,
-                errors: second.errors,
-            },
-        ];
-        let mut ruleset = ruleset_with(type_def("thing", "common/things"));
-        ruleset.reindex();
-        let index = index_discovered_files(files, &ruleset, &table, None, None);
-
-        let first_key = cwtools_file_manager::path_identity(&first_path);
-        let second_key = cwtools_file_manager::path_identity(&second_path);
-        assert_ne!(first_key, second_key);
-        let first_names: Vec<_> = index
-            .instances_in_file(&first_key)
-            .into_iter()
-            .map(|(_, instance)| instance.name.as_str())
-            .collect();
-        let second_names: Vec<_> = index
-            .instances_in_file(&second_key)
-            .into_iter()
-            .map(|(_, instance)| instance.name.as_str())
-            .collect();
-        assert_eq!(first_names, ["first"]);
-        assert_eq!(second_names, ["second"]);
     }
 
     // An instance's location spans its whole definition: the start is the key, the end

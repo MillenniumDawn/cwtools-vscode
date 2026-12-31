@@ -1,4 +1,4 @@
-use crate::common::{cwtools, write_tree};
+use crate::common::{cached_names, cwtools, write_tree};
 use predicates::prelude::*;
 
 fn parent_file_reference_workspace() -> tempfile::TempDir {
@@ -17,7 +17,7 @@ types = { type[spriteType] = { path = "gfx" } }
         ("parent/gfx/parent_icon.dds", ""),
     ]);
     std::fs::create_dir_all(tmp.path().join("other-parent")).unwrap();
-    std::fs::create_dir_all(tmp.path().join("vanilla")).unwrap();
+    std::fs::create_dir_all(tmp.path().join("vanilla/common")).unwrap();
     tmp
 }
 
@@ -308,6 +308,7 @@ fn parent_replace_path_is_applied_to_explicit_vanilla_cache_with_or_without_inst
             "vanilla/localisation/hidden_l_english.yml",
             "l_english:\n hidden_key:0 \"Hidden\"\n",
         ),
+        ("vanilla/common/things/x.txt", "thing = { }\n"),
         ("mod/script.txt", "anyway_valid = { }\n"),
         (
             "rules/things.cwt",
@@ -334,7 +335,7 @@ fn parent_replace_path_is_applied_to_explicit_vanilla_cache_with_or_without_inst
         ])
         .assert()
         .success();
-    let (_, initial_fingerprint, initial) = cwtools_info::vanilla_cache::load(&cache).unwrap();
+    let (initial_fingerprint, initial) = cached_names(&cache);
     assert!(!initial_fingerprint.contains("|rp:"));
     assert!(
         initial
@@ -363,7 +364,7 @@ fn parent_replace_path_is_applied_to_explicit_vanilla_cache_with_or_without_inst
         .assert()
         .failure()
         .stdout(predicate::str::contains("CW100"));
-    let (_, filtered_fingerprint, filtered) = cwtools_info::vanilla_cache::load(&cache).unwrap();
+    let (filtered_fingerprint, filtered) = cached_names(&cache);
     assert!(filtered_fingerprint.contains("|rp:"));
     assert!(
         !filtered

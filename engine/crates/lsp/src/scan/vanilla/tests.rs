@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use cwtools_info::vanilla_cache::{VanillaCacheAux, VanillaCacheData};
-use cwtools_info::{SourceLocation, TypeInstance};
+use cwtools_info::{BaseGameFile, SourceLocation, TypeInstance};
 
 use crate::paths::path_to_uri;
 use crate::testing::test_backend;
@@ -83,7 +83,6 @@ async fn replacement_view_vanilla_cache_is_written_reused_and_scoped() {
     let (_, _, cached) = cwtools_info::vanilla_cache::load(&cache_path).unwrap();
     assert!(
         !cached
-            .aux
             .file_paths
             .iter()
             .any(|path| path.ends_with("common/things/replaced.dds"))
@@ -91,7 +90,6 @@ async fn replacement_view_vanilla_cache_is_written_reused_and_scoped() {
     let nested_path = "common/things/nested/kept.dds";
     assert!(
         cached
-            .aux
             .file_paths
             .iter()
             .any(|path| path.ends_with(nested_path))
@@ -619,11 +617,13 @@ fn overlapping_stages_keep_shape_and_dynamic_values_with_their_payload() {
     };
     let first = payload("first");
     let second = payload("second");
+    let shadow = LayerShadow::default();
     let gate = crate::state::HoldGate::new(crate::state::HoldPoint::VanillaStageAfterPayload);
     *backend.state.hold_gate.lock() = Some(gate.clone());
     std::thread::scope(|scope| {
-        let staging_first =
-            scope.spawn(|| backend.stage_vanilla_payload_transaction(first, Some("first_shape")));
+        let staging_first = scope.spawn(|| {
+            backend.stage_vanilla_payload_transaction(first, Some("first_shape"), &shadow)
+        });
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while !gate.has_arrived() && std::time::Instant::now() < deadline {
             std::thread::yield_now();
@@ -631,8 +631,9 @@ fn overlapping_stages_keep_shape_and_dynamic_values_with_their_payload() {
         let arrived = gate.has_arrived();
         // Parked after the payload is in place: the fence must still be held.
         let fenced = arrived && backend.state.vanilla_state.try_lock().is_none();
-        let staging_second =
-            scope.spawn(|| backend.stage_vanilla_payload_under(second, "second_shape"));
+        let staging_second = scope.spawn(|| {
+            backend.stage_vanilla_payload_transaction(second, Some("second_shape"), &shadow)
+        });
         // Always release the first stage before joining, even on an assertion failure.
         gate.release();
         staging_first.join().unwrap();
@@ -997,21 +998,25 @@ fn merge_suppresses_vanilla_replaced_by_primary_and_parent_mods() {
         primary_loc_key: None,
         required_loc_keys: Vec::new(),
     };
-    let mut data = vanilla_data(Vec::new());
-    data.aux.file_paths = vec![
-        "common/scripted_effects/primary/replaced.dds".to_string(),
-        "common/scripted_effects/primary/assets/kept.dds".to_string(),
-        "common/scripted_effects/parent_extra/assets/kept.dds".to_string(),
-    ];
-    let mut vanilla_instances = Vec::new();
+    let mut base_game = BaseGameFiles {
+        file_paths: vec![
+            "common/scripted_effects/primary/replaced.dds".to_string(),
+            "common/scripted_effects/primary/assets/kept.dds".to_string(),
+            "common/scripted_effects/parent_extra/assets/kept.dds".to_string(),
+        ],
+        ..BaseGameFiles::default()
+    };
     for (relative, name) in entries {
         let path = vanilla_root.join(relative);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, "").unwrap();
-        vanilla_instances.push((Arc::from(path.to_string_lossy().as_ref()), instance(name)));
+        base_game.files.push(BaseGameFile {
+            source: path.to_string_lossy().into_owned(),
+            game_path: relative.to_string(),
+            instances: vec![("scripted_effect".to_string(), vec![instance(name)])],
+            ..BaseGameFile::default()
+        });
     }
-    data.per_type
-        .insert("scripted_effect".to_string(), vanilla_instances);
     {
         let mut config = backend.state.config.write();
         config.workspace_roots = vec![primary.clone()];
@@ -1031,7 +1036,9 @@ fn merge_suppresses_vanilla_replaced_by_primary_and_parent_mods() {
         config.refresh_roots();
     }
 
-    backend.stage_vanilla_payload(data);
+    let shadow = cwtools_driver::base_game_shadow(&primary, &[parent], []);
+    backend.state.vanilla_state.lock().shadow = Arc::new(shadow);
+    backend.stage_base_game(base_game, None);
     backend.merge_pending_vanilla_index().unwrap();
 
     let info = backend.state.info_service.read();
@@ -1076,18 +1083,12 @@ replace_path = "gfx/replaced"
     std::fs::write(&kept_loc, "l_english:\n kept_key:0 \"Kept\"\n").unwrap();
     std::fs::write(hidden_asset, b"").unwrap();
     std::fs::write(kept_asset, b"").unwrap();
+    std::fs::create_dir_all(vanilla_root.join("common")).unwrap();
 
     let shadow = cwtools_driver::vanilla_replacement_shadow(&primary, &[]);
     let table = cwtools_string_table::string_table::StringTable::new();
-    let (_per_type, aux) = index_vanilla_dir_with_shadow(
-        &vanilla_root,
-        &RuleSet::new(),
-        &table,
-        None,
-        "hoi4",
-        Some(&shadow),
-    )
-    .unwrap();
+    let base_game = index_base_game(&vanilla_root, &RuleSet::new(), &table, None, &shadow).unwrap();
+    let aux = base_game.visible(|_| false).aux;
 
     assert!(
         aux.file_paths

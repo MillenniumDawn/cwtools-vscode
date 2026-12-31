@@ -424,50 +424,16 @@ impl Backend {
                 .log_message(MessageType::INFO, format!("init options: {:?}", opts))
                 .await;
 
-            if let Some(vc) = opts.get("vanillaCache").and_then(|v| v.as_str()) {
-                match cwtools_info::vanilla_cache::load(std::path::Path::new(vc)) {
-                    Ok((game, _fingerprint, data)) => {
-                        let total = self.stage_vanilla_payload(data);
-                        self.client
-                            .log_message(
-                                MessageType::INFO,
-                                format!(
-                                    "Loaded {} base-game instances from vanilla cache {} (game {})",
-                                    total, vc, game
-                                ),
-                            )
-                            .await;
-                    }
-                    Err(e) => {
-                        self.client
-                            .log_message(
-                                MessageType::WARNING,
-                                format!("Could not load vanilla cache {}: {}", vc, e),
-                            )
-                            .await;
-                    }
-                }
-            }
-
-            if let Some(vd) = opts.get("vanilla").and_then(|v| v.as_str()) {
-                let p = std::path::PathBuf::from(vd);
-                if p.is_dir() {
-                    {
-                        let mut cfg = self.state.config.write();
-                        cfg.vanilla_dir = Some(p);
-                        cfg.refresh_roots();
-                    }
-                    self.client
-                        .log_message(MessageType::INFO, format!("Base-game dir set: {}", vd))
-                        .await;
-                } else {
-                    self.client
-                        .log_message(
-                            MessageType::WARNING,
-                            format!("`vanilla` dir does not exist: {}", vd),
-                        )
-                        .await;
-                }
+            // The first scan loads them, once it knows which files the mod replaces.
+            let path_of = |name| {
+                let path = opts.get(name)?.as_str().filter(|path| !path.is_empty())?;
+                Some(std::path::PathBuf::from(path))
+            };
+            {
+                let mut cfg = self.state.config.write();
+                cfg.vanilla_cache = path_of("vanillaCache");
+                cfg.vanilla_dir = path_of("vanilla");
+                cfg.refresh_roots();
             }
 
             if let Some(cache) = opts.get("rulesCache").and_then(|v| v.as_str()) {
@@ -1562,7 +1528,13 @@ impl Backend {
         }
         guard.finish().await;
         let msg = match result {
-            Ok(()) => "Vanilla cache rebuilt.".to_string(),
+            Ok(()) if self.state.vanilla_merged.load(Ordering::SeqCst) => {
+                "Vanilla cache rebuilt.".to_string()
+            }
+            Ok(()) if self.state.config.read().vanilla_dir.is_none() => {
+                cwtools_i18n::t(cwtools_i18n::Key::CommandNoBaseGame).to_string()
+            }
+            Ok(()) => "Vanilla cache rebuild failed: no rules are loaded".to_string(),
             Err(error) => format!("Vanilla cache rebuild failed: {error}"),
         };
         progress.finish(Some(msg.clone())).await;

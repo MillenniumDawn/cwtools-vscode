@@ -90,7 +90,7 @@ The steps:
 7. Validate every file against that prebuilt state.
 8. Report the definitions nothing referenced (CW239/CW231).
 
-Steps 3 through 7 are the reusable primitives (`index_game_dir`,
+Steps 3 through 7 are the reusable primitives (`index_base_game`,
 `build_scope_registry_arc`, `Prepared`/`validate_prepared`). Both front ends call
 them directly, so the order can't drift the way it did before.
 
@@ -161,11 +161,18 @@ buffers keep settled references, for CodeLens. `TypeIndex` records the instance
 names that come and go, and those references are renewed when some key has one of
 these names.
 
+A mod's file replaces the base-game file with the same path, and what only the
+replaced file defines is gone. So the base-game cache keeps its names file by
+file (`index::BaseGameFiles`). `driver::base_game_shadow` says which files are
+hidden, from the `replace_path`s and from the files that discovery found in the
+mod and its parents, and `BaseGameFiles::visible` puts the names of the others
+together. The editor keeps the shadow of its last scan. When a file comes or goes
+that the base game or a parent mod has too, it runs a quiet full scan.
+
 Both front ends read the same base-game cache, and both have to consume all of
-it. `vanilla_cache::load` returns the type instances plus a `VanillaCacheAux`,
-the very type the writer packs, and the LSP routes that payload in one place
-(`Backend::stage_vanilla_payload`) which destructures it exhaustively. A field
-added to the cache is then a compile error on the side that ignores it, rather
+it. The LSP routes the visible part in one place
+(`Backend::stage_vanilla_payload_transaction`) which destructures it
+exhaustively. A field added to it is then a compile error on the side that ignores it, rather
 than a check that quietly answers differently in the editor: CW113 was dead in
 the LSP for as long as it was because the load dropped `file_paths` (#283), and
 `var_names` is still deliberately unrouted there (#306). The file index CW113
@@ -363,7 +370,8 @@ The largest areas are directory modules, each a thin `mod`/`lib` over focused fi
   game's part of a session), `parent_discovery` and `parent_mods` (parent mods),
   `province_map`, `diagnostic_hash`.
 - `index/src/`: `type_index`, `path_match`, `collect`, `variables`, `dynamic_values`,
-  `vanilla_cache`, behind a thin `lib.rs` that re-exports the public surface.
+  `base_game` (what the base game defines, file by file) and `vanilla_cache` (its file on
+  disk), behind a thin `lib.rs` that re-exports the public surface.
   `file_symbols` is what one file adds to the index: the driver, the base-game index and
   `InfoService` all collect and merge through it.
 

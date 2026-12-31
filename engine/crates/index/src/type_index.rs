@@ -28,7 +28,8 @@ fn ascii_lowercase_if_needed(value: &str) -> Cow<'_, str> {
     }
 }
 
-#[derive(Debug, Clone)]
+/// Part of the base game cache: bump its version with a change here.
+#[derive(Debug, Clone, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct TypeInstance {
     pub name: String,
     pub location: SourceLocation,
@@ -39,6 +40,8 @@ pub struct TypeInstance {
     /// Loc keys this instance must provide that a `## required` localisation
     /// entry takes from a child field's value (`## required title = title`).
     /// Resolved here because the node body is gone by the time CW100 runs off the index.
+    /// Not cached for the base game, whose own keys nobody checks.
+    #[rkyv(with = rkyv::with::Skip)]
     pub required_loc_keys: Vec<String>,
 }
 

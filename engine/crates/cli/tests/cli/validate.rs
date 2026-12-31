@@ -849,7 +849,7 @@ impl Drop for WatcherGuard {
 #[test]
 fn test_validate_watch_picks_up_a_parent_added_by_a_descriptor_edit() {
     let (mod_dir, rules_dir, parent_dir, home) = watch_parent_fixture("name = Submod\n");
-    let vanilla_dir = tempfile::tempdir().unwrap();
+    let vanilla_dir = write_tree(&[("common/base.txt", "")]);
     let (child, lines) = spawn_watch_parents(
         mod_dir.path(),
         rules_dir.path(),
@@ -891,7 +891,7 @@ fn test_validate_watch_picks_up_a_parent_added_by_a_descriptor_edit() {
 #[test]
 fn test_validate_watch_keeps_explicit_parents_when_a_descriptor_edit_adds_dependencies() {
     let (mod_dir, rules_dir, _parent_dir, home) = watch_parent_fixture("name = Submod\n");
-    let vanilla_dir = tempfile::tempdir().unwrap();
+    let vanilla_dir = write_tree(&[("common/base.txt", "")]);
     let other_parent = tempfile::tempdir().unwrap();
     let (child, lines) = spawn_watch_parents(
         mod_dir.path(),

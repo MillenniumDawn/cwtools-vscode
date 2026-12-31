@@ -98,6 +98,8 @@ parent-aware vanilla cache, while fixing only the primary mod's files.
 
 The primary mod has highest priority, followed by parent directories in the
 order given, then vanilla. When parents conflict, a later-listed parent wins.
+A file replaces the one with the same path in every lower layer, so a name that
+only the replaced file defines counts as missing.
 Parent scripts and localisation contribute to reference resolution, while only
 files under `--directory` are validated.
 CLI `--parent` paths are relative to the current working directory. A

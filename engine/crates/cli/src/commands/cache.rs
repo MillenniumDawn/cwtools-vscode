@@ -1,7 +1,7 @@
 //! The cache-writing subcommands: `serialize`/`deserialize` for a single-file
 //! `.cwb` AST cache, and `cache-vanilla` for a base-game type index.
 
-use cwtools_driver::index_game_dir_with_shadow;
+use cwtools_driver::index_base_game;
 use cwtools_info::vanilla_cache;
 use cwtools_parser::parser::parse_string;
 use cwtools_string_table::string_table::StringTable;
@@ -73,21 +73,11 @@ pub(super) fn vanilla(
     let ruleset = load_rules(&rules, &rules_table);
     println!("  Loaded {} types from rules", ruleset.types.len());
 
-    let var_effects = cwtools_info::variable_defining_effects(&ruleset);
-    let index = index_game_dir_with_shadow(&vanilla, &ruleset, &rules_table, &var_effects, &shadow)
+    // Loc keys and file paths ride along, so a cache hit also skips the walks
+    // over the install that find them.
+    let base_game = index_base_game(&vanilla, &ruleset, &rules_table, None, &shadow)
         .unwrap_or_else(|e| {
             eprintln!("Error indexing vanilla {}: {}", vanilla.display(), e);
-            std::process::exit(EXIT_DISCOVERY_FAILED);
-        });
-    // Loc keys + file paths + variable names ride along so a cache hit
-    // also skips the loc walk and file-index walk over the install.
-    let aux = cwtools_driver::build_vanilla_cache_aux(&vanilla, &index, Some(&shadow))
-        .unwrap_or_else(|e| {
-            eprintln!(
-                "Error discovering vanilla auxiliary data {}: {}",
-                vanilla.display(),
-                e
-            );
             std::process::exit(EXIT_DISCOVERY_FAILED);
         });
     // Combined fingerprint = game version + ruleset shape, so a cache
@@ -97,7 +87,7 @@ pub(super) fn vanilla(
     let fingerprint =
         cwtools_driver::replacement_aware_vanilla_fingerprint(&vanilla, &ruleset, &shadow);
     println!("  Vanilla fingerprint: {}", fingerprint);
-    match vanilla_cache::save(&index, &game, &fingerprint, &output, aux) {
+    match vanilla_cache::save(&base_game, &game, &fingerprint, &output) {
         Ok(n) => println!("Wrote {} base-game instances to {}", n, output.display()),
         Err(e) => {
             eprintln!("Error writing vanilla cache {}: {}", output.display(), e);

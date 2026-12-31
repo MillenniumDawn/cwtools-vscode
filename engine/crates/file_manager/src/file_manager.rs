@@ -283,6 +283,8 @@ pub enum FileError {
     Io(#[from] std::io::Error),
     #[error("directory does not exist: {0}")]
     MissingRoot(PathBuf),
+    #[error("no base game files in {0}; use the game's own folder, which has `common` in it")]
+    NoGameFiles(PathBuf),
     #[error("file-count budget exhausted at {0}")]
     FileCountBudget(PathBuf),
     /// A file exceeded the hard read cap for a scan. Distinct from a parse error: a

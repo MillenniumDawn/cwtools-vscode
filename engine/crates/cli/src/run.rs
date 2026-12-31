@@ -1,6 +1,6 @@
 use clap::CommandFactory;
 use cwtools_game::constants::Game;
-use cwtools_info::vanilla_cache::{self, VanillaCacheData};
+use cwtools_info::{BaseGameFiles, vanilla_cache};
 use cwtools_validation::ErrorSeverity;
 use std::fs::{self, File, OpenOptions};
 use std::io;
@@ -269,10 +269,10 @@ fn carries_replacement_view(
 /// Keep the fingerprint for rebuilding, dropping mismatched cache data.
 pub(crate) fn gate_vanilla_cache_for_replacements(
     cache_path: &Path,
-    loaded: Option<(String, VanillaCacheData)>,
+    loaded: Option<(String, BaseGameFiles)>,
     mod_layers: ModLayers<'_>,
     vanilla: Option<&Path>,
-) -> (Option<String>, Option<VanillaCacheData>) {
+) -> (Option<String>, Option<BaseGameFiles>) {
     let Some((fingerprint, data)) = loaded else {
         return (None, None);
     };
@@ -336,62 +336,37 @@ pub(crate) fn rebuild_vanilla_cache_if_stale(
     eprintln!(
         "  warn: vanilla cache is stale (cached: {cached_fingerprint}, live: {live_fingerprint}); rebuilding"
     );
-    let rules_table = session.string_table();
-    let var_effects = cwtools_info::variable_defining_effects(ruleset);
-    let index = if use_parse_cache && let Some(cache_dir) = cwtools_driver::default_cache_dir() {
-        cwtools_driver::index_game_dir_with_parse_cache_and_shadow(
-            vanilla_dir,
-            ruleset,
-            rules_table,
-            &var_effects,
-            &cache_dir,
-            &game.to_string(),
-            &shadow,
-        )
-    } else {
-        cwtools_driver::index_game_dir_with_shadow(
-            vanilla_dir,
-            ruleset,
-            rules_table,
-            &var_effects,
-            &shadow,
-        )
-    };
-    match index {
-        Ok(index) => {
-            let aux =
-                match cwtools_driver::build_vanilla_cache_aux(vanilla_dir, &index, Some(&shadow)) {
-                    Ok(aux) => aux,
-                    Err(error) => {
-                        eprintln!("  warn: could not discover base-game auxiliary data: {error}");
-                        return true;
-                    }
-                };
-            match vanilla_cache::save(
-                &index,
-                &game.to_string(),
-                &live_fingerprint,
-                cache_path,
-                aux,
-            ) {
-                Ok(n) => {
-                    note(format!("  Rebuilt vanilla cache with {n} instances"));
-                    false
-                }
-                Err(e) => {
-                    eprintln!(
-                        "  warn: could not write rebuilt cache {}: {}",
-                        cache_path.display(),
-                        e
-                    );
-                    true
-                }
-            }
-        }
+    let game = game.to_string();
+    let cache_dir = use_parse_cache
+        .then(cwtools_driver::default_cache_dir)
+        .flatten();
+    let base_game = cwtools_driver::index_base_game(
+        vanilla_dir,
+        ruleset,
+        session.string_table(),
+        cache_dir.as_deref().map(|dir| (dir, game.as_str())),
+        &shadow,
+    );
+    let base_game = match base_game {
+        Ok(base_game) => base_game,
         Err(e) => {
             eprintln!(
                 "  warn: could not rebuild vanilla cache from {}: {}",
                 vanilla_dir.display(),
+                e
+            );
+            return true;
+        }
+    };
+    match vanilla_cache::save(&base_game, &game, &live_fingerprint, cache_path) {
+        Ok(n) => {
+            note(format!("  Rebuilt vanilla cache with {n} instances"));
+            false
+        }
+        Err(e) => {
+            eprintln!(
+                "  warn: could not write rebuilt cache {}: {}",
+                cache_path.display(),
                 e
             );
             true

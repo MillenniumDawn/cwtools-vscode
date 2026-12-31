@@ -1,9 +1,9 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use cwtools_driver::{
-    Session, VanillaCacheAuto, build_vanilla_cache_aux, index_game_dir, index_game_dir_with_shadow,
-};
-use cwtools_index::variable_defining_effects;
+use cwtools_driver::{Session, VanillaCacheAuto, index_base_game};
+use cwtools_file_manager::file_manager::{LayerShadow, ScanBudget};
+use cwtools_index::{BaseGameFile, BaseGameFiles};
+use cwtools_rules::rules_types::RuleSet;
 use cwtools_rules::ruleset_loader::load_ruleset_from_dir;
 use cwtools_string_table::string_table::StringTable;
 use cwtools_test_support::write_zip;
@@ -14,10 +14,7 @@ use crate::common::{
 
 /// A mod whose `ref.gfx` references a vanilla file with the wrong case, loaded
 /// from a pre-built vanilla cache (not a live install walk).
-fn vanilla_cache_workspace() -> (
-    tempfile::TempDir,
-    cwtools_index::vanilla_cache::VanillaCacheData,
-) {
+fn vanilla_cache_workspace() -> (tempfile::TempDir, BaseGameFiles) {
     let tmp = write_tree(&[
         ("rules/gfx.cwt", FILEPATH_RULES),
         (
@@ -27,12 +24,9 @@ fn vanilla_cache_workspace() -> (
     ]);
     // The vanilla cache carries the on-disk case `Icon.DDS`; the mod's reference
     // is the lowercased `icon.dds`.
-    let cache = cwtools_index::vanilla_cache::VanillaCacheData {
-        per_type: std::collections::HashMap::new(),
-        aux: cwtools_index::vanilla_cache::VanillaCacheAux {
-            file_paths: vec!["gfx/vanilla/Icon.DDS".to_string()],
-            ..Default::default()
-        },
+    let cache = BaseGameFiles {
+        files: Vec::new(),
+        file_paths: vec!["gfx/vanilla/Icon.DDS".to_string()],
     };
     (tmp, cache)
 }
@@ -40,7 +34,10 @@ fn vanilla_cache_workspace() -> (
 #[test]
 fn session_installs_vanilla_scripted_gui_callbacks_from_cache() {
     let (tmp, mut cache) = vanilla_cache_workspace();
-    cache.aux.scripted_gui_names = vec!["Topbar_Icon_Click".into()];
+    cache.files.push(BaseGameFile {
+        scripted_gui_names: vec!["Topbar_Icon_Click".into()],
+        ..BaseGameFile::default()
+    });
     let mut config = workspace_config(tmp.path());
     config.vanilla_cache = Some(cache);
     let session = Session::load(config);
@@ -55,7 +52,7 @@ fn session_installs_vanilla_scripted_gui_callbacks_from_cache() {
 
 fn cw113_count_from_cache(
     workspace: &std::path::Path,
-    cache: cwtools_index::vanilla_cache::VanillaCacheData,
+    cache: BaseGameFiles,
     case_sensitive: bool,
 ) -> usize {
     let mut config = workspace_config(workspace);
@@ -86,6 +83,12 @@ fn cw113_case_mismatch_on_cache_restored_vanilla_flagged_in_case_sensitive_mode(
     );
 }
 
+/// An index of `vanilla` without rules, which has no more than the list of its files.
+fn index_files_only(vanilla: &Path) -> BaseGameFiles {
+    let shadow = LayerShadow::default();
+    index_base_game(vanilla, &RuleSet::new(), &StringTable::new(), None, &shadow).unwrap()
+}
+
 #[test]
 fn integrated_dlc_filepaths_resolve_live_and_from_cache() {
     let ws = write_tree(&[
@@ -103,6 +106,7 @@ fn integrated_dlc_filepaths_resolve_live_and_from_cache() {
             "mod/gfx/ref.gfx",
             "spriteType = { texturefile = \"gfx/models/Unit.mesh\" }\n",
         ),
+        ("vanilla/common/base.txt", ""),
         ("vanilla/integrated_dlc/pack1/gfx/models/Unit.mesh", ""),
         ("vanilla/integrated_dlc/pack2/sound/cze/idle.wav", ""),
         ("vanilla/integrated_dlc/pack2/gfx/replaced/old.dds", ""),
@@ -114,10 +118,7 @@ fn integrated_dlc_filepaths_resolve_live_and_from_cache() {
         let mut config = workspace_config(ws.path());
         config.case_sensitive_files = true;
         if cached {
-            config.vanilla_cache = Some(cwtools_index::vanilla_cache::VanillaCacheData {
-                per_type: Default::default(),
-                aux: build_vanilla_cache_aux(&vanilla, &Default::default(), None).unwrap(),
-            });
+            config.vanilla_cache = Some(index_files_only(&vanilla));
         } else {
             config.vanilla = Some(vanilla.clone());
         }
@@ -149,7 +150,7 @@ fn integrated_dlc_filepaths_resolve_live_and_from_cache() {
 }
 
 #[test]
-fn vanilla_cache_aux_preserves_original_case_file_paths() {
+fn base_game_index_preserves_original_case_file_paths() {
     // The cache must store on-disk case so a later case-sensitive run can enforce
     // it against base-game files too.
     let tmp = write_tree(&[
@@ -159,14 +160,13 @@ fn vanilla_cache_aux_preserves_original_case_file_paths() {
         ("dlc/dlc001/gfx/CZE_tank.dds", ""),
         ("dlc/dlc002/dlc002.dlc", "path = dlc/dlc002/"),
         ("dlc/dlc002/gfx/cze_tank.dds", ""),
+        ("common/base.txt", ""),
     ]);
-    let aux =
-        build_vanilla_cache_aux(tmp.path(), &cwtools_index::TypeIndex::default(), None).unwrap();
+    let file_paths = index_files_only(tmp.path()).file_paths;
     for path in ["gfx/test/Icon.DDS", "gfx/CZE_tank.dds", "gfx/cze_tank.dds"] {
         assert!(
-            aux.file_paths.iter().any(|known| known == path),
-            "cache must store original on-disk case, got: {:?}",
-            aux.file_paths
+            file_paths.iter().any(|known| known == path),
+            "cache must store original on-disk case, got: {file_paths:?}"
         );
     }
 }
@@ -199,7 +199,7 @@ types = {
 fn cache_workspace() -> tempfile::TempDir {
     let tmp = write_tree(&[
         ("rules/things.cwt", THING_RULES),
-        ("mod/common/things/x.txt", "my_thing = { }\n"),
+        ("mod/common/things/m.txt", "my_thing = { }\n"),
         ("vanilla/common/things/x.txt", "vanilla_thing = { }\n"),
     ]);
     std::fs::create_dir_all(tmp.path().join("cache")).unwrap();
@@ -404,7 +404,7 @@ fn packed_dlc_files_count_as_base_game_files() {
     std::fs::write(ws.path().join("rules/things.cwt"), COMMON_ROOT_RULES).unwrap();
     std::fs::write(
         ws.path().join("mod/descriptor.mod"),
-        "replace_path = \"common/replaced\"",
+        "replace_path = \"common/replaced\"\nreplace_path = \"localisation/replaced\"",
     )
     .unwrap();
     let vanilla = ws.path().join("vanilla");
@@ -417,6 +417,10 @@ fn packed_dlc_files_count_as_base_game_files() {
             (
                 "localisation/english/packed_l_english.yml",
                 "\u{feff}l_english:\n packed_key:0 \"Text\"\n",
+            ),
+            (
+                "localisation/replaced/packed_l_english.yml",
+                "\u{feff}l_english:\n replaced_packed_key:0 \"Text\"\n",
             ),
         ],
     );
@@ -433,6 +437,10 @@ fn packed_dlc_files_count_as_base_game_files() {
             "replaced_folder_thing = { }\n",
         ),
         ("gfx/folder.dds", ""),
+        (
+            "localisation/replaced/folder_l_english.yml",
+            "\u{feff}l_english:\n replaced_folder_key:0 \"Text\"\n",
+        ),
         (
             "localisation/english/folder_l_english.yml",
             "\u{feff}l_english:\n folder_key:0 \"Text\"\n",
@@ -466,7 +474,12 @@ fn packed_dlc_files_count_as_base_game_files() {
         }
         assert!(!index.file_index.contains("gfx/own.dds"), "{source}");
         for key in ["packed_key", "folder_key"] {
-            assert!(session.loc_index().exists_any(key), "{source}: {key}");
+            let loc = session.loc_index();
+            assert!(loc.exists_any(key), "{source}: {key}");
+            assert!(
+                !loc.exists_any(&format!("replaced_{key}")),
+                "{source}: {key}"
+            );
         }
         assert!(!session.is_incomplete(), "{source}");
     }
@@ -492,21 +505,17 @@ fn replace_path_hides_files_in_dlc_archives() {
         ],
     );
     let table = StringTable::new();
-    let (ruleset, _) = load_ruleset_from_dir(
-        &ws.path().join("rules"),
-        &table,
-        cwtools_file_manager::file_manager::ScanBudget::default(),
-    );
-    let var_effects = variable_defining_effects(&ruleset);
+    let rules = ws.path().join("rules");
+    let (ruleset, _) = load_ruleset_from_dir(&rules, &table, ScanBudget::default());
     let shadow = cwtools_driver::vanilla_replacement_shadow(&ws.path().join("mod"), &[]);
 
-    let index =
-        index_game_dir_with_shadow(&vanilla, &ruleset, &table, &var_effects, &shadow).unwrap();
-    for (name, file, hidden) in [
-        ("packed_thing", "common/things/packed.txt", false),
-        ("replaced_thing", "common/replaced/gone.txt", true),
+    let base_game = index_base_game(&vanilla, &ruleset, &table, None, &shadow).unwrap();
+    for (file, hidden) in [
+        ("common/things/packed.txt", false),
+        ("common/replaced/gone.txt", true),
     ] {
-        assert_eq!(index.contains("thing", name), !hidden, "{name}");
+        let indexed = base_game.files.iter().any(|known| known.game_path == file);
+        assert_eq!(indexed, !hidden, "{file}");
         for pack in [&archive, &vanilla.join("dlc/dlc003")] {
             let path = pack.join(file);
             assert_eq!(shadow.hides_file_under(&vanilla, &path), hidden, "{path:?}");
@@ -565,136 +574,6 @@ fn explicit_vanilla_cache_keeps_the_exact_replacement_view_and_unrelated_entries
             .type_index()
             .file_index
             .contains("common/things_extra/kept.dds")
-    );
-}
-
-/// A shadow with no `replace_path`s hides nothing: the filter must not spend
-/// any file resolution proving it.
-#[test]
-fn filter_vanilla_index_passes_everything_through_without_replace_paths() {
-    let ws = cache_workspace();
-    std::fs::write(ws.path().join("rules/things.cwt"), COMMON_ROOT_RULES).unwrap();
-    let vanilla = ws.path().join("vanilla");
-    let table = StringTable::new();
-    let (ruleset, _) = load_ruleset_from_dir(
-        &ws.path().join("rules"),
-        &table,
-        cwtools_file_manager::file_manager::ScanBudget::default(),
-    );
-    let var_effects = variable_defining_effects(&ruleset);
-
-    let index = index_game_dir(&vanilla, &ruleset, &table, &var_effects).unwrap();
-    let shadow = cwtools_driver::vanilla_replacement_shadow(&ws.path().join("mod"), &[]);
-    assert!(!shadow.has_replace_paths());
-
-    let filtered = cwtools_driver::filter_vanilla_index(index.map().clone(), &vanilla, &shadow);
-    assert!(
-        filtered.get("thing").is_some_and(|instances| instances
-            .iter()
-            .any(|(_, instance)| instance.name == "vanilla_thing")),
-        "every instance must survive a shadow without replace paths"
-    );
-}
-
-/// Cached sources carry the real install root while the run sees an alias of
-/// it: the filter resolves the aliased root and still hides exactly the
-/// replaced files.
-#[cfg(unix)]
-#[test]
-fn filter_vanilla_index_matches_cached_sources_through_a_root_alias() {
-    use std::os::unix::fs::symlink;
-
-    let ws = cache_workspace();
-    std::fs::write(ws.path().join("rules/things.cwt"), COMMON_ROOT_RULES).unwrap();
-    let vanilla = ws.path().join("vanilla");
-    let nested = vanilla.join("common/things/nested");
-    std::fs::create_dir_all(&nested).unwrap();
-    std::fs::write(nested.join("y.txt"), "nested_kept = { }\n").unwrap();
-    let extra = vanilla.join("common/things_extra");
-    std::fs::create_dir_all(&extra).unwrap();
-    std::fs::write(extra.join("z.txt"), "sibling_kept = { }\n").unwrap();
-    std::fs::write(
-        ws.path().join("mod/descriptor.mod"),
-        r#"replace_path = "common/things""#,
-    )
-    .unwrap();
-
-    let table = StringTable::new();
-    let (ruleset, _) = load_ruleset_from_dir(
-        &ws.path().join("rules"),
-        &table,
-        cwtools_file_manager::file_manager::ScanBudget::default(),
-    );
-    let var_effects = variable_defining_effects(&ruleset);
-    // Index through the real root, the way a cache build would.
-    let index = index_game_dir(&vanilla, &ruleset, &table, &var_effects).unwrap();
-
-    let alias = ws.path().join("vanilla-alias");
-    symlink(&vanilla, &alias).unwrap();
-
-    let shadow = cwtools_driver::vanilla_replacement_shadow(&ws.path().join("mod"), &[]);
-    assert!(shadow.has_replace_paths());
-
-    let filtered = cwtools_driver::filter_vanilla_index(index.into_map(), &alias, &shadow);
-    let things: Vec<String> = filtered
-        .get("thing")
-        .map(|instances| {
-            instances
-                .iter()
-                .map(|(_, instance)| instance.name.clone())
-                .collect()
-        })
-        .unwrap_or_default();
-    assert!(
-        !things.iter().any(|name| name == "vanilla_thing"),
-        "the replaced definition must be hidden through the alias"
-    );
-    assert!(
-        things.iter().any(|name| name == "nested_kept"),
-        "nested descendants stay visible"
-    );
-    assert!(
-        things.iter().any(|name| name == "sibling_kept"),
-        "the replace path must not capture a sibling directory"
-    );
-}
-
-/// A source spelled under the root as given is matched by prefix, with no
-/// file resolution: the file can be gone and the filter still hides it.
-#[cfg(unix)]
-#[test]
-fn filter_vanilla_index_matches_sources_under_the_given_root_without_resolving_them() {
-    use std::os::unix::fs::symlink;
-
-    let ws = cache_workspace();
-    std::fs::write(ws.path().join("rules/things.cwt"), COMMON_ROOT_RULES).unwrap();
-    let vanilla = ws.path().join("vanilla");
-    std::fs::write(
-        ws.path().join("mod/descriptor.mod"),
-        r#"replace_path = "common/things""#,
-    )
-    .unwrap();
-    let alias = ws.path().join("vanilla-alias");
-    symlink(&vanilla, &alias).unwrap();
-
-    let table = StringTable::new();
-    let (ruleset, _) = load_ruleset_from_dir(
-        &ws.path().join("rules"),
-        &table,
-        cwtools_file_manager::file_manager::ScanBudget::default(),
-    );
-    let var_effects = variable_defining_effects(&ruleset);
-    // Index through the alias, so every source is spelled under it.
-    let index = index_game_dir(&alias, &ruleset, &table, &var_effects).unwrap();
-    std::fs::remove_file(vanilla.join("common/things/x.txt")).unwrap();
-
-    let shadow = cwtools_driver::vanilla_replacement_shadow(&ws.path().join("mod"), &[]);
-    let filtered = cwtools_driver::filter_vanilla_index(index.into_map(), &alias, &shadow);
-    assert!(
-        !filtered.get("thing").is_some_and(|instances| instances
-            .iter()
-            .any(|(_, instance)| instance.name == "vanilla_thing")),
-        "the replaced definition must be hidden without its file on disk"
     );
 }
 
@@ -773,6 +652,8 @@ fn vanilla_cache_auto_preserves_real_source_uris() {
 #[test]
 fn vanilla_cache_auto_refresh_rebuilds_and_overwrites() {
     let ws = cache_workspace();
+    let kept = ws.path().join("vanilla/common/things/kept.txt");
+    std::fs::write(kept, "kept_thing = { }\n").unwrap();
     let parse_cache_dir = ws.path().join("ast-cache");
     load_cached_with_parse_cache(ws.path(), false, Some(parse_cache_dir.clone()));
     assert!(

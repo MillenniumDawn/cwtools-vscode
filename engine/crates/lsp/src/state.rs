@@ -12,6 +12,7 @@ use tower_lsp::Client;
 use tower_lsp::lsp_types::*;
 use tracing::Instrument as _;
 
+use cwtools_file_manager::file_manager::LayerShadow;
 use cwtools_info::{IndexedUseSite, TypeInstance, UseSite};
 use cwtools_parser::ast::ParsedFile;
 use cwtools_rules::rules_types::RuleSet;
@@ -140,6 +141,8 @@ pub(crate) struct Config {
     pub(crate) authorized_roots: Arc<[std::path::PathBuf]>,
     pub(crate) editable_roots: Arc<[std::path::PathBuf]>,
     pub(crate) vanilla_dir: Option<std::path::PathBuf>,
+    /// The base-game cache that the client supplies, used before `vanilla_dir`.
+    pub(crate) vanilla_cache: Option<std::path::PathBuf>,
     /// Parent mods in load order (#786): indexed between the base game and
     /// the workspace, readable but never edited or diagnosed.
     pub(crate) parent_roots: Vec<std::path::PathBuf>,
@@ -173,6 +176,7 @@ impl Config {
             authorized_roots: Arc::from([]),
             editable_roots: Arc::from([]),
             vanilla_dir: None,
+            vanilla_cache: None,
             parent_roots: Vec::new(),
             cache_dir: None,
             loc_languages: None,
@@ -194,6 +198,14 @@ impl Config {
 
     pub(crate) fn game(&self) -> Option<cwtools_game::constants::Game> {
         cwtools_game::constants::Game::from_str(&self.language)
+    }
+
+    /// What the `replace_path`s of the mod and its parents hide of the base game.
+    pub(crate) fn replacement_shadow(&self) -> LayerShadow {
+        let primary = self.workspace_roots.first();
+        primary.map_or_else(LayerShadow::default, |primary| {
+            cwtools_driver::vanilla_replacement_shadow(primary, &self.parent_roots)
+        })
     }
 
     pub(crate) fn refresh_roots(&mut self) {
@@ -296,10 +308,31 @@ pub(crate) struct VanillaState {
     /// Shape hash of the ruleset this payload was built under. `None` for a payload of unknown
     /// origin (a client-supplied cache), which a rules reload keeps.
     pub(crate) rules_shape: Option<String>,
+    /// What hides base-game files: the `replace_path`s and the files of the mod and its
+    /// parents, as the last scan found them.
+    pub(crate) shadow: Arc<LayerShadow>,
+    /// [`Self::view_under`] the shadow this payload was put together for.
+    pub(crate) view: u64,
     /// Revisions protected by `vanilla_state`, to order overlapping walks of the
     /// same retained payload, including an attempted walk that later fails.
     pub(crate) merge_attempt_revision: u64,
     pub(crate) publication_revision: u64,
+}
+
+impl VanillaState {
+    /// Tells apart what `shadow` leaves of the base game: a number that changes when the mod
+    /// replaces another base-game file, and not with every new file of the mod.
+    pub(crate) fn view_under(&self, shadow: &LayerShadow) -> u64 {
+        use std::hash::{Hash, Hasher};
+
+        let mut view = std::hash::DefaultHasher::new();
+        shadow.replacement_fingerprint().hash(&mut view);
+        let paths = self.file_paths.iter().flat_map(|paths| paths.iter());
+        for hidden in paths.filter(|path| shadow.hides(path)) {
+            hidden.hash(&mut view);
+        }
+        view.finish()
+    }
 }
 
 #[derive(Default)]

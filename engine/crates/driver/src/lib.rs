@@ -30,6 +30,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub mod diagnostic_hash;
 
 use base_game::BaseGameLoader;
+pub use base_game::index_base_game;
 use cwtools_cache::workspace::{self as workspace_cache, SourceCacheKey};
 use cwtools_file_manager::file_manager::{
     DirectoryType, DiscoveredFile, DiscoveredPath, DiscoveryFailure, DiscoveryReport, FileError,
@@ -40,10 +41,10 @@ use cwtools_file_manager::file_manager::{
 use cwtools_file_manager::read_text;
 use cwtools_game::constants::Game;
 use cwtools_game::scope_registry::ScopeRegistry;
-use cwtools_index::vanilla_cache::{self, VanillaCacheData};
+use cwtools_index::vanilla_cache;
 use cwtools_index::{
-    FileIndex, FileSymbols, TypeIndex, collect_type_instances_with_subtypes,
-    index_discovered_files, variable_defining_effects,
+    BaseGameFiles, FileIndex, FileSymbols, TypeIndex, collect_type_instances_with_subtypes,
+    variable_defining_effects,
 };
 use cwtools_localization::{Lang, LocDiagnostic, LocIndex, LocService};
 use cwtools_parser::ast::{ParseError, ParsedFile};
@@ -412,7 +413,7 @@ pub struct SessionConfig<'a> {
     /// vanilla game. Parents are indexed for references but never validated.
     pub parent_roots: Vec<PathBuf>,
     pub vanilla: Option<PathBuf>,
-    pub vanilla_cache: Option<VanillaCacheData>,
+    pub vanilla_cache: Option<BaseGameFiles>,
     pub vanilla_cache_auto: Option<VanillaCacheAuto>,
     pub ignore_files: &'a [String],
     pub ignore_dirs: &'a [String],
@@ -576,7 +577,7 @@ impl Session {
             &mut parent_status,
         );
         let parsed_parents = parse_discovered_files(
-            parent_scripts,
+            parent_scripts.clone(),
             &rules_table,
             parse_cache.as_ref(),
             &script_read_budget,
@@ -591,6 +592,15 @@ impl Session {
             &mut parent_status,
         );
         discovery_incomplete |= parent_status.incomplete;
+        let scripts = primary_scripts.iter().chain(&parent_scripts);
+        let loc_files = primary_loc_paths.iter().chain(&parent_loc_paths);
+        let base_game_replaced = base_game_shadow(
+            &directory,
+            &parent_roots,
+            scripts
+                .map(|file| file.logical_path.as_str())
+                .chain(loc_files.map(|file| file.root_relative_path.as_str())),
+        );
         if let Some(cache) = &parse_cache
             && cache.wrote.swap(false, Ordering::Relaxed)
         {
@@ -655,6 +665,7 @@ impl Session {
             parent_roots: &parent_roots,
             install: vanilla.as_deref(),
             shadow: &vanilla_shadow,
+            replaced: &base_game_replaced,
             ignore_files,
             ignore_dirs,
             case_sensitive_files,
@@ -666,7 +677,6 @@ impl Session {
                 .map(|cache| cache.dir.as_path()),
             ruleset: &ruleset,
             table: &rules_table,
-            var_effects: &var_effects,
         };
         let mut base_game = base_game_loader.load(vanilla_cache, &mut type_index);
         discovery_incomplete |= base_game.files_incomplete;
@@ -1405,34 +1415,18 @@ pub fn replacement_aware_vanilla_fingerprint(
     }
 }
 
-// `save` already writes a temp file and renames it into place.
-fn write_vanilla_cache_checked(
-    index: &TypeIndex,
-    game: &str,
-    fingerprint: &str,
-    path: &Path,
-    aux: Result<cwtools_index::vanilla_cache::VanillaCacheAux, FileError>,
-) -> Result<usize, FileError> {
-    Ok(vanilla_cache::save(index, game, fingerprint, path, aux?)?)
-}
-
 /// Read a cached base-game index, but only if it was built for this game from this
 /// exact install and ruleset. Anything else reads as a miss so the caller
 /// re-indexes; a stale cache is never silently used.
-fn load_fresh_vanilla_cache(
-    path: &Path,
-    game: &str,
-    fingerprint: &str,
-) -> Option<VanillaCacheData> {
+fn load_fresh_vanilla_cache(path: &Path, game: &str, fingerprint: &str) -> Option<BaseGameFiles> {
     if !path.exists() {
         return None;
     }
     match vanilla_cache::load(path) {
         Ok((cache_game, cache_fp, data)) if cache_game == game && cache_fp == fingerprint => {
-            let total: usize = data.per_type.values().map(|v| v.len()).sum();
             eprintln!(
                 "  Loaded {} base-game instances from cache {} ({})",
-                total,
+                data.instance_count(),
                 path.display(),
                 fingerprint
             );
@@ -1676,25 +1670,6 @@ fn discover_file_index_paths(
     )
 }
 
-pub fn build_vanilla_cache_aux(
-    vanilla_dir: &Path,
-    index: &TypeIndex,
-    shadow: Option<&LayerShadow>,
-) -> Result<cwtools_index::vanilla_cache::VanillaCacheAux, FileError> {
-    build_vanilla_cache_aux_with_budget(vanilla_dir, index, shadow, ScanBudget::default())
-}
-
-fn build_vanilla_cache_aux_with_budget(
-    vanilla_dir: &Path,
-    index: &TypeIndex,
-    shadow: Option<&LayerShadow>,
-    budget: ScanBudget,
-) -> Result<cwtools_index::vanilla_cache::VanillaCacheAux, FileError> {
-    let report = vanilla_walk(vanilla_dir, budget)?;
-    let loc = read_vanilla_loc(vanilla_loc_paths(&report, vanilla_dir, shadow), None);
-    Ok(vanilla_cache_aux(&report, &loc, index, shadow))
-}
-
 /// Walk a base-game install for its file index, script and localisation files. One report
 /// so script and loc files share the file cap with the file-index paths.
 fn vanilla_walk(vanilla_dir: &Path, budget: ScanBudget) -> Result<DiscoveryReport, FileError> {
@@ -1707,157 +1682,6 @@ fn vanilla_walk(vanilla_dir: &Path, budget: ScanBudget) -> Result<DiscoveryRepor
         },
         DiscoveryPolicy::Vanilla,
     )
-}
-
-/// The localisation files of a walked install that no `replace_path` hides.
-fn vanilla_loc_paths(
-    report: &DiscoveryReport,
-    vanilla_dir: &Path,
-    shadow: Option<&LayerShadow>,
-) -> Vec<PathBuf> {
-    report
-        .files
-        .iter()
-        .filter(|file| file.kind == FileKind::Localisation)
-        .map(|file| file.path.clone())
-        .filter(|path| !shadow.is_some_and(|shadow| shadow.hides_file_under(vanilla_dir, path)))
-        .collect()
-}
-
-/// The cache payload for a walked install. `loc` must hold every language.
-fn vanilla_cache_aux(
-    report: &DiscoveryReport,
-    loc: &LocService,
-    index: &TypeIndex,
-    shadow: Option<&LayerShadow>,
-) -> cwtools_index::vanilla_cache::VanillaCacheAux {
-    let loc_keys = cwtools_localization::loc_index::per_language_keys(loc);
-    let mut file_index = cwtools_index::FileIndex::new();
-    let file_paths = report
-        .files
-        .iter()
-        .map(|file| file.root_relative_path.as_str())
-        .filter(|path| !shadow.is_some_and(|shadow| shadow.hides(path)));
-    file_index.add_paths(file_paths);
-    cwtools_index::vanilla_cache::VanillaCacheAux {
-        loc_keys,
-        file_paths: file_index.spellings().map(str::to_string).collect(),
-        var_names: index.var_index.names().cloned().collect(),
-        complex_enum_values: index.complex_enum_values.export(),
-        value_set_values: index.value_set_values.export(),
-        scripted_loc_names: index
-            .scripted_loc_index
-            .names()
-            .map(str::to_string)
-            .collect(),
-        scripted_gui_names: index
-            .scripted_gui_index
-            .names()
-            .map(str::to_string)
-            .collect(),
-    }
-}
-
-pub fn index_game_dir(
-    dir: &Path,
-    ruleset: &RuleSet,
-    table: &StringTable,
-    var_effects: &HashSet<String>,
-) -> Result<TypeIndex, FileError> {
-    index_game_dir_with_cache_and_shadow(dir, ruleset, table, var_effects, None, None)
-}
-
-pub fn index_game_dir_with_shadow(
-    dir: &Path,
-    ruleset: &RuleSet,
-    table: &StringTable,
-    var_effects: &HashSet<String>,
-    shadow: &LayerShadow,
-) -> Result<TypeIndex, FileError> {
-    index_game_dir_with_cache_and_shadow(dir, ruleset, table, var_effects, None, Some(shadow))
-}
-
-pub fn index_game_dir_with_parse_cache(
-    dir: &Path,
-    ruleset: &RuleSet,
-    table: &StringTable,
-    var_effects: &HashSet<String>,
-    cache_dir: &Path,
-    game: &str,
-) -> Result<TypeIndex, FileError> {
-    let cache = open_parse_cache(cache_dir, game, dir);
-    index_game_dir_with_cache_and_shadow(dir, ruleset, table, var_effects, cache.as_ref(), None)
-}
-
-pub fn index_game_dir_with_parse_cache_and_shadow(
-    dir: &Path,
-    ruleset: &RuleSet,
-    table: &StringTable,
-    var_effects: &HashSet<String>,
-    cache_dir: &Path,
-    game: &str,
-    shadow: &LayerShadow,
-) -> Result<TypeIndex, FileError> {
-    let cache = open_parse_cache(cache_dir, game, dir);
-    index_game_dir_with_cache_and_shadow(
-        dir,
-        ruleset,
-        table,
-        var_effects,
-        cache.as_ref(),
-        Some(shadow),
-    )
-}
-
-fn index_game_dir_with_cache_and_shadow(
-    dir: &Path,
-    ruleset: &RuleSet,
-    table: &StringTable,
-    var_effects: &HashSet<String>,
-    cache: Option<&ParseCache>,
-    shadow: Option<&LayerShadow>,
-) -> Result<TypeIndex, FileError> {
-    let config = search_config_for_paths(dir, &ruleset.folders, script_type_paths(ruleset));
-    let mgr = FileManager::with_string_table(config, table.clone());
-    let mut discovered = mgr.discover_files()?;
-    let packed = discover_packed_paths(&mgr.config, &[FileKind::Script]);
-    for failure in &packed.failures {
-        if failure.is_file_count_budget() {
-            return Err(FileError::FileCountBudget(dir.to_path_buf()));
-        }
-        eprintln!(
-            "warn: skipping DLC file {}: {}",
-            failure.path.display(),
-            failure.error
-        );
-    }
-    let mut packed: Vec<_> = packed
-        .files
-        .into_iter()
-        .map(|file| DiscoveredFile {
-            path: file.path,
-            logical_path: file.root_relative_path,
-        })
-        .collect();
-    for files in [&mut discovered, &mut packed] {
-        files.retain(|file| !shadow.is_some_and(|shadow| shadow.hides(&file.logical_path)));
-    }
-    let files = parse_discovered_files_for_index(discovered, table, cache, &mgr.config);
-    // Before `?`, so a scan that fails on one file still prunes what it wrote.
-    if let Some(cache) = cache
-        && cache.wrote.swap(false, Ordering::Relaxed)
-    {
-        workspace_cache::prune(&cache.dir, cache.fingerprint);
-    }
-    let mut files = files?;
-    files.extend(mgr.parse_files(packed));
-    Ok(index_discovered_files(
-        files,
-        ruleset,
-        table,
-        Some(var_effects),
-        Some(cwtools_validation::subtype_membership_for_instance),
-    ))
 }
 
 /// `folders` without those inside another listed one, whose walk finds their files
@@ -1986,47 +1810,19 @@ pub fn vanilla_replacement_shadow(primary_root: &Path, parent_roots: &[PathBuf])
     shadow
 }
 
-/// Remove indexed vanilla instances under a higher-priority mod layer's
-/// `replace_path`s. `source` is the install-root path preserved by the vanilla
-/// cache; matching is against its logical path and shares `LayerShadow`'s
-/// separator, case and directory-boundary rules. A shadow without
-/// `replace_path`s hides nothing, so the instances pass through untouched.
-pub fn filter_vanilla_index(
-    per_type: impl IntoIterator<Item = (String, Vec<(Arc<str>, cwtools_index::TypeInstance)>)>,
-    vanilla_root: &Path,
-    shadow: &LayerShadow,
-) -> HashMap<String, Vec<(Arc<str>, cwtools_index::TypeInstance)>> {
-    if !shadow.has_replace_paths() {
-        return per_type.into_iter().collect();
+/// What hides base game files: the `replace_path`s, and `files`, the paths of the mod's and its
+/// parents' own files, each of which replaces the base game file with the same path.
+pub fn base_game_shadow<'a>(
+    primary_root: &Path,
+    parent_roots: &[PathBuf],
+    files: impl IntoIterator<Item = &'a str>,
+) -> LayerShadow {
+    let mut shadow = vanilla_replacement_shadow(primary_root, parent_roots);
+    // Nothing says that the mods of a folder with several are played together.
+    if classify_directory(primary_root) != DirectoryType::MultipleMod {
+        shadow.claim(files, &[]);
     }
-    // A source under the root as given needs no filesystem call. Only an
-    // aliased one is resolved, once per distinct source, against a root
-    // resolved once.
-    let resolved_root =
-        std::fs::canonicalize(vanilla_root).unwrap_or_else(|_| vanilla_root.to_path_buf());
-    let mut visible_sources: HashMap<Arc<str>, bool> = HashMap::new();
-    per_type
-        .into_iter()
-        .filter_map(|(type_name, instances)| {
-            let visible: Vec<_> = instances
-                .into_iter()
-                .filter(|(source, _)| {
-                    *visible_sources
-                        .entry(Arc::clone(source))
-                        .or_insert_with(|| {
-                            let path = Path::new(source.as_ref());
-                            let root = if path.starts_with(vanilla_root) {
-                                vanilla_root
-                            } else {
-                                &resolved_root
-                            };
-                            !shadow.hides_file_under(root, path)
-                        })
-                })
-                .collect();
-            (!visible.is_empty()).then_some((type_name, visible))
-        })
-        .collect()
+    shadow
 }
 
 pub fn discover_and_parse_workspace(
@@ -2127,7 +1923,7 @@ fn discover_root(
     };
     if let Some(packed) = packed {
         report.files.extend(packed.files);
-        // `index_game_dir` reports an archive that cannot be read.
+        // `index_base_game` reports an archive that cannot be read.
         report.failures.extend(
             packed
                 .failures
@@ -2396,75 +2192,6 @@ mod tests {
             !cache.wrote.load(Ordering::Relaxed),
             "a refused read must not write a cache entry"
         );
-    }
-
-    #[test]
-    fn vanilla_auxiliary_discovery_caps_scripts_and_loc_but_not_resources() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().join("vanilla");
-        let aux = |max_files| {
-            let budget = ScanBudget {
-                max_files,
-                ..ScanBudget::default()
-            };
-            build_vanilla_cache_aux_with_budget(&root, &TypeIndex::new(), None, budget)
-        };
-        std::fs::create_dir_all(root.join("gfx")).unwrap();
-        for name in ["a.dds", "b.dds", "c.dds"] {
-            std::fs::write(root.join("gfx").join(name), "").unwrap();
-        }
-        assert_eq!(
-            aux(1).unwrap().file_paths.len(),
-            3,
-            "resources are listed past the cap"
-        );
-
-        std::fs::create_dir_all(root.join("common")).unwrap();
-        for name in ["a.txt", "b.txt"] {
-            std::fs::write(root.join("common").join(name), "x").unwrap();
-        }
-        let cache = tmp.path().join("existing.cwv");
-        std::fs::write(&cache, b"old cache").unwrap();
-        assert!(
-            write_vanilla_cache_checked(&TypeIndex::new(), "hoi4", "fp", &cache, aux(1)).is_err()
-        );
-        assert_eq!(std::fs::read(&cache).unwrap(), b"old cache");
-
-        std::fs::remove_file(root.join("common/b.txt")).unwrap();
-        assert!(aux(1).is_ok(), "an exact cap is complete");
-        std::fs::create_dir_all(root.join("localisation")).unwrap();
-        std::fs::write(
-            root.join("localisation/a_l_english.yml"),
-            "l_english:\n key:0 \"hi\"\n",
-        )
-        .unwrap();
-        assert!(aux(1).is_err(), "script and loc files share one file cap");
-        assert!(aux(2).is_ok());
-    }
-
-    #[test]
-    fn vanilla_cache_write_replaces_the_cache_and_keeps_the_old_one_on_failure() {
-        let tmp = tempfile::tempdir().unwrap();
-        let name = vanilla_cache::cache_file_name("hoi4", "fp");
-        let cache = tmp.path().join(&name);
-        let write = |fingerprint, aux| {
-            write_vanilla_cache_checked(&TypeIndex::new(), "hoi4", fingerprint, &cache, aux)
-        };
-        let stored = || vanilla_cache::load(&cache).unwrap().1;
-
-        write("v1", Ok(Default::default())).unwrap();
-        assert_eq!(stored(), "v1");
-        write("v2", Ok(Default::default())).unwrap();
-        assert_eq!(stored(), "v2", "a second write replaces the first");
-        let missing = FileError::MissingRoot(tmp.path().join("gone"));
-        write("v3", Err(missing)).unwrap_err();
-        assert_eq!(stored(), "v2", "a failed write keeps the previous cache");
-
-        let files: Vec<_> = std::fs::read_dir(tmp.path())
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
-        assert_eq!(files, [name], "no temp file may outlive a write");
     }
 
     #[test]

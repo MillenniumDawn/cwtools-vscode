@@ -25,7 +25,7 @@ import {
 } from "./commandProgress";
 import { showServerBlockedDialog } from "./serverBlockedDialog";
 import { GAMES } from "./games";
-import { findVanillaInstallations } from "./baseGame";
+import { findVanillaInstallations, holdsGame } from "./baseGame";
 import { ignoreDiagnosticCode } from "./ignoreDiagnostic";
 import { applyCodeAction } from "./codeActionEdit";
 // Type-only: the commands reach the graph panel through `import()`, never a
@@ -325,6 +325,17 @@ export function registerCommands(
 					})
 				)?.[0]?.fsPath;
 			if (!folder) return;
+			if (!(await holdsGame(folder, game))) {
+				void window.showWarningMessage(
+					l10n.t(
+						"CWTools: \"{0}\" was not saved, because it is not the {1} folder: there is no {2} in it. Choose the folder the game is installed in.",
+						folder,
+						game.display,
+						game.contentHint,
+					),
+				);
+				return;
+			}
 			// The reload prompt for cwtools.cache.* settings is the existing one.
 			await workspace
 				.getConfiguration("cwtools")

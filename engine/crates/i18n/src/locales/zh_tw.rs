@@ -17,6 +17,10 @@ pub(crate) static UI: &[(&str, &str)] = &[
         "已清除快取（{} 個檔案），有 {} 個錯誤；{}。失敗：{}",
     ),
     (
+        "command.noBaseGame",
+        "沒有設定或找到可用的基礎遊戲資料夾，因此沒有重建任何內容。請用「選擇基礎遊戲安裝位置」進行設定。",
+    ),
+    (
         "command.noRulesDirectory",
         "未設定規則資料夾，沒有東西可重新載入。",
     ),
@@ -30,6 +34,10 @@ pub(crate) static UI: &[(&str, &str)] = &[
     ("hover.requiredScopes", "所需作用域"),
     ("hover.resolvesTo", "解析為"),
     ("hover.scope", "作用域"),
+    (
+        "notice.wrongBaseGameFolder",
+        "CWTools：{} 中沒有遊戲檔案。請將 {} 設為遊戲本身的資料夾，也就是包含 `common` 的資料夾。",
+    ),
     ("progress.cancelled", "已取消。"),
     ("progress.discover", "正在掃描工作區…"),
     ("progress.localisation", "正在建立本地化索引…"),

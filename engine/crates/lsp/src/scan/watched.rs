@@ -212,11 +212,17 @@ impl Backend {
         let new_province_map = self.province_map_moved();
         let over_cap =
             folder_expansion_over_budget || watched_batch_over_cap(changes.len(), deletes.len());
-        if over_cap || new_province_map {
+        let new_layers =
+            !over_cap && !new_province_map && self.lower_files_changed(&changes, &deletes);
+        if over_cap || new_province_map || new_layers {
             let reason = if over_cap {
                 "watched batch over cap"
-            } else {
+            } else if new_province_map {
                 "province map changed"
+            } else {
+                // A quiet scan ends early when only localisation files changed.
+                *self.state.last_scan_fingerprint.lock() = None;
+                "a file came or went that the base game or a parent mod has too"
             };
             tracing::info!(
                 changes = changes.len(),
@@ -608,6 +614,24 @@ impl Backend {
         let root = self.state.config.read().editable_roots.first().cloned()?;
         let rel = abs.strip_prefix(&root).ok()?.to_str()?;
         (!rel.is_empty()).then(|| rel.replace('\\', "/"))
+    }
+
+    /// Whether a file came or went that the base game or a parent mod has too. What theirs
+    /// defines counts only without it.
+    fn lower_files_changed(&self, changes: &HashSet<String>, deletes: &[String]) -> bool {
+        let came = changes
+            .iter()
+            .filter(|uri| !self.is_ignored_uri(uri))
+            .filter_map(|uri| Some((self.workspace_rel_for_file_index(uri)?, false)));
+        let went = deletes
+            .iter()
+            .filter_map(|uri| Some((self.workspace_rel_for_deleted(uri)?, true)));
+        let files: Vec<(String, bool)> = came.chain(went).collect();
+        let info = self.state.info_service.read();
+        let index = &info.type_index.file_index;
+        files.iter().any(|(rel, was_there)| {
+            index.is_below_workspace(rel) && index.is_workspace_owned(rel) == *was_there
+        })
     }
 
     /// A folder delete reaches the server as one event for the folder, because the client

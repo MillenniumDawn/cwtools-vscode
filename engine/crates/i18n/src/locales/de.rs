@@ -26,6 +26,10 @@ pub(crate) static UI: &[(&str, &str)] = &[
         "Caches geleert ({} Dateien) mit {} Fehler(n); {}. Fehlgeschlagen: {}",
     ),
     (
+        "command.noBaseGame",
+        "Kein brauchbarer Ordner des Basisspiels ist eingestellt oder gefunden, daher wurde nichts neu erstellt. Mit „Basis-Spielinstallation auswählen“ lässt sich einer festlegen.",
+    ),
+    (
         "command.noRulesDirectory",
         "Kein Regelverzeichnis konfiguriert; nichts zum Neuladen.",
     ),
@@ -48,6 +52,10 @@ pub(crate) static UI: &[(&str, &str)] = &[
     ("hover.requiredScopes", "Erforderliche Scopes"),
     ("hover.resolvesTo", "Löst auf zu"),
     ("hover.scope", "Scope"),
+    (
+        "notice.wrongBaseGameFolder",
+        "CWTools: Keine Spieldateien in {}. Setze {} auf den Ordner des Spiels selbst, in dem `common` liegt.",
+    ),
     ("progress.cancelled", "Abgebrochen."),
     ("progress.discover", "Arbeitsbereich wird durchsucht…"),
     (

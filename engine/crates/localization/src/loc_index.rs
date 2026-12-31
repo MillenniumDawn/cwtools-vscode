@@ -1,7 +1,7 @@
 use crate::commands::{Lang, LocElements, LocFile};
 use crate::service::LocService;
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use std::cmp::Reverse;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU16, Ordering};
@@ -337,22 +337,10 @@ fn entry_count(files: &[&LocFile]) -> usize {
     files.iter().map(|file| file.entries.len()).sum()
 }
 
-pub fn per_language_keys(service: &LocService) -> Vec<(String, Vec<String>)> {
-    let mut per: FxHashMap<Lang, FxHashSet<String>> = FxHashMap::default();
-    for file in service.files() {
-        let Some(lang) = file.lang else { continue };
-        let set = per.entry(lang).or_default();
-        for entry in &file.entries {
-            set.insert(entry.key.to_lowercase());
-        }
-    }
-    per.into_iter()
-        .map(|(lang, keys)| (lang.to_string(), keys.into_iter().collect()))
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
+    use rustc_hash::FxHashSet;
+
     use super::*;
     use crate::service::LocService;
 

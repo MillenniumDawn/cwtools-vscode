@@ -5,14 +5,13 @@
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use cwtools_index::dynamic_values::collect_complex_enum_values;
-use cwtools_index::vanilla_cache::{self, VanillaCacheAux};
-use cwtools_index::{SourceLocation, TypeIndex, TypeInstance};
+use cwtools_index::vanilla_cache;
+use cwtools_index::{BaseGameFile, BaseGameFiles, SourceLocation, TypeIndex, TypeInstance};
 use cwtools_parser::parser::parse_string;
 use cwtools_rules::rules_converter::ast_to_ruleset;
 use cwtools_string_table::string_table::StringTable;
 use std::collections::HashMap;
 use std::hint::black_box;
-use std::sync::Arc;
 
 const FILE_COUNT: usize = 400;
 const TYPES: &[&str] = &["state", "character", "technology"];
@@ -155,36 +154,34 @@ fn bench_build_and_clone(c: &mut Criterion) {
 fn bench_vanilla_cache_load(c: &mut Criterion) {
     const INSTANCES: usize = 100_000;
     const FILES: usize = 4_000;
-    let uris: Vec<Arc<str>> = (0..FILES)
-        .map(|index| {
-            Arc::from(format!(
-                "C:/Program Files (x86)/Steam/steamapps/common/Hearts of Iron IV/common/{index}.txt"
-            ))
-        })
-        .collect();
-    let mut per_type: HashMap<String, Vec<(Arc<str>, TypeInstance)>> = HashMap::new();
-    for i in 0..INSTANCES {
-        let type_name = TYPES[i % TYPES.len()];
-        let file_index = i % FILES;
-        per_type.entry(type_name.to_string()).or_default().push((
-            Arc::clone(&uris[file_index]),
-            instance(type_name, file_index, i / FILES),
-        ));
-    }
+    let instances_of = |file: usize| {
+        let type_name = TYPES[file % TYPES.len()];
+        let of_type = (0..INSTANCES / FILES).map(|line| instance(type_name, file, line));
+        vec![(type_name.to_string(), of_type.collect())]
+    };
+    let base_game = BaseGameFiles {
+        files: (0..FILES)
+            .map(|file| BaseGameFile {
+                source: format!(
+                    "C:/Program Files (x86)/Steam/steamapps/common/Hearts of Iron IV/common/{file}.txt"
+                ),
+                game_path: format!("common/{file}.txt"),
+                instances: instances_of(file),
+                ..BaseGameFile::default()
+            })
+            .collect(),
+        file_paths: Vec::new(),
+    };
     let tmp = tempfile::tempdir().expect("tempdir");
     let path = tmp.path().join("vanilla-bench.cwv");
-    let saved = vanilla_cache::save_per_type(
-        &per_type,
-        "hoi4",
-        "bench",
-        &path,
-        VanillaCacheAux::default(),
-    )
-    .expect("save cache");
+    let saved = vanilla_cache::save(&base_game, "hoi4", "bench", &path).expect("save cache");
     assert_eq!(saved, INSTANCES);
 
     c.bench_function("vanilla_cache/load/instances_100000", |b| {
-        b.iter_with_large_drop(|| vanilla_cache::load(black_box(&path)).expect("load cache"))
+        b.iter_with_large_drop(|| {
+            let (_, _, base_game) = vanilla_cache::load(black_box(&path)).expect("load cache");
+            base_game.visible(|_| false)
+        })
     });
 }
 

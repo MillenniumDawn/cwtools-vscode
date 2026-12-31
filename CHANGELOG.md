@@ -3,6 +3,8 @@
 * Validation and editor completion share one modifier name expansion. (#2028)
 * `cwtools validate --directory` uses `folders.cwt` and type paths to find scripts when pointed at a mod's subfolder, including nested siblings when a child happens to share the name of a game folder. (#2019)
 * The diagnostics guard shares report preparation between current and comparison runs. (#2030)
+* A name that only a replaced base game file defines counts as missing. The game reads a mod's file in place of its own file with the same path, but the effects, events, sprites and texts of the replaced file still counted. On Millennium Dawn that hid 21 missing icons. Go to Definition shows only the mod's file, and a name that both files define can be renamed. (#2047)
+* A wrong base game folder gets a message. With an empty folder, or one inside the game's such as `Hearts of Iron IV/common`, the names of the game were reported as missing without a word about the reason. Now the editor shows a warning and works on without that folder, **Select base game installation** does not save it, and `cwtools validate` and `cwtools cache-vanilla` fail with an error. "Regenerate game vanilla cache file" says so when there is no base game. (#2052)
 * Navigation and workspace edits share document snapshot preparation. (#2029)
 
 ### 4.2.3
