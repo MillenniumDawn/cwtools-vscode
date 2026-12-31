@@ -6,7 +6,6 @@ use cwtools_index::TypeIndex;
 use cwtools_index::dynamic_values::member_name;
 use cwtools_parser::{
     ast::{SourcePos, SourceRange, Value},
-    fix::SuggestedFix,
     unquote,
 };
 use cwtools_rules::rules_types::*;
@@ -22,7 +21,7 @@ use super::children::validate_math_clause;
 use super::definitions::{is_defined, undefined_name_error};
 use super::expected::{enum_names, expected};
 use super::matching::{is_scope_key, is_uncollected_enum_value, may_be_another_name};
-use super::suggest::best_suggestion;
+use super::suggest::{best_suggestion, guess};
 
 /// The `complex_enum` holding every HOI4 country tag and tag alias.
 pub(super) const COUNTRY_TAGS: &str = "country_tags";
@@ -493,8 +492,7 @@ fn check_never_set(
     if kept.is_some_and(|(_, target)| !target.is_empty()) && may_be_set(ctx, namespace, &fixed) {
         let name = unquote(&fixed);
         error.message += &format!(". The game does not replace a tag after the @: write {name}");
-        let title = cwtools_i18n::format(cwtools_i18n::Key::ActionDidYouMean, &[name]);
-        error = error.with_fix(SuggestedFix::replace(title, text_pos, fixed.as_str()));
+        error = error.with_fix(guess(name, text_pos, fixed.as_str()));
     }
     errors.push(error);
 }
@@ -1086,11 +1084,7 @@ fn report_unexpected_value(
         && let Some(cand) = best_suggestion(unquote(&actual), enum_names(ctx, enum_name))
     {
         let replacement = format!("\"{}\"", cand.replace('\\', "\\\\").replace('"', "\\\""));
-        err = err.with_fix(cwtools_parser::fix::SuggestedFix::replace(
-            cwtools_i18n::format(cwtools_i18n::Key::ActionDidYouMean, &[cand]),
-            leaf.value_pos,
-            replacement,
-        ));
+        err = err.with_fix(guess(cand, leaf.value_pos, replacement));
     }
     errors.push(err);
 }

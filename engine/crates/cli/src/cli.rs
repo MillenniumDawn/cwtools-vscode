@@ -100,7 +100,7 @@ pub(crate) enum Commands {
     },
     /// Parse and validate localisation files (.yml)
     Loc(LocArgs),
-    /// Apply machine-applicable fixes for the curated fixable diagnostics.
+    /// Apply the fixes that need no decision, such as removing an empty `if`.
     /// Dry-run by default (prints a unified-diff preview); pass `--apply` to write.
     Fix(FixArgs),
     /// Reprint Paradox script with normalized whitespace. Dry-run by default
@@ -409,6 +409,10 @@ pub(crate) struct FixArgs {
     /// fixable diagnostic. Example: --code CW282 --code CW280
     #[arg(long = "code", value_name = "CWxxx")]
     pub(crate) codes: Vec<String>,
+    /// Include "Did you mean" suggestions. They can name the wrong thing, so
+    /// look at the preview before you add `--apply`.
+    #[arg(long)]
+    pub(crate) suggestions: bool,
     /// Write the fixes to disk. Without this the command is a dry run and
     /// prints a preview only.
     #[arg(long)]

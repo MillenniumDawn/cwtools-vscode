@@ -2,13 +2,12 @@
 //! category or a country tag.
 
 use cwtools_parser::ast::{SourceRange, Value};
-use cwtools_parser::fix::SuggestedFix;
 use cwtools_parser::unquote;
 
 use crate::common::key_token_end;
 use crate::ctx::ValidationCtx;
 use crate::per_game::common::{assigned_leaf, parent_dir_is};
-use crate::rule_core::{best_suggestion, unknown_country_tag, unknown_country_tag_error};
+use crate::rule_core::{best_suggestion, guess, unknown_country_tag, unknown_country_tag_error};
 use crate::{ValidationError, error_codes};
 
 const DECISION_CATEGORY: &str = "decision_category";
@@ -92,11 +91,7 @@ fn unknown_category(
             name,
             known.iter().map(|(_, category)| category.name.as_str()),
         ) {
-            Some(candidate) => error.with_fix(SuggestedFix::replace(
-                cwtools_i18n::format(cwtools_i18n::Key::ActionDidYouMean, &[candidate]),
-                range,
-                candidate,
-            )),
+            Some(candidate) => error.with_fix(guess(candidate, range, candidate)),
             None => error,
         },
     )

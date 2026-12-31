@@ -59,7 +59,7 @@ Produces two binaries in `target/release/`:
 - `deserialize`: read a `.cwb` cache file back and verify it.
 - `rules`: parse a `.cwt` rules file or directory and print a summary.
 - `loc`: parse and validate localisation `.yml` files.
-- `fix`: apply the machine-applicable fixes for diagnostics that carry one. Dry-run by default; `--apply` writes.
+- `fix`: apply the fixes that need no decision, such as removing an empty `if`. Dry-run by default; `--apply` writes. `--suggestions` includes the "Did you mean" suggestions, which can name the wrong thing.
 - `explain`: print what one `CWxxx` code means, from the same reference `docs/engine/ERROR_CODES.md` holds.
 - `list-codes`: list every diagnostic code with its severity and a one-line summary.
 - `completions`: print a shell completion script (`bash`, `elvish`, `fish`, `powershell`, `zsh`) on stdout.

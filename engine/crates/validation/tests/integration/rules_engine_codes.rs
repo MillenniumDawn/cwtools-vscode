@@ -362,6 +362,37 @@ fn cw263_close_match_attaches_did_you_mean_fix() {
     );
 }
 
+/// `var` can be there only once, so next to it `val` has to mean `value` (#2049).
+#[test]
+fn a_suggestion_names_a_field_that_the_block_has_room_for() {
+    const RULES: &str = r#"
+types = { type[foo] = { path = "game/common/foo" } }
+foo = {
+    var = scalar
+    value = scalar
+    ## cardinality = 0..inf
+    name = scalar
+}
+"#;
+    for (body, suggestion) in [
+        ("var = x val = 5", Some("value")),
+        ("val = 5 var = x", Some("value")),
+        ("VAR = x val = 5", Some("value")),
+        ("val = x value = 5", Some("var")),
+        ("var = x value = 5 val = 5", None),
+        ("var = x value = 5 name = a nam = b", Some("name")),
+    ] {
+        let errors = validate(RULES, &format!("foo = {{ {body} }}"), &Opts::DEFAULT);
+        let error = errors.iter().find(|e| e.code == Some("CW263"));
+        let fix = error.expect("an unknown field").fix.as_ref();
+        assert_eq!(
+            fix.map(|fix| fix.title.clone()),
+            suggestion.map(|name| format!("Did you mean '{name}'?")),
+            "{body}"
+        );
+    }
+}
+
 const ENUM_RULES: &str = r#"
 types = { type[foo] = { path = "game/common/foo" } }
 enums = { enum[mode] = { historic fantasy sandbox } }

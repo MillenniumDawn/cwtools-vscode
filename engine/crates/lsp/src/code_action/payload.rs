@@ -18,6 +18,7 @@ pub(super) struct FixPayload {
     pub(super) title: String,
     pub(super) edits: Vec<FixEdit>,
     pub(super) create_loc_key: Option<String>,
+    pub(super) by_hand: bool,
 }
 
 /// Serialize a [`SuggestedFix`] into a `Diagnostic.data` value under [`FIX_DATA_KEY`]. Ranges
@@ -43,6 +44,9 @@ pub(crate) fn fix_to_data(fix: &SuggestedFix) -> serde_json::Value {
     });
     if let Some(key) = &fix.create_loc_key {
         payload["createLocKey"] = serde_json::Value::String(key.clone());
+    }
+    if fix.by_hand {
+        payload["byHand"] = serde_json::Value::Bool(true);
     }
     serde_json::json!({ FIX_DATA_KEY: payload })
 }
@@ -71,13 +75,17 @@ pub(super) fn fix_from_data(data: &serde_json::Value) -> Option<FixPayload> {
         .get("createLocKey")
         .and_then(|v| v.as_str())
         .map(str::to_string);
+    let by_hand = obj.get("byHand").and_then(|v| v.as_bool()) == Some(true);
     Some(FixPayload {
         title,
         edits,
         create_loc_key,
+        by_hand,
     })
 }
 
+/// The edits "Fix all" makes for `diag`, with its code. None for a fix that a person has to
+/// choose.
 pub(crate) fn fixable_span_edits(diag: &Diagnostic) -> Vec<(String, SpanEdit)> {
     let Some(payload) = diag.data.as_ref().and_then(fix_from_data) else {
         return Vec::new();
@@ -85,6 +93,9 @@ pub(crate) fn fixable_span_edits(diag: &Diagnostic) -> Vec<(String, SpanEdit)> {
     let Some(NumberOrString::String(code)) = diag.code.clone() else {
         return Vec::new();
     };
+    if payload.by_hand {
+        return Vec::new();
+    }
     payload
         .edits
         .into_iter()
@@ -160,7 +171,7 @@ pub(super) fn fix_all_action(
         .iter()
         .enumerate()
         .filter_map(|(i, d)| Some((i, d.data.as_ref().and_then(fix_from_data)?)))
-        .filter(|(_, payload)| !payload.edits.is_empty())
+        .filter(|(_, payload)| !payload.edits.is_empty() && !payload.by_hand)
         .collect();
     let fixable: std::collections::HashSet<usize> =
         payloads_with_edits.iter().map(|(i, _)| *i).collect();

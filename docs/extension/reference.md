@@ -32,7 +32,9 @@ Source: `extension/package/package.json` `contributes.commands`.
     it. The result offers **Show Problems** to open VS Code's Problems panel.
 
 - `cwtools.fixAllWorkspace` (`Fix all auto-fixable problems in workspace`)
-  - Applies every machine-applicable quick fix in the workspace as one edit.
+  - Applies every quick fix that needs no decision, such as removing an empty
+    `if`, in the whole workspace as one edit. A "Did you mean" suggestion can
+    name the wrong thing, so it stays a quick fix that you pick yourself.
     Hidden from the palette unless the running server advertises it.
 
 - `cwtools.formatWorkspace` (`Format workspace`)

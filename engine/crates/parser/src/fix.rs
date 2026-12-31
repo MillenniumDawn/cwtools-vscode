@@ -14,6 +14,9 @@ pub struct SuggestedFix {
     pub title: String,
     pub edits: SmallVec<[SpanEdit; 1]>,
     pub create_loc_key: Option<String>,
+    /// Whether a person has to choose it, because it may write something that was not meant.
+    /// `cwtools fix` and "Fix all" leave such a fix out.
+    pub by_hand: bool,
 }
 
 impl SuggestedFix {
@@ -29,6 +32,7 @@ impl SuggestedFix {
                 replacement: replacement.into(),
             }],
             create_loc_key: None,
+            by_hand: false,
         }
     }
 
@@ -41,6 +45,7 @@ impl SuggestedFix {
             title: title.into(),
             edits: SmallVec::new(),
             create_loc_key: Some(key.into()),
+            by_hand: false,
         }
     }
 }

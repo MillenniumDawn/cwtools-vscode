@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use crate::common::{DECISION_RULES, ServerBuilder, TestServer, watched_created};
+use crate::common::{DECISION_RULES, EDITOR_RULES, ServerBuilder, TestServer, watched_created};
 
 /// A `thing` type with two `## required` name-derived loc keys, `name` and
 /// `desc` (`$_desc`).
@@ -994,6 +994,41 @@ fn test_fix_all_workspace_applies_every_fixable_diagnostic() {
 
     let fixed = apply_line_edits(text, edits);
     assert_eq!(fixed, "a = { }\nb = { }\n");
+}
+
+/// "Did you mean" can name the wrong thing, so only its own quick fix writes it (#2048).
+#[test]
+fn test_fix_all_leaves_a_suggestion_alone() {
+    let rel = "common/national_focus/test.txt";
+    let text = "a = { cots = 5 available = { limit = { } } }\n";
+    let mut server = TestServer::builder()
+        .rules_file("r.cwt", EDITOR_RULES)
+        .vanilla()
+        .file(rel, text)
+        .spawn_scanned();
+    server.open(rel, text);
+    let guess = server.wait_for_diag_object(rel, "CW263");
+
+    let resp = server.code_actions(rel, &guess, false);
+    let actions = resp["result"].as_array().expect("actions");
+    assert_eq!(actions[0]["title"], "Did you mean 'cost'?", "got: {resp}");
+    let mut kinds = actions.iter().map(|action| &action["kind"]);
+    assert!(kinds.all(|kind| kind != "source.fixAll"), "got: {resp}");
+
+    let (resp, applied_edit) = fix_all_workspace(&mut server);
+    server.stop();
+    assert_eq!(
+        resp["result"].as_str(),
+        Some("Applied 1 fix(es) across 1 file(s)"),
+        "got: {resp}"
+    );
+    let edit = applied_edit.expect("the server must call workspace/applyEdit");
+    let changes = edit["changes"].as_object().expect("changes map");
+    let edits = changes.values().next().unwrap().as_array().unwrap();
+    assert_eq!(
+        apply_line_edits(text, edits),
+        "a = { cots = 5 available = { } }\n"
+    );
 }
 
 #[test]

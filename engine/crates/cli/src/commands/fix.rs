@@ -1,4 +1,4 @@
-//! `fix`: apply (or preview) the machine-applicable fixes the validators emit.
+//! `fix`: apply (or preview) the fixes the validators emit, and on request their suggestions.
 
 use cwtools_driver::{RulesInput, Session, SessionConfig, VanillaCacheAuto};
 use cwtools_game::Game;
@@ -39,6 +39,7 @@ pub(super) fn run(args: FixArgs) {
         loc_language,
         case_sensitive_files,
         codes: only_flag,
+        suggestions,
         apply,
         allow_empty,
     } = args;
@@ -197,8 +198,9 @@ pub(super) fn run(args: FixArgs) {
         &directory,
     );
 
-    // Gather fixable diagnostics with their lines, grouped per file in deterministic order.
-    let mut by_file: BTreeMap<std::path::PathBuf, Vec<(u32, PlannedFix)>> = BTreeMap::new();
+    // Gather fixable diagnostics with their lines, grouped per file in deterministic order. The
+    // flag is for the ones that a person has to choose.
+    let mut by_file: BTreeMap<std::path::PathBuf, Vec<(u32, bool, PlannedFix)>> = BTreeMap::new();
     for (path, errors) in session.validate_all() {
         for err in errors {
             let code = err.code.unwrap_or_default();
@@ -207,10 +209,11 @@ pub(super) fn run(args: FixArgs) {
             }
             if let Some(fix) = err.fix {
                 for edit in fix.edits {
-                    by_file
-                        .entry(path.clone())
-                        .or_default()
-                        .push((err.line, (code.to_string(), edit)));
+                    by_file.entry(path.clone()).or_default().push((
+                        err.line,
+                        fix.by_hand,
+                        (code.to_string(), edit),
+                    ));
                 }
             }
         }
@@ -238,7 +241,7 @@ pub(super) fn run(args: FixArgs) {
                 by_file
                     .entry(std::path::PathBuf::from(d.file.as_str()))
                     .or_default()
-                    .push((d.line as u32, (d.code.to_string(), edit)));
+                    .push((d.line as u32, fix.by_hand, (d.code.to_string(), edit)));
             }
         }
     }
@@ -250,6 +253,7 @@ pub(super) fn run(args: FixArgs) {
         .collect();
     let mut files_changed = 0usize;
     let mut edits_applied = 0usize;
+    let mut left_out = 0usize;
     let mut write_failed = false;
     for (file, planned) in by_file {
         let file_display = file.display().to_string();
@@ -274,8 +278,13 @@ pub(super) fn run(args: FixArgs) {
         let ignored = extract_inline_ignored_codes(&text);
         let planned = planned
             .into_iter()
-            .filter(|(line, (code, _))| !inline_suppressed(&ignored, *line, code))
-            .map(|(_, fix)| fix)
+            .filter(|(line, _, (code, _))| !inline_suppressed(&ignored, *line, code))
+            .filter(|(_, by_hand, _)| {
+                let leave_out = *by_hand && !suggestions;
+                left_out += usize::from(leave_out);
+                !leave_out
+            })
+            .map(|(_, _, fix)| fix)
             .collect();
         let (kept, skipped) = cwtools_parser::fix::plan_resolved_edits(&text, planned);
         for code in &skipped {
@@ -313,6 +322,11 @@ pub(super) fn run(args: FixArgs) {
             "\nDry run: {} fix(es) across {} file(s) would be applied (pass --apply to write)",
             edits_applied, files_changed
         );
+    }
+    if left_out > 0 {
+        note(format!(
+            "  note: left out {left_out} suggestion(s) that may be wrong; pass --suggestions to include them"
+        ));
     }
 
     if write_failed {

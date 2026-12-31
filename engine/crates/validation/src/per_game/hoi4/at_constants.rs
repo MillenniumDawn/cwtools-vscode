@@ -2,10 +2,9 @@
 
 use std::collections::HashMap;
 
-use crate::rule_core::best_suggestion;
+use crate::rule_core::{best_suggestion, guess};
 use crate::{FilePath, ValidationError, error_codes};
 use cwtools_parser::ast::{ParsedFile, Value};
-use cwtools_parser::fix::SuggestedFix;
 use cwtools_string_table::string_table::{StringId, StringTable};
 
 pub(super) fn check(
@@ -47,11 +46,7 @@ pub(super) fn check(
             )
             .with_end(pos.end);
             if let Some(known) = best_suggestion(name, defined.values().copied()) {
-                error = error.with_fix(SuggestedFix::replace(
-                    cwtools_i18n::format(cwtools_i18n::Key::ActionDidYouMean, &[known]),
-                    pos,
-                    known,
-                ));
+                error = error.with_fix(guess(known, pos, known));
             }
             errors.push(error);
         }
