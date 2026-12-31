@@ -17,7 +17,7 @@ const manifest = JSON.parse(
 	),
 ) as {
 	contributes: {
-		commands?: Array<{ command: string }>;
+		commands?: Array<{ command: string; enablement?: string }>;
 		menus?: { commandPalette?: Array<{ command: string; when?: string }> };
 	};
 };
@@ -186,6 +186,7 @@ suite("manifest — command registration", () => {
 			manifest.contributes.menus?.commandPalette ?? [];
 		const gated: Record<string, string> = {
 			"cwtools.showGraph": "cwtoolsGraphAvailable",
+			"cwtools.showGraphFromHere": "cwtoolsGraphFromHereAvailable",
 			"cwtools.setGraphDepth": "cwtoolsGraphAvailable",
 			"cwtools.fixAllWorkspace": "cwtoolsFixAllAvailable",
 			"cwtools.formatWorkspace": "cwtoolsFormatWorkspaceAvailable",
@@ -197,6 +198,8 @@ suite("manifest — command registration", () => {
 			"cwtools.writeDiagnosticsBaseline": "cwtoolsCommandsRegistered",
 			"cwtools.graphFromJson": "cwtoolsCommandsRegistered",
 			"cwtools.exportProfilingLog": "cwtoolsCommandsRegistered",
+			// Registered with the first file list of the server.
+			"cwtools-files.revealActiveFile": "cwtoolsFilesLoaded",
 			// Registered by the server, so gone whenever it is not running.
 			genlocall: "cwtoolsServerRunning",
 			reloadrulesconfig: "cwtoolsServerRunning",
@@ -216,6 +219,18 @@ suite("manifest — command registration", () => {
 				`${id} is not gated on ${key}`,
 			);
 		}
+	});
+
+	test("only the setup report is offered where the extension does not run", () => {
+		const gated = new Set(
+			(manifest.contributes.menus?.commandPalette ?? []).flatMap(
+				({ command, when }) => (when ? [command] : []),
+			),
+		);
+		const always = (manifest.contributes.commands ?? [])
+			.filter(({ command, enablement }) => !enablement && !gated.has(command))
+			.map(({ command }) => command);
+		assert.deepStrictEqual(always, ["cwtools.showSetupReport"]);
 	});
 
 	// Client-owned command IDs live in the cwtools. namespace so they can't

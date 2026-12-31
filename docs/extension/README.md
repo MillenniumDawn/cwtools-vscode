@@ -71,7 +71,7 @@ the server. If you add a descriptor after activation, reload the VS Code window.
 3. Wait up to a minute for the extension to scan your mod and find errors
 
 Game detection checks the fixed content markers first (for
-example, `common/ai_strategy` selects HOI4), then names. In the
+example, `common/national_focus` selects HOI4), then names. In the
 `<game>/mod/<mod>` layout the recognized game folder names
 the game, ahead of any keyword in the opened folder's own name. Otherwise the
 opened folder's name is the hint; unrelated ancestor names are ignored. Conflicting

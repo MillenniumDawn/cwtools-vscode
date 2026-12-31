@@ -210,7 +210,10 @@ Source: `extension/package/package.json` `contributes.configuration`.
 - `cwtools.trace.server` (string)
   - Default: `"off"`
   - Enum: `off`, `messages`, `verbose`
-  - Traces communication between VS Code and the language server.
+  - How much of the communication between VS Code and the language server to
+    write to the **CWTools** output channel. Nothing is written until the log
+    level of that channel is Trace: run **Developer: Set Log Level...**.
+    `verbose` adds the parameters and results. `off` is the same as `messages`.
 
 - `cwtools.profiling` (boolean)
   - Default: `false`

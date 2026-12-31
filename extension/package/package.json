@@ -127,6 +127,10 @@
           "when": "cwtoolsGraphAvailable"
         },
         {
+          "command": "cwtools.showGraphFromHere",
+          "when": "cwtoolsGraphFromHereAvailable"
+        },
+        {
           "command": "cwtools.setGraphDepth",
           "when": "cwtoolsGraphAvailable"
         },
@@ -169,6 +173,10 @@
         {
           "command": "cwtools.exportProfilingLog",
           "when": "cwtoolsCommandsRegistered"
+        },
+        {
+          "command": "cwtools-files.revealActiveFile",
+          "when": "cwtoolsFilesLoaded"
         },
         {
           "command": "genlocall",
@@ -726,13 +734,6 @@
         "editor.definitionLinkOpensInPeek": true,
         "editor.maxTokenizationLineLength": 10000,
         "editor.semanticHighlighting.enabled": true
-      },
-      "[yaml]": {
-        "files.autoGuessEncoding": true,
-        "files.encoding": "utf8bom",
-        "editor.insertSpaces": true,
-        "editor.autoIndent": "none",
-        "editor.wordWrap": "on"
       },
       "[paradox-localisation]": {
         "files.autoGuessEncoding": true,

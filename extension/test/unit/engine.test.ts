@@ -76,8 +76,12 @@ suite("engine — detectFromFolder", () => {
 
 	test.each([
 		["common/ai_strategy", "hoi4"],
+		["common/national_focus", "hoi4"],
+		["history/states", "hoi4"],
 		["common/species_classes", "stellaris"],
+		["common/ship_sizes", "stellaris"],
 		["common/great_projects", "eu4"],
+		["common/government_reforms", "eu4"],
 	])("content marker %s detects %s under an opaque name", async (marker, expected) => {
 		assert.strictEqual(
 			await detectFromFolder("/opaque", (p) => p === path.join("/opaque", ...marker.split("/"))),
@@ -95,8 +99,8 @@ suite("engine — detectFromFolder", () => {
 
 	test.each([
 		["common/species_classes", 1],
-		["common/great_projects", 3],
-		[null, 3],
+		["common/ai_strategy", 6],
+		[null, 16],
 	])("marker probes stop at the first hit: %s costs %i exists calls", async (marker, calls) => {
 		const probed: string[] = [];
 		await detectFromFolder("/opaque", (p) => {

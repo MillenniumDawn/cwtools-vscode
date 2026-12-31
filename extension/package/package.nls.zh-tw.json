@@ -36,7 +36,7 @@
   "configuration.title.graph": "CWTools：圖表",
   "configuration.title.advanced": "CWTools：進階",
   // Trace here refers to very detailed logs
-  "configuration.cwtools.trace.server.description": "追蹤 VSCode 與語言伺服器之間的通訊。",
+  "configuration.cwtools.trace.server.description": "要將 VSCode 與語言伺服器之間的多少通訊內容寫入 CWTools 輸出面板。只有該面板的記錄層級為 Trace 時才會寫入：請執行「Developer: Set Log Level...」。",
   "configuration.cwtools.localisation.languages.description": "用於驗證本地化的語言。只會檢查列出的語言，因此純英文 mod 不會因為缺少基礎遊戲附帶的法文/德文/… 翻譯而被標示。預設：English。",
   "configuration.cwtools.localisation.hoverShowAllLanguages.description": "停留提示顯示所有已設定語言的本地化文字，而不只是第一種語言。",
   "configuration.cwtools.errors.ignore.description": "在任何位置都要抑制的診斷代碼，例如 `CW100`（錯誤/警告 ID 清單）。",

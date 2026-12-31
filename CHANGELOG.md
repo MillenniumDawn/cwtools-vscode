@@ -2,6 +2,11 @@
 
 * Validation and editor completion share one modifier name expansion. (#2028)
 * `cwtools validate --directory` uses `folders.cwt` and type paths to find scripts when pointed at a mod's subfolder, including nested siblings when a child happens to share the name of a game folder. (#2019)
+* Ordinary YAML files keep your own settings. The extension gave every `.yml` file in every project the settings for localisation, so new files were saved with a BOM and Enter no longer kept the indentation. (#2064)
+* A Hearts of Iron IV mod without AI files is recognized by its focuses, characters, decision categories, equipment or states, also outside the game's mod folder. Before, it was checked without any rules unless the folder's name said which game it is for. Stellaris and Europa Universalis IV mods are recognized by more of their folders too. (#2070)
+* The snippets `event_show` and `event_hidden` insert an event that fits every game. They wrote a Stellaris event with fields that Hearts of Iron IV does not have. (#2068)
+* "Show graph from here" and "Reveal active file in loaded-files tree" are only offered where the extension runs. In other projects they failed with "command not found". (#2067)
+* The text of `cwtools.trace.server` says that nothing is written until the log level of the CWTools output channel is Trace. (#2065)
 * The diagnostics guard shares report preparation between current and comparison runs. (#2030)
 * Navigation and workspace edits share document snapshot preparation. (#2029)
 
