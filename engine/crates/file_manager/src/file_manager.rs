@@ -716,9 +716,10 @@ pub fn discover_paths(
             return Err(FileError::MissingRoot((*root).to_path_buf()));
         }
         let root_prefix = normalize_root_prefix(root);
+        let root_in_mod = localisation_folder_in_mod(root);
         let mut accept = |path: &Path| {
-            let root_relative_path = compute_logical_path_with_root(path, &root_prefix);
-            accept_discovered_path(config, kinds, path, root_relative_path)
+            let relative = compute_logical_path_with_root(path, &root_prefix);
+            accept_path_in_folder(config, kinds, path, &relative, &root_in_mod)
         };
         let mut on_err = |path: &Path, error: std::io::Error| {
             report.failures.push(DiscoveryFailure {
@@ -834,6 +835,18 @@ fn accept_discovered_path(
     path: &Path,
     root_relative_path: String,
 ) -> Option<DiscoveredPath> {
+    accept_path_in_folder(config, kinds, path, &root_relative_path, "")
+}
+
+/// `relative` is the path in the folder that is walked, `root_in_mod` where that folder is in
+/// its mod.
+fn accept_path_in_folder(
+    config: &FileManagerConfig,
+    kinds: &[FileKind],
+    path: &Path,
+    relative: &str,
+    root_in_mod: &str,
+) -> Option<DiscoveredPath> {
     let kind = classify_extension(path);
     if !kinds.contains(&kind) {
         return None;
@@ -845,10 +858,11 @@ fn accept_discovered_path(
     if config
         .exclude_patterns
         .iter()
-        .any(|pattern| ignore_glob_match(pattern, file_name, &root_relative_path))
+        .any(|pattern| ignore_glob_match(pattern, file_name, relative))
     {
         return None;
     }
+    let root_relative_path = format!("{root_in_mod}{relative}");
     if kind == FileKind::Script
         && (!is_included_script_path(&root_relative_path, &config.include_dirs)
             || !accept_script_file(config, path, &root_relative_path))
@@ -884,6 +898,26 @@ fn is_localisation_path(path: &str) -> bool {
             || component.eq_ignore_ascii_case("localisation_synced")
             || component.eq_ignore_ascii_case("localization")
     })
+}
+
+/// Where `root` is in its mod, such as `localisation/german/`, when it is a localisation folder or
+/// a folder in one. Empty for any other folder, also for a mod that is kept in one of that name.
+fn localisation_folder_in_mod(root: &Path) -> String {
+    let is_mod = classify_directory(root) != DirectoryType::Unknown
+        || root.join("descriptor.mod").is_file()
+        || root.join("localization").is_dir();
+    let absolute = root
+        .canonicalize()
+        .or_else(|_| std::path::absolute(root))
+        .unwrap_or_default();
+    let names: Vec<_> = absolute
+        .components()
+        .map(|name| name.as_os_str().to_string_lossy())
+        .collect();
+    match names.iter().rposition(|name| is_localisation_path(name)) {
+        Some(at) if !is_mod => names[at..].join("/") + "/",
+        _ => String::new(),
+    }
 }
 
 fn has_hidden_component(path: &str) -> bool {

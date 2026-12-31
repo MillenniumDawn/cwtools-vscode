@@ -191,7 +191,7 @@ pub(super) fn run(args: FixArgs) {
         &rules,
     );
     exit_if_empty(
-        session.parsed_files().len(),
+        session.checked_files().count(),
         allow_empty,
         "--directory contains no files to fix",
         &directory,

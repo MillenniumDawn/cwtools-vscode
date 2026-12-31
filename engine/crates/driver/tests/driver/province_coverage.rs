@@ -101,6 +101,7 @@ fn found(root: &Path, session: &SessionWithFiles) -> Vec<String> {
         .into_iter()
         .chain(session.province_diagnostics())
         .flat_map(|(path, errors)| {
+            assert!(session.checked_files().any(|file| file == path));
             let file = path
                 .strip_prefix(root)
                 .unwrap()

@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 /// The files a run reports on, keyed as absolute `/`-separated paths so a
@@ -7,10 +7,10 @@ use std::process::Command;
 #[derive(Debug)]
 pub(crate) struct FileScope {
     wanted: HashSet<String>,
-    /// `--file` values naming nothing on disk, for the warning. A `--since` list
-    /// routinely names files that were deleted or never validated (`README.md`,
+    /// The `--file` values, for the warnings about those that match nothing. A `--since`
+    /// list routinely names files that were deleted or never validated (`README.md`,
     /// `.github/…`), so only the explicitly named ones are reported.
-    missing: Vec<PathBuf>,
+    named: Vec<PathBuf>,
 }
 
 /// Resolve the run's scope. `Ok(None)` means neither flag was given, i.e. the
@@ -27,8 +27,8 @@ pub(crate) fn resolve(
     if let Some(reference) = since {
         wanted.extend(changed_since(reference, directory)?.iter().map(|p| key(p)));
     }
-    let missing = files.iter().filter(|p| !p.exists()).cloned().collect();
-    Ok(Some(FileScope { wanted, missing }))
+    let named = files.to_vec();
+    Ok(Some(FileScope { wanted, named }))
 }
 
 /// Whether `file` is in the run's scope. Mirrors [`crate::codes::wanted`]: no
@@ -54,20 +54,37 @@ impl FileScope {
             .collect()
     }
 
-    pub(crate) fn missing(&self) -> &[PathBuf] {
-        &self.missing
+    /// The `--file` values that name nothing on disk.
+    pub(crate) fn missing(&self) -> impl Iterator<Item = &PathBuf> {
+        self.named.iter().filter(|file| !file.exists())
+    }
+
+    /// The `--file` values that are on disk but not among `selected`, the files the run checks.
+    /// A `.cwt` file is a part of the rules and checked with them.
+    pub(crate) fn unchecked(&self, selected: &HashSet<PathBuf>) -> impl Iterator<Item = &PathBuf> {
+        let selected: HashSet<String> = selected.iter().map(|file| key(file)).collect();
+        self.named.iter().filter(move |file| {
+            file.exists()
+                && !selected.contains(&key(file))
+                && file.extension().is_none_or(|ext| ext != "cwt")
+        })
     }
 }
 
-/// A path as a comparison key: absolute where that can be computed, `.` and
+/// A path as a comparison key: absolute where that can be computed, `.`, `..` and
 /// duplicate separators folded out, `/`-separated. Lexical only, no filesystem
 /// access — a diagnostic can name a file that has since been deleted.
 fn key(path: &Path) -> String {
     let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-    abs.components()
-        .collect::<PathBuf>()
-        .to_string_lossy()
-        .replace('\\', "/")
+    let mut folded = PathBuf::new();
+    for part in abs.components() {
+        if part == Component::ParentDir {
+            folded.pop();
+        } else {
+            folded.push(part);
+        }
+    }
+    folded.to_string_lossy().replace('\\', "/")
 }
 
 /// The files that changed between `reference` and the working tree, absolute.
@@ -169,6 +186,8 @@ mod tests {
         let want = key(&dir.join("common").join("x.txt"));
         assert_eq!(key(&dir.join("./common/x.txt")), want, "a `./` component");
         assert_eq!(key(&dir.join("common//x.txt")), want, "a doubled separator");
+        let parent = dir.join("events/../common/x.txt");
+        assert_eq!(key(&parent), want, "a `..` component");
         assert!(want.contains("common/x.txt"), "`/`-separated: {want}");
     }
 
@@ -231,7 +250,7 @@ mod tests {
         let scope = resolve(&[real, typo.clone()], None, tmp.path())
             .unwrap()
             .unwrap();
-        assert_eq!(scope.missing(), [typo]);
+        assert!(scope.missing().eq([&typo]));
     }
 
     /// `git init` in `dir`, with the hook environment cleared for the same

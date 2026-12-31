@@ -921,6 +921,22 @@ impl SessionWithFiles {
         Ok(text)
     }
 
+    /// Every file of the mod that can have a problem: its scripts, its localisation and its map
+    /// of the provinces.
+    pub fn checked_files(&self) -> impl Iterator<Item = &Path> {
+        let texts = self.session.loc_service.files().iter();
+        self.files
+            .iter()
+            .map(|file| file.path.as_path())
+            .chain(texts.map(|file| Path::new(&file.path)))
+            .chain(self.province_map())
+    }
+
+    fn province_map(&self) -> Option<&Path> {
+        let lists = self.session.type_index.province_lists.snapshot()?;
+        lists.workspace_map.as_deref()
+    }
+
     pub fn validate_all(&self) -> Vec<(PathBuf, Vec<ValidationError>)> {
         self.validate_selected(None)
     }
@@ -929,15 +945,10 @@ impl SessionWithFiles {
     /// the workspace's `definition.csv`. That file is not a source file, so these are not
     /// in [`Self::validate_all`].
     pub fn province_diagnostics(&self) -> Option<(PathBuf, Vec<ValidationError>)> {
-        let type_index = &self.session.type_index;
-        let map_file = type_index
-            .province_lists
-            .snapshot()?
-            .workspace_map
-            .clone()?;
-        let name = cwtools_file_manager::path_identity(&map_file).into();
-        let errors = check_province_coverage(type_index, &name);
-        (!errors.is_empty()).then_some((map_file, errors))
+        let map_file = self.province_map()?;
+        let name = cwtools_file_manager::path_identity(map_file).into();
+        let errors = check_province_coverage(&self.session.type_index, &name);
+        (!errors.is_empty()).then(|| (map_file.to_path_buf(), errors))
     }
 
     pub fn validate_selected(

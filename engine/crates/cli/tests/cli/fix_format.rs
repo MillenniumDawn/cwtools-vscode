@@ -224,14 +224,11 @@ fn test_fix_leaves_ignored_reports_alone() {
 }
 
 /// CW254: a file that only lacks the BOM gets one, a Windows-1252 file has to be converted
-/// (#2004).
+/// (#2004). The mod has no scripts, like a translation (#2054).
 #[test]
 fn test_fix_adds_a_missing_bom() {
     let text = "l_english:\n key: \"text\"\n";
-    let tmp = write_tree(&[
-        ("common/x.txt", "x = { }\n"),
-        ("localisation/utf8_l_english.yml", text),
-    ]);
+    let tmp = write_tree(&[("localisation/utf8_l_english.yml", text)]);
     let utf8 = tmp.path().join("localisation/utf8_l_english.yml");
     let windows = tmp.path().join("localisation/windows_l_english.yml");
     let windows_text = b"l_english:\n other: \"caf\xe9\"\n";

@@ -508,10 +508,8 @@ fn analyze(job: &Job, first_run: bool) -> Analysis {
         ruleset.enums.len(),
         ruleset.aliases.len()
     ));
-    note(format!(
-        "  Discovered {} files",
-        session.parsed_files().len()
-    ));
+    let checked_count = session.checked_files().count();
+    note(format!("  Discovered {checked_count} files"));
 
     // Whole-run notice, not a diagnostic: nothing in the mod is wrong, the run
     // just could not answer for these families. `complete` is the gate the
@@ -527,11 +525,12 @@ fn analyze(job: &Job, first_run: bool) -> Analysis {
     // the cross-file checks are unaffected; the driver skips validating the
     // rest where it can, and the report filter below is what makes the run
     // correct either way.
-    let selected = scope
-        .as_ref()
-        .map(|s| s.select(session.parsed_files().iter().map(|f| f.path.as_path())));
-    if let Some(selected) = &selected {
+    let selected = scope.as_ref().map(|s| s.select(session.checked_files()));
+    if let (Some(scope), Some(selected)) = (scope, &selected) {
         note(format!("  Reporting on {} of them", selected.len()));
+        for path in scope.unchecked(selected).filter(|_| first_run) {
+            eprintln!("warn: --file {} is not checked by this run", path.display());
+        }
     }
 
     // Nothing to validate is a failure, not a clean run. A failed walk
@@ -544,7 +543,7 @@ fn analyze(job: &Job, first_run: bool) -> Analysis {
             rules,
         );
         exit_if_empty(
-            session.parsed_files().len(),
+            checked_count,
             *allow_empty,
             "--directory contains no files to validate",
             directory,

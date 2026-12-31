@@ -288,7 +288,7 @@ pub(crate) struct ValidateArgs {
 // See the note on `ValidateArgs`.
 #[derive(Args)]
 pub(crate) struct LocArgs {
-    /// Directory containing localisation .yml files
+    /// The mod, its localisation folder, or a folder in that
     pub(crate) directory: Option<PathBuf>,
     /// Read settings from this cwtools.toml instead of searching for one.
     /// `loc` reads game, directory, rules, report-type, min-severity,

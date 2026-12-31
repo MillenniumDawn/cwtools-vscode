@@ -1,5 +1,8 @@
 ### Unreleased
 
+* `cwtools validate --file` finds the file when a path holds `..`, as in `validate -d .. --file ideas/i.txt`, and warns about a file that the run doesn't check. Such a run used to report nothing and pass. (#2050)
+* `cwtools validate` and `cwtools fix` accept a mod that holds only localisation, such as a translation. (#2054)
+* A localisation folder can be checked on its own: `cwtools loc my_mod/localisation`, or a language folder in it. It used to count as a folder without localisation. (#2055)
 * Validation and editor completion share one modifier name expansion. (#2028)
 * `cwtools validate --directory` uses `folders.cwt` and type paths to find scripts when pointed at a mod's subfolder, including nested siblings when a child happens to share the name of a game folder. (#2019)
 * The diagnostics guard shares report preparation between current and comparison runs. (#2030)
