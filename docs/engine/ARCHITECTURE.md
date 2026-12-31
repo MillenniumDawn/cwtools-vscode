@@ -230,6 +230,14 @@ transport's rejection for requests received before `initialize` completes.
 Invalid graph arguments and unknown entity types return `InvalidParams`
 (-32602).
 
+### Files changed on disk
+
+`process_watched_batch` in `scan/watched.rs` collects what the editor reports within half a
+second. More than 200 files start a full scan. Fewer are all indexed first and checked after
+that, because the files of a `git pull` use names of each other. A file with an unused
+definition (CW239, CW231) is checked last. Open files that use a changed name are checked
+again. A closed file that did not change itself waits for the next scan.
+
 ### Background reindex
 
 A long-running session drifts: files deleted while the server had no watcher event,

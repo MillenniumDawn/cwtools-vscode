@@ -1,8 +1,10 @@
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use tower_lsp::lsp_types::*;
+
+use cwtools_error_codes::{CW231_UNUSED_TECH, CW239_UNUSED_TYPE};
 
 use crate::Backend;
 use crate::command_progress::ScanOutcome;
@@ -21,6 +23,13 @@ use super::{
 struct WatchedDeleteOutcome {
     removed_file_index: bool,
     changed_loc_keys: HashSet<String>,
+}
+
+/// A closed file that changed on disk since it was last checked.
+struct WatchedFile {
+    uri: String,
+    path: std::path::PathBuf,
+    sig: Option<(u64, u128)>,
 }
 
 impl Backend {
@@ -278,9 +287,8 @@ impl Backend {
                     }
                 }
             }
+            let mut files = Vec::new();
             for uri in changes {
-                #[cfg(test)]
-                self.hold_from_async(crate::state::HoldPoint::WatchedFile);
                 if self.is_ignored_uri(&uri) {
                     refresh_features = true;
                     self.clear_ignored_file_state(&uri);
@@ -296,81 +304,67 @@ impl Backend {
                     }
                     continue;
                 }
-                let path = uri_to_path_str(&uri);
-                let Some(authorized) = self.authorized_path(&uri) else {
-                    tracing::debug!(%uri, "watched file outside the access boundary; skipping");
+                files.extend(self.changed_on_disk(uri));
+            }
+            // The files of a `git pull` use names of each other, so all of them are indexed
+            // before the first one is checked (#2045).
+            if files.len() > 1 {
+                let Some(changed) = self.index_watched_files(&files).await else {
+                    return;
+                };
+                changed_loc_keys.extend(changed);
+            }
+            let mut unchecked = files.len();
+            let mut files = VecDeque::from(files);
+            while let Some(file) = files.pop_front() {
+                #[cfg(test)]
+                self.hold_from_async(crate::state::HoldPoint::WatchedFile);
+                unchecked = unchecked.saturating_sub(1);
+                let Some(text) = self.read_watched_file(&file).await else {
                     continue;
                 };
-                let sig = watched_stat_sig(&authorized);
-                if let Some(sig) = sig
-                    && self.state.watched_signatures.lock().get(&uri) == Some(&sig)
-                {
-                    tracing::debug!(%uri, "watched file unchanged (stat match); skipping");
+                let Some(_permit) = self.validation_permit().await else {
+                    return;
+                };
+                let uri = &file.uri;
+                if self.state.documents.lock().contains_key(uri) {
                     continue;
                 }
-                let read = tokio::task::spawn_blocking(move || {
-                    crate::access::read_capped_text(&authorized, crate::access::MAX_URI_READ_BYTES)
-                })
-                .await;
-                match read {
-                    Ok(Some(text)) => {
-                        let Some(_permit) = self.validation_permit().await else {
-                            return;
-                        };
-                        let diagnostics = if crate::paths::is_loc_file(&uri) {
-                            let Some((diagnostics, changed)) =
-                                self.parse_and_validate_watched_loc(&uri, &text).await
-                            else {
-                                continue;
-                            };
-                            changed_loc_keys.extend(changed);
-                            diagnostics
-                        } else {
-                            let exports = || {
-                                let info = self.state.info_service.read();
-                                let names = export_name_tokens(&info, &uri);
-                                (info.export_fingerprint(&uri), names)
-                            };
-                            let (before, mut names) = exports();
-                            let (diagnostics, _) = self
-                                .parse_and_validate(
-                                    &uri,
-                                    &text,
-                                    crate::ValidateTrigger::Watched,
-                                    None,
-                                )
-                                .await;
-                            let (after, names_after) = exports();
-                            if before != after {
-                                names.extend(names_after);
-                                self.state.pending_export_sweep.lock().add(names);
-                            }
-                            diagnostics
-                        };
-                        refresh_features = true;
-                        if let Some(sig) = sig {
-                            self.state
-                                .watched_signatures
-                                .lock()
-                                .insert(uri.clone(), sig);
-                        }
-                        if let Ok(uri_obj) = Url::parse(&uri) {
-                            self.publish_gated_if_closed(
-                                uri_obj,
-                                diagnostics,
-                                Some(cwtools_cache::workspace::content_hash(&text)),
-                            )
-                            .await;
-                        }
-                    }
-                    Ok(None) => {
-                        tracing::warn!("could not read watched file {}", path);
-                        self.forget_province_list(&uri);
-                    }
-                    Err(e) => {
-                        tracing::warn!("read task panicked for watched file {}: {}", path, e);
-                        self.forget_province_list(&uri);
-                    }
+                let diagnostics = if crate::paths::is_loc_file(uri) {
+                    let Some((diagnostics, changed)) =
+                        self.parse_and_validate_watched_loc(uri, &text).await
+                    else {
+                        continue;
+                    };
+                    changed_loc_keys.extend(changed);
+                    diagnostics
+                } else {
+                    let before = self.exports_of(uri);
+                    let (diagnostics, _) = self
+                        .parse_and_validate(uri, &text, crate::ValidateTrigger::Watched, None)
+                        .await;
+                    self.queue_changed_exports(uri, before);
+                    diagnostics
+                };
+                if unchecked > 0 && diagnostics.iter().any(is_unused_definition) {
+                    // A file that is still to be checked may use it.
+                    files.push_back(file);
+                    continue;
+                }
+                refresh_features = true;
+                if let Some(sig) = file.sig {
+                    self.state
+                        .watched_signatures
+                        .lock()
+                        .insert(uri.clone(), sig);
+                }
+                if let Ok(uri_obj) = Url::parse(uri) {
+                    self.publish_gated_if_closed(
+                        uri_obj,
+                        diagnostics,
+                        Some(cwtools_cache::workspace::content_hash(&text)),
+                    )
+                    .await;
                 }
             }
             let sweep_pending = !changed_loc_keys.is_empty()
@@ -423,6 +417,68 @@ impl Backend {
         let deleted_more = !self.state.watched_deleted.lock().is_empty();
         if pending_more || deleted_more {
             self.arm_watched_batch();
+        }
+    }
+
+    /// `uri` as a file to check, unless it may not be read or is as it was when last checked.
+    fn changed_on_disk(&self, uri: String) -> Option<WatchedFile> {
+        let Some(path) = self.authorized_path(&uri) else {
+            tracing::debug!(%uri, "watched file outside the access boundary; skipping");
+            return None;
+        };
+        let sig = watched_stat_sig(&path);
+        if sig.is_some() && self.state.watched_signatures.lock().get(&uri) == sig.as_ref() {
+            tracing::debug!(%uri, "watched file unchanged (stat match); skipping");
+            return None;
+        }
+        Some(WatchedFile { uri, path, sig })
+    }
+
+    async fn read_watched_file(&self, file: &WatchedFile) -> Option<String> {
+        let path = file.path.clone();
+        let read = tokio::task::spawn_blocking(move || {
+            crate::access::read_capped_text(&path, crate::access::MAX_URI_READ_BYTES)
+        });
+        match read.await {
+            Ok(Some(text)) => return Some(text),
+            Ok(None) => tracing::warn!("could not read watched file {}", file.uri),
+            Err(e) => tracing::warn!("read task panicked for watched file {}: {}", file.uri, e),
+        }
+        self.forget_province_list(&file.uri);
+        None
+    }
+
+    /// Index `files` without checking them. Returns the localisation keys that came or went, or
+    /// `None` when the server is going away.
+    async fn index_watched_files(&self, files: &[WatchedFile]) -> Option<HashSet<String>> {
+        let mut changed_loc_keys = HashSet::new();
+        for file in files {
+            let Some(text) = self.read_watched_file(file).await else {
+                continue;
+            };
+            let _permit = self.validation_permit().await?;
+            let before = self.exports_of(&file.uri);
+            changed_loc_keys.extend(tokio::task::block_in_place(|| {
+                self.index_closed_file(&file.uri, &text)
+            }));
+            self.queue_changed_exports(&file.uri, before);
+        }
+        Some(changed_loc_keys)
+    }
+
+    /// What `uri` defines for other files, for [`Self::queue_changed_exports`].
+    fn exports_of(&self, uri: &str) -> (u64, NameTokens) {
+        let info = self.state.info_service.read();
+        (info.export_fingerprint(uri), export_name_tokens(&info, uri))
+    }
+
+    /// Queue the open files that use a name from `uri`, unless it still exports what it did
+    /// `before`.
+    fn queue_changed_exports(&self, uri: &str, (before, mut names): (u64, NameTokens)) {
+        let (after, names_after) = self.exports_of(uri);
+        if before != after {
+            names.extend(names_after);
+            self.state.pending_export_sweep.lock().add(names);
         }
     }
 
@@ -800,6 +856,13 @@ impl Backend {
             changed_loc_keys: removed_loc_keys,
         }
     }
+}
+
+/// CW239 or CW231, which depend on every other file.
+fn is_unused_definition(diagnostic: &Diagnostic) -> bool {
+    [CW239_UNUSED_TYPE.id, CW231_UNUSED_TECH.id]
+        .into_iter()
+        .any(|code| diagnostic.code == Some(NumberOrString::String(code.to_string())))
 }
 
 /// Whether `uri` sits inside one of `folders`, on whole path segments.

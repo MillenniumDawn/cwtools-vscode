@@ -2235,7 +2235,7 @@ impl Backend {
         }
     }
 
-    #[cfg(test)]
+    /// Note the keys of a closed localisation file, and return those that came or went.
     pub(crate) fn record_watched_loc_keys(
         &self,
         uri: &str,
@@ -2243,13 +2243,59 @@ impl Backend {
         text: &str,
     ) -> HashSet<String> {
         let keys = loc_keys_of(text, path);
-        match loc_key_update(&self.state.loc_watched_overlay, uri, keys) {
-            Some(LocKeyUpdate { keys, changed }) => {
-                self.loc_watched_overlay_mut().insert(uri.to_string(), keys);
-                changed
-            }
-            None => HashSet::new(),
+        let Some(LocKeyUpdate { keys, changed }) =
+            loc_key_update(&self.state.loc_watched_overlay, uri, keys)
+        else {
+            return HashSet::new();
+        };
+        // The keys of an open file are in the live overlay.
+        let documents = self.state.documents.lock();
+        if documents.contains_key(uri) {
+            return HashSet::new();
         }
+        self.loc_watched_overlay_mut().insert(uri.to_string(), keys);
+        changed
+    }
+
+    /// Index a parsed script. `source` is the open document version it belongs to and its hash.
+    fn index_script(
+        &self,
+        uri: &str,
+        text: &str,
+        parsed: &ParsedFile,
+        source: Option<(i32, u64)>,
+        cancellable: bool,
+    ) -> Vec<cwtools_info::IndexedUseSite> {
+        let (version, hash) = source.unzip();
+        let use_sites = self.index_parsed_file_checked(uri, parsed, version, hash);
+        // Keep the inline-script registry current: re-register a `common/inline_scripts`
+        // body under its call name so the NEXT validate of any caller sees the new
+        // content. Queued for the dependent sweep so open callers see it on THIS pass (#259).
+        if let Some(name) = self.refresh_inline_script_checked(uri, text, source) {
+            if cancellable {
+                let every_file = NameTokens::default();
+                self.state.pending_export_sweep.lock().add(every_file);
+            } else {
+                self.state
+                    .pending_changed_names
+                    .lock()
+                    .insert(name_token_hash(&name));
+            }
+        }
+        use_sites
+    }
+
+    /// Index a closed file without checking it. Returns the localisation keys that came or went.
+    pub(crate) fn index_closed_file(&self, uri: &str, text: &str) -> HashSet<String> {
+        if crate::paths::is_loc_file(uri) {
+            return self.record_watched_loc_keys(uri, &uri_to_path_str(uri), text);
+        }
+        if crate::paths::is_script_file(uri) && !self.state.documents.lock().contains_key(uri) {
+            let table = self.state.string_table.with_overlay();
+            let parsed = parse_string_without_comments(text, &table);
+            self.index_script(uri, text, &parsed, None, false);
+        }
+        HashSet::new()
     }
 
     /// The cross-file refresh an open loc edit runs per file, done ONCE for a whole watched
@@ -2610,28 +2656,7 @@ impl Backend {
             let parsed: &ParsedFile = &parsed_ast;
             diagnostics.extend(parse_errors_to_diagnostics(&parsed.errors, &lines));
 
-            let use_sites = self.index_parsed_file_checked(
-                uri,
-                parsed,
-                parsed_version,
-                source.map(|(_, hash)| hash),
-            );
-
-            // Keep the inline-script registry current: re-register a `common/inline_scripts`
-            // body under its call name so the NEXT validate of any caller sees the new
-            // content. Queued for the dependent sweep so open callers see it on THIS pass (#259).
-            let inline_change = self.refresh_inline_script_checked(uri, text, source);
-            if let Some(name) = inline_change {
-                if cancel.is_some() {
-                    let every_file = NameTokens::default();
-                    self.state.pending_export_sweep.lock().add(every_file);
-                } else {
-                    self.state
-                        .pending_changed_names
-                        .lock()
-                        .insert(name_token_hash(&name));
-                }
-            }
+            let use_sites = self.index_script(uri, text, parsed, source, cancel.is_some());
 
             // Validation. Lock order: rules -> info_service -> loc_index -> inline_scripts.
             let mut tracked_uses = None;
