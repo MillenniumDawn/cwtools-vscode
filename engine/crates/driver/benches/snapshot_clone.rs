@@ -37,13 +37,9 @@ use std::process::Command;
 use std::sync::Arc;
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
-use cwtools_driver::{RulesInput, Session, SessionConfig, index_game_dir, load_rules};
+use cwtools_driver::{RulesInput, Session, SessionConfig, SessionWithFiles};
 use cwtools_game::constants::Game;
-use cwtools_index::{
-    SourceLocation, TypeIndex, TypeInstance, dynamic_values::NamedValueIndex,
-    variable_defining_effects,
-};
-use cwtools_string_table::string_table::StringTable;
+use cwtools_index::{SourceLocation, TypeIndex, TypeInstance, dynamic_values::NamedValueIndex};
 use cwtools_test_support::{checkout, rules_dir};
 
 /// Millennium Dawn rather than Kaiserreich: it is the larger of the two pinned
@@ -223,6 +219,23 @@ fn index_contribution_under_root(idx: &TypeIndex, root: &Path) -> (usize, usize)
     (files.len(), instances)
 }
 
+fn load_session(rules: &Path, corpus: &Path, vanilla: Option<&Path>) -> SessionWithFiles {
+    Session::load(SessionConfig {
+        game: Game::Hoi4,
+        rules: RulesInput::Dir(rules.to_path_buf()),
+        directory: corpus.to_path_buf(),
+        parent_roots: Vec::new(),
+        vanilla: vanilla.map(Path::to_path_buf),
+        vanilla_cache: None,
+        vanilla_cache_auto: None,
+        ignore_files: &[],
+        ignore_dirs: &[],
+        loc_languages: None,
+        case_sensitive_files: false,
+        on_rules_diagnostic: None,
+    })
+}
+
 fn bench_snapshot_clone(c: &mut Criterion) {
     bench_index(c, "synthetic", &synthetic_index());
 
@@ -237,25 +250,13 @@ fn bench_snapshot_clone(c: &mut Criterion) {
         return;
     };
     {
-        let table = StringTable::new();
-        let (ruleset, rule_errors) = match load_rules(&RulesInput::Dir(rules.clone()), &table) {
-            Ok(loaded) => loaded,
-            Err(e) => {
-                eprintln!("snapshot_clone: could not load rules: {e}");
-                return;
-            }
-        };
-        assert!(
-            rule_errors.is_empty(),
-            "snapshot_clone: rules problems: {rule_errors:?}"
-        );
-        let var_effects = variable_defining_effects(&ruleset);
-        let idx = index_game_dir(&corpus, &ruleset, &table, &var_effects).unwrap();
+        let session = load_session(&rules, &corpus, None);
+        let idx = session.type_index();
         assert!(
             !idx.map().is_empty(),
             "snapshot_clone: {CORPUS_NAME} indexed to nothing; the clone would measure an empty map"
         );
-        bench_index(c, "corpus", &idx);
+        bench_index(c, "corpus", idx);
     }
 
     let Some(vanilla) = std::env::var_os("CWTOOLS_VANILLA").map(std::path::PathBuf::from) else {
@@ -289,20 +290,7 @@ fn bench_snapshot_clone(c: &mut Criterion) {
         git_revision(&vanilla),
     );
     report_memory("full_hoi4_md_before_session");
-    let full_session = Session::load(SessionConfig {
-        game: Game::Hoi4,
-        rules: RulesInput::Dir(rules),
-        directory: corpus,
-        parent_roots: Vec::new(),
-        vanilla: Some(vanilla.clone()),
-        vanilla_cache: None,
-        vanilla_cache_auto: None,
-        ignore_files: &[],
-        ignore_dirs: &[],
-        loc_languages: None,
-        case_sensitive_files: false,
-        on_rules_diagnostic: None,
-    });
+    let full_session = load_session(&rules, &corpus, Some(&vanilla));
     assert!(
         !full_session.discovery_failed,
         "snapshot_clone/full_hoi4_md: workspace discovery failed"

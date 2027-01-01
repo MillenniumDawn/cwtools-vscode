@@ -52,7 +52,7 @@ pub fn dlc_folders(root: &Path) -> Vec<PathBuf> {
 }
 
 /// What the game calls `dlc/<pack>/<name>`, a path below its root with `/` in it.
-pub(crate) fn name_in_pack(path: &str) -> Option<&str> {
+pub fn name_in_pack(path: &str) -> Option<&str> {
     let (folder, rest) = path.split_once('/')?;
     let (_, name) = rest.split_once('/')?;
     is_pack_folder(folder.as_ref()).then_some(name)

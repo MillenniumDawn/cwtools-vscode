@@ -26,6 +26,10 @@ pub(crate) static UI: &[(&str, &str)] = &[
         "Cachés vaciadas ({} archivos) con {} error(es); {}. Fallidos: {}",
     ),
     (
+        "command.noBaseGame",
+        "No hay ninguna carpeta válida del juego base configurada ni encontrada, así que no se ha reconstruido nada. Elige una con «Seleccionar instalación del juego base».",
+    ),
+    (
         "command.noRulesDirectory",
         "No hay ninguna carpeta de reglas configurada; nada que recargar.",
     ),
@@ -48,6 +52,10 @@ pub(crate) static UI: &[(&str, &str)] = &[
     ("hover.requiredScopes", "Scopes requeridos"),
     ("hover.resolvesTo", "Se resuelve en"),
     ("hover.scope", "Scope"),
+    (
+        "notice.wrongBaseGameFolder",
+        "CWTools: no hay archivos del juego en {}. Pon en {} la carpeta del propio juego, la que contiene `common`.",
+    ),
     ("progress.cancelled", "Cancelado."),
     ("progress.discover", "Explorando el área de trabajo…"),
     (

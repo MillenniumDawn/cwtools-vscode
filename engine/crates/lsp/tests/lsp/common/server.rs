@@ -790,6 +790,8 @@ impl ServerBuilder {
         });
         let vanilla = self.vanilla.as_ref().map(|files| {
             let dir = tempfile::tempdir().expect("cannot create the base-game directory");
+            // A folder without `common` is not taken for the game.
+            std::fs::create_dir(dir.path().join("common")).expect("cannot create `common`");
             for (rel, content) in files {
                 write_creating_dirs(&dir.path().join(rel), content);
             }

@@ -5,6 +5,7 @@ use std::collections::HashMap;
 pub mod dynamic_values;
 pub mod vanilla_cache;
 
+mod base_game;
 mod collect;
 mod derived;
 mod equipment_variants;
@@ -16,13 +17,13 @@ mod provinces;
 mod type_index;
 mod variables;
 
+pub use base_game::{BaseGameFile, BaseGameFiles};
 pub use collect::{
     CollectedTypeInstances, CollectedVariablesAndValueSets, InstanceNode, SubtypeCollector,
     collect_scripted_gui_callback_names, collect_scripted_loc_names, collect_type_instances,
     collect_type_instances_with_subtypes, collect_type_value_sets,
     collect_variables_and_value_sets, for_each_instance_node, hash_instance_exports,
-    index_discovered_files, mix_export_symbol, skip_root_key_matches, strip_prefix_ignore_case,
-    type_key_matches,
+    mix_export_symbol, skip_root_key_matches, strip_prefix_ignore_case, type_key_matches,
 };
 pub use derived::{DerivedNames, DuplicateArchetype, InheritedSubtype, NameOrigin};
 pub use file_symbols::FileSymbols;
@@ -119,7 +120,7 @@ pub(crate) fn with_leaf_value_str<R>(
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct SourceLocation {
     pub line: u32,
     pub col: u16,

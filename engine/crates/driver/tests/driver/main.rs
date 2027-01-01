@@ -8,6 +8,7 @@
 //! the pipeline loads, indexes, and validates without panicking, and that its
 //! output is deterministic across runs.
 
+mod base_game;
 mod common;
 mod discovery;
 mod layered_deletes;

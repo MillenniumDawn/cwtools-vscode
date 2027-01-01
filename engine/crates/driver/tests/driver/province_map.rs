@@ -217,6 +217,7 @@ fn a_cold_and_a_warm_base_game_cache_check_the_same_provinces() {
             "vanilla/map/strategicregions/r.txt",
             "r = {\nprovinces = {\n1\n5\n}\n}\n",
         ),
+        ("vanilla/common/things/b.txt", ""),
         ("mod/common/things/a.txt", "t = {\nprovince = 5\n}\n"),
     ]);
     let load = || {

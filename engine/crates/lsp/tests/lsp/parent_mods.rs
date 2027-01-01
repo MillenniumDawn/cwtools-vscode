@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use crate::common::{TestServer, definition_locations, diagnostics_of, path_uri};
 
-const PARENT_MOD_RULES: &str = r#"
+pub(crate) const PARENT_MOD_RULES: &str = r#"
 types = {
     type[scripted_effect] = {
         path = "game/common/scripted_effects"

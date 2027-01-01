@@ -23,6 +23,10 @@ pub(crate) static UI: &[(&str, &str)] = &[
         "Caches vidés ({} fichiers) avec {} erreur(s) ; {}. Échecs : {}",
     ),
     (
+        "command.noBaseGame",
+        "Aucun dossier utilisable du jeu de base n’est défini ni trouvé, donc rien n’a été reconstruit. Choisissez-en un avec « Sélectionner l’installation du jeu de base ».",
+    ),
+    (
         "command.noRulesDirectory",
         "Aucun dossier de règles configuré ; rien à recharger.",
     ),
@@ -45,6 +49,10 @@ pub(crate) static UI: &[(&str, &str)] = &[
     ("hover.requiredScopes", "Scopes requis"),
     ("hover.resolvesTo", "Se résout en"),
     ("hover.scope", "Scope"),
+    (
+        "notice.wrongBaseGameFolder",
+        "CWTools : aucun fichier du jeu dans {}. Indiquez dans {} le dossier du jeu lui-même, celui qui contient `common`.",
+    ),
     ("progress.cancelled", "Annulé."),
     ("progress.discover", "Analyse de l'espace de travail…"),
     (

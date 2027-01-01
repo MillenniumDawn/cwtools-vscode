@@ -60,34 +60,18 @@ async fn final_root_cleanup_removes_every_shadowing_loc_file_but_keeps_fallbacks
     assert_eq!(line, 3);
 }
 
-type LoadedPayload = std::result::Result<
-    (
-        HashMap<String, Vec<(Arc<str>, TypeInstance)>>,
-        VanillaCacheAux,
-    ),
-    cwtools_file_manager::file_manager::FileError,
->;
-
 fn loader_staging_one_file_path(
     _: &std::path::Path,
     _: &RuleSet,
     _: &cwtools_string_table::string_table::StringTable,
-    _: Option<&std::path::Path>,
-    _: &str,
-    _: Option<&cwtools_file_manager::file_manager::LayerShadow>,
-) -> LoadedPayload {
-    Ok((
-        HashMap::new(),
-        VanillaCacheAux {
-            loc_keys: Vec::new(),
-            file_paths: vec!["gfx/staged.dds".into()],
-            var_names: Vec::new(),
-            complex_enum_values: Vec::new(),
-            value_set_values: Vec::new(),
-            scripted_loc_names: Vec::new(),
-            scripted_gui_names: Vec::new(),
-        },
-    ))
+    _: Option<(&std::path::Path, &str)>,
+    _: &cwtools_file_manager::file_manager::LayerShadow,
+) -> std::result::Result<cwtools_info::BaseGameFiles, cwtools_file_manager::file_manager::FileError>
+{
+    Ok(cwtools_info::BaseGameFiles {
+        files: Vec::new(),
+        file_paths: vec!["gfx/staged.dds".into()],
+    })
 }
 
 fn file_index_over_budget(
@@ -138,6 +122,7 @@ async fn vanilla_rebuild_reports_cold_loader_failure() {
     let vanilla = tmp.path().join("vanilla");
     let resources = vanilla.join("gfx");
     std::fs::create_dir_all(&resources).unwrap();
+    std::fs::create_dir_all(vanilla.join("common")).unwrap();
     for name in ["one.dds", "two.dds"] {
         std::fs::write(resources.join(name), b"").unwrap();
     }

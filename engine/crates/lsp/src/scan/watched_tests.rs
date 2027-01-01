@@ -533,6 +533,45 @@ async fn watched_lower_only_resource_create_claims_ownership() {
     assert!(!index.is_workspace_owned("gfx/base.dds"));
 }
 
+/// What a base game file defines counts only while the mod has no file of the same path, so a
+/// full scan follows when that one comes or goes, but not when its text changes (#2047).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replacing_file_that_comes_or_goes_takes_a_full_scan() {
+    let tmp = tempfile::TempDir::new().expect("tmpdir");
+    let ws_uri = Url::from_file_path(tmp.path()).unwrap().to_string();
+    let backend = backend_with_ignore(vec![], Some(&ws_uri));
+    std::fs::create_dir_all(tmp.path().join("common")).unwrap();
+    std::fs::write(tmp.path().join("common/replacing.txt"), "").unwrap();
+    std::fs::write(tmp.path().join("common/own.txt"), "").unwrap();
+    {
+        let mut info = backend.state.info_service.write();
+        let file_index = &mut Arc::make_mut(&mut info.type_index).file_index;
+        file_index.claim_workspace("common/replacing.txt");
+        file_index.claim_workspace("common/own.txt");
+        file_index.add_paths(["common/replacing.txt", "common/later.txt"]);
+    }
+    let takes_full_scan = async |changed: &[&str], deleted: &[&str]| {
+        let uris = |rels: &[&str]| -> Vec<String> {
+            rels.iter().map(|rel| file_uri(tmp.path(), rel)).collect()
+        };
+        let before = Some((1, 1));
+        *backend.state.last_scan_fingerprint.lock() = before;
+        backend
+            .process_watched_batch(uris(changed).into_iter().collect(), uris(deleted))
+            .await;
+        *backend.state.last_scan_fingerprint.lock() != before
+    };
+
+    assert!(!takes_full_scan(&["common/replacing.txt", "common/own.txt"], &[]).await);
+    std::fs::write(tmp.path().join("common/later.txt"), "").unwrap();
+    assert!(takes_full_scan(&["common/later.txt"], &[]).await);
+
+    std::fs::remove_file(tmp.path().join("common/own.txt")).unwrap();
+    assert!(!takes_full_scan(&[], &["common/own.txt"]).await);
+    std::fs::remove_file(tmp.path().join("common/replacing.txt")).unwrap();
+    assert!(takes_full_scan(&[], &["common/replacing.txt"]).await);
+}
+
 /// The file index ignores case, so a rename that only changes case reaches the batch
 /// as a delete of the old spelling plus a create of the new one. The delete must run
 /// before the create claims the key, or it releases the key the file still needs
@@ -797,9 +836,8 @@ async fn watched_deletes_resolve_when_the_parent_folder_is_gone() {
     assert!(owned("gfx/other.dds"));
 }
 
-/// The #1067 acceptance through the script delete path: deleting a workspace `.gfx`
-/// that overrides a base-game file leaves a filepath reference to it clean on the
-/// next validation, with no reindex.
+/// The #1067 acceptance through the script delete path: a filepath reference to a base-game
+/// file stays clean when the workspace's `.gfx` that replaced it is deleted.
 #[tokio::test(flavor = "multi_thread")]
 async fn watched_script_override_delete_keeps_filepath_references_clean() {
     let tmp = tempfile::TempDir::new().expect("tmpdir");
@@ -832,33 +870,18 @@ async fn watched_script_override_delete_keeps_filepath_references_clean() {
 
     std::fs::remove_file(&script).unwrap();
     let script_uri = Url::from_file_path(&script).unwrap().to_string();
-    // A script delete publishes empty diagnostics for the deleted file, and the client
-    // channel holds one message, so the batch needs a reader to finish.
-    let (_, deleted_publish) = tokio::join!(
-        backend.process_watched_batch(Default::default(), vec![script_uri.clone()]),
-        socket.next(),
-    );
-    let deleted_publish = deleted_publish.expect("publish for the deleted file");
-    assert_eq!(deleted_publish.method(), "textDocument/publishDiagnostics");
-    // Read alongside the revalidation: a batch that dropped the key sweeps the
-    // dependents itself and leaves its publish queued, which would block this one.
-    let (_, published) = tokio::join!(
-        backend.revalidate_open_dependents("", 0, None),
-        socket.next(),
-    );
-    let published = published.expect("dependent publish");
-    assert_eq!(published.method(), "textDocument/publishDiagnostics");
-    let published: PublishDiagnosticsParams =
-        serde_json::from_value(published.params().cloned().unwrap_or_default())
-            .expect("publishDiagnostics params");
-    assert_eq!(published.uri.as_str(), doc_uri);
+    let shown = shown_after(&mut socket, &doc_uri, async {
+        backend
+            .process_watched_batch(Default::default(), vec![script_uri])
+            .await;
+        backend.revalidate_open_dependents("", 0, None).await;
+    })
+    .await;
     assert!(
-        !published
-            .diagnostics
+        !shown
             .iter()
             .any(|d| matches!(d.code, Some(NumberOrString::String(ref c)) if c == "CW113")),
-        "the base game still provides the file, so the reference must stay clean: {:?}",
-        published.diagnostics
+        "the base game still provides the file, so the reference must stay clean: {shown:?}",
     );
 }
 

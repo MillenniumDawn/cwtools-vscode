@@ -10,7 +10,7 @@ use std::sync::Arc;
 use cwtools_rules::rules_types::{ComplexEnumDef, RuleSet, SkipRootKey};
 use cwtools_string_table::fnv::{FNV_OFFSET, fnv1a};
 
-use crate::{SourceLocation, TypeIndex, TypeInstance};
+use crate::{BaseGameFiles, TypeInstance};
 
 const MAGIC: &[u8; 4] = b"CWV\x00";
 
@@ -18,7 +18,7 @@ const FILE_PREFIX: &str = "vanilla-";
 const FILE_EXT: &str = ".cwv";
 
 // Bump when serialized fields or derived vanilla-index data change; old versions are rejected.
-const CACHE_VERSION: u8 = 30;
+const CACHE_VERSION: u8 = 31;
 
 /// Hard caps on a `.cwv` read and on what its body may decompress to. The path is
 /// client-chosen (#162), so going over reads as a miss and the install is re-indexed.
@@ -26,36 +26,16 @@ const MAX_CACHE_FILE_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_CACHE_DECODED_BYTES: u64 = 512 * 1024 * 1024;
 
 #[derive(rkyv::Archive, rkyv::Serialize)]
-struct CachedInstance {
-    t: String,
-    n: String,
-    f: String,
-    l: u32,
-    c: u16,
-    el: u32,
-    ec: u16,
-    p: Option<String>,
-}
-
-#[derive(rkyv::Archive, rkyv::Serialize)]
-struct VanillaCacheFile {
+struct VanillaCacheFile<'a> {
     game: String,
     /// Game-version fingerprint (see [`fingerprint`]). A cache is valid only for
     /// the install that produced this fingerprint.
     fingerprint: String,
-    instances: Vec<CachedInstance>,
-    loc_keys: Vec<(String, Vec<String>)>,
-    file_paths: Vec<String>,
-    var_names: Vec<String>,
-    complex_enum_values: Vec<(String, Vec<String>)>,
-    value_set_values: Vec<(String, Vec<String>)>,
-    scripted_loc_names: Vec<String>,
-    scripted_gui_names: Vec<String>,
+    #[rkyv(with = rkyv::with::Inline)]
+    base_game: &'a BaseGameFiles,
 }
 
-/// The non-instance half of the cache payload. The same type comes back out of [`load`]
-/// (as [`VanillaCacheData::aux`]), so the editor cannot quietly restore a subset of what
-/// the CLI wrote (#283).
+/// The non-instance half of [`VanillaCacheData`].
 #[derive(Clone, Debug, Default)]
 pub struct VanillaCacheAux {
     pub loc_keys: Vec<(String, Vec<String>)>,
@@ -67,6 +47,8 @@ pub struct VanillaCacheAux {
     pub scripted_gui_names: Vec<String>,
 }
 
+/// The base game as one layer: the files that a mod does not replace, put together by
+/// [`BaseGameFiles::visible`].
 #[derive(Debug)]
 pub struct VanillaCacheData {
     pub per_type: HashMap<String, Vec<(Arc<str>, TypeInstance)>>,
@@ -378,25 +360,18 @@ fn other_caches(expected: &Path, game: &str) -> usize {
         .count()
 }
 
-fn write_cache(
-    instances: Vec<CachedInstance>,
+/// Write what an install defines to `path`. Returns the instance count written.
+/// `fingerprint` ties the cache to that install (see [`fingerprint`]).
+pub fn save(
+    base_game: &BaseGameFiles,
     game: &str,
     fingerprint: &str,
     path: &Path,
-    aux: VanillaCacheAux,
 ) -> std::io::Result<usize> {
-    let count = instances.len();
     let cache = VanillaCacheFile {
         game: game.to_string(),
         fingerprint: fingerprint.to_string(),
-        instances,
-        loc_keys: aux.loc_keys,
-        file_paths: aux.file_paths,
-        var_names: aux.var_names,
-        complex_enum_values: aux.complex_enum_values,
-        value_set_values: aux.value_set_values,
-        scripted_loc_names: aux.scripted_loc_names,
-        scripted_gui_names: aux.scripted_gui_names,
+        base_game,
     };
     let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&cache).map_err(std::io::Error::other)?;
 
@@ -420,66 +395,13 @@ fn write_cache(
         file.write_all(&[CACHE_VERSION])?;
         file.write_all(&compressed)
     })?;
-    Ok(count)
-}
-
-/// Serialize a vanilla type index (plus aux data) to `path`. Returns the instance
-/// count written. `fingerprint` ties the cache to a specific install (see [`fingerprint`]).
-pub fn save(
-    index: &TypeIndex,
-    game: &str,
-    fingerprint: &str,
-    path: &Path,
-    aux: VanillaCacheAux,
-) -> std::io::Result<usize> {
-    let instances = index
-        .map()
-        .iter()
-        .flat_map(|(type_name, entries)| {
-            entries.iter().map(move |(file_uri, inst)| CachedInstance {
-                t: type_name.clone(),
-                n: inst.name.clone(),
-                f: file_uri.to_string(),
-                l: inst.location.line,
-                c: inst.location.col,
-                el: inst.location.end.0,
-                ec: inst.location.end.1,
-                p: inst.primary_loc_key.clone(),
-            })
-        })
-        .collect();
-    write_cache(instances, game, fingerprint, path, aux)
-}
-
-pub fn save_per_type(
-    per_type: &HashMap<String, Vec<(Arc<str>, TypeInstance)>>,
-    game: &str,
-    fingerprint: &str,
-    path: &Path,
-    aux: VanillaCacheAux,
-) -> std::io::Result<usize> {
-    let instances = per_type
-        .iter()
-        .flat_map(|(type_name, insts)| {
-            insts.iter().map(move |(file_uri, inst)| CachedInstance {
-                t: type_name.clone(),
-                n: inst.name.clone(),
-                f: file_uri.to_string(),
-                l: inst.location.line,
-                c: inst.location.col,
-                el: inst.location.end.0,
-                ec: inst.location.end.1,
-                p: inst.primary_loc_key.clone(),
-            })
-        })
-        .collect();
-    write_cache(instances, game, fingerprint, path, aux)
+    Ok(base_game.instance_count())
 }
 
 /// Load a vanilla cache file. Returns `(game, fingerprint, data)`; the caller compares
 /// `fingerprint` against the live install to decide whether it is fresh.
 #[tracing::instrument(skip_all, fields(path = %path.display()))]
-pub fn load(path: &Path) -> std::io::Result<(String, String, VanillaCacheData)> {
+pub fn load(path: &Path) -> std::io::Result<(String, String, BaseGameFiles)> {
     let data = read_capped(path, MAX_CACHE_FILE_BYTES)?;
     if data.len() < MAGIC.len() + 1 || &data[..MAGIC.len()] != MAGIC {
         return Err(std::io::Error::other(
@@ -500,72 +422,31 @@ pub fn load(path: &Path) -> std::io::Result<(String, String, VanillaCacheData)> 
         &mut bytes,
     )?;
     drop(data);
-    let archived = rkyv::access::<ArchivedVanillaCacheFile, rkyv::rancor::Error>(&bytes)
+    let archived = rkyv::access::<ArchivedVanillaCacheFile<'_>, rkyv::rancor::Error>(&bytes)
         .map_err(std::io::Error::other)?;
-
-    // Keyed by archive-borrowed strings so each path and type name is allocated once.
-    let mut per_type: HashMap<&str, Vec<(Arc<str>, TypeInstance)>> = HashMap::new();
-    let mut file_uris: HashMap<&str, Arc<str>> = HashMap::new();
-    for ci in archived.instances.iter() {
-        let file_uri = file_uris
-            .entry(ci.f.as_str())
-            .or_insert_with_key(|path| Arc::from(*path));
-        per_type.entry(ci.t.as_str()).or_default().push((
-            Arc::clone(file_uri),
-            TypeInstance {
-                name: ci.n.as_str().to_owned(),
-                location: SourceLocation {
-                    line: ci.l.to_native(),
-                    col: ci.c.to_native(),
-                    end: (ci.el.to_native(), ci.ec.to_native()),
-                },
-                primary_loc_key: ci.p.as_deref().map(str::to_owned),
-                required_loc_keys: Vec::new(),
-            },
-        ));
-    }
-    let per_type = per_type
-        .into_iter()
-        .map(|(type_name, instances)| (type_name.to_owned(), instances))
-        .collect();
-    let aux = restore_aux(archived).map_err(std::io::Error::other)?;
+    let base_game = rkyv::deserialize::<BaseGameFiles, rkyv::rancor::Error>(&archived.base_game)
+        .map_err(std::io::Error::other)?;
     Ok((
         archived.game.as_str().to_owned(),
         archived.fingerprint.as_str().to_owned(),
-        VanillaCacheData { per_type, aux },
+        base_game,
     ))
-}
-
-fn restore_aux(
-    archived: &ArchivedVanillaCacheFile,
-) -> Result<VanillaCacheAux, rkyv::rancor::Error> {
-    Ok(VanillaCacheAux {
-        loc_keys: rkyv::deserialize::<_, rkyv::rancor::Error>(&archived.loc_keys)?,
-        file_paths: rkyv::deserialize::<_, rkyv::rancor::Error>(&archived.file_paths)?,
-        var_names: rkyv::deserialize::<_, rkyv::rancor::Error>(&archived.var_names)?,
-        complex_enum_values: rkyv::deserialize::<_, rkyv::rancor::Error>(
-            &archived.complex_enum_values,
-        )?,
-        value_set_values: rkyv::deserialize::<_, rkyv::rancor::Error>(&archived.value_set_values)?,
-        scripted_loc_names: rkyv::deserialize::<_, rkyv::rancor::Error>(
-            &archived.scripted_loc_names,
-        )?,
-        scripted_gui_names: rkyv::deserialize::<_, rkyv::rancor::Error>(
-            &archived.scripted_gui_names,
-        )?,
-    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{BaseGameFile, SourceLocation};
+
+    fn save_empty_as(fingerprint: &str, path: &Path) -> std::io::Result<usize> {
+        save(&BaseGameFiles::default(), "hoi4", fingerprint, path)
+    }
 
     #[test]
     fn is_cache_file_accepts_what_the_writer_wrote() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join(cache_file_name("hoi4", "v1.16.4"));
-        let empty = HashMap::new();
-        save_per_type(&empty, "hoi4", "v1.16.4", &path, VanillaCacheAux::default()).unwrap();
+        save_empty_as("v1.16.4", &path).unwrap();
 
         assert!(is_cache_file(&path));
     }
@@ -594,8 +475,7 @@ mod tests {
     fn is_cache_file_rejects_a_symlink_to_one() {
         let tmp = tempfile::tempdir().unwrap();
         let target = tmp.path().join(cache_file_name("hoi4", "v1"));
-        let empty = HashMap::new();
-        save_per_type(&empty, "hoi4", "v1", &target, VanillaCacheAux::default()).unwrap();
+        save_empty_as("v1", &target).unwrap();
         let link = tmp.path().join(cache_file_name("hoi4", "v2"));
         std::os::unix::fs::symlink(&target, &link).unwrap();
 
@@ -608,15 +488,7 @@ mod tests {
         let occupied = tmp.path().join(cache_file_name("hoi4", "v1.16.4"));
         std::fs::create_dir(&occupied).unwrap();
 
-        let empty = HashMap::new();
-        save_per_type(
-            &empty,
-            "hoi4",
-            "v1.16.4",
-            &occupied,
-            VanillaCacheAux::default(),
-        )
-        .expect_err("a save onto a directory cannot succeed");
+        save_empty_as("v1.16.4", &occupied).expect_err("a save onto a directory cannot succeed");
 
         let strays: Vec<_> = std::fs::read_dir(tmp.path())
             .unwrap()
@@ -632,17 +504,15 @@ mod tests {
     #[test]
     fn a_save_that_cannot_create_its_temp_keeps_the_previous_cache() {
         let tmp = tempfile::tempdir().unwrap();
-        let empty = HashMap::new();
         let short = tmp.path().join("old.cwv");
-        save_per_type(&empty, "hoi4", "old", &short, VanillaCacheAux::default()).unwrap();
+        save_empty_as("old", &short).unwrap();
         // The temp name is the cache name plus a suffix, so a cache name at the limit
         // lets the cache exist while its temp file cannot.
         let name = format!("{}.cwv", "a".repeat(250));
         let path = tmp.path().join(&name);
         std::fs::rename(&short, &path).unwrap();
 
-        save_per_type(&empty, "hoi4", "new", &path, VanillaCacheAux::default())
-            .expect_err("the temp file name is over the limit");
+        save_empty_as("new", &path).expect_err("the temp file name is over the limit");
 
         let (_, fingerprint, _) = load(&path).unwrap();
         assert_eq!(fingerprint, "old", "the previous cache must stay loadable");
@@ -722,137 +592,19 @@ mod tests {
     }
 
     #[test]
-    fn round_trip_preserves_instances() {
-        let mut idx = TypeIndex::new();
-        let mut per: HashMap<String, Vec<TypeInstance>> = HashMap::new();
-        per.insert(
-            "spriteType".to_string(),
-            vec![
-                TypeInstance {
-                    name: "GFX_a".into(),
-                    location: SourceLocation {
-                        line: 2,
-                        col: 1,
-                        end: (4, 1),
-                    },
-                    primary_loc_key: Some("GFX_A_TITLE".into()),
-                    required_loc_keys: Vec::new(),
-                },
-                TypeInstance {
-                    name: "GFX_b".into(),
-                    location: SourceLocation {
-                        line: 5,
-                        col: 3,
-                        end: (9, 4),
-                    },
-                    primary_loc_key: None,
-                    required_loc_keys: Vec::new(),
-                },
-            ],
-        );
-        idx.merge("vanilla/x.gfx", per);
+    fn a_load_restores_everything_that_was_saved() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join(cache_file_name("hoi4", "v1.16.4"));
+        let mut base_game = sample();
+        assert_eq!(save(&base_game, "hoi4", "v1.16.4", &path).unwrap(), 2);
 
-        let dir = std::env::temp_dir();
-        let path = dir.join("cwtools_vanilla_cache_test.cwv");
-        let aux = VanillaCacheAux {
-            loc_keys: vec![("english".into(), vec!["key_a".into(), "key_b".into()])],
-            file_paths: vec!["gfx/interface/icon.dds".into()],
-            var_names: vec!["my_var".into()],
-            complex_enum_values: vec![("equipment_stat".into(), vec!["build_cost_ic".into()])],
-            value_set_values: vec![("country_flag".into(), vec!["my_flag".into()])],
-            scripted_loc_names: vec!["getsomevanillaloc".into()],
-            scripted_gui_names: vec!["topbar_icon_click".into()],
-        };
-        assert_eq!(save(&idx, "hoi4", "v1.16.4", &path, aux).unwrap(), 2);
-
-        let (game, fp, loaded) = load(&path).unwrap();
-        assert_eq!(game, "hoi4");
-        assert_eq!(fp, "v1.16.4");
-        assert_eq!(loaded.per_type.get("spriteType").map(|v| v.len()), Some(2));
-        for (uri, _) in loaded.per_type.get("spriteType").unwrap() {
-            assert_eq!(uri.as_ref(), "vanilla/x.gfx");
-        }
-        let sprite = loaded.per_type.get("spriteType").unwrap();
-        assert!(Arc::ptr_eq(&sprite[0].0, &sprite[1].0));
-        let by_name = |n: &str| {
-            sprite
-                .iter()
-                .find(|(_, i)| i.name.as_str() == n)
-                .map(|(_, i)| i.location)
-                .unwrap()
-        };
-        let a = by_name("GFX_a");
-        assert_eq!((a.line, a.col, a.end), (2, 1, (4, 1)));
-        let b = by_name("GFX_b");
-        assert_eq!((b.line, b.col, b.end), (5, 3, (9, 4)));
-        // Explicit-field primary loc key survives the round trip (#141); an
-        // instance with none stays None rather than picking up a stray value.
-        let primary_loc_key = |n: &str| {
-            sprite
-                .iter()
-                .find(|(_, i)| i.name.as_str() == n)
-                .map(|(_, i)| i.primary_loc_key.clone())
-                .unwrap()
-        };
-        assert_eq!(primary_loc_key("GFX_a"), Some("GFX_A_TITLE".to_string()));
-        assert_eq!(primary_loc_key("GFX_b"), None);
-        assert_eq!(loaded.aux.loc_keys.len(), 1);
-        assert_eq!(loaded.aux.loc_keys[0].0, "english");
-        assert_eq!(loaded.aux.file_paths, vec!["gfx/interface/icon.dds"]);
-        assert_eq!(loaded.aux.var_names, vec!["my_var"]);
-        assert_eq!(loaded.aux.complex_enum_values[0].0, "equipment_stat");
-        assert_eq!(loaded.aux.value_set_values[0].0, "country_flag");
-        assert_eq!(loaded.aux.scripted_loc_names, vec!["getsomevanillaloc"]);
-        assert_eq!(loaded.aux.scripted_gui_names, vec!["topbar_icon_click"]);
-
-        let mut idx2 = TypeIndex::new();
-        idx2.merge_base_game_with_uris(loaded.per_type);
-        assert!(idx2.contains("spriteType", "GFX_A"));
-        assert!(idx2.contains("spriteType", "gfx_b"));
-        let _ = std::fs::remove_file(&path);
-    }
-
-    #[test]
-    fn save_per_type_preserves_source_file() {
-        // The LSP writes its cache via `save_per_type`; the per-instance source path must
-        // survive save + load so a vanilla goto lands in the real file (the sentinel bug, #62).
-        let mut per: HashMap<String, Vec<(Arc<str>, TypeInstance)>> = HashMap::new();
-        per.insert(
-            "event".to_string(),
-            vec![(
-                Arc::from("/game/events/base.txt"),
-                TypeInstance {
-                    name: "base.1".into(),
-                    location: SourceLocation {
-                        line: 7,
-                        col: 0,
-                        end: (12, 1),
-                    },
-                    primary_loc_key: Some("base_1_title".into()),
-                    required_loc_keys: Vec::new(),
-                },
-            )],
-        );
-        let path = std::env::temp_dir().join("cwtools_vanilla_cache_per_type_test.cwv");
-        let aux = VanillaCacheAux::default();
-        assert_eq!(save_per_type(&per, "hoi4", "vfp", &path, aux).unwrap(), 1);
-
-        let (_, _, loaded) = load(&path).unwrap();
-        let insts = loaded.per_type.get("event").expect("event instances");
-        assert_eq!(insts.len(), 1);
-        assert_eq!(
-            insts[0].0.as_ref(),
-            "/game/events/base.txt",
-            "source file must round-trip, not fall back to empty"
-        );
-        assert_eq!(insts[0].1.location.line, 7);
-        assert_eq!(insts[0].1.location.end, (12, 1));
-        assert_eq!(
-            insts[0].1.primary_loc_key.as_deref(),
-            Some("base_1_title"),
-            "primary loc key must round-trip through save_per_type too (#141)"
-        );
-        let _ = std::fs::remove_file(&path);
+        let (game, fingerprint, loaded) = load(&path).unwrap();
+        assert_eq!((game.as_str(), fingerprint.as_str()), ("hoi4", "v1.16.4"));
+        // Only the mod's own instances are checked for these.
+        base_game.files[0].instances[0].1[0]
+            .required_loc_keys
+            .clear();
+        assert_eq!(format!("{loaded:?}"), format!("{base_game:?}"));
     }
 
     #[test]
@@ -913,9 +665,8 @@ mod tests {
 
     #[test]
     fn stale_version_cache_is_rejected() {
-        let idx = TypeIndex::new();
         let path = std::env::temp_dir().join("cwtools_vanilla_cache_stale_version.cwv");
-        save(&idx, "hoi4", "vfp", &path, VanillaCacheAux::default()).unwrap();
+        save_empty_as("vfp", &path).unwrap();
         let mut bytes = std::fs::read(&path).unwrap();
         bytes[MAGIC.len()] = CACHE_VERSION - 1;
         std::fs::write(&path, &bytes).unwrap();
@@ -926,14 +677,7 @@ mod tests {
 
     fn save_empty(dir: &Path, game: &str, fingerprint: &str) -> std::path::PathBuf {
         let path = dir.join(cache_file_name(game, fingerprint));
-        save_per_type(
-            &HashMap::new(),
-            game,
-            fingerprint,
-            &path,
-            VanillaCacheAux::default(),
-        )
-        .unwrap();
+        save(&BaseGameFiles::default(), game, fingerprint, &path).unwrap();
         path
     }
 
@@ -1014,59 +758,57 @@ mod tests {
         ));
     }
 
-    fn sample_cache_bytes() -> Vec<u8> {
-        let mut per: HashMap<String, Vec<(Arc<str>, TypeInstance)>> = HashMap::new();
-        per.insert(
-            "spriteType".to_string(),
-            vec![(
-                Arc::from("gfx/interface/icons.gfx"),
-                TypeInstance {
-                    name: "GFX_a".into(),
-                    location: SourceLocation {
-                        line: 2,
-                        col: 1,
-                        end: (4, 1),
-                    },
-                    primary_loc_key: Some("GFX_A_TITLE".into()),
-                    required_loc_keys: Vec::new(),
-                },
-            )],
-        );
-        per.insert(
-            "event".to_string(),
-            vec![(
-                Arc::from("events/base.txt"),
-                TypeInstance {
-                    name: "base.1".into(),
-                    location: SourceLocation {
-                        line: 7,
-                        col: 0,
-                        end: (12, 1),
-                    },
-                    primary_loc_key: None,
-                    required_loc_keys: Vec::new(),
-                },
-            )],
-        );
-        let aux = VanillaCacheAux {
-            loc_keys: vec![("english".into(), vec!["key_a".into(), "key_b".into()])],
-            file_paths: vec!["gfx/interface/icons.gfx".into(), "events/base.txt".into()],
-            var_names: vec!["my_var".into()],
-            complex_enum_values: vec![("equipment_stat".into(), vec!["build_cost_ic".into()])],
-            value_set_values: vec![("country_flag".into(), vec!["my_flag".into()])],
-            scripted_loc_names: vec!["getsomevanillaloc".into()],
-            scripted_gui_names: vec!["topbar_icon_click".into()],
+    fn sample() -> BaseGameFiles {
+        let instance = |name: &str, line, primary_loc_key: Option<&str>| TypeInstance {
+            name: name.into(),
+            location: SourceLocation {
+                line,
+                col: 1,
+                end: (line + 2, 3),
+            },
+            primary_loc_key: primary_loc_key.map(str::to_string),
+            required_loc_keys: primary_loc_key.into_iter().map(str::to_string).collect(),
         };
+        BaseGameFiles {
+            files: vec![
+                BaseGameFile {
+                    source: "/game/events/base.txt".into(),
+                    game_path: "events/base.txt".into(),
+                    instances: vec![
+                        ("event".into(), vec![instance("base.1", 7, Some("base_1"))]),
+                        ("event.hidden".into(), vec![instance("base.1", 7, None)]),
+                    ],
+                    var_names: vec!["my_var".into()],
+                    complex_enum_values: vec![(
+                        "equipment_stat".into(),
+                        vec!["build_cost_ic".into()],
+                    )],
+                    value_set_values: vec![("country_flag".into(), vec!["my_flag".into()])],
+                    scripted_loc_names: vec!["getsomevanillaloc".into()],
+                    scripted_gui_names: vec!["topbar_icon_click".into()],
+                    ..BaseGameFile::default()
+                },
+                BaseGameFile {
+                    source: "/game/localisation/a_l_english.yml".into(),
+                    game_path: "localisation/a_l_english.yml".into(),
+                    loc_keys: vec![("english".into(), vec!["key_a".into(), "key_b".into()])],
+                    ..BaseGameFile::default()
+                },
+            ],
+            file_paths: vec!["gfx/interface/icons.gfx".into(), "events/base.txt".into()],
+        }
+    }
 
+    fn sample_cache_bytes() -> Vec<u8> {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join(cache_file_name("hoi4", "v1.16.4"));
-        save_per_type(&per, "hoi4", "v1.16.4", &path, aux).unwrap();
+        save(&sample(), "hoi4", "v1.16.4", &path).unwrap();
         std::fs::read(&path).unwrap()
     }
 
     /// Write `bytes` to a temp `.cwv` and take them through the whole load path the
     /// consumers use: read cap, header, version, zstd, rkyv, then the restore.
-    fn load_bytes(bytes: &[u8]) -> std::io::Result<(String, String, VanillaCacheData)> {
+    fn load_bytes(bytes: &[u8]) -> std::io::Result<(String, String, BaseGameFiles)> {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join(cache_file_name("hoi4", "corrupt"));
         std::fs::write(&path, bytes).unwrap();
@@ -1074,31 +816,7 @@ mod tests {
     }
 
     fn fingerprint_bytes(bytes: &[u8]) -> Option<String> {
-        use std::fmt::Write;
-        let (game, fp, data) = load_bytes(bytes).ok()?;
-        let mut out = format!("{game}|{fp}");
-        let mut types: Vec<_> = data.per_type.iter().collect();
-        types.sort_by(|a, b| a.0.cmp(b.0));
-        for (name, insts) in types {
-            let _ = write!(out, "|T {name}");
-            for (uri, inst) in insts {
-                let _ = write!(
-                    out,
-                    "|I {uri} {} {:?} {:?}",
-                    inst.name, inst.location, inst.primary_loc_key
-                );
-            }
-        }
-        let _ = write!(
-            out,
-            "|A {:?} {:?} {:?} {:?} {:?}",
-            data.aux.loc_keys,
-            data.aux.file_paths,
-            data.aux.var_names,
-            data.aux.complex_enum_values,
-            data.aux.value_set_values
-        );
-        Some(out)
+        Some(format!("{:?}", load_bytes(bytes).ok()?))
     }
 
     #[test]
@@ -1108,7 +826,7 @@ mod tests {
         assert_eq!(bytes[MAGIC.len()], CACHE_VERSION, "sample version drifted");
         let (game, fp, data) = load_bytes(&bytes).expect("sample must load");
         assert_eq!((game.as_str(), fp.as_str()), ("hoi4", "v1.16.4"));
-        assert_eq!(data.per_type.len(), 2);
+        assert_eq!(data.instance_count(), 2);
     }
 
     /// A zero-byte file is what a crash mid-write leaves behind. It must not
@@ -1290,46 +1008,6 @@ mod tests {
                 "{name} archive loaded as valid"
             );
         }
-    }
-
-    #[test]
-    fn instances_keep_their_order_and_share_one_path_allocation() {
-        let mut per: HashMap<String, Vec<(Arc<str>, TypeInstance)>> = HashMap::new();
-        let instance = |name: &str, line: u32| TypeInstance {
-            name: name.into(),
-            location: SourceLocation {
-                line,
-                col: 0,
-                end: (line, 1),
-            },
-            primary_loc_key: None,
-            required_loc_keys: Vec::new(),
-        };
-        let shared: Arc<str> = Arc::from("events/shared.txt");
-        let other: Arc<str> = Arc::from("events/other.txt");
-        per.insert(
-            "event".to_string(),
-            vec![
-                (Arc::clone(&shared), instance("e_3", 3)),
-                (Arc::clone(&other), instance("e_1", 1)),
-                (Arc::clone(&shared), instance("e_2", 2)),
-            ],
-        );
-        per.insert(
-            "decision".to_string(),
-            vec![(Arc::clone(&shared), instance("d_1", 1))],
-        );
-        let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join(cache_file_name("hoi4", "order"));
-        save_per_type(&per, "hoi4", "order", &path, VanillaCacheAux::default()).unwrap();
-
-        let (_, _, loaded) = load(&path).unwrap();
-        let events = &loaded.per_type["event"];
-        let names: Vec<_> = events.iter().map(|(_, i)| i.name.as_str()).collect();
-        assert_eq!(names, ["e_3", "e_1", "e_2"]);
-        assert!(Arc::ptr_eq(&events[0].0, &events[2].0));
-        assert!(!Arc::ptr_eq(&events[0].0, &events[1].0));
-        assert!(Arc::ptr_eq(&events[0].0, &loaded.per_type["decision"][0].0));
     }
 
     #[test]

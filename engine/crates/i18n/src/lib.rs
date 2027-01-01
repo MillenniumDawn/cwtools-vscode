@@ -163,6 +163,7 @@ keys![
     CommandReindexInProgress => "command.reindexInProgress", "Re-index already in progress.";
     CommandReindexCancelled => "command.reindexCancelled", "Re-index cancelled.";
     CommandValidateWorkspace => "command.validateWorkspace", "Workspace validated.";
+    CommandNoBaseGame => "command.noBaseGame", "No usable base game folder is set or found, so nothing was rebuilt. Set one with \"Select base game installation\".";
 
     // The second half of the two composed messages above.
     StatusRevalidated => "status.revalidated", "workspace re-validated";
@@ -172,6 +173,9 @@ keys![
     StatusReindexed => "status.reindexed", "workspace re-indexed";
     StatusReindexPending => "status.reindexPending", "re-index still pending (another scan is running)";
     StatusReindexCancelledRebuilding => "status.reindexCancelledRebuilding", "re-index cancelled, rebuilding in the background";
+
+    // A notification. The second `{}` is the id of a setting.
+    NoticeWrongBaseGameFolder => "notice.wrongBaseGameFolder", "CWTools: no game files in {}. Set {} to the game's own folder, which has `common` in it.";
 
     // Code-action titles, as they read in the lightbulb menu. `set_name` and
     // the CW code in the ignore action are script/catalog identifiers and stay

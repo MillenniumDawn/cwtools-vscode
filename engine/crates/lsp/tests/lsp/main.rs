@@ -1,4 +1,5 @@
 mod access_boundary;
+mod base_game;
 mod code_actions;
 mod commands;
 mod common;

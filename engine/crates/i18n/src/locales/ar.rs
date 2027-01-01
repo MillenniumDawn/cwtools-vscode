@@ -26,6 +26,10 @@ pub(crate) static UI: &[(&str, &str)] = &[
         "مُسحت الذواكر المؤقتة ({} ملفًا) مع {} خطأ؛ {}. فشل: {}",
     ),
     (
+        "command.noBaseGame",
+        "لم يُحدَّد ولم يُعثر على مجلد صالح للعبة الأساسية، لذلك لم يُعَد بناء أي شيء. حدِّد مجلدًا عبر «اختيار تثبيت اللعبة الأساسية».",
+    ),
+    (
         "command.noRulesDirectory",
         "لا يوجد مجلد قواعد مُعدّ؛ لا شيء لإعادة تحميله.",
     ),
@@ -39,6 +43,10 @@ pub(crate) static UI: &[(&str, &str)] = &[
     ("hover.requiredScopes", "النطاقات المطلوبة"),
     ("hover.resolvesTo", "يُحَل إلى"),
     ("hover.scope", "النطاق"),
+    (
+        "notice.wrongBaseGameFolder",
+        "CWTools: لا توجد ملفات للعبة في {}. اضبط {} على مجلد اللعبة نفسه، وهو الذي يحتوي على `common`.",
+    ),
     ("progress.cancelled", "أُلغي."),
     ("progress.discover", "يجري فحص مساحة العمل…"),
     ("progress.localisation", "يجري بناء فهرس الترجمة…"),

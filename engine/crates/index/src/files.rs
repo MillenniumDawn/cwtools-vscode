@@ -146,6 +146,12 @@ impl FileIndex {
             .is_some_and(|known| known.0 == path.0)
     }
 
+    /// Whether a parent mod or the base game has `path` too, so the workspace's own file takes
+    /// the place of theirs.
+    pub fn is_below_workspace(&self, path: &str) -> bool {
+        self.below.contains(&AnyCase::of(path))
+    }
+
     /// The files the primary workspace supplies inside any of the folders `dirs`, for a
     /// folder delete (#1092). Matches whole path segments, so `foo` never reaches
     /// `foobar/x.dds`; a folder is not a file of its own.
@@ -365,6 +371,8 @@ mod tests {
         assert!(index.claim_workspace("GFX/Solo.dds"));
         assert!(index.claim_workspace("gfx/shared.dds"));
         index.add_paths(["gfx/Shared.DDS", "gfx/base.dds"]);
+        assert!(index.is_below_workspace("GFX/shared.dds"));
+        assert!(!index.is_below_workspace("gfx/solo.dds"));
 
         assert!(index.release_workspace("gfx/solo.DDS"));
         assert!(!index.contains("gfx/solo.dds"));
