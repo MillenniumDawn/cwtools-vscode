@@ -57,7 +57,7 @@
   "configuration.cwtools.hover.scopeDisplay.context": "Afficher le scope ambiant du champ survolé.",
   // FROM/ROOT/PREV are Paradox script keywords and stay untranslated
   "configuration.cwtools.hover.scopeDisplay.resolved": "Afficher aussi le scope auquel se résout le lien ou le mot-clé FROM/ROOT/PREV survolé.",
-  "configuration.cwtools.formatting.indentStyle.description": "Indenter avec des espaces ou des tabulations. Format Document utilise insertSpaces/tabSize de l'éditeur.",
+  "configuration.cwtools.formatting.indentStyle.description": "Indentation utilisée par « Formater l'espace de travail ». auto garde celle de chaque fichier et utilise des tabulations dans un fichier qui n'en a pas. Format Document utilise insertSpaces/tabSize de l'éditeur.",
   "configuration.cwtools.formatting.indentSize.description": "Espaces par niveau d'indentation si indentStyle est space. Format Document utilise tabSize de l'éditeur.",
   "configuration.cwtools.formatting.maxLineWidth.description": "Largeur maximale de ligne rendue pour les listes de valeurs brutes.",
   "configuration.cwtools.formatting.trimTrailingWhitespace.description": "Supprimer les espaces en fin de ligne lors du formatage.",

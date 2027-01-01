@@ -138,11 +138,12 @@ fn apply_formatting_settings(
 ) -> cwtools_parser::format::FormatOptions {
     if let Some(style) = opts.get("formattingIndentStyle").and_then(|v| v.as_str()) {
         match style {
+            "auto" => current.indent_style = cwtools_parser::format::IndentStyle::Auto,
             "tab" => current.indent_style = cwtools_parser::format::IndentStyle::Tab,
             "space" => current.indent_style = cwtools_parser::format::IndentStyle::Space,
             _ => tracing::warn!(
                 value = style,
-                "ignoring formattingIndentStyle: expected space or tab"
+                "ignoring formattingIndentStyle: expected auto, space or tab"
             ),
         }
     }
@@ -997,7 +998,7 @@ impl Backend {
         // Rule-driven tokens change globally: drop the delta cache so edits do not
         // patch stale data, and tell the client to re-request them (#184).
         self.invalidate_all_semantic_tokens();
-        self.request_semantic_refresh().await;
+        self.request_semantic_refresh();
         true
     }
 
@@ -1350,7 +1351,9 @@ impl Backend {
                 progress.finish(None).await;
                 Ok(Some(Value::Array(stubs)))
             }
-            "fixAllWorkspace" => Ok(Some(Value::String(self.fix_all_workspace_impl().await))),
+            "fixAllWorkspace" => Ok(Some(Value::String(
+                self.fix_all_workspace_impl(token).await,
+            ))),
             "formatWorkspace" => Ok(Some(Value::String(self.format_workspace_impl(token).await))),
             "reindexWorkspace" => self.reindex_workspace_command(token).await,
             "validateWorkspace" => self.validate_workspace_command(token).await,

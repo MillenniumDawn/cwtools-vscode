@@ -6,7 +6,7 @@ use cwtools_parser::fix::{SpanEdit, plan_file_edits};
 use cwtools_validation::inline_ignore::preserves_comments;
 
 use crate::Backend;
-use crate::format::workspace_edit_for_snapshots;
+use crate::command_progress::CommandProgress;
 
 use super::payload::source_range_to_lsp;
 
@@ -122,7 +122,14 @@ fn fix_all_workspace_summary(
 }
 
 impl Backend {
-    pub(crate) async fn fix_all_workspace_impl(&self) -> String {
+    pub(crate) async fn fix_all_workspace_impl(&self, token: Option<ProgressToken>) -> String {
+        let progress = CommandProgress::begin(self, token, "CWTools: Fix all", true).await;
+        let message = self.fix_all_workspace(&progress).await;
+        progress.finish(Some(message.clone())).await;
+        message
+    }
+
+    async fn fix_all_workspace(&self, progress: &CommandProgress) -> String {
         let mut snapshot = self.state.fixable_edits.lock().clone();
         if snapshot.is_empty() {
             return "No auto-fixable problems in the workspace.".to_string();
@@ -198,34 +205,18 @@ impl Backend {
         }
         let edits_applied: usize = changes.values().map(Vec::len).sum();
         let files_changed = changes.len();
-        let document_changes = self
-            .state
-            .workspace_edit_document_changes
-            .load(std::sync::atomic::Ordering::Relaxed);
-        let edit = workspace_edit_for_snapshots(changes, &current, document_changes);
-        // The reply has to outlive this handler: tower-lsp panics when a
-        // server→client request future is dropped before the client answers
-        // (#675), and executeCommand handlers are cancellable.
-        let client = self.client.clone();
-        let applied =
-            crate::scan::detached_client_request(async move { client.apply_edit(edit).await })
-                .await;
-        match applied {
-            Some(Ok(resp)) if resp.applied => fix_all_workspace_summary(
-                edits_applied,
-                files_changed,
-                skipped_stale,
+        match self
+            .apply_workspace_changes(changes, &current, progress)
+            .await
+        {
+            Ok(left_out) => fix_all_workspace_summary(
+                edits_applied - left_out.edits,
+                files_changed - left_out.files,
+                skipped_stale + left_out.edits,
                 skipped_overlapping,
                 refused,
             ),
-            Some(Ok(resp)) => format!(
-                "The client rejected the workspace edit{}.",
-                resp.failure_reason
-                    .map(|r| format!(": {r}"))
-                    .unwrap_or_default()
-            ),
-            Some(Err(e)) => format!("The client rejected the workspace edit: {e}"),
-            None => "The client rejected the workspace edit.".to_string(),
+            Err(stopped) => stopped,
         }
     }
 }
@@ -357,37 +348,6 @@ mod tests {
                 workspace_edit_changes(from_copy, copied, &encoding)
             );
         }
-    }
-
-    #[test]
-    fn workspace_edit_for_snapshots_uses_captured_versions() {
-        let uri: Url = "file:///a.txt".parse().unwrap();
-        let mut changes = HashMap::new();
-        changes.insert(
-            uri.clone(),
-            vec![TextEdit {
-                range: Range::new(Position::new(0, 0), Position::new(0, 4)),
-                new_text: "X".to_string(),
-            }],
-        );
-        let mut snapshots = HashMap::new();
-        snapshots.insert(
-            uri.to_string(),
-            crate::FileTextSnapshot {
-                text: "aaaa\n".into(),
-                version: Some(7),
-                content_hash: 0,
-            },
-        );
-
-        let edit = workspace_edit_for_snapshots(changes, &snapshots, true);
-        let Some(DocumentChanges::Edits(edits)) = edit.document_changes else {
-            panic!("expected versioned document changes");
-        };
-        assert_eq!(edits.len(), 1);
-        assert_eq!(edits[0].text_document.uri, uri);
-        assert_eq!(edits[0].text_document.version, Some(7));
-        assert!(edit.changes.is_none());
     }
 
     #[test]

@@ -142,7 +142,12 @@ suite("workspace commands cross the LSP boundary", function () {
 			applyEdit.calledOnce,
 			`expected exactly one workspace/applyEdit request, got ${applyEdit.callCount}`,
 		);
-		const edit = applyEdit.firstCall.args[0];
+		const [edit, metadata] = applyEdit.firstCall.args;
+		assert.deepStrictEqual(
+			metadata,
+			{ isRefactoring: true },
+			"VS Code saves the changed files only for a refactoring",
+		);
 		const targets = edit.entries().map(([uri]) => uri.toString());
 		assert.ok(
 			targets.includes(document.uri.toString()),

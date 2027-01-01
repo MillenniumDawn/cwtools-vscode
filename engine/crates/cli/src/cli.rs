@@ -437,10 +437,12 @@ pub(crate) struct FormatArgs {
     /// Extra directory glob patterns to skip. May be repeated.
     #[arg(long = "ignore-dir", value_name = "GLOB")]
     pub(crate) ignore_dirs: Vec<String>,
-    /// Indent with `space` (default) or `tab`.
-    #[arg(long, default_value = "space")]
+    /// What to indent with. `auto` keeps the indentation that most lines of a
+    /// file have, and uses tabs for a file without any.
+    #[arg(long, default_value = "auto", value_parser = ["auto", "space", "tab"])]
     pub(crate) indent_style: String,
-    /// Indent width in spaces or tab stops.
+    /// Spaces per level with `--indent-style space`, and the width of a tab
+    /// for `--max-line-width`.
     #[arg(long, default_value_t = 4)]
     pub(crate) indent_size: u32,
     /// Maximum rendered line width for bare-value lists.

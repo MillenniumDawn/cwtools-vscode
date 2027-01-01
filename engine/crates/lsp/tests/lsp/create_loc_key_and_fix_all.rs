@@ -1085,6 +1085,40 @@ fn test_fix_all_workspace_skips_stale_closed_file_edits() {
     );
 }
 
+/// The editor opens every file of an edit, and the server takes 128 open files.
+#[test]
+fn test_fix_all_workspace_sends_many_files_in_small_edits() {
+    let mut builder = TestServer::builder()
+        .rules_file("r.cwt", DECISION_RULES)
+        .vanilla();
+    for i in 0..51 {
+        builder = builder.file(
+            &format!("common/decisions/f{i:02}.txt"),
+            "a = { limit = { } }\nb = { limit = { } }\n",
+        );
+    }
+    let mut server = builder.spawn_scanned();
+    server.send_request(
+        2,
+        "workspace/executeCommand",
+        json!({ "command": "fixAllWorkspace", "arguments": [] }),
+    );
+    let mut sizes = Vec::new();
+    let resp = server.read_response_answering_edits(2, |server, edit| {
+        if sizes.is_empty() {
+            server.write_file("common/decisions/f50.txt", "a = { limit = { x = 1 } }\n");
+        }
+        sizes.push(edit["changes"].as_object().expect("changes map").len());
+        true
+    });
+    server.stop();
+    assert_eq!(sizes, [26, 24], "f50.txt changed after the first edit");
+    assert_eq!(
+        resp["result"], "Applied 100 fix(es) across 50 file(s); 2 skipped (stale)",
+        "got: {resp}"
+    );
+}
+
 /// An editor leaves the BOM out of the text it sends, so the server looks at the file (#2004).
 #[test]
 fn test_a_localisation_file_without_a_bom_gets_one() {

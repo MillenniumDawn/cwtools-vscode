@@ -57,7 +57,7 @@
   "configuration.cwtools.hover.scopeDisplay.context": "顯示停留欄位所在的環境作用域。",
   // FROM/ROOT/PREV are Paradox script keywords and stay untranslated
   "configuration.cwtools.hover.scopeDisplay.resolved": "同時顯示停留的連結或 FROM/ROOT/PREV 關鍵字解析到的作用域。",
-  "configuration.cwtools.formatting.indentStyle.description": "用空格或定位字元縮排。Format Document 改用編輯器的 insertSpaces/tabSize。",
+  "configuration.cwtools.formatting.indentStyle.description": "「格式化工作區」使用的縮排。auto 保留每個檔案既有的縮排，沒有縮排的檔案使用定位字元。Format Document 改用編輯器的 insertSpaces/tabSize。",
   "configuration.cwtools.formatting.indentSize.description": "indentStyle 為 space 時每一層縮排的空格數。Format Document 改用編輯器的 tabSize。",
   "configuration.cwtools.formatting.maxLineWidth.description": "裸值清單的最大呈現行寬。",
   "configuration.cwtools.formatting.trimTrailingWhitespace.description": "格式化時去掉每行結尾空白。",

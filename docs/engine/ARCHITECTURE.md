@@ -368,6 +368,8 @@ The largest areas are directory modules, each a thin `mod`/`lib` over focused fi
 - `lsp/src/code_action/`: `payload` (Diagnostic.data codec + document quickfix),
   `create_loc_key` (CW100), `fix_all` (`fixAllWorkspace`), `ignore_code` (the
   "Ignore CWxxx in this workspace" action), over `mod`.
+- `lsp/src/workspace_edit.rs`: hands the edits of a workspace command to the
+  editor, 50 files at a time (shared by `fixAllWorkspace` and `formatWorkspace`).
 - `lsp/src/scan/`: `workspace` (the full scan), `reindex` (the quiet background
   pass), `loc` (loc rebuild + display collection), `vanilla` (base-game indexing
   and its loc memo), `watched` (`didChangeWatchedFiles` coalescing), over a `mod`

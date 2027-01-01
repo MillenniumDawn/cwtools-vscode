@@ -65,7 +65,7 @@
   "configuration.cwtools.hover.scopeDisplay.context": "Show the ambient scope the hovered field is in.",
   // FROM/ROOT/PREV are Paradox script keywords and stay untranslated
   "configuration.cwtools.hover.scopeDisplay.resolved": "Also show the scope the hovered link or FROM/ROOT/PREV keyword resolves to.",
-  "configuration.cwtools.formatting.indentStyle.description": "Indent with spaces or tabs. Format Document uses the editor's insertSpaces/tabSize instead.",
+  "configuration.cwtools.formatting.indentStyle.description": "How Format workspace indents. auto keeps the indentation of each file and uses tabs in a file that has none. Format Document uses the editor's insertSpaces/tabSize instead.",
   "configuration.cwtools.formatting.indentSize.description": "Spaces per indent level when indentStyle is space. Format Document uses the editor's tabSize instead.",
   "configuration.cwtools.formatting.maxLineWidth.description": "Maximum rendered line width for keeping bare-value lists and one-line blocks on one line.",
   "configuration.cwtools.formatting.trimTrailingWhitespace.description": "Strip trailing whitespace from each line when formatting.",

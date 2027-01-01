@@ -7,6 +7,11 @@
 * "Fix all" and `cwtools fix` no longer write "Did you mean" suggestions. A suggestion is only the most similar name, so it could put another country or ship into your files. It stays a quick fix that you pick yourself, and `cwtools fix --suggestions` includes them. (#2048)
 * Keep comments inside empty `if` and `limit` blocks. Quick fixes, "Fix all" and `cwtools fix` skip deletions that would remove a comment. (#2084)
 * The suggestion for a misspelled field is one that still fits into the block. For `set_variable = { var = my_var val = 5 }` it is `value`, not `var` a second time. (#2049)
+* "Format workspace" and "Fix all" change up to 50 files at a time. VS Code saves multi-file edits when `files.refactoring.autoSave` is on. Cancel stops before the next batch. Previously, the commands could leave thousands of unsaved tabs open and freeze VS Code for minutes. (#2059)
+* "Format workspace" and `cwtools format` keep the tabs or spaces of each file, and a new script file gets tabs. They used to turn tabs into spaces. `auto` is the new default of `cwtools.formatting.indentStyle` and `--indent-style`. (#2060)
+* The formatter keeps a comment between `=` and the value and puts it above the entry. It used to delete it. (#2053)
+* The formatter leaves a file alone, and says so, when it would lose a part of it: the second `=` of `a = b = c`, or the end of a line with more than 65,535 characters. With `cwtools.formatting.trimTrailingWhitespace` off, spaces at the end of a line stay. (#2084)
+* The language server can no longer hang when an editor changes hundreds of files at once.
 * `cwtools validate --directory` uses `folders.cwt` and type paths to find scripts when pointed at a mod's subfolder, including nested siblings when a child happens to share the name of a game folder. (#2019)
 * After a `git pull` or a branch switch, closed files no longer show errors for names that another file of the same change defines. They stayed until the next full scan, up to 30 minutes later. (#2045)
 * The diagnostics guard shares report preparation between current and comparison runs. (#2030)

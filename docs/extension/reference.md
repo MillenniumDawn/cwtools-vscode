@@ -32,14 +32,17 @@ Source: `extension/package/package.json` `contributes.commands`.
     it. The result offers **Show Problems** to open VS Code's Problems panel.
 
 - `cwtools.fixAllWorkspace` (`Fix all auto-fixable problems in workspace`)
-  - Applies fixes that need no decision across the workspace as one edit.
-    Neither **Fix all** nor a quick fix deletes a block containing a comment.
-    A "Did you mean" suggestion can name the wrong thing, so it stays a quick
-    fix that you pick yourself.
-    Hidden from the palette unless the running server advertises it.
+  - Applies fixes that need no decision in batches of up to 50 files.
+    You choose each "Did you mean" suggestion yourself. Neither **Fix all**
+    nor a quick fix deletes a block containing a comment.
+  - VS Code saves a batch that changes more than one file when
+    `files.refactoring.autoSave` is on. **Cancel** stops before the next
+    batch and keeps earlier edits. The command is hidden from the palette
+    unless the running server advertises it.
 
 - `cwtools.formatWorkspace` (`Format workspace`)
-  - Formats every file in the workspace. Hidden from the palette unless the
+  - Formats every file in the workspace, in edits like those of **Fix all**. A
+    file that does not parse stays as it is. Hidden from the palette unless the
     running server advertises it.
 
 - `cwtools.writeDiagnosticsBaseline` (`Write Diagnostics Baseline`)
@@ -183,9 +186,10 @@ Source: `extension/package/package.json` `contributes.configuration`.
     start, so a change needs a reload.
 
 - `cwtools.formatting.indentStyle` (string)
-  - Default: `"space"`
-  - Enum: `space`, `tab`
-  - Indent with spaces or tabs. Format Document uses the editor's
+  - Default: `"auto"`
+  - Enum: `auto`, `space`, `tab`
+  - How **Format workspace** indents. `auto` keeps the indentation of each file
+    and uses tabs in a file that has none. Format Document uses the editor's
     `insertSpaces` and `tabSize` instead.
 
 - `cwtools.formatting.indentSize` (number)
@@ -204,7 +208,8 @@ Source: `extension/package/package.json` `contributes.configuration`.
 
 - `cwtools.formatting.insertFinalNewline` (boolean)
   - Default: `true`
-  - End the file with a newline when formatting.
+  - End the file with a newline when formatting. When off, the end of the file
+    stays as it is.
 
 - `cwtools.graph.zoomSensitivity` (number)
   - Default: `1`

@@ -1734,8 +1734,8 @@ impl Backend {
         // are stale and would patch incorrectly via delta. Invalidate and ask the client to
         // re-request visible files (#184).
         self.invalidate_all_semantic_tokens();
-        self.request_semantic_refresh().await;
-        self.request_code_lens_refresh().await;
+        self.request_semantic_refresh();
+        self.request_code_lens_refresh();
         // Commit the summary and fingerprint under the same fence used by
         // vanilla invalidation. There are no awaits after this check.
         let vanilla = self.state.vanilla_state.lock();
