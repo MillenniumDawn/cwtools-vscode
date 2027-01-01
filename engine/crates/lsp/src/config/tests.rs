@@ -1050,4 +1050,6 @@ fn apply_formatting_settings_overlays_present_keys() {
     assert!(!out.trim_trailing_whitespace);
     assert!(!out.insert_final_newline);
     assert_eq!(apply_formatting_settings(&json!({}), base), base);
+    let auto = apply_formatting_settings(&json!({ "formattingIndentStyle": "auto" }), out);
+    assert_eq!(auto.indent_style, cwtools_parser::format::IndentStyle::Auto);
 }

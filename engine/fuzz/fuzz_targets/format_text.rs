@@ -11,10 +11,10 @@ fuzz_target!(|text: &str| {
     let table = StringTable::new();
     let bytes = text.as_bytes();
     let options = FormatOptions {
-        indent_style: if bytes.first().is_some_and(|byte| byte & 1 == 0) {
-            IndentStyle::Space
-        } else {
-            IndentStyle::Tab
+        indent_style: match bytes.first().map(|byte| byte % 3) {
+            Some(0) => IndentStyle::Space,
+            Some(1) => IndentStyle::Tab,
+            _ => IndentStyle::Auto,
         },
         indent_size: bytes.get(1).copied().unwrap_or_default() as u32,
         max_line_width: bytes.get(2).copied().unwrap_or_default() as usize,

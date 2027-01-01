@@ -57,7 +57,7 @@
   "configuration.cwtools.hover.scopeDisplay.context": "显示悬停字段所在的环境作用域。",
   // FROM/ROOT/PREV are Paradox script keywords and stay untranslated
   "configuration.cwtools.hover.scopeDisplay.resolved": "同时显示悬停的链接或 FROM/ROOT/PREV 关键字解析到的作用域。",
-  "configuration.cwtools.formatting.indentStyle.description": "用空格或制表符缩进。Format Document 改用编辑器的 insertSpaces/tabSize。",
+  "configuration.cwtools.formatting.indentStyle.description": "“格式化工作区”使用的缩进。auto 保留每个文件已有的缩进，没有缩进的文件使用制表符。Format Document 改用编辑器的 insertSpaces/tabSize。",
   "configuration.cwtools.formatting.indentSize.description": "indentStyle 为 space 时每级缩进的空格数。Format Document 改用编辑器的 tabSize。",
   "configuration.cwtools.formatting.maxLineWidth.description": "裸值列表的最大渲染行宽。",
   "configuration.cwtools.formatting.trimTrailingWhitespace.description": "格式化时去掉每行末尾空白。",

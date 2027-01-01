@@ -47,6 +47,7 @@ mod state;
 mod testing;
 mod transport;
 mod validate;
+mod workspace_edit;
 
 pub use build_identity::server_version;
 pub(crate) use cursor::{RuleCursorInfo, hint_from_rule_right};
@@ -1042,6 +1043,22 @@ mod tests {
     }
 
     #[test]
+    fn format_warnings_keep_only_the_latest_reason_and_are_bounded() {
+        use cwtools_parser::format::FormatRefusal::LongLine;
+
+        let state = DocumentState::new();
+        let first = LongLine { line: 1 };
+        for i in 0..MAX_DOCUMENT_REFUSAL_TOASTS {
+            assert!(state.record_format_refusal(&format!("file:///{i}"), first));
+        }
+        assert!(!state.record_format_refusal("file:///over", first));
+        assert!(!state.record_format_refusal("file:///0", first));
+        assert!(state.record_format_refusal("file:///0", LongLine { line: 2 }));
+        state.clear_format_refusal("file:///0");
+        assert!(state.record_format_refusal("file:///over", first));
+    }
+
+    #[test]
     fn document_refusal_records_dedupe_clear_and_stop_at_the_cap() {
         let state = DocumentState::new();
         let reason = DocumentRejection::TooLarge.reason();
@@ -1062,12 +1079,10 @@ mod tests {
 
     /// tower-lsp holds a pending slot per server→client request and `expect`s
     /// the receiver to still be there when the client answers, so dropping the
-    /// future that awaits the reply panics the whole server. Every edit aborts
-    /// the previous debounced validation, and that validation ends on
-    /// `code_lens_refresh` — so typing used to be enough to kill the process
-    /// (#675). The reply must land safely even after the abort.
+    /// future that awaits the reply panics the whole server (#675). The reply
+    /// must land safely even after the handler that waits for it was cancelled.
     #[tokio::test]
-    async fn an_aborted_code_lens_refresh_survives_the_clients_reply() {
+    async fn an_aborted_client_request_survives_the_clients_reply() {
         use futures_util::{SinkExt, StreamExt};
         use tower::Service;
         use tower_lsp::jsonrpc;
@@ -1090,10 +1105,6 @@ mod tests {
             }
         }
 
-        let state = Arc::new(DocumentState::new());
-        state
-            .code_lens_refresh_support
-            .store(true, Ordering::Relaxed);
         let captured = Arc::new(Mutex::new(None));
         let slot = captured.clone();
         let (mut service, mut socket) = LspService::new(move |client| {
@@ -1117,12 +1128,10 @@ mod tests {
             "tower-lsp suppresses server-to-client requests until the handshake succeeds"
         );
 
-        let backend = Backend {
-            client: captured.lock().take().expect("client"),
-            state,
-        };
-
-        let refresh = tokio::spawn(async move { backend.request_code_lens_refresh().await });
+        let client = captured.lock().take().expect("client");
+        let refresh = tokio::spawn(crate::scan::detached_client_request(async move {
+            client.code_lens_refresh().await
+        }));
         let request = tokio::time::timeout(std::time::Duration::from_secs(5), socket.next())
             .await
             .expect("server never asked the client to refresh code lenses")

@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::common::{TestServer, editor_server, poll_until};
+use crate::common::{ServerBuilder, TestServer, editor_server, poll_until};
 
 /// Decode the delta-encoded `data` array back into absolute
 /// `(line, start, length, type, modifiers)` tuples — exactly what a client does.
@@ -618,7 +618,11 @@ fn test_formatting_names_the_unclosed_quote_it_refuses() {
     let uri = server.uri(rel);
     // Format on save repeats the request; the toast must not repeat with it.
     let mut rounds = Vec::new();
-    for id in [2, 3] {
+    for id in [2, 3, 4] {
+        if id == 4 {
+            server.close(rel);
+            server.open(rel, text);
+        }
         server.send_request(id, "textDocument/formatting", formatting_params(&uri));
         rounds.push(unclosed_quote_notices_until_response(
             &mut server,
@@ -639,8 +643,8 @@ fn test_formatting_names_the_unclosed_quote_it_refuses() {
     let toasts: Vec<&String> = rounds.iter().flat_map(|(n, _)| n).chain(&late).collect();
     assert_eq!(
         toasts.len(),
-        1,
-        "one toast for the refusal, not one per request: {toasts:?}"
+        2,
+        "one toast per open, even with repeated saves: {toasts:?}"
     );
     assert!(
         toasts[0].starts_with("CWTools: did not format ")
@@ -667,8 +671,7 @@ fn test_format_workspace_counts_and_logs_an_unclosed_quote() {
         "window/logMessage",
     ));
     assert_eq!(
-        resp["result"],
-        "No files needed formatting; skipped 1 (unclosed quotes, listed in the output).",
+        resp["result"], "No files needed formatting; skipped 1 (listed in the output).",
         "got: {resp}"
     );
     assert_eq!(notices.len(), 1, "one log line for the file: {notices:?}");
@@ -683,7 +686,7 @@ fn test_format_workspace_counts_and_logs_an_unclosed_quote() {
 fn test_format_workspace_applies_one_edit() {
     let rel = "common/a.txt";
     let original = "root={\r\n name=\"café 😀\"\r\n}\r\n";
-    let expected = "root = {\r\n    name = \"café 😀\"\r\n}\r\n";
+    let expected = "root = {\r\n\tname = \"café 😀\"\r\n}\r\n";
     let mut server = format_server(rel, original);
     let uri = server.uri(rel);
 
@@ -720,6 +723,118 @@ fn test_format_workspace_applies_one_edit() {
     );
     let new_text = text_edit["newText"].as_str().expect("edit newText");
     assert_eq!(new_text, expected);
+}
+
+/// Asks a server to format 101 files, which takes three edits.
+fn format_101_files(mut builder: ServerBuilder) -> TestServer {
+    for i in 0..101 {
+        builder = builder.file(&format!("common/f{i:03}.txt"), "a={\n\tb=1\n}\n");
+    }
+    let mut server = builder.spawn();
+    server.initialized();
+    server.wait_for_scan_done();
+    server.send_request(
+        2,
+        "workspace/executeCommand",
+        json!({ "command": "formatWorkspace", "arguments": [], "workDoneToken": "format" }),
+    );
+    server
+}
+
+fn file_names(edit: &Value) -> Vec<String> {
+    let changes = edit["changes"].as_object().expect("changes map");
+    changes
+        .keys()
+        .map(|uri| uri.rsplit('/').next().unwrap().to_string())
+        .collect()
+}
+
+/// The editor opens every file of an edit, and the server takes 128 open files.
+#[test]
+fn test_format_workspace_sends_many_files_in_small_edits() {
+    let mut server = format_101_files(TestServer::builder());
+    let mut edits = Vec::new();
+    let mut reports = Vec::new();
+    let resp = loop {
+        let frame = server.read_frame();
+        if frame["method"] == "workspace/applyEdit" {
+            edits.push(file_names(&frame["params"]["edit"]));
+            let applied = json!({ "applied": true });
+            let reply = json!({ "jsonrpc": "2.0", "id": frame["id"], "result": applied });
+            server.send(&reply.to_string());
+        } else if frame["params"]["token"] == "format"
+            && frame["params"]["value"]["kind"] == "report"
+        {
+            reports.push(frame["params"]["value"]["message"].clone());
+        } else if frame["id"] == 2 {
+            break frame;
+        }
+    };
+    server.stop();
+    assert_eq!(resp["result"], "Formatted 101 file(s)", "got: {resp}");
+    let sizes: Vec<usize> = edits.iter().map(Vec::len).collect();
+    assert_eq!(sizes, [34, 34, 33], "an even split");
+    let all: Vec<String> = (0..101).map(|i| format!("f{i:03}.txt")).collect();
+    assert_eq!(edits.concat(), all, "each file once, in order");
+    assert_eq!(reports, ["0 / 101", "34 / 101", "68 / 101"]);
+}
+
+#[test]
+fn test_format_workspace_leaves_out_a_file_that_changed_after_the_first_edit() {
+    let mut server = format_101_files(TestServer::builder());
+    let mut edits = Vec::new();
+    let resp = server.read_response_answering_edits(2, |server, edit| {
+        if edits.is_empty() {
+            server.write_file("common/f099.txt", "other={ c=2 }\n");
+        }
+        edits.push(file_names(edit));
+        true
+    });
+    server.stop();
+    assert_eq!(
+        resp["result"], "Formatted 100 file(s); skipped 1 (changed meanwhile)",
+        "got: {resp}"
+    );
+    let last = edits.last().unwrap();
+    assert_eq!(last.len(), 32);
+    assert!(!last.contains(&"f099.txt".to_string()), "{last:?}");
+}
+
+#[test]
+fn test_format_workspace_says_how_far_it_got() {
+    let mut server = format_101_files(TestServer::builder());
+    let mut answers = [true, false].into_iter();
+    let resp = server.read_response_answering_edits(2, |_, _| answers.next().unwrap());
+    server.stop();
+    assert_eq!(
+        resp["result"], "The client rejected the workspace edit; 34 of 101 file(s) were changed.",
+        "got: {resp}"
+    );
+}
+
+#[test]
+fn test_format_workspace_cancel_keeps_the_edits_already_made() {
+    let signals = tempfile::tempdir().unwrap();
+    let cancelled = signals.path().join("cancel-ack");
+    let builder = TestServer::builder().env("CWTOOLS_CANCEL_ACK_FILE", &cancelled);
+    let mut server = format_101_files(builder);
+    let resp = server.read_response_answering_edits(2, |server, _| {
+        server.notify(
+            "window/workDoneProgress/cancel",
+            json!({ "token": "format" }),
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let seen = poll_until(deadline, Duration::from_millis(5), || {
+            cancelled.exists().then_some(())
+        });
+        assert!(seen.is_some(), "the server never saw the cancellation");
+        true
+    });
+    server.stop();
+    assert_eq!(
+        resp["result"], "Cancelled; 34 of 101 file(s) were changed.",
+        "got: {resp}"
+    );
 }
 
 #[test]
@@ -1005,22 +1120,18 @@ fn test_semantic_tokens_refresh_waits_for_advertised_client_support() {
         .spawn();
     server.initialized();
 
+    // The scan does not wait for the answer, so the request and the end of the loading bar can
+    // arrive in either order.
     let mut refreshed = false;
-    let mut refreshed_by_scan_end = false;
-    for _ in 0..5000 {
+    let mut scan_ended = false;
+    while !(refreshed && scan_ended) {
         let frame = server.read_frame();
         if frame["method"] == "workspace/semanticTokens/refresh" {
             server.reply(&frame);
             refreshed = true;
         }
         if frame["method"] == "loadingBar" && frame["params"]["enable"] == Value::Bool(false) {
-            refreshed_by_scan_end = refreshed;
-            break;
+            scan_ended = true;
         }
     }
-
-    assert!(
-        refreshed_by_scan_end,
-        "scan did not request semantic refresh"
-    );
 }

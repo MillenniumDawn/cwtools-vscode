@@ -11,10 +11,11 @@ use cwtools_parser::format::{
     FormatRefusal, format_edits, format_edits_from_formatted_text, format_range_edits, format_text,
 };
 
+use crate::Backend;
 use crate::command_progress::CommandProgress;
 use crate::lines::DocLines;
 use crate::paths::{lsp_pos_to_source_in_text, path_to_uri, uri_to_path_str};
-use crate::{Backend, FileTextSnapshot};
+use crate::workspace_edit::stopped;
 
 enum DiscoverOutcome {
     Cancelled,
@@ -68,26 +69,24 @@ impl Backend {
         Ok(text_edits_or_none(&edits, &text, &self.position_encoding()))
     }
 
-    /// A suppressed unclosed quote has no diagnostic, so the refusal has to say so itself.
+    /// Only parse errors have a diagnostic, so any other refusal has to say so itself.
     async fn edits_or_refusal_notice(
         &self,
         edits: std::result::Result<Vec<SpanEdit>, FormatRefusal>,
         uri: &str,
     ) -> Vec<SpanEdit> {
         match edits {
-            Ok(edits) => edits,
+            Ok(edits) => {
+                self.state.clear_format_refusal(uri);
+                edits
+            }
             Err(FormatRefusal::ParseErrors) => Vec::new(),
-            Err(refusal @ FormatRefusal::UnclosedQuote { line }) => {
+            Err(refusal) => {
                 let message = format!(
                     "CWTools: did not format {}: {refusal}.",
                     uri_to_path_str(uri)
                 );
-                let first = self
-                    .state
-                    .format_refusal_toasts
-                    .lock()
-                    .insert((uri.to_string(), line));
-                if first {
+                if self.state.record_format_refusal(uri, refusal) {
                     self.client
                         .show_message(MessageType::WARNING, message.clone())
                         .await;
@@ -130,11 +129,16 @@ impl Backend {
 
     pub(crate) async fn format_workspace_impl(&self, token: Option<ProgressToken>) -> String {
         let progress = CommandProgress::begin(self, token, "CWTools: Format workspace", true).await;
-        hold_format_for_tests(&progress).await;
+        let message = self.format_workspace(&progress).await;
+        progress.finish(Some(message.clone())).await;
+        message
+    }
+
+    async fn format_workspace(&self, progress: &CommandProgress) -> String {
+        let cancelled = || stopped("Cancelled", 0, 0);
+        hold_format_for_tests(progress).await;
         if progress.is_cancelled() {
-            let msg = "Cancelled; no files were changed.".to_string();
-            progress.finish(Some(msg.clone())).await;
-            return msg;
+            return cancelled();
         }
 
         let snapshot = {
@@ -153,18 +157,12 @@ impl Backend {
         let Some((root_path, extra_file_globs, extra_dir_globs, formatting, encoding, edit_roots)) =
             snapshot
         else {
-            let msg = "No workspace folder.".to_string();
-            progress.finish(Some(msg.clone())).await;
-            return msg;
+            return "No workspace folder.".to_string();
         };
-        let document_changes = self
-            .state
-            .workspace_edit_document_changes
-            .load(std::sync::atomic::Ordering::Relaxed);
         let ruleset = self.state.rules.read().ruleset.clone();
         let cancel = progress.cancel_flag();
 
-        let discovered = match tokio::task::spawn_blocking(move || {
+        let discovered = tokio::task::spawn_blocking(move || {
             if cancel.is_cancelled() {
                 return DiscoverOutcome::Cancelled;
             }
@@ -181,28 +179,14 @@ impl Backend {
                 Err(error) => DiscoverOutcome::Failed(error.to_string()),
             }
         })
-        .await
-        {
-            Ok(outcome) => outcome,
-            Err(_) => {
-                let msg = "Workspace discovery failed.".to_string();
-                progress.finish(Some(msg.clone())).await;
-                return msg;
-            }
-        };
-
+        .await;
         let files = match discovered {
-            DiscoverOutcome::Cancelled => {
-                let msg = "Cancelled; no files were changed.".to_string();
-                progress.finish(Some(msg.clone())).await;
-                return msg;
+            Ok(DiscoverOutcome::Files(files)) => files,
+            Ok(DiscoverOutcome::Cancelled) => return cancelled(),
+            Ok(DiscoverOutcome::Failed(error)) => {
+                return format!("Workspace discovery failed: {error}");
             }
-            DiscoverOutcome::Failed(error) => {
-                let msg = format!("Workspace discovery failed: {error}");
-                progress.finish(Some(msg.clone())).await;
-                return msg;
-            }
-            DiscoverOutcome::Files(files) => files,
+            Err(_) => return "Workspace discovery failed.".to_string(),
         };
 
         let mut uris: Vec<String> = Vec::new();
@@ -213,23 +197,19 @@ impl Backend {
             }
         }
         if uris.is_empty() {
-            let msg = "No files needed formatting.".to_string();
-            progress.finish(Some(msg.clone())).await;
-            return msg;
+            return "No files needed formatting.".to_string();
         }
 
         let snapshots = self.file_text_snapshots_for(&uris).await;
         if progress.is_cancelled() {
-            let msg = "Cancelled; no files were changed.".to_string();
-            progress.finish(Some(msg.clone())).await;
-            return msg;
+            return cancelled();
         }
 
         let table = self.state.string_table.clone();
         let cancel = progress.cancel_flag();
         let planned = tokio::task::spawn_blocking(move || {
             let mut skipped = 0usize;
-            let mut unclosed: Vec<String> = Vec::new();
+            let mut refused: Vec<String> = Vec::new();
             let mut changed: Vec<(String, Arc<str>, Vec<SpanEdit>)> = Vec::new();
             for uri in uris {
                 if cancel.is_cancelled() {
@@ -241,8 +221,8 @@ impl Backend {
                 };
                 match format_text(&snapshot.text, &table, &formatting) {
                     Err(FormatRefusal::ParseErrors) => skipped += 1,
-                    Err(refusal @ FormatRefusal::UnclosedQuote { .. }) => {
-                        unclosed.push(format!("{}: {refusal}", uri_to_path_str(&uri)));
+                    Err(refusal) => {
+                        refused.push(format!("{}: {refusal}", uri_to_path_str(&uri)));
                     }
                     Ok(formatted) => {
                         let edits = format_edits_from_formatted_text(&snapshot.text, formatted);
@@ -252,30 +232,22 @@ impl Backend {
                     }
                 }
             }
-            Some((changed, skipped, unclosed, snapshots))
+            Some((changed, skipped, refused, snapshots))
         })
         .await
         .ok()
         .flatten();
 
-        let Some((changed, skipped, unclosed, snapshots)) = planned else {
-            let msg = "Cancelled; no files were changed.".to_string();
-            progress.finish(Some(msg.clone())).await;
-            return msg;
+        let Some((changed, skipped, refused, snapshots)) = planned else {
+            return cancelled();
         };
-        for file in &unclosed {
+        for file in &refused {
             self.client
                 .log_message(
                     MessageType::WARNING,
                     format!("CWTools: did not format {file}"),
                 )
                 .await;
-        }
-        let note = skipped_note(skipped, unclosed.len());
-        if changed.is_empty() {
-            let msg = format!("No files needed formatting{note}.");
-            progress.finish(Some(msg.clone())).await;
-            return msg;
         }
 
         let mut changes: HashMap<Url, Vec<TextEdit>> = HashMap::new();
@@ -286,41 +258,22 @@ impl Backend {
                 edits.iter().map(|e| span_to_text_edit(e, &lines)).collect();
             changes.insert(url, mapped);
         }
-        let files_changed = changes.len();
+        let note = skipped_note(skipped, refused.len(), 0);
         if changes.is_empty() {
-            let msg = "No files needed formatting.".to_string();
-            progress.finish(Some(msg.clone())).await;
-            return msg;
+            return format!("No files needed formatting{note}.");
         }
-        if progress.is_cancelled() {
-            let msg = "Cancelled; no files were changed.".to_string();
-            progress.finish(Some(msg.clone())).await;
-            return msg;
-        }
-
-        let edit = workspace_edit_for_snapshots(changes, &snapshots, document_changes);
-        // The reply has to outlive this handler: tower-lsp panics when a
-        // server→client request future is dropped before the client answers
-        // (#675), and executeCommand handlers are cancellable.
-        let client = self.client.clone();
-        let applied =
-            crate::scan::detached_client_request(async move { client.apply_edit(edit).await })
-                .await;
-        let msg = match applied {
-            Some(Ok(resp)) if resp.applied => {
-                format!("Formatted {files_changed} file(s){note}")
-            }
-            Some(Ok(resp)) => format!(
-                "The client rejected the workspace edit{}.",
-                resp.failure_reason
-                    .map(|r| format!(": {r}"))
-                    .unwrap_or_default()
+        let files_changed = changes.len();
+        match self
+            .apply_workspace_changes(changes, &snapshots, progress)
+            .await
+        {
+            Ok(left_out) => format!(
+                "Formatted {} file(s){}",
+                files_changed - left_out.files,
+                skipped_note(skipped, refused.len(), left_out.files)
             ),
-            Some(Err(e)) => format!("The client rejected the workspace edit: {e}"),
-            None => "The client rejected the workspace edit.".to_string(),
-        };
-        progress.finish(Some(msg.clone())).await;
-        msg
+            Err(stopped) => stopped,
+        }
     }
 
     /// The encoding the client negotiated at `initialize`, which every published
@@ -331,17 +284,16 @@ impl Backend {
     }
 }
 
-fn skipped_note(parse_errors: usize, unclosed_quotes: usize) -> String {
-    let mut note = String::new();
-    if parse_errors > 0 {
-        note.push_str(&format!("; skipped {parse_errors} (parse errors)"));
-    }
-    if unclosed_quotes > 0 {
-        note.push_str(&format!(
-            "; skipped {unclosed_quotes} (unclosed quotes, listed in the output)"
-        ));
-    }
-    note
+fn skipped_note(parse_errors: usize, refused: usize, changed: usize) -> String {
+    [
+        (parse_errors, "parse errors"),
+        (refused, "listed in the output"),
+        (changed, "changed meanwhile"),
+    ]
+    .iter()
+    .filter(|(files, _)| *files > 0)
+    .map(|(files, why)| format!("; skipped {files} ({why})"))
+    .collect()
 }
 
 fn text_edits_or_none(
@@ -374,36 +326,6 @@ fn span_to_text_edit(edit: &SpanEdit, lines: &DocLines) -> TextEdit {
             },
         },
         new_text: edit.replacement.clone(),
-    }
-}
-
-pub(crate) fn workspace_edit_for_snapshots(
-    changes: HashMap<Url, Vec<TextEdit>>,
-    snapshots: &HashMap<String, FileTextSnapshot>,
-    document_changes: bool,
-) -> WorkspaceEdit {
-    if document_changes {
-        let edits = changes
-            .into_iter()
-            .map(|(uri, edits)| TextDocumentEdit {
-                text_document: OptionalVersionedTextDocumentIdentifier {
-                    version: snapshots.get(uri.as_str()).and_then(|s| s.version),
-                    uri,
-                },
-                edits: edits.into_iter().map(OneOf::Left).collect(),
-            })
-            .collect();
-        WorkspaceEdit {
-            changes: None,
-            document_changes: Some(DocumentChanges::Edits(edits)),
-            change_annotations: None,
-        }
-    } else {
-        WorkspaceEdit {
-            changes: Some(changes),
-            document_changes: None,
-            change_annotations: None,
-        }
     }
 }
 

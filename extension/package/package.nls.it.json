@@ -57,7 +57,7 @@
   "configuration.cwtools.hover.scopeDisplay.context": "Mostra lo scope ambiente in cui si trova il campo sotto il puntatore.",
   // FROM/ROOT/PREV are Paradox script keywords and stay untranslated
   "configuration.cwtools.hover.scopeDisplay.resolved": "Mostra anche lo scope a cui si risolve il link o la parola chiave FROM/ROOT/PREV sotto il puntatore.",
-  "configuration.cwtools.formatting.indentStyle.description": "Indenta con spazi o tabulazioni. Format Document usa insertSpaces/tabSize dell'editor.",
+  "configuration.cwtools.formatting.indentStyle.description": "Indentazione usata da «Formatta l'area di lavoro». auto mantiene quella di ogni file e usa tabulazioni in un file che non ne ha. Format Document usa insertSpaces/tabSize dell'editor.",
   "configuration.cwtools.formatting.indentSize.description": "Spazi per livello di indentazione se indentStyle è space. Format Document usa tabSize dell'editor.",
   "configuration.cwtools.formatting.maxLineWidth.description": "Larghezza massima della riga visualizzata per gli elenchi di valori senza chiave.",
   "configuration.cwtools.formatting.trimTrailingWhitespace.description": "Rimuovi gli spazi finali da ogni riga in fase di formattazione.",

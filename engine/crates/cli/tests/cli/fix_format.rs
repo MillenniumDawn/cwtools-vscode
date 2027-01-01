@@ -400,12 +400,43 @@ fn test_format_apply_rewrites_and_second_dry_run_is_clean() {
         .success()
         .stdout(predicate::str::contains("Formatted 1 file"));
     let text = std::fs::read_to_string(&path).unwrap();
-    assert_eq!(text, "root = {\n    a = 1\n}\n");
+    assert_eq!(text, "root = {\n\ta = 1\n}\n");
     cwtools()
         .args(["format", "--directory", tmp.path().to_str().unwrap()])
         .assert()
         .success()
         .stdout(predicate::str::contains("0 file(s) would be formatted"));
+}
+
+#[test]
+fn test_format_keeps_the_indentation_of_each_file() {
+    let tmp = write_tree(&[
+        ("common/tabs.txt", "root={\n\ta={\n\t\tb=1\n\t}\n}\n"),
+        ("common/spaces.txt", "root={\n  a={\n    b=1\n  }\n}\n"),
+    ]);
+    let format = |options: &[&str]| {
+        cwtools()
+            .args(["format", "--apply", "--directory"])
+            .arg(tmp.path())
+            .args(options)
+            .assert()
+            .success();
+        ["tabs", "spaces"].map(|name| {
+            std::fs::read_to_string(tmp.path().join(format!("common/{name}.txt"))).unwrap()
+        })
+    };
+    let expected =
+        |unit: &str| format!("root = {{\n{unit}a = {{\n{unit}{unit}b = 1\n{unit}}}\n}}\n");
+    assert_eq!(format(&[]), [expected("\t"), expected("  ")]);
+    let three = [expected("   "), expected("   ")];
+    assert_eq!(
+        format(&["--indent-style", "space", "--indent-size", "3"]),
+        three
+    );
+    assert_eq!(
+        format(&["--indent-style", "tab"]),
+        [expected("\t"), expected("\t")]
+    );
 }
 
 #[test]
@@ -453,9 +484,7 @@ fn test_format_names_the_unclosed_quote_it_will_not_format() {
         .stderr(predicate::str::contains(
             "names.txt: unclosed quote on line 2; skipping",
         ))
-        .stderr(predicate::str::contains(
-            "skipped 1 file(s) (unreadable, parse errors or unclosed quotes)",
-        ))
+        .stderr(predicate::str::contains("skipped 1 file(s)"))
         .stderr(predicate::str::contains("failed to parse").not());
     assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
 }

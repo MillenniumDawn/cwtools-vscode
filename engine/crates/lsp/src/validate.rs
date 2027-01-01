@@ -1760,7 +1760,7 @@ impl Backend {
         .await;
         self.refresh_province_report(&uri).await;
         if code_lenses_changed {
-            self.request_code_lens_refresh().await;
+            self.request_code_lens_refresh();
         } else {
             tracing::debug!(uri = %uri, "CodeLens exports and references unchanged; skipping refresh");
         }
@@ -1792,7 +1792,7 @@ impl Backend {
                 .await;
             if complete && self.state.edit_generation.load(Ordering::Acquire) == generation {
                 // A cancelled indexing pass may have changed exported CodeLens data too.
-                self.request_code_lens_refresh().await;
+                self.request_code_lens_refresh();
                 let mut pending = self.state.pending_export_sweep.lock();
                 if pending.revision == revision
                     && self.state.edit_generation.load(Ordering::Acquire) == generation

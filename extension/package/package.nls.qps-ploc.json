@@ -46,7 +46,7 @@
   "configuration.cwtools.hover.scopeDisplay.description": "Ẇħȧȧŧ şƈǿǿƥḗḗ ȧȧ ħǿǿṽḗḗř ŧǿǿǿǿŀŧīƥ şħǿǿẇş: ŧħḗḗ ȧȧḿƀīḗḗƞŧ şƈǿǿƥḗḗ ŧħḗḗ ƒīḗḗŀḓ īş īƞ (ƈǿǿƞŧḗḗẋŧ), ǿǿř ȧȧḓḓīŧīǿǿƞȧȧŀŀẏ ŧħḗḗ şƈǿǿƥḗḗ īŧ řḗḗşǿǿŀṽḗḗş ŧǿǿ (řḗḗşǿǿŀṽḗḗḓ).",
   "configuration.cwtools.hover.scopeDisplay.context": "Şħǿǿẇ ŧħḗḗ ȧȧḿƀīḗḗƞŧ şƈǿǿƥḗḗ ŧħḗḗ ħǿǿṽḗḗřḗḗḓ ƒīḗḗŀḓ īş īƞ.",
   "configuration.cwtools.hover.scopeDisplay.resolved": "ȦȦŀşǿǿ şħǿǿẇ ŧħḗḗ şƈǿǿƥḗḗ ŧħḗḗ ħǿǿṽḗḗřḗḗḓ ŀīƞķ ǿǿř ƑŘǾǾḾ/ŘǾǾǾǾŦ/ƤŘḖḖṼ ķḗḗẏẇǿǿřḓ řḗḗşǿǿŀṽḗḗş ŧǿǿ.",
-  "configuration.cwtools.formatting.indentStyle.description": "Īƞḓḗḗƞŧ ẇīŧħ şƥȧȧƈḗḗş ǿǿř ŧȧȧƀş. Ƒǿǿřḿȧȧŧ Ḓǿǿƈŭŭḿḗḗƞŧ ŭŭşḗḗş ŧħḗḗ ḗḗḓīŧǿǿř'ş īƞşḗḗřŧŞƥȧȧƈḗḗş/ŧȧȧƀŞīẑḗḗ īƞşŧḗḗȧȧḓ.",
+  "configuration.cwtools.formatting.indentStyle.description": "Ħǿǿẇ Ƒǿǿřḿȧȧŧ ẇǿǿřķşƥȧȧƈḗḗ īƞḓḗḗƞŧş. ȧȧŭŭŧǿǿ ķḗḗḗḗƥş ŧħḗḗ īƞḓḗḗƞŧȧȧŧīǿǿƞ ǿǿƒ ḗḗȧȧƈħ ƒīŀḗḗ ȧȧƞḓ ŭŭşḗḗş ŧȧȧƀş īƞ ȧȧ ƒīŀḗḗ ŧħȧȧŧ ħȧȧş ƞǿǿƞḗḗ. Ƒǿǿřḿȧȧŧ Ḓǿǿƈŭŭḿḗḗƞŧ ŭŭşḗḗş ŧħḗḗ ḗḗḓīŧǿǿř'ş īƞşḗḗřŧŞƥȧȧƈḗḗş/ŧȧȧƀŞīẑḗḗ īƞşŧḗḗȧȧḓ.",
   "configuration.cwtools.formatting.indentSize.description": "Şƥȧȧƈḗḗş ƥḗḗř īƞḓḗḗƞŧ ŀḗḗṽḗḗŀ ẇħḗḗƞ īƞḓḗḗƞŧŞŧẏŀḗḗ īş şƥȧȧƈḗḗ. Ƒǿǿřḿȧȧŧ Ḓǿǿƈŭŭḿḗḗƞŧ ŭŭşḗḗş ŧħḗḗ ḗḗḓīŧǿǿř'ş ŧȧȧƀŞīẑḗḗ īƞşŧḗḗȧȧḓ.",
   "configuration.cwtools.formatting.maxLineWidth.description": "Ḿȧȧẋīḿŭŭḿ řḗḗƞḓḗḗřḗḗḓ ŀīƞḗḗ ẇīḓŧħ ƒǿǿř ƀȧȧřḗḗ-ṽȧȧŀŭŭḗḗ ŀīşŧş.",
   "configuration.cwtools.formatting.trimTrailingWhitespace.description": "Şŧřīƥ ŧřȧȧīŀīƞɠ ẇħīŧḗḗşƥȧȧƈḗḗ ƒřǿǿḿ ḗḗȧȧƈħ ŀīƞḗḗ ẇħḗḗƞ ƒǿǿřḿȧȧŧŧīƞɠ.",

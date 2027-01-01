@@ -185,7 +185,7 @@ async fn loc_rebuild_uses_parsed_source_for_suppression_and_fix_hash() {
     }
     // The existing edit-time hash guard must reject this different disk text.
     std::fs::write(&path, "changed after scan").unwrap();
-    let summary = backend.fix_all_workspace_impl().await;
+    let summary = backend.fix_all_workspace_impl(None).await;
     assert!(summary.contains("stale"), "{summary}");
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),

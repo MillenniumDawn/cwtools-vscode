@@ -38,7 +38,7 @@ export function normalizeBackgroundReindexIdleSeconds(
 
 export type HoverScopeDisplay = "context" | "resolved";
 
-export type FormattingIndentStyle = "space" | "tab";
+export type FormattingIndentStyle = "auto" | "space" | "tab";
 
 export interface LiveServerSettings {
 	diagnosticsBaseline: string;

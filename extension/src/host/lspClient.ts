@@ -17,6 +17,7 @@ import type {
 } from "vscode-languageclient/node";
 import { gameContentRoots } from "./gameContentRoots";
 import {
+	CancellationToken,
 	LanguageClient,
 	TransportKind,
 	RevealOutputChannelOn,
@@ -148,7 +149,7 @@ function readLiveServerSettings(workspaceFolder: WorkspaceFolder): LiveServerSet
 		rawScope === "resolved" || rawScope === "context" ? rawScope : "context";
 	const rawIndent = cfg.get<string>("formatting.indentStyle");
 	const formattingIndentStyle: FormattingIndentStyle =
-		rawIndent === "tab" || rawIndent === "space" ? rawIndent : "space";
+		rawIndent === "tab" || rawIndent === "space" ? rawIndent : "auto";
 	return {
 		diagnosticsBaseline:
 			workspace
@@ -425,6 +426,13 @@ export function createLanguageClient(
 			return actions;
 		},
 		workspace: {
+			// The server only sends edits of the whole workspace. VS Code saves the
+			// files of a refactoring, and leaves any other edit in unsaved tabs.
+			handleApplyEdit: (params, next) =>
+				next(
+					{ ...params, metadata: { isRefactoring: true } },
+					CancellationToken.None,
+				),
 			// Extension-keyed globs also catch files the server's own discovery
 			// walk skips, and its watched-file path doesn't re-apply that skip
 			// list, so hold those events here.

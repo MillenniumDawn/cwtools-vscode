@@ -1,14 +1,14 @@
 //! The script formatter. It refuses a file that does not parse rather than guess.
 
-use std::borrow::Cow;
-
-use crate::ast::{Arena, Child, ColorPrefix, ParsedFile, SourcePos, SourceRange, Value};
+use crate::ast::{Arena, Child, ColorPrefix, Leaf, ParsedFile, SourcePos, SourceRange, Value};
 use crate::fix::{EOF_POS, PositionLookup, SpanEdit, line_start_bytes, plan_file_edits};
-use crate::parser::parse_string;
+use crate::parser::{closing_quote, parse_string};
 use cwtools_string_table::string_table::StringTable;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IndentStyle {
+    /// What the file already has.
+    Auto,
     Space,
     Tab,
 }
@@ -25,7 +25,7 @@ pub struct FormatOptions {
 impl Default for FormatOptions {
     fn default() -> Self {
         Self {
-            indent_style: IndentStyle::Space,
+            indent_style: IndentStyle::Auto,
             indent_size: 4,
             max_line_width: 120,
             trim_trailing_whitespace: true,
@@ -45,22 +45,53 @@ impl FormatOptions {
         self
     }
 
-    fn unit(&self) -> String {
+    fn unit(&self, input: &str) -> String {
         match self.indent_style {
+            IndentStyle::Auto => indent_of(input),
             IndentStyle::Tab => "\t".to_string(),
             IndentStyle::Space => " ".repeat(self.indent_size.clamp(1, 16) as usize),
         }
     }
 }
 
-/// Why the formatter left a file alone.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// One level of the indentation that most indented lines of `input` have. A tab, as in the
+/// games' own script, when there are none.
+fn indent_of(input: &str) -> String {
+    let (mut tabs, mut spaces) = (0usize, 0usize);
+    // How many lines are indented by this many spaces more than the line above.
+    let mut steps = [0usize; 9];
+    let mut above = 0;
+    for line in input.lines() {
+        let text = line.trim_start_matches([' ', '\t']);
+        if text.is_empty() {
+            continue;
+        }
+        let indent = &line[..line.len() - text.len()];
+        if indent.contains('\t') {
+            tabs += 1;
+            continue;
+        }
+        spaces += usize::from(!indent.is_empty());
+        if let Some(step) = steps.get_mut(indent.len().saturating_sub(above)) {
+            *step += 1;
+        }
+        above = indent.len();
+    }
+    // The smaller of two steps that are as common: the other can be two levels at once.
+    match (2..steps.len()).rev().max_by_key(|size| steps[*size]) {
+        Some(size) if spaces > tabs && steps[size] > 0 => " ".repeat(size),
+        _ => "\t".to_string(),
+    }
+}
+
+/// Why the formatter left a file alone. All but parse errors are in files that parse
+/// clean, so no diagnostic explains the refusal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FormatRefusal {
     ParseErrors,
-    /// The file parses clean, so no diagnostic explains the refusal.
-    UnclosedQuote {
-        line: u32,
-    },
+    UnclosedQuote { line: u32 },
+    StrayCharacter { line: u32, character: char },
+    LongLine { line: u32 },
 }
 
 impl std::fmt::Display for FormatRefusal {
@@ -68,6 +99,12 @@ impl std::fmt::Display for FormatRefusal {
         match self {
             Self::ParseErrors => f.write_str("parse errors"),
             Self::UnclosedQuote { line } => write!(f, "unclosed quote on line {line}"),
+            Self::StrayCharacter { line, character } => {
+                write!(f, "unexpected {character:?} on line {line}")
+            }
+            Self::LongLine { line } => {
+                write!(f, "line {line} is longer than {} characters", u16::MAX)
+            }
         }
     }
 }
@@ -81,15 +118,8 @@ pub fn format_text(
     let body = input.strip_prefix('\u{FEFF}').unwrap_or(input);
     let parsed = parse_ok(body, table)?;
     let mut printed = print_file(body, table, &parsed, opts);
-    if opts.insert_final_newline {
-        if !printed.ends_with('\n') {
-            let newline = newline_of(body);
-            printed.push_str(newline);
-        }
-    } else {
-        while printed.ends_with('\n') || printed.ends_with('\r') {
-            printed.pop();
-        }
+    if opts.insert_final_newline || body.ends_with('\n') {
+        printed.push_str(newline_of(body));
     }
     if bom {
         printed.insert(0, '\u{FEFF}');
@@ -196,7 +226,30 @@ fn parse_ok(input: &str, table: &StringTable) -> Result<ParsedFile, FormatRefusa
     if let Some(line) = parsed.unclosed_leaf_value_quote_line {
         return Err(FormatRefusal::UnclosedQuote { line });
     }
+    // The tree does not hold it, so printing would delete it.
+    if let Some((line, character)) = parsed.stray_character {
+        return Err(FormatRefusal::StrayCharacter { line, character });
+    }
+    if let Some(line) = line_past_the_last_column(&parsed.arena) {
+        return Err(FormatRefusal::LongLine { line });
+    }
     Ok(parsed)
+}
+
+/// The first line with a key or a value past the last column a [`SourcePos`] can name, so
+/// that its text cannot be copied.
+fn line_past_the_last_column(arena: &Arena) -> Option<u32> {
+    let leaves = arena
+        .leaves
+        .iter()
+        .flat_map(|leaf| [leaf.pos.start, leaf.value_pos.start, leaf.value_pos.end]);
+    let values = arena.leaf_values.iter().map(|value| value.pos.end);
+    let params = arena.conditional_params.iter().map(|param| param.pos.end);
+    leaves
+        .chain(values)
+        .chain(params)
+        .find(|pos| pos.col == u16::MAX)
+        .map(|pos| pos.line)
 }
 
 fn newline_of(input: &str) -> &'static str {
@@ -221,6 +274,7 @@ fn print_file(
 ) -> String {
     let mut printer = Printer::new(input, table, &parsed.arena, opts, 0);
     printer.emit_children(&parsed.root_children);
+    printer.keep_trailing_whitespace_after(parsed.root_children.last());
     if opts.trim_trailing_whitespace {
         while printer.out.ends_with(' ') || printer.out.ends_with('\t') {
             printer.out.pop();
@@ -249,7 +303,7 @@ fn select_span<'a>(
         };
         let close = positions.byte_offset(leaf.pos.end);
         if range_start > open && range_end <= close {
-            return select_span(
+            let (indent, inside) = select_span(
                 arena,
                 clause.children,
                 indent + 1,
@@ -258,6 +312,14 @@ fn select_span<'a>(
                 input,
                 positions,
             );
+            let Some(first) = inside.first() else {
+                return (indent, inside);
+            };
+            let start = positions.byte_offset(child_span(arena, first).start);
+            // Otherwise the edit has to reprint this block too, see below.
+            if input[open..start].contains('\n') {
+                return (indent, inside);
+            }
         }
     }
     let mut first = None;
@@ -317,12 +379,17 @@ fn source_slice<'a>(
     input: &'a str,
     positions: &mut PositionLookup<'_>,
     range: SourceRange,
-) -> Option<&'a str> {
+) -> &'a str {
     let s = positions.byte_offset(range.start);
     let e = positions.byte_offset(range.end).min(input.len());
     let s = s.min(e);
-    let slice = input[s..e].trim();
-    (!slice.is_empty()).then_some(slice)
+    input[s..e].trim()
+}
+
+/// The parser skips a comment that stands between an operator and its value.
+fn comments_between_tokens(text: &str) -> impl Iterator<Item = &str> {
+    text.lines()
+        .filter_map(|line| line.find('#').map(|start| &line[start..]))
 }
 
 fn advance_char(width: usize, ch: char, tab_size: usize) -> usize {
@@ -375,7 +442,7 @@ impl<'a> Printer<'a> {
             indent,
             newline: newline_of(input),
             positions: PositionLookup::new(input, &line_start_bytes(input)),
-            unit: opts.unit(),
+            unit: opts.unit(input),
             tab_size: opts.indent_size.clamp(1, 16) as usize,
             line_width: 0,
             one_line: false,
@@ -392,11 +459,16 @@ impl<'a> Printer<'a> {
                 continue;
             }
             if i > 0 {
+                let previous = &children[i - 1];
+                self.keep_trailing_whitespace_after(Some(previous));
                 self.push_newline();
-                if self.had_blank_line(&children[i - 1], child) {
-                    if !self.opts.trim_trailing_whitespace {
-                        self.write_indent();
-                    }
+                if self.had_blank_line(previous, child) {
+                    let blank_line = SourcePos {
+                        line: child_span(self.arena, previous).end.line + 1,
+                        col: 0,
+                    };
+                    let blank_line = self.positions.byte_offset(blank_line);
+                    self.keep_trailing_whitespace(blank_line);
                     self.push_newline();
                 }
             }
@@ -409,7 +481,9 @@ impl<'a> Printer<'a> {
         match child {
             Child::Leaf(i) => self.emit_leaf(*i),
             Child::LeafValue(i) => self.emit_leaf_value(*i),
-            Child::ConditionalParam(i) => self.emit_conditional_param(*i),
+            Child::ConditionalParam(i) => {
+                self.emit_from_range(self.arena.conditional_params[*i as usize].pos);
+            }
             Child::Comment(i) => {
                 let arena = self.arena;
                 if let Some(text) = arena.comment_text(&arena.comments[*i as usize]) {
@@ -422,11 +496,32 @@ impl<'a> Printer<'a> {
 
     fn emit_leaf(&mut self, idx: u32) {
         let leaf = &self.arena.leaves[idx as usize];
-        self.push_token(leaf.key.normal);
+        let (key, before_value) = self.leaf_head(leaf);
+        for comment in comments_between_tokens(before_value) {
+            self.push_str(comment);
+            self.push_newline();
+            self.write_indent();
+        }
+        self.push_str(key);
         self.push_char(' ');
         self.push_str(leaf.op.as_str());
         self.push_char(' ');
         self.emit_value(&leaf.value, leaf.value_pos, leaf.color_prefix);
+    }
+
+    /// The key as written, and the text between it and the value.
+    fn leaf_head(&mut self, leaf: &Leaf) -> (&'a str, &'a str) {
+        let start = self.positions.byte_offset(leaf.pos.start);
+        let end = self.positions.byte_offset(leaf.value_pos.start);
+        let head = &self.input[start..end];
+        let key_len = match head.strip_prefix('"') {
+            Some(rest) => 1 + closing_quote(rest).map_or(rest.len(), |quote| quote + 1),
+            None => self
+                .table
+                .with_string(leaf.key.normal, str::len)
+                .unwrap_or_default(),
+        };
+        head.split_at(key_len)
     }
 
     fn emit_leaf_value(&mut self, idx: u32) {
@@ -434,24 +529,10 @@ impl<'a> Printer<'a> {
         self.emit_value(&lv.value, lv.pos, lv.color_prefix);
     }
 
-    fn emit_conditional_param(&mut self, idx: u32) {
-        let param = &self.arena.conditional_params[idx as usize];
-        let (name, negated, pos) = (param.name, param.negated, param.pos);
-        if self.emit_from_range(pos) {
-            return;
-        }
-        let text = conditional_param_text(name, negated, self.table);
-        self.push_str(&text);
-    }
-
     fn emit_value(&mut self, value: &Value, pos: SourceRange, color_prefix: Option<ColorPrefix>) {
         match value {
             Value::Clause(children) => self.emit_clause(children, pos, color_prefix),
-            _ => {
-                if !self.emit_from_range(pos) {
-                    self.emit_value_fallback(value);
-                }
-            }
+            _ => self.emit_from_range(pos),
         }
     }
 
@@ -494,6 +575,9 @@ impl<'a> Printer<'a> {
         if rendered_values.is_none() && self.emit_one_line_block(children, pos) {
             return;
         }
+        if let Some(open) = find_open_brace(self.input, pos, &mut self.positions) {
+            self.keep_trailing_whitespace(open + 1);
+        }
         self.push_newline();
         if self.one_line {
             // The newline rejects the enclosing block; expanding here too costs 2^depth.
@@ -506,6 +590,7 @@ impl<'a> Printer<'a> {
             self.emit_children(children);
         }
         self.indent -= 1;
+        self.keep_trailing_whitespace_after(children.last());
         self.push_newline();
         self.write_indent();
         self.push_char('}');
@@ -538,7 +623,7 @@ impl<'a> Printer<'a> {
         false
     }
 
-    fn can_inline(&self, values: &[Cow<'a, str>]) -> bool {
+    fn can_inline(&self, values: &[&str]) -> bool {
         let mut width = advance_char(self.line_width, ' ', self.tab_size);
         for (i, value) in values.iter().enumerate() {
             if i > 0 {
@@ -565,47 +650,20 @@ impl<'a> Printer<'a> {
             })
     }
 
-    fn rendered_values(&mut self, children: &[Child]) -> Vec<Cow<'a, str>> {
+    fn rendered_values(&mut self, children: &[Child]) -> Vec<&'a str> {
         children
             .iter()
-            .map(|child| match child {
-                Child::LeafValue(i) => {
-                    let leaf_value = &self.arena.leaf_values[*i as usize];
-                    self.rendered_value(&leaf_value.value, leaf_value.pos)
-                }
-                Child::ConditionalParam(i) => {
-                    let param = &self.arena.conditional_params[*i as usize];
-                    let (name, negated, pos) = (param.name, param.negated, param.pos);
-                    match source_slice(self.input, &mut self.positions, pos) {
-                        Some(slice) => Cow::Borrowed(slice),
-                        None => Cow::Owned(conditional_param_text(name, negated, self.table)),
-                    }
-                }
-                _ => {
-                    unreachable!("bare values only contain leaf values and conditional parameters")
-                }
+            .map(|child| {
+                source_slice(
+                    self.input,
+                    &mut self.positions,
+                    child_span(self.arena, child),
+                )
             })
             .collect()
     }
 
-    fn rendered_value(&mut self, value: &Value, pos: SourceRange) -> Cow<'a, str> {
-        if let Some(slice) = source_slice(self.input, &mut self.positions, pos) {
-            return Cow::Borrowed(slice);
-        }
-        match value {
-            Value::String(t) | Value::QString(t) => self
-                .table
-                .with_string(t.normal, |s| Cow::Owned(s.to_owned()))
-                .unwrap_or_else(|| Cow::Owned(String::new())),
-            Value::Int(i) => Cow::Owned(i.to_string()),
-            Value::Float(f) => Cow::Owned(format_float(*f)),
-            Value::Bool(true) => Cow::Borrowed("yes"),
-            Value::Bool(false) => Cow::Borrowed("no"),
-            Value::Clause(_) => Cow::Borrowed("{ }"),
-        }
-    }
-
-    fn emit_wrapped_values(&mut self, values: &[Cow<'a, str>]) {
+    fn emit_wrapped_values(&mut self, values: &[&str]) {
         for (i, value) in values.iter().enumerate() {
             if i == 0 {
                 self.write_indent();
@@ -626,31 +684,9 @@ impl<'a> Printer<'a> {
         }
     }
 
-    fn emit_from_range(&mut self, range: SourceRange) -> bool {
-        let Some(slice) = source_slice(self.input, &mut self.positions, range) else {
-            return false;
-        };
-        self.out.push_str(slice);
-        self.line_width = advance_text(self.line_width, slice, self.tab_size);
-        true
-    }
-
-    fn emit_value_fallback(&mut self, value: &Value) {
-        match value {
-            Value::String(t) | Value::QString(t) => self.push_token(t.normal),
-            Value::Int(i) => self.push_str(&i.to_string()),
-            Value::Float(f) => self.push_str(&format_float(*f)),
-            Value::Bool(true) => self.push_str("yes"),
-            Value::Bool(false) => self.push_str("no"),
-            Value::Clause(_) => self.push_str("{ }"),
-        }
-    }
-
-    fn push_token(&mut self, id: cwtools_string_table::string_table::StringId) {
-        self.table.with_string(id, |s| {
-            self.out.push_str(s);
-            self.line_width = advance_text(self.line_width, s, self.tab_size);
-        });
+    fn emit_from_range(&mut self, range: SourceRange) {
+        let slice = source_slice(self.input, &mut self.positions, range);
+        self.push_str(slice);
     }
 
     fn write_indent(&mut self) {
@@ -668,6 +704,27 @@ impl<'a> Printer<'a> {
     fn push_str(&mut self, text: &str) {
         self.out.push_str(text);
         self.line_width = advance_text(self.line_width, text, self.tab_size);
+    }
+
+    /// With trimming off, prints the whitespace from the byte `start` of the source up to the
+    /// end of that line, if there is nothing else.
+    fn keep_trailing_whitespace(&mut self, start: usize) {
+        if self.opts.trim_trailing_whitespace {
+            return;
+        }
+        let rest = self.input[start..].split('\n').next().unwrap_or_default();
+        if rest.trim().is_empty() {
+            self.push_str(rest.trim_end_matches('\r'));
+        }
+    }
+
+    fn keep_trailing_whitespace_after(&mut self, child: Option<&Child>) {
+        if let Some(child) = child {
+            let end = self
+                .positions
+                .byte_offset(child_span(self.arena, child).end);
+            self.keep_trailing_whitespace(end);
+        }
     }
 
     fn push_newline(&mut self) {
@@ -709,34 +766,6 @@ impl<'a> Printer<'a> {
     }
 }
 
-fn format_float(value: f64) -> String {
-    let rendered = value.to_string();
-    if rendered.contains(['.', 'e', 'E']) {
-        rendered
-    } else {
-        format!("{rendered}.0")
-    }
-}
-
-/// The exact text of a conditional parameter boundary: `[[NAME]`, `[[!NAME]`,
-/// or the closing `]` (#1205). The fallback for ranges that cannot be sliced.
-fn conditional_param_text(
-    name: Option<cwtools_string_table::string_table::StringTokens>,
-    negated: bool,
-    table: &StringTable,
-) -> String {
-    let Some(name) = name else {
-        return "]".to_string();
-    };
-    let mut text = String::from("[[");
-    if negated {
-        text.push('!');
-    }
-    table.with_string(name.normal, |s| text.push_str(s));
-    text.push(']');
-    text
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -775,8 +804,16 @@ mod tests {
         StringTable::new()
     }
 
+    /// The defaults with a fixed indentation, because most sources here have none.
+    fn spaces() -> FormatOptions {
+        FormatOptions {
+            indent_style: IndentStyle::Space,
+            ..FormatOptions::default()
+        }
+    }
+
     fn fmt(input: &str) -> String {
-        format_text(input, &table(), &FormatOptions::default()).expect("parse")
+        format_text(input, &table(), &spaces()).expect("parse")
     }
 
     fn fmt_opts(input: &str, opts: FormatOptions) -> String {
@@ -818,6 +855,36 @@ mod tests {
             Err(FormatRefusal::UnclosedQuote { line: 2 }),
             "unclosed quotes must not be paired by the printer into different values, \
              and the refusal names the first one"
+        );
+    }
+
+    #[test]
+    fn a_character_the_parser_skips_is_not_deleted() {
+        for (source, line, character) in [
+            ("a = b = c\n", 1, '='),
+            ("a # why\n= 1\n", 2, '='),
+            ("a = b\u{2013}c\n", 1, '\u{2013}'),
+        ] {
+            assert_eq!(
+                format_text(source, &table(), &FormatOptions::default()),
+                Err(FormatRefusal::StrayCharacter { line, character }),
+                "{source:?}"
+            );
+        }
+        let refusal = FormatRefusal::StrayCharacter {
+            line: 2,
+            character: '=',
+        };
+        assert_eq!(refusal.to_string(), "unexpected '=' on line 2");
+    }
+
+    /// A column stops at `u16::MAX`, so the ends of such a value would be guesses.
+    #[test]
+    fn a_line_with_a_value_past_the_last_column_is_not_formatable() {
+        let long = format!("a = 1\nb = {{ {}c = 1.50 }}\n", "x ".repeat(33_000));
+        assert_eq!(
+            format_text(&long, &table(), &FormatOptions::default()),
+            Err(FormatRefusal::LongLine { line: 2 })
         );
     }
 
@@ -935,13 +1002,6 @@ mod tests {
             ast_signature("number = 1.0\n"),
             ast_signature("number = 1\n")
         );
-
-        let table = table();
-        let arena = Arena::new();
-        let options = FormatOptions::default();
-        let mut printer = Printer::new("", &table, &arena, &options, 0);
-        printer.emit_value_fallback(&Value::Float(1.0));
-        assert_eq!(printer.out, "1.0");
     }
 
     fn generated_round_trip_input(seed: u64) -> String {
@@ -1013,10 +1073,115 @@ mod tests {
         }
     }
 
+    /// The formatter adds a missing `=` before a block and moves a comment that stands before a
+    /// value. Every other character it accepts stays, but for whitespace.
+    #[test]
+    fn formatting_random_tokens_loses_nothing() {
+        const TOKENS: [&str; 34] = [
+            "a",
+            "b_1",
+            "1.50",
+            "-2",
+            "yes",
+            "=",
+            "=",
+            "=",
+            "=",
+            "==",
+            "!=",
+            "<",
+            "?=",
+            "{",
+            "{",
+            "{",
+            "}",
+            "}",
+            "}",
+            "\"q\"",
+            "\"q # r\"",
+            "\"",
+            "\\\"",
+            "#",
+            "# c",
+            "\n",
+            "\r\n",
+            "\t",
+            "rgb {",
+            "[[P]",
+            "[[!P]",
+            "]",
+            "@\\[",
+            "\u{2013}",
+        ];
+        let mut formatted = 0;
+        for seed in 1..=4_000u64 {
+            let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let mut next = |limit: usize| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state % limit as u64) as usize
+            };
+            let comments = next(2) == 0;
+            let mut input = String::new();
+            let mut open = 0;
+            for _ in 0..next(24) + 1 {
+                let token = TOKENS[next(TOKENS.len())];
+                if (token == "}" && open == 0) || (token.starts_with('#') && !comments) {
+                    continue;
+                }
+                open += token.matches('{').count();
+                open -= token.matches('}').count();
+                input.push_str(token);
+                input.push_str(["", " ", " ", "\n"][next(4)]);
+            }
+            input.push_str(&"\n}".repeat(open));
+            let options = FormatOptions {
+                indent_style: [IndentStyle::Auto, IndentStyle::Space, IndentStyle::Tab][next(3)],
+                max_line_width: [8, 120][next(2)],
+                trim_trailing_whitespace: next(2) == 0,
+                insert_final_newline: next(2) == 0,
+                ..FormatOptions::default()
+            };
+            let Ok(output) = format_text(&input, &table(), &options) else {
+                continue;
+            };
+            formatted += 1;
+            assert_eq!(
+                format_text(&output, &table(), &options).as_ref(),
+                Ok(&output),
+                "{input:?}, formatted twice"
+            );
+
+            let lines = input.matches('\n').count() + 1;
+            let first = next(lines) + 1;
+            let last = first + next(lines - first + 1);
+            let [start, end] = [first, last].map(|line| SourcePos {
+                line: line as u32,
+                col: next(8) as u16,
+            });
+            let range = SourceRange { start, end };
+            let edits = format_range_edits(&input, &table(), &options, range).expect("parse");
+            let text_of = |text: &str| {
+                let text: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+                if !comments {
+                    return text.replace("={", "{");
+                }
+                let mut characters: Vec<char> = text.replace('=', "").chars().collect();
+                characters.sort_unstable();
+                characters.into_iter().collect()
+            };
+            for result in [output, crate::fix::apply_edits(&input, &edits)] {
+                assert_eq!(text_of(&result), text_of(&input), "{input:?}, {range:?}");
+            }
+        }
+        assert!(formatted > 400, "only {formatted} inputs parse");
+    }
+
     #[test]
     fn tabs_vs_spaces() {
         let src = "a = {\n b = 1\n}\n";
-        let spaces = fmt_opts(src, FormatOptions::default());
+        let spaces = fmt_opts(src, spaces());
         let tabs = fmt_opts(
             src,
             FormatOptions {
@@ -1030,13 +1195,42 @@ mod tests {
     }
 
     #[test]
+    fn auto_indent_is_the_one_most_lines_have() {
+        let auto = FormatOptions {
+            indent_style: IndentStyle::Auto,
+            ..FormatOptions::default()
+        };
+        for (source, unit) in [
+            ("a = {\n\tb = {\n\t\tc=1\n    }\n}\n", "\t"),
+            ("a = {\n  b = {\n    c=1\n  }\n\td=1\n}\n", "  "),
+            (
+                "a = {\n    b = {\n        c=1\n      # note\n    }\n}\n",
+                "    ",
+            ),
+            ("a = {\n  b = {\n      c=1\n  }\n}\n", "  "),
+            ("a = {\nb = {\nc=1\n}\n}\n", "\t"),
+            ("a = {\n b = {\n\n  c=1\n }\n}\n", "\t"),
+        ] {
+            let formatted = fmt_opts(source, auto);
+            for (level, key) in ["a =", "b =", "c ="].into_iter().enumerate() {
+                let line = format!("{}{key}", unit.repeat(level));
+                assert!(
+                    formatted.lines().any(|l| l.starts_with(&line)),
+                    "{source:?} became {formatted:?}"
+                );
+            }
+            assert_eq!(fmt_opts(&formatted, auto), formatted, "{source:?}");
+        }
+    }
+
+    #[test]
     fn indent_size() {
         let src = "a = {\n b = 1\n}\n";
         let two = fmt_opts(
             src,
             FormatOptions {
                 indent_size: 2,
-                ..FormatOptions::default()
+                ..spaces()
             },
         );
         assert!(two.contains("  b = 1"));
@@ -1044,18 +1238,25 @@ mod tests {
     }
 
     #[test]
-    fn trim_trailing_whitespace_clears_blank_line_indent() {
-        let src = "a = {\n    x = 1\n\n    y = 2\n}\n";
-        let trimmed = fmt_opts(src, FormatOptions::default());
-        let kept = fmt_opts(
-            src,
-            FormatOptions {
-                trim_trailing_whitespace: false,
-                ..FormatOptions::default()
-            },
-        );
-        assert!(!trimmed.contains("    \n"));
-        assert!(kept.contains("    \n"));
+    fn trailing_whitespace_goes_only_when_it_is_to_be_trimmed() {
+        let keep = FormatOptions {
+            trim_trailing_whitespace: false,
+            ..spaces()
+        };
+        for newline in ["\n", "\r\n"] {
+            let src = "a = { \n\tx = 1\t \n  \n\n\ty = { z = 1 }  \n\tb = 1 \n\t# note \n\tc = rgb {  \n\t\td = 2  \n\t} \n\n\te = 3\n}  \nf = 4 "
+                .replace('\n', newline);
+            let kept = "a = { \n    x = 1\t \n  \n    y = { z = 1 }  \n    b = 1 \n    # note \n    c = rgb {  \n        d = 2  \n    } \n\n    e = 3\n}  \nf = 4 \n"
+                .replace('\n', newline);
+            assert_eq!(fmt_opts(&src, keep), kept);
+            assert_eq!(fmt_opts(&kept, keep), kept, "formatting is idempotent");
+
+            let trimmed = fmt(&src);
+            assert_eq!(
+                trimmed.lines().map(str::trim_end).collect::<Vec<_>>(),
+                trimmed.lines().collect::<Vec<_>>()
+            );
+        }
     }
 
     #[test]
@@ -1071,6 +1272,11 @@ mod tests {
         );
         assert_eq!(with, "foo = 1\n");
         assert_eq!(without, "foo = 1");
+        let options = FormatOptions {
+            insert_final_newline: false,
+            ..FormatOptions::default()
+        };
+        assert_eq!(fmt_opts("foo=1\r\n", options), "foo = 1\r\n", "not removed");
     }
 
     #[test]
@@ -1093,6 +1299,69 @@ mod tests {
         assert!(out.contains("# head"));
         assert!(out.contains("foo = 1 # eol"));
         assert_eq!(ast_signature(src), ast_signature(&out));
+    }
+
+    /// The parser skips a comment there, so the tree does not hold it.
+    #[test]
+    fn a_comment_between_a_key_and_its_value_moves_above_the_entry() {
+        for (source, expected) in [
+            ("a = # why\n1\n", "# why\na = 1\n"),
+            (
+                "a = # one\n\n\t# two\n{\n\tb = 1\n}\n",
+                "# one\n# two\na = {\n    b = 1\n}\n",
+            ),
+            (
+                "root = {\n\ta = 1 b = # why\n\t{ 1 2 }\n}\n",
+                "root = {\n    a = 1\n    # why\n    b = { 1 2 }\n}\n",
+            ),
+            (
+                "c = # why\nrgb { 1 2 3 } # end\n",
+                "# why\nc = rgb { 1 2 3 } # end\n",
+            ),
+            (
+                "\"a # b\" = # why\n\"c # d\"\n",
+                "# why\n\"a # b\" = \"c # d\"\n",
+            ),
+            ("a = # why\r\n1\r\n", "# why\r\na = 1\r\n"),
+        ] {
+            assert_eq!(fmt(source), expected, "{source:?}");
+            assert_eq!(fmt(expected), expected, "formatting is idempotent");
+        }
+    }
+
+    #[test]
+    fn range_format_keeps_a_comment_between_a_key_and_its_value() {
+        let src = "root = {\nfoo=1\nbar= # why\n2\n}\n";
+        let range = SourceRange {
+            start: SourcePos { line: 3, col: 0 },
+            end: SourcePos { line: 4, col: 1 },
+        };
+        let edits = format_range_edits(src, &table(), &spaces(), range).expect("parse");
+        assert_eq!(
+            crate::fix::apply_edits(src, &edits),
+            "root = {\nfoo=1\n    # why\n    bar = 2\n}\n"
+        );
+    }
+
+    /// The edit starts at column 0, so it has to print what stands before the selection.
+    #[test]
+    fn range_format_keeps_a_block_that_opens_on_the_first_line() {
+        let src = "a = {\n\tx=1\n} b = { y=2\n\tz=3\n}\nc=4\n";
+        let range = SourceRange {
+            start: SourcePos { line: 3, col: 8 },
+            end: SourcePos { line: 4, col: 4 },
+        };
+        let edits = format_range_edits(src, &table(), &spaces(), range).expect("parse");
+        assert_eq!(
+            crate::fix::apply_edits(src, &edits),
+            "a = {\n    x = 1\n}\nb = {\n    y = 2\n    z = 3\n}\nc=4\n"
+        );
+    }
+
+    #[test]
+    fn a_quoted_key_keeps_its_escapes() {
+        let src = "\"a \\\"b\\\" # c\" = 1\n";
+        assert_eq!(fmt(src), src);
     }
 
     #[test]
@@ -1244,7 +1513,6 @@ mod tests {
                     &mut positions,
                     parsed.arena.leaf_values[*i as usize].pos,
                 )
-                .expect("source value")
             })
             .collect::<Vec<_>>();
         assert_eq!(rendered, values);
@@ -1369,7 +1637,7 @@ mod tests {
     fn a_one_line_block_past_the_width_limit_is_expanded() {
         let opts = FormatOptions {
             max_line_width: 20,
-            ..FormatOptions::default()
+            ..spaces()
         };
         let format = |source: &str| fmt_opts(source, opts);
         assert_eq!(format("a = { b = c }\n"), "a = { b = c }\n");

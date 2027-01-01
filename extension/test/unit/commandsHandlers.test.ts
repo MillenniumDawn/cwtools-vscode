@@ -1161,52 +1161,37 @@ suite("registered workspace commands", () => {
 		});
 	}
 
-	// The fix lands as one snapshot; Cancel stays the $/cancelRequest path, so
-	// no token even against a server that supports progress.
-	test("fixAllWorkspace sends the exact command without a workDoneToken and shows the reply", async () => {
-		const client = fakeClient(["fixAllWorkspace"], true);
-		client.sendRequest.mockResolvedValue("Fixed 12 problem(s) in 3 file(s).");
-		register(client);
+	for (const [command, title] of [
+		["fixAllWorkspace", "CWTools: Fix all auto-fixable problems in workspace"],
+		["formatWorkspace", "CWTools: Format workspace"],
+	]) {
+		test(`${command} carries a workDoneToken against a server that supports progress`, async () => {
+			const client = fakeClient([command], true);
+			client.sendRequest.mockResolvedValue("Changed 2 file(s)");
+			register(client);
 
-		await handler("cwtools.fixAllWorkspace")();
+			await handler(`cwtools.${command}`)();
 
-		assert.deepStrictEqual(state.withProgress.mock.calls[0]?.[0], {
-			location: 15,
-			title: "CWTools: Fix all auto-fixable problems in workspace",
-			cancellable: true,
+			assert.deepStrictEqual(state.withProgress.mock.calls[0]?.[0], {
+				location: 15,
+				title,
+				cancellable: true,
+			});
+			const [type, params, cancellation] = client.sendRequest.mock.calls[0] as [
+				unknown,
+				{ command: string; arguments: unknown[]; workDoneToken?: string },
+				unknown,
+			];
+			assert.strictEqual(type, state.requestType);
+			assert.strictEqual(params.command, command);
+			assert.deepStrictEqual(params.arguments, []);
+			assert.match(params.workDoneToken ?? "", /^cwtools\/command\//);
+			assert.strictEqual(cancellation, undefined);
+			assert.deepStrictEqual(state.showInformationMessage.mock.calls, [
+				["CWTools: Changed 2 file(s)"],
+			]);
 		});
-		assert.deepStrictEqual(client.sendRequest.mock.calls, [
-			[
-				state.requestType,
-				{ command: "fixAllWorkspace", arguments: [] },
-				state.token,
-			],
-		]);
-		assert.deepStrictEqual(state.showInformationMessage.mock.calls, [
-			["CWTools: Fixed 12 problem(s) in 3 file(s)."],
-		]);
-	});
-
-	test("formatWorkspace carries a workDoneToken against a server that supports progress", async () => {
-		const client = fakeClient(["formatWorkspace"], true);
-		client.sendRequest.mockResolvedValue("Formatted 2 file(s)");
-		register(client);
-
-		await handler("cwtools.formatWorkspace")();
-
-		const [type, params, cancellation] = client.sendRequest.mock.calls[0] as [
-			unknown,
-			{ command: string; arguments: unknown[]; workDoneToken?: string },
-			unknown,
-		];
-		assert.strictEqual(type, state.requestType);
-		assert.strictEqual(params.command, "formatWorkspace");
-		assert.match(params.workDoneToken ?? "", /^cwtools\/command\//);
-		assert.strictEqual(cancellation, undefined);
-		assert.deepStrictEqual(state.showInformationMessage.mock.calls, [
-			["CWTools: Formatted 2 file(s)"],
-		]);
-	});
+	}
 
 	suite("cwtools.exportProfilingLog", () => {
 		test("sends the exact request and saves the fetched log", async () => {

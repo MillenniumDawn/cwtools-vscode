@@ -57,7 +57,7 @@
   "configuration.cwtools.hover.scopeDisplay.context": "إظهار الـ scope المحيط الذي يقع فيه الحقل تحت المؤشر.",
   // FROM/ROOT/PREV are Paradox script keywords and stay untranslated
   "configuration.cwtools.hover.scopeDisplay.resolved": "إظهار الـ scope الذي يُحَل إليه الرابط أو الكلمة المفتاحية FROM/ROOT/PREV تحت المؤشر أيضًا.",
-  "configuration.cwtools.formatting.indentStyle.description": "المسافة البادئة بمسافات أو علامات جدولة. Format Document يستخدم insertSpaces/tabSize من المحرر.",
+  "configuration.cwtools.formatting.indentStyle.description": "المسافة البادئة التي يستخدمها أمر «تنسيق مساحة العمل». تُبقي auto على المسافة البادئة لكل ملف، وتستخدم علامات الجدولة في ملف لا يحتوي على أي منها. Format Document يستخدم insertSpaces/tabSize من المحرر.",
   "configuration.cwtools.formatting.indentSize.description": "عدد المسافات لكل مستوى عندما يكون indentStyle هو space. Format Document يستخدم tabSize من المحرر.",
   "configuration.cwtools.formatting.maxLineWidth.description": "الحد الأقصى لعرض السطر المُنسّق لقوائم القيم الخام.",
   "configuration.cwtools.formatting.trimTrailingWhitespace.description": "إزالة المسافات الزائدة في نهاية كل سطر عند التنسيق.",
