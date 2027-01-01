@@ -98,6 +98,30 @@ fn test_fix_apply_preserves_a_leading_bom_and_surrounding_text() {
 }
 
 #[test]
+fn test_fix_keeps_comments_inside_deletions() {
+    let annotated = "x = { if = { # TODO\n } limit = # keep\n { } }\n\
+                     y = { if = { limit = { # nested\n tag = GER } } }\n\
+                     w = { if = { limit = { name = \"one\ntwo\" # note\n } } }\n";
+    let plain = "z = { if = { limit = { name = \"#1\" } } } # outside\n";
+    let tmp = write_tree(&[("common/hint.txt", &format!("{annotated}{plain}"))]);
+    cwtools()
+        .args(["fix", "--game", "stellaris", "--directory"])
+        .arg(tmp.path())
+        .arg("--rules")
+        .arg(fixtures_dir().join("rules"))
+        .args(["--apply", "--suggestions"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "Applied 1 fix(es) across 1 file(s)",
+        ));
+    assert_eq!(
+        std::fs::read_to_string(tmp.path().join("common/hint.txt")).expect("fixed script"),
+        format!("{annotated}z = {{ }} # outside\n")
+    );
+}
+
+#[test]
 fn test_fix_apply_read_failure_exits_two() {
     let tmp = fix_mod();
     let rules_dir = fixtures_dir().join("rules");

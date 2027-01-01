@@ -4,19 +4,15 @@ use tower_lsp::lsp_types::*;
 
 use cwtools_parser::ast::{SourcePos, SourceRange};
 use cwtools_parser::fix::{SpanEdit, SuggestedFix, plan_file_edits};
+use cwtools_validation::inline_ignore::preserves_comments;
 
 use crate::lines::DocLines;
 
 pub(super) const FIX_DATA_KEY: &str = "cwtoolsFix";
 
-pub(super) struct FixEdit {
-    pub(super) range: SourceRange,
-    pub(super) replacement: String,
-}
-
 pub(super) struct FixPayload {
     pub(super) title: String,
-    pub(super) edits: Vec<FixEdit>,
+    pub(super) edits: Vec<SpanEdit>,
     pub(super) create_loc_key: Option<String>,
     pub(super) by_hand: bool,
 }
@@ -57,7 +53,7 @@ pub(super) fn fix_from_data(data: &serde_json::Value) -> Option<FixPayload> {
     let edits_json = obj.get("edits")?.as_array()?;
     let mut edits = Vec::with_capacity(edits_json.len());
     for e in edits_json {
-        edits.push(FixEdit {
+        edits.push(SpanEdit {
             range: SourceRange {
                 start: SourcePos {
                     line: e.get("startLine")?.as_u64()? as u32,
@@ -99,15 +95,7 @@ pub(crate) fn fixable_span_edits(diag: &Diagnostic) -> Vec<(String, SpanEdit)> {
     payload
         .edits
         .into_iter()
-        .map(|e| {
-            (
-                code.clone(),
-                SpanEdit {
-                    range: e.range,
-                    replacement: e.replacement,
-                },
-            )
-        })
+        .map(|edit| (code.clone(), edit))
         .collect()
 }
 
@@ -116,6 +104,18 @@ pub(crate) fn source_range_to_lsp(range: SourceRange, lines: &DocLines) -> Range
         start: lines.position(range.start.line.saturating_sub(1), range.start.col as u32),
         end: lines.position(range.end.line.saturating_sub(1), range.end.col as u32),
     }
+}
+
+fn fixes_for_text<'a>(
+    diagnostics: &'a [Diagnostic],
+    text: &'a str,
+) -> impl Iterator<Item = (usize, FixPayload)> + 'a {
+    let safe = preserves_comments(text);
+    diagnostics
+        .iter()
+        .enumerate()
+        .filter_map(|(i, d)| Some((i, d.data.as_ref().and_then(fix_from_data)?)))
+        .filter(move |(_, payload)| !payload.edits.is_empty() && payload.edits.iter().all(&safe))
 }
 
 /// Build QUICKFIX code actions from the request's context diagnostics: one per diagnostic
@@ -129,13 +129,7 @@ pub(super) fn code_actions_from_diagnostics(
 ) -> Vec<CodeActionOrCommand> {
     let lines = DocLines::new(text, encoding.clone());
     let mut actions = Vec::new();
-    for diag in diagnostics {
-        let Some(payload) = diag.data.as_ref().and_then(fix_from_data) else {
-            continue;
-        };
-        if payload.edits.is_empty() {
-            continue;
-        }
+    for (i, payload) in fixes_for_text(diagnostics, text) {
         let text_edits: Vec<TextEdit> = payload
             .edits
             .iter()
@@ -149,7 +143,7 @@ pub(super) fn code_actions_from_diagnostics(
         actions.push(CodeActionOrCommand::CodeAction(CodeAction {
             title: payload.title,
             kind: Some(CodeActionKind::QUICKFIX),
-            diagnostics: Some(vec![diag.clone()]),
+            diagnostics: Some(vec![diagnostics[i].clone()]),
             edit: Some(WorkspaceEdit {
                 changes: Some(changes),
                 document_changes: None,
@@ -167,27 +161,14 @@ pub(super) fn fix_all_action(
     text: &str,
     encoding: &PositionEncodingKind,
 ) -> Option<CodeActionOrCommand> {
-    let payloads_with_edits: Vec<(usize, FixPayload)> = diagnostics
-        .iter()
-        .enumerate()
-        .filter_map(|(i, d)| Some((i, d.data.as_ref().and_then(fix_from_data)?)))
-        .filter(|(_, payload)| !payload.edits.is_empty() && !payload.by_hand)
+    let payloads_with_edits: Vec<(usize, FixPayload)> = fixes_for_text(diagnostics, text)
+        .filter(|(_, payload)| !payload.by_hand)
         .collect();
     let fixable: std::collections::HashSet<usize> =
         payloads_with_edits.iter().map(|(i, _)| *i).collect();
     let planned: Vec<(usize, SpanEdit)> = payloads_with_edits
         .into_iter()
-        .flat_map(|(i, payload)| {
-            payload.edits.into_iter().map(move |e| {
-                (
-                    i,
-                    SpanEdit {
-                        range: e.range,
-                        replacement: e.replacement,
-                    },
-                )
-            })
-        })
+        .flat_map(|(i, payload)| payload.edits.into_iter().map(move |edit| (i, edit)))
         .collect();
     if planned.is_empty() {
         return None;

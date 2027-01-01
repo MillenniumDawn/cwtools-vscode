@@ -2,6 +2,7 @@
 
 * Validation and editor completion share one modifier name expansion. (#2028)
 * "Fix all" and `cwtools fix` no longer write "Did you mean" suggestions. A suggestion is only the most similar name, so it could put another country or ship into your files. It stays a quick fix that you pick yourself, and `cwtools fix --suggestions` includes them. (#2048)
+* Keep comments inside empty `if` and `limit` blocks. Quick fixes, "Fix all" and `cwtools fix` skip deletions that would remove a comment. (#2084)
 * The suggestion for a misspelled field is one that still fits into the block. For `set_variable = { var = my_var val = 5 }` it is `value`, not `var` a second time. (#2049)
 * `cwtools validate --directory` uses `folders.cwt` and type paths to find scripts when pointed at a mod's subfolder, including nested siblings when a child happens to share the name of a game folder. (#2019)
 * The diagnostics guard shares report preparation between current and comparison runs. (#2030)

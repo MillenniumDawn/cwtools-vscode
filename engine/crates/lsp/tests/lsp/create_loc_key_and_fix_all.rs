@@ -1032,6 +1032,37 @@ fn test_fix_all_leaves_a_suggestion_alone() {
 }
 
 #[test]
+fn test_fix_keeps_comments_inside_deletions() {
+    let rel = "common/decisions/test.txt";
+    let text = "a = { if = { # TODO\n } }\n";
+    let mut server = TestServer::builder()
+        .rules_file("r.cwt", DECISION_RULES)
+        .vanilla()
+        .file(rel, text)
+        .file(
+            "common/decisions/closed.txt",
+            "b = { limit = { # keep\n } }\n",
+        )
+        .spawn_scanned();
+    server.open(rel, text);
+    let diag = server.wait_for_diag_object(rel, "CW121");
+    let resp = server.code_actions(rel, &diag, false);
+    let (summary, edit) = fix_all_workspace(&mut server);
+    server.stop();
+
+    let actions = resp["result"].as_array().expect("actions");
+    assert!(
+        actions.iter().all(|action| action["edit"].is_null()),
+        "neither a quick fix nor source.fixAll should delete the comment: {resp}"
+    );
+    assert!(
+        edit.is_none(),
+        "workspace edit would delete comments: {edit:?}"
+    );
+    assert_eq!(summary["result"], NOTHING_FIXABLE);
+}
+
+#[test]
 fn test_fix_all_workspace_skips_stale_closed_file_edits() {
     let rel = "common/decisions/test.txt";
     let mut server = TestServer::builder()

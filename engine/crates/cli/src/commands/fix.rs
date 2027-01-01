@@ -5,7 +5,9 @@ use cwtools_game::Game;
 use cwtools_info::vanilla_cache;
 use cwtools_parser::fix::{PlannedEdit, line_start_bytes};
 use cwtools_rules::ruleset_loader::RuleParseError;
-use cwtools_validation::inline_ignore::{extract_inline_ignored_codes, inline_suppressed};
+use cwtools_validation::inline_ignore::{
+    extract_inline_ignored_codes, inline_suppressed, preserves_comments,
+};
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write as _;
 
@@ -276,6 +278,7 @@ pub(super) fn run(args: FixArgs) {
             }
         };
         let ignored = extract_inline_ignored_codes(&text);
+        let safe = preserves_comments(&text);
         let planned = planned
             .into_iter()
             .filter(|(line, _, (code, _))| !inline_suppressed(&ignored, *line, code))
@@ -285,6 +288,7 @@ pub(super) fn run(args: FixArgs) {
                 !leave_out
             })
             .map(|(_, _, fix)| fix)
+            .filter(|(_, edit)| safe(edit))
             .collect();
         let (kept, skipped) = cwtools_parser::fix::plan_resolved_edits(&text, planned);
         for code in &skipped {

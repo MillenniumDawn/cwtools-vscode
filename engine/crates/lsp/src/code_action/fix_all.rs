@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use tower_lsp::lsp_types::*;
 
 use cwtools_parser::fix::{SpanEdit, plan_file_edits};
+use cwtools_validation::inline_ignore::preserves_comments;
 
 use crate::Backend;
 use crate::format::workspace_edit_for_snapshots;
@@ -23,8 +24,10 @@ fn plan_workspace_fixes<'a>(
 ) -> Vec<PlannedFileFixes> {
     snapshot
         .into_iter()
-        .filter_map(|(uri, entries)| {
+        .filter_map(|(uri, mut entries)| {
             let text = text_of(&uri)?;
+            let safe = preserves_comments(text);
+            entries.retain(|(_, edit)| safe(edit));
             let (kept, skipped) = plan_file_edits(text, entries);
             Some(PlannedFileFixes {
                 uri,
