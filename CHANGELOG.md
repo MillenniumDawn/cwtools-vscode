@@ -4,7 +4,10 @@
 * `cwtools validate --directory` uses `folders.cwt` and type paths to find scripts when pointed at a mod's subfolder, including nested siblings when a child happens to share the name of a game folder. (#2019)
 * The diagnostics guard shares report preparation between current and comparison runs. (#2030)
 * Navigation and workspace edits share document snapshot preparation. (#2029)
-* **Show graph** starts from the open file. It draws what the file defines, what uses it and what it uses, up to the chosen depth. It used to draw the first 500 things of the same kind in the whole mod, and the open file was usually not among them. **Set graph depth** redraws that graph. It used to say that there is no graph for the file. (#2072)
+
+#### Graph
+
+* **Show graph** starts from the open file. It follows links in both directions up to the chosen depth, even when two events fire each other. It used to draw the first 500 things of the same kind in the whole mod, and the open file was usually not among them. **Set graph depth** redraws that graph. It used to say that there is no graph for the file. (#2072)
 * An open graph comes back after a window reload. The panel used to stay empty, with a message that the language server has no graph data. (#2061)
 * **Save graph as image** makes an image twice as large, with a margin, so that small graphs can be read. A very large graph is scaled down until it fits. It used to fail with "The size of the OffscreenCanvas is zero". (#2062)
 * The graph has the whole width of its panel, below the notice and the node list. Opening a node puts the cursor on its definition. (#2073)

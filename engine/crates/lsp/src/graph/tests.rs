@@ -292,6 +292,19 @@ fn a_file_graph_follows_names_both_ways_from_the_file() {
 }
 
 #[test]
+fn a_file_graph_follows_users_through_a_cycle() {
+    let mut src = event_chain();
+    // one -> two <-> three <- other
+    src.add_site("event", "two", "file:///c.txt", loc(5, 4, 5, 9));
+    let from_three = |depth| build_graph(&src, &of_file("file:///c.txt", depth));
+    assert_eq!(names(&from_three(1)), ["other", "three*", "two"]);
+
+    let build = from_three(2);
+    assert_eq!(names(&build), ["one", "other", "three*", "two"]);
+    assert!(edges(&build).contains(&("one".to_string(), "two".to_string())));
+}
+
+#[test]
 fn a_file_graph_has_every_definition_of_the_file_and_only_related_types_else() {
     let mut src = event_chain();
     let own = "file:///a.txt";

@@ -505,10 +505,13 @@ fn build_graph<S: GraphSource + ?Sized>(src: &S, req: &GraphRequest) -> GraphBui
             }
         }
     }
-    let mut queue: VecDeque<(usize, u32)> = (0..builder.nodes.len()).map(|idx| (idx, 0)).collect();
+    let seeds = builder.nodes.len();
     if req.file.is_some() {
         add_used(src, req, &mut builder);
     }
+    // A dependency can also be a caller. Walk its users only when reached as a caller.
+    let mut outgoing_only: HashSet<_> = (seeds..builder.nodes.len()).collect();
+    let mut queue: VecDeque<_> = (0..seeds).map(|idx| (idx, 0)).collect();
 
     let mut file_cache: HashMap<String, OwnerIndex> = HashMap::new();
     'walk: while let Some((idx, level)) = queue.pop_front() {
@@ -533,6 +536,9 @@ fn build_graph<S: GraphSource + ?Sized>(src: &S, req: &GraphRequest) -> GraphBui
             if let Some(&owner_idx) = builder.by_id.get(&key) {
                 if builder.add_edge(owner_idx, idx) == EdgeResult::Full {
                     break 'walk;
+                }
+                if outgoing_only.remove(&owner_idx) {
+                    queue.push_back((owner_idx, level + 1));
                 }
                 continue;
             }
