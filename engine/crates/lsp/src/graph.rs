@@ -631,7 +631,7 @@ fn graph_not_ready(message: impl Into<String>) -> Error {
 
 struct BackendGraphSource<'a> {
     backend: &'a Backend,
-    open: crate::navigation::PreparedOpenSites<'a>,
+    open: crate::navigation::OpenUses,
 }
 
 #[cfg(test)]
@@ -688,9 +688,11 @@ impl GraphSource for BackendGraphSource<'_> {
     }
 
     fn use_sites(&self, type_name: &str, name: &str, limit: usize) -> GraphUseSites {
-        let (sites, omitted) = self
-            .backend
-            .collect_use_sites_bounded(&self.open, type_name, name, limit);
+        let (sites, total) = {
+            let info = self.backend.state.info_service.read();
+            self.open.find(&info, type_name, name, limit)
+        };
+        let omitted = total - sites.len();
         #[cfg(test)]
         if let Some(edit) = AFTER_FIRST_LOOKUP.take() {
             edit(self.backend);
@@ -1073,7 +1075,7 @@ impl Backend {
         let mut build = tokio::task::block_in_place(|| {
             let src = BackendGraphSource {
                 backend: self,
-                open: self.prepare_graph_sites(&ruleset, &req.workspace_prefix),
+                open: self.open_uses(&ruleset, None),
             };
             build_graph(&src, &req)
         });

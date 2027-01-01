@@ -86,7 +86,6 @@ fn bench_replace_use_sites(c: &mut Criterion) {
             IndexedUseSite {
                 type_name: "focus".to_string(),
                 name: format!("USA_some_focus_{}", line % NAMES),
-                case_insensitive: false,
                 site: UseSite {
                     file: Arc::clone(&file),
                     key: at(0),

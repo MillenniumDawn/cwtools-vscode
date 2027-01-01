@@ -20,8 +20,8 @@ use cwtools_parser::ast::ParsedFile;
 use cwtools_validation::position::rules_at_pos;
 
 use crate::cursor::{
-    CursorResolution, RuleCursorInfo, enum_has_value, hint_from_rule_left, hint_from_rule_right,
-    linked_type_ref, outermost_block_rule, scope_link_key_hint, scope_value_type_ref,
+    CursorResolution, RuleCursorInfo, hint_from_rule_right, hint_from_rules, named_hint,
+    names_something, outermost_block_rule, scope_link_key_hint, scope_value_type_ref,
     value_sets_at,
 };
 use crate::paths::{canonicalize_uri_string, canonicalize_url, logical_path_from_uri};
@@ -220,8 +220,11 @@ impl Backend {
         pos: tower_lsp::lsp_types::Position,
         logical_path: &str,
     ) -> Option<RuleCursorInfo> {
-        let CursorResolution { rctx, ruleset, .. } =
-            self.resolve_at_cursor(uri, pos, logical_path)?;
+        let CursorResolution {
+            rctx,
+            ruleset,
+            offset,
+        } = self.resolve_at_cursor(uri, pos, logical_path)?;
         let rs = ruleset.as_ref();
         let leaf = rctx.leaf?;
 
@@ -237,35 +240,31 @@ impl Backend {
         };
 
         let value_sets = value_sets_at(&rctx.value_rules, leaf.in_value);
-        let mut hint = ReferenceHint::Unknown;
         let mut description: Option<String> = None;
         let mut scopes: Vec<String> = Vec::new();
-        for (rule_type, opts) in &rctx.value_rules {
+        for (_, opts) in &rctx.value_rules {
             if description.is_none() && opts.description.is_some() {
                 description = opts.description.clone();
             }
             if scopes.is_empty() && !opts.required_scopes.is_empty() {
                 scopes = opts.required_scopes.clone();
             }
-            if matches!(hint, ReferenceHint::Unknown) {
-                hint = hint_from_rule_right(rule_type, &leaf.value, rs);
-            }
         }
-        if matches!(hint, ReferenceHint::Unknown) && !leaf.key.is_empty() {
-            for (rule_type, _) in &rctx.value_rules {
-                let left_hint = hint_from_rule_left(rule_type, &leaf.key);
-                if !matches!(left_hint, ReferenceHint::Unknown) {
-                    hint = left_hint;
-                    break;
-                }
-            }
-        }
-        let mut scope_link_key = false;
         let info_guard = self.state.info_service.read();
+        let mut hint = hint_from_rules(&leaf, &rctx.value_rules, rs, &info_guard.type_index);
+        let mut scope_link_key = false;
+        let mut named = named_hint(
+            &leaf,
+            &rctx.value_rules,
+            offset,
+            &info_guard.file_collector(rs),
+            rs,
+            &info_guard.type_index,
+        );
         if leaf.in_value
-            && let Some(linked) = linked_type_ref(&leaf.value, rs, &info_guard.type_index)
+            && let Some(named) = named.take()
         {
-            hint = linked;
+            hint = named;
         }
         // `owns_state = 669` matches `scope[state]` before `<state>`, and
         // `state = 698` in a special project has only `scope[state]`. A value that
@@ -273,32 +272,20 @@ impl Backend {
         // `state`, refers to that instance.
         if let ReferenceHint::ScopeName { name } = &hint {
             let value = cwtools_parser::unquote(name);
-            let type_ref = rctx
-                .value_rules
-                .iter()
-                .map(|(rule_type, _)| hint_from_rule_right(rule_type, &leaf.value, rs))
-                .find(|candidate| {
-                    matches!(candidate, ReferenceHint::TypeRef { type_name, value }
-                        if !info_guard
-                            .type_index
-                            .instances_named(type_name, cwtools_parser::unquote(value))
-                            .is_empty())
-                })
+            let known = |is_kind: fn(&ReferenceHint) -> bool| {
+                let hints = rctx.value_rules.iter();
+                hints
+                    .map(|(rule_type, _)| hint_from_rule_right(rule_type, &leaf.value, rs))
+                    .find(|hint| is_kind(hint) && names_something(hint, rs, &info_guard.type_index))
+            };
+            let type_ref = known(|hint| matches!(hint, ReferenceHint::TypeRef { .. }))
                 .or_else(|| {
                     rctx.value_rules.iter().find_map(|(rule_type, _)| {
                         scope_value_type_ref(rule_type, value, rs, &info_guard.type_index)
                     })
                 })
                 // `tag = UKR` matches `scope[country]` before `enum[country_tags]`.
-                .or_else(|| {
-                    rctx.value_rules
-                        .iter()
-                        .map(|(rule_type, _)| hint_from_rule_right(rule_type, &leaf.value, rs))
-                        .find(|candidate| {
-                            matches!(candidate, ReferenceHint::EnumRef { enum_name, value }
-                                if enum_has_value(rs, &info_guard.type_index, enum_name, cwtools_parser::unquote(value)))
-                        })
-                });
+                .or_else(|| known(|hint| matches!(hint, ReferenceHint::EnumRef { .. })));
             if let Some(type_ref) = type_ref {
                 hint = type_ref;
             }
@@ -309,7 +296,8 @@ impl Backend {
                 hint,
                 ReferenceHint::TypeRef { .. } | ReferenceHint::EnumRef { .. }
             )
-            && let Some(key_hint) = scope_link_key_hint(rs, &info_guard.type_index, &leaf.key)
+            && let Some(key_hint) =
+                named.or_else(|| scope_link_key_hint(rs, &info_guard.type_index, &leaf.key))
         {
             hint = key_hint;
             description = None;
@@ -553,7 +541,22 @@ impl Backend {
             .or_else(|| outermost_block_rule(&ast, &table, &ruleset, logical_path, (line, col)))?;
         drop(inline_guard);
         drop(info_guard);
-        Some(CursorResolution { rctx, ruleset })
+        let start = rctx.leaf.as_ref().and_then(|leaf| {
+            if leaf.in_value && !leaf.key.is_empty() {
+                let (leaf, _) = cwtools_info::leaf_at_position(&ast, line, col)?;
+                return Some((leaf.value_pos.start.line, leaf.value_pos.start.col));
+            }
+            Some((leaf.line, leaf.col))
+        });
+        let offset = match start {
+            Some((start_line, start)) if start_line == line => col.saturating_sub(start),
+            _ => 0,
+        };
+        Some(CursorResolution {
+            rctx,
+            ruleset,
+            offset: usize::from(offset),
+        })
     }
 
     /// The `$KEY$` loc reference under the cursor in an open `.yml` document, plus its

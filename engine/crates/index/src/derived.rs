@@ -185,6 +185,25 @@ impl DerivedIndex {
             .map(|(d, source)| (d.origin(d.name.clone()), source))
     }
 
+    /// The names that `duplicate_archetypes` entries make out of `name`, given the declared
+    /// instances of the type: `name` is the entry, the archetype it copies, or a variant.
+    pub(crate) fn copies_of(
+        &self,
+        type_name: &str,
+        name: &str,
+        declared: &[(Arc<str>, TypeInstance)],
+    ) -> impl Iterator<Item = String> {
+        self.duplicates_of(type_name).flat_map(move |d| {
+            let of_all =
+                d.name.eq_ignore_ascii_case(name) || d.source_lower.eq_ignore_ascii_case(name);
+            declared.iter().filter_map(move |(_, variant)| {
+                let rest = strip_prefix_ignore_case(&variant.name, &d.source_lower)?;
+                let is_copied = of_all || variant.name.eq_ignore_ascii_case(name);
+                (is_copied && !rest.is_empty()).then(|| format!("{}{rest}", d.name))
+            })
+        })
+    }
+
     /// The subtypes that have inherited members.
     pub(crate) fn inherited_subtypes(&self) -> impl Iterator<Item = &str> {
         self.inherited.keys().map(String::as_str)

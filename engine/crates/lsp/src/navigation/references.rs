@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use cwtools_parser::ast::ParsedFile;
+use cwtools_rules::rules_types::RuleSet;
 use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::*;
 
@@ -16,7 +16,7 @@ use crate::paths::{loc_ref_at_cursor_with_encoding, logical_path_from_uri, parse
 use crate::{Backend, FileTextSnapshot};
 use cwtools_info::ReferenceHint;
 
-use super::{FileStamp, PreparedOpenSites, WordFilter, scan_use_sites};
+use super::{FileStamp, OpenUses, WordFilter};
 use super::{dedup_locations, locations_at_with_lines, source_range_without_text};
 
 fn disk_text_snapshot(text: String) -> FileTextSnapshot {
@@ -85,27 +85,6 @@ pub(super) fn has_ascii_case_insensitive_substring(text: &str, needle: &str) -> 
         offset += 1;
     }
     false
-}
-
-/// The first `limit` uses in files that are not open, and how many there are.
-fn closed_use_sites(
-    info: &cwtools_info::InfoService,
-    type_name: &str,
-    instance_name: &str,
-    open_uris: &HashSet<String>,
-    limit: usize,
-) -> (Vec<cwtools_info::UseSite>, usize) {
-    let mut closed = info
-        .uses_of(type_name, instance_name)
-        .filter(|site| !open_uris.contains(&*site.file));
-    let sites: Vec<_> = closed.by_ref().take(limit).collect();
-    let total = sites.len() + closed.count();
-    (sites, total)
-}
-
-struct OpenSiteSnapshot {
-    asts: Vec<(String, Arc<ParsedFile>)>,
-    open_uris: HashSet<String>,
 }
 
 impl Backend {
@@ -630,54 +609,47 @@ impl Backend {
             }
         }
 
-        if let Some(key_lower) = self.loc_key_at_cursor(&uri, pos, &logical_path).await {
-            let include_declaration = params.context.include_declaration;
-            let fallback = &params.text_document_position.text_document.uri;
-            let mut keys: HashSet<String> = HashSet::new();
-            keys.insert(key_lower.clone());
-            let mut all_locs: Vec<Location> = Vec::new();
-            if include_declaration {
-                all_locs.extend(self.collect_loc_definitions(&keys, fallback).await?);
-            }
-            all_locs.extend(self.collect_loc_script_usages(&keys, fallback).await?);
-            let all_locs = dedup_locations(all_locs);
-            if !all_locs.is_empty() {
-                return Ok(Some(all_locs));
-            }
-        }
-
         let include_declaration = params.context.include_declaration;
         let fallback = &params.text_document_position.text_document.uri;
+        let mut locations = Vec::new();
+        // A text often has the name of what it describes, and then both have uses.
+        if let Some(key_lower) = self.loc_key_at_cursor(&uri, pos, &logical_path).await {
+            let keys = HashSet::from([key_lower]);
+            if include_declaration {
+                locations.extend(self.collect_loc_definitions(&keys, fallback).await?);
+            }
+            locations.extend(self.collect_loc_script_usages(&keys, fallback).await?);
+        }
 
         let type_ref_sites = tokio::task::block_in_place(|| {
             #[cfg(test)]
             self.hold(crate::state::HoldPoint::ReferencesWalk);
-            let (type_name, instance_name) = self.type_ref_at_cursor(&uri, pos, &logical_path)?;
-            let mut sites = if include_declaration {
-                let info = self.state.info_service.read();
-                info.type_index
-                    .instances_named(&type_name, &instance_name)
-                    .into_iter()
-                    .filter(|(_, inst)| inst.name == instance_name)
-                    .map(|(file_uri, inst)| (file_uri.to_string(), inst.location))
-                    .collect::<Vec<_>>()
-            } else {
-                Vec::new()
-            };
-            sites.extend(
-                self.collect_use_sites(&type_name, &instance_name)
-                    .into_iter()
-                    .map(|site| (site.file.to_string(), site.value)),
-            );
-            Some((instance_name, sites))
-        });
-        if let Some((instance_name, sites)) = type_ref_sites {
-            let locations = self
-                .locations_in_files(sites, &instance_name, fallback)
-                .await?;
-            if !locations.is_empty() {
-                return Ok(Some(locations));
+            if crate::paths::is_loc_file(&uri) {
+                return None;
             }
+            let (type_name, instance_name) = self.type_ref_at_cursor(&uri, pos, &logical_path)?;
+            let names = self.names_of_definition(&type_name, &instance_name);
+            let sites_of = |(type_name, name): (String, String)| {
+                let mut sites = if include_declaration {
+                    let info = self.state.info_service.read();
+                    let definitions = info.type_index.instances_named(&type_name, &name);
+                    let at = definitions.into_iter();
+                    at.map(|(file, inst)| (file.to_string(), inst.location))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                let uses = self.collect_use_sites(&type_name, &name).into_iter();
+                sites.extend(uses.map(|site| (site.file.to_string(), site.value)));
+                (name, sites)
+            };
+            Some(names.into_iter().map(sites_of).collect::<Vec<_>>())
+        });
+        for (name, sites) in type_ref_sites.into_iter().flatten() {
+            locations.extend(self.locations_in_files(sites, &name, fallback).await?);
+        }
+        if !locations.is_empty() {
+            return Ok(Some(dedup_locations(locations)));
         }
 
         let Some((name, _)) = set_name else {
@@ -706,6 +678,37 @@ impl Backend {
         }))
     }
 
+    /// Type and name of an instance, then those that its definitions have as other types: the
+    /// sprite `GFX_idea_gold` is the idea picture `gold` too, and a tank chassis can be an
+    /// equipment and an entry of `duplicate_archetypes`.
+    pub(super) fn names_of_definition(&self, type_name: &str, name: &str) -> Vec<(String, String)> {
+        let mut names = vec![(type_name.to_string(), name.to_string())];
+        let Some(ruleset) = self.state.rules.read().ruleset.clone() else {
+            return names;
+        };
+        let name_field = |type_name: &str| {
+            let &idx = ruleset.type_by_name().get(type_name)?;
+            Some(&ruleset.types[idx].name_field)
+        };
+        let field = name_field(type_name);
+        let info = self.state.info_service.read();
+        let place = |at: cwtools_info::SourceLocation| (at.line, at.col);
+        for (file, definition) in info.type_index.instances_named(type_name, name) {
+            for (kind, other) in info.type_index.instances_in_file(file) {
+                let is_known = |(known, name): &(String, String)| {
+                    known == kind && name.eq_ignore_ascii_case(&other.name)
+                };
+                if place(other.location) == place(definition.location)
+                    && name_field(kind) == field
+                    && !names.iter().any(is_known)
+                {
+                    names.push((kind.to_string(), other.name.clone()));
+                }
+            }
+        }
+        names
+    }
+
     /// Every use site of `instance_name`: open documents from their current text,
     /// everything else from the reference index.
     pub(crate) fn collect_use_sites(
@@ -713,148 +716,65 @@ impl Backend {
         type_name: &str,
         instance_name: &str,
     ) -> Vec<cwtools_info::UseSite> {
-        let OpenSiteSnapshot { asts, open_uris } = self.open_site_snapshot();
-        self.use_sites_from_snapshot(type_name, instance_name, &asts, &open_uris)
-    }
-
-    /// The open documents with the AST of their current text, parsed here for a script
-    /// that validation has not caught up with. The parsing waits until the `documents`
-    /// lock is released, because every `did_change` needs that lock (#472).
-    fn open_site_snapshot(&self) -> OpenSiteSnapshot {
-        let mut open_uris = HashSet::new();
-        let mut asts = Vec::new();
-        let mut unparsed = Vec::new();
-        for (uri, doc) in self.state.documents.lock().iter() {
-            open_uris.insert(uri.clone());
-            match &doc.ast {
-                Some(ast) if doc.ast_version == Some(doc.version) => {
-                    asts.push((uri.clone(), Arc::clone(ast)));
-                }
-                _ if crate::paths::is_script_file(uri) => {
-                    unparsed.push((uri.clone(), doc.version, Arc::clone(&doc.text)));
-                }
-                _ => {}
-            }
-        }
-        asts.extend(unparsed.into_iter().map(|(uri, version, text)| {
-            let ast = self.parse_current(&uri, version, &text);
-            (uri, ast)
-        }));
-        OpenSiteSnapshot { asts, open_uris }
-    }
-
-    pub(crate) fn prepare_graph_sites<'a>(
-        &'a self,
-        ruleset: &'a cwtools_rules::rules_types::RuleSet,
-        workspace_prefix: &Option<Arc<str>>,
-    ) -> PreparedOpenSites<'a> {
-        let OpenSiteSnapshot { asts, open_uris } = self.open_site_snapshot();
-        PreparedOpenSites::new(
-            asts,
-            open_uris,
-            ruleset,
-            workspace_prefix,
-            &self.state.string_table,
-        )
-    }
-
-    /// Rename reparses matching open scripts from current text. Only other buffers
-    /// need their stored ASTs, and no open file should contribute indexed sites.
-    pub(super) fn type_rename_candidates(
-        &self,
-        type_name: &str,
-        instance_name: &str,
-    ) -> (Vec<String>, Vec<cwtools_info::UseSite>) {
-        let (open_uris, open_matches, other_asts) = {
-            let docs = self.state.documents.lock();
-            let mut matches = Vec::new();
-            let mut other_asts = Vec::new();
-            for (uri, doc) in docs.iter() {
-                if crate::paths::is_script_file(uri) {
-                    if has_ascii_case_insensitive_substring(&doc.text, instance_name) {
-                        matches.push(uri.clone());
-                    }
-                } else if let Some(ast) = &doc.ast {
-                    other_asts.push((uri.clone(), Arc::clone(ast)));
-                }
-            }
-            (docs.keys().cloned().collect(), matches, other_asts)
-        };
-        let sites = self.use_sites_from_snapshot(type_name, instance_name, &other_asts, &open_uris);
-        (open_matches, sites)
-    }
-
-    fn use_sites_from_snapshot(
-        &self,
-        type_name: &str,
-        instance_name: &str,
-        asts: &[(String, Arc<ParsedFile>)],
-        open_uris: &HashSet<String>,
-    ) -> Vec<cwtools_info::UseSite> {
-        let (closed_sites, definitions) = {
-            let info = self.state.info_service.read();
-            let (closed, _) =
-                closed_use_sites(&info, type_name, instance_name, open_uris, usize::MAX);
-            if asts.is_empty() {
-                return closed;
-            }
-            let definitions = info
-                .type_index
-                .instances_named(type_name, instance_name)
-                .into_iter()
-                .map(|(file, inst)| (file.to_string(), inst.location))
-                .collect::<Vec<_>>();
-            (closed, definitions)
-        };
         let Some(ruleset) = self.state.rules.read().ruleset.clone() else {
-            return closed_sites;
+            return Vec::new();
         };
-        let ws_prefix = self.state.config.read().workspace_prefix.clone();
-        let mut sites = scan_use_sites(
-            type_name,
-            instance_name,
-            asts,
-            &ruleset,
-            &ws_prefix,
-            &self.state.string_table,
-            &definitions,
-        );
-        sites.extend(closed_sites);
-        sites
+        let open = self.open_uses(&ruleset, Some(instance_name));
+        let info = self.state.info_service.read();
+        open.find(&info, type_name, instance_name, usize::MAX).0
     }
 
-    /// Collect graph use sites without materializing the complete workspace
-    /// result. Open documents retain precedence over closed index entries, and
-    /// the returned count includes every omitted match for graph diagnostics.
-    pub(crate) fn collect_use_sites_bounded(
-        &self,
-        prepared: &PreparedOpenSites<'_>,
-        type_name: &str,
-        instance_name: &str,
-        limit: usize,
-    ) -> (Vec<cwtools_info::UseSite>, usize) {
-        let definitions = {
-            let info = self.state.info_service.read();
-            info.type_index
-                .instances_named(type_name, instance_name)
-                .into_iter()
-                .map(|(file, inst)| (file.to_string(), inst.location))
-                .collect::<Vec<_>>()
+    /// The uses in the open documents, or in those whose text has `name`. A script that
+    /// validation has not caught up with is parsed here. That waits until the `documents`
+    /// lock is released, because every `did_change` needs it (#472).
+    pub(crate) fn open_uses(&self, ruleset: &RuleSet, name: Option<&str>) -> OpenUses {
+        let docs: Vec<_> = {
+            let docs = self.state.documents.lock();
+            docs.iter()
+                .map(|(uri, doc)| {
+                    let ast = doc.ast.clone();
+                    let ast = ast.filter(|_| doc.ast_version == Some(doc.version));
+                    (uri.clone(), doc.version, Arc::clone(&doc.text), ast)
+                })
+                .collect()
         };
-
-        let open = prepared.scan_bounded(type_name, instance_name, &definitions, limit);
-        let mut sites = open.sites;
-        let remaining = limit.saturating_sub(sites.len());
-        let (closed, closed_total) = closed_use_sites(
-            &self.state.info_service.read(),
-            type_name,
-            instance_name,
-            &prepared.open_uris,
-            remaining,
+        let prefix = self.state.config.read().workspace_prefix.clone();
+        let mut open = OpenUses::new(
+            docs.iter().map(|(uri, ..)| uri.clone()).collect(),
+            self.state.info_service.read().current_uses(ruleset),
         );
-        sites.extend(closed);
-        let total = open.total + closed_total;
-        (sites, total.saturating_sub(limit))
+        for (uri, version, text, ast) in docs {
+            if name.is_some_and(|name| !has_ascii_case_insensitive_substring(&text, name)) {
+                continue;
+            }
+            let ast = match ast {
+                Some(ast) => ast,
+                None if crate::paths::is_script_file(&uri) => {
+                    self.parse_current(&uri, version, &text)
+                }
+                None => continue,
+            };
+            open.add(&uri, &ast, &self.state.string_table, ruleset, &prefix);
+        }
+        open
+    }
+
+    /// The open documents, and the scripts among them whose text has one of `names`.
+    pub(super) fn open_scripts_with(&self, names: &[&str]) -> (HashSet<String>, Vec<String>) {
+        let (open, scripts): (_, Vec<_>) = {
+            let docs = self.state.documents.lock();
+            let scripts = docs
+                .iter()
+                .filter(|(uri, _)| crate::paths::is_script_file(uri));
+            let scripts = scripts.map(|(uri, doc)| (uri.clone(), Arc::clone(&doc.text)));
+            (docs.keys().cloned().collect(), scripts.collect())
+        };
+        let has_name = |text: &str| {
+            let mut names = names.iter();
+            names.any(|name| has_ascii_case_insensitive_substring(text, name))
+        };
+        let scripts = scripts.into_iter().filter(|(_, text)| has_name(text));
+        (open, scripts.map(|(uri, _)| uri).collect())
     }
 
     /// The current text of `uri`: the open-doc buffer if open, else read from
@@ -1521,14 +1441,16 @@ mod tests {
             .expect("the open fixture is accepted");
 
         let complete = backend.collect_use_sites("my_type", "my_instance");
-        let prefix = state.config.read().workspace_prefix.clone();
-        let prepared = backend.prepare_graph_sites(&rules, &prefix);
-        let (bounded, omitted) =
-            backend.collect_use_sites_bounded(&prepared, "my_type", "my_instance", 3);
+        let (bounded, total) = backend.open_uses(&rules, None).find(
+            &state.info_service.read(),
+            "my_type",
+            "my_instance",
+            3,
+        );
 
         assert_eq!(complete.len(), 13, "references/rename must remain complete");
         assert_eq!(bounded.len(), 3);
-        assert_eq!(omitted, 10);
+        assert_eq!(total, 13);
         assert_eq!(bounded[0].file.as_ref(), open_uri);
         assert_eq!(bounded[1].file.as_ref(), "file:///closed-0.txt");
     }
@@ -1909,7 +1831,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn rename_scans_only_matching_open_text_once() {
-        use crate::navigation::{ast_leaf_visits, reset_ast_leaf_visits};
+        use crate::navigation::READ_FILES;
         use cwtools_parser::parser::parse_string;
 
         let fixture = indexed_type_navigation_fixture(3);
@@ -1927,7 +1849,7 @@ mod tests {
             &state.string_table,
         );
         assert_eq!(rules.types[0].subtypes.len(), 1);
-        state.rules.write().ruleset = Some(Arc::new(rules));
+        fixture.backend.set_ruleset(rules);
         for (uri, text) in fixture.use_uris.iter().zip([
             "my_type = { base = removed }\n",
             "my_type = { child = \"my_instance\" }\n",
@@ -1950,7 +1872,7 @@ mod tests {
                 .unwrap();
         }
 
-        reset_ast_leaf_visits();
+        READ_FILES.set(0);
         let changes = fixture
             .backend
             .rename_impl(fixture.rename_params())
@@ -1974,8 +1896,9 @@ mod tests {
                 (Url::parse(&fixture.use_uris[2]).unwrap(), edit(19, 30)),
             ])
         );
-        // Two matching buffers, two leaves each. One walk finds `<my_type.alpha>` too.
-        assert_eq!(ast_leaf_visits(), 4);
+        // Two buffers with the name, a closed use and the definition. One pass over each
+        // finds `<my_type.alpha>` too.
+        assert_eq!(READ_FILES.get(), 4);
     }
 
     #[tokio::test(flavor = "multi_thread")]

@@ -1,8 +1,8 @@
 //! Where files use names. A [`FileUses`] holds one file's uses, and [`UseIndex`]
 //! finds the files that use a name.
 //!
-//! A value that the rules read as a `<type>` is stored under that type. A key that
-//! no rule names can be an instance of several types or of none, depending on what
+//! A value or a key that the rules read as a `<type>` is stored under that type. A key
+//! that no rule names can be an instance of several types or of none, depending on what
 //! the mod defines. It is stored as it stands and settled when someone asks, so a
 //! definition that comes or goes leaves the index as it was.
 
@@ -15,7 +15,7 @@ use rustc_hash::FxHashMap;
 
 use crate::{SourceLocation, UseSite};
 
-/// The kind of a key that no rule names. Every other kind is a place in
+/// The kind of a key that no rule gives a type. Every other kind is a place in
 /// `FileUses::types`.
 const KEY: u16 = u16::MAX;
 
@@ -72,7 +72,7 @@ impl FileUses {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct NameUses<'a> {
     pub(crate) file: &'a Arc<str>,
-    /// The type of a value, or `None` for a key that no rule names.
+    /// The type of the name, or `None` for a key that no rule gives one.
     pub(crate) kind: Option<&'a str>,
     pub(crate) name: &'a str,
     sites: &'a [Site],
@@ -101,70 +101,71 @@ pub(crate) struct UseCollector {
     types: Vec<Arc<str>>,
     names: String,
     groups: Vec<Group>,
-    /// The group of a token as a kind, or `None` for a key that is not kept.
-    by_token: FxHashMap<(StringId, u16), Option<u32>>,
+    /// The group of a token as a kind and where the name starts in its text, or `None` for
+    /// a key that is not kept.
+    by_token: FxHashMap<(StringId, u16), Option<(u32, u16)>>,
     sites: Vec<(u32, Site)>,
 }
 
 impl UseCollector {
-    /// Add the value `token` at `key`, which names `name` of the type `kind`. The
-    /// name starts at `value`.
-    pub(crate) fn add_value(
+    /// Add the text `token` at `text`, which names an instance of the type `kind`: `name`,
+    /// after `skip` other characters. The `key = value` that it stands in starts at `key`.
+    pub(crate) fn add_typed(
         &mut self,
         token: StringId,
         kind: &str,
-        name: &str,
+        (skip, name): (usize, &str),
         key: &SourceRange,
-        value: SourceLocation,
+        text: &SourceRange,
     ) {
         let known = self.types.iter().position(|known| **known == *kind);
         let kind = known.unwrap_or_else(|| {
             self.types.push(Arc::from(kind));
             self.types.len() - 1
         });
-        let site = Site {
-            key_line: key.start.line,
-            value_line: value.line,
-            key_col: key.start.col,
-            value_col: value.col,
-        };
-        self.add(token, kind as u16, site, || Some(name.to_string()));
+        self.add(token, kind as u16, key, text, || {
+            Some((skip, name.to_string()))
+        });
     }
 
-    /// Add the key `token` at `key`. `name` reads its text the first time the file
-    /// has it, and gives `None` when it is not worth keeping.
+    /// Add the text `token` at `text`, which is a key or names one. `read` gives what
+    /// [`add_typed`](Self::add_typed) takes as the name, or `None` when the key is not worth
+    /// keeping. It runs the first time the file has the text.
     pub(crate) fn add_key(
         &mut self,
         token: StringId,
         key: &SourceRange,
-        name: impl FnOnce() -> Option<String>,
+        text: &SourceRange,
+        read: impl FnOnce() -> Option<(usize, String)>,
     ) {
-        let site = Site {
-            key_line: key.start.line,
-            value_line: key.start.line,
-            key_col: key.start.col,
-            value_col: key.start.col,
-        };
-        self.add(token, KEY, site, name);
+        self.add(token, KEY, key, text, read);
     }
 
     fn add(
         &mut self,
         token: StringId,
         kind: u16,
-        site: Site,
-        name: impl FnOnce() -> Option<String>,
+        key: &SourceRange,
+        text: &SourceRange,
+        read: impl FnOnce() -> Option<(usize, String)>,
     ) {
         let group = self.by_token.entry((token, kind)).or_insert_with(|| {
-            self.names.push_str(&name()?);
+            let (skip, name) = read()?;
+            self.names.push_str(&name);
             self.groups.push(Group {
                 name_end: self.names.len() as u32,
                 sites_end: 0,
                 kind,
             });
-            Some(self.groups.len() as u32 - 1)
+            Some((self.groups.len() as u32 - 1, skip as u16))
         });
-        if let Some(group) = *group {
+        if let Some((group, skip)) = *group {
+            let site = Site {
+                key_line: key.start.line,
+                value_line: text.start.line,
+                key_col: key.start.col,
+                value_col: text.start.col.saturating_add(skip),
+            };
             self.sites.push((group, site));
         }
     }
@@ -249,31 +250,25 @@ mod tests {
     use super::*;
     use cwtools_parser::ast::SourcePos;
 
-    fn at(line: u32) -> SourceRange {
-        let pos = SourcePos { line, col: 2 };
+    fn at(line: u32, col: u16) -> SourceRange {
+        let pos = SourcePos { line, col };
         SourceRange {
             start: pos,
             end: pos,
         }
     }
 
-    /// A file whose uses stand on one line each: a value of a type, or a key.
+    /// A file whose uses stand on one line each: a quoted value of a type, or a key.
     fn file(uri: &str, uses: &[(Option<&str>, &str)]) -> Arc<FileUses> {
         let mut texts: Vec<&str> = uses.iter().map(|(_, name)| *name).collect();
         texts.sort();
         let mut collector = UseCollector::default();
         for ((kind, name), line) in uses.iter().zip(1..) {
             let token = StringId(texts.binary_search(name).unwrap() as u32);
+            let key = at(line, 2);
             match kind {
-                Some(kind) => {
-                    let value = SourceLocation {
-                        line,
-                        col: 9,
-                        end: (line, 9),
-                    };
-                    collector.add_value(token, kind, name, &at(line), value);
-                }
-                None => collector.add_key(token, &at(line), || Some(name.to_string())),
+                Some(kind) => collector.add_typed(token, kind, (1, name), &key, &at(line, 8)),
+                None => collector.add_key(token, &key, &key, || Some((0, name.to_string()))),
             }
         }
         Arc::new(collector.finish(uri))
@@ -330,7 +325,7 @@ mod tests {
         let mut reads = 0;
         let mut collector = UseCollector::default();
         for line in 1..4 {
-            collector.add_key(StringId(7), &at(line), || {
+            collector.add_key(StringId(7), &at(line, 2), &at(line, 2), || {
                 reads += 1;
                 None
             });

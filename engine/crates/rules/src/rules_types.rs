@@ -135,7 +135,8 @@ pub struct RuleSet {
     root_type_rules_idx: rustc_hash::FxHashMap<String, Vec<usize>>,
     type_reference_rules: rustc_hash::FxHashMap<String, Vec<TypeReferenceRule>>,
     type_list_keys: rustc_hash::FxHashSet<String>,
-    type_links: Vec<(String, Vec<String>)>,
+    type_list_definitions: Vec<usize>,
+    name_prefixes: Vec<NamePrefix>,
     value_set_effects: ValueSetEffects,
     value_set_effect_fields: rustc_hash::FxHashMap<String, Vec<(String, String)>>,
     type_value_set_fields: rustc_hash::FxHashMap<usize, ValueSetBlock>,
@@ -260,6 +261,27 @@ impl ParsedAliasPattern {
             placeholder_name: rest[inner..close].to_string(),
         })
     }
+}
+
+/// A start of a text that a name follows, whatever the rules take in the text's place: `sp:` of a
+/// link or `party_popularity@` of a built-in variable.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NamePrefix {
+    pub text: String,
+    /// The types that the name can be an instance of.
+    pub types: Vec<String>,
+    /// Whether the name can also be a key with another name in it, such as
+    /// `production_speed_<building>_factor` behind `modifier@`.
+    pub takes_keys: bool,
+}
+
+/// What [`RuleSet::prefixed_name`] finds in a text.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PrefixedName<'r, 't> {
+    pub prefix: &'r NamePrefix,
+    pub name: &'t str,
+    /// Where the name starts in the text.
+    pub start: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -669,7 +691,8 @@ impl RuleSet {
             root_type_rules_idx: rustc_hash::FxHashMap::default(),
             type_reference_rules: rustc_hash::FxHashMap::default(),
             type_list_keys: rustc_hash::FxHashSet::default(),
-            type_links: Vec::new(),
+            type_list_definitions: Vec::new(),
+            name_prefixes: Vec::new(),
             value_set_effects: rustc_hash::FxHashMap::default(),
             value_set_effect_fields: rustc_hash::FxHashMap::default(),
             type_value_set_fields: rustc_hash::FxHashMap::default(),
@@ -890,7 +913,19 @@ impl RuleSet {
             }
         }
         self.type_list_keys = self.type_list_key_definitions();
-        self.type_links = self.type_link_definitions();
+        self.type_list_definitions = (0..self.types.len())
+            .filter(|&idx| {
+                let roots = self.root_type_rules_idx.get(&self.types[idx].name);
+                roots.into_iter().flatten().any(|&root| {
+                    matches!(
+                        &self.root_rules[root],
+                        RootRule::TypeRule(_, (RuleType::NodeRule { rules, .. }, _))
+                            if body_lists_type_names(rules)
+                    )
+                })
+            })
+            .collect();
+        self.name_prefixes = self.name_prefix_definitions();
         self.subtype_rule_key_groups = self
             .types
             .iter()
@@ -1205,8 +1240,9 @@ impl RuleSet {
         &self.type_reference_rules
     }
 
-    /// Whether a block under `key` holds type names as plain entries or under keys the
-    /// rules leave open, as `traits = { brave }` and `modules = { slot_1 = gun }` do.
+    /// Whether a block under `key` holds type names as plain entries, as keys, or under keys
+    /// the rules leave open, as `traits = { brave }`, `set_technology = { radio = 1 }` and
+    /// `modules = { slot_1 = gun }` do.
     pub fn lists_type_names(&self, key: &str) -> bool {
         if key.bytes().any(|b| b.is_ascii_uppercase()) {
             self.type_list_keys.contains(&*key.to_ascii_lowercase())
@@ -1215,16 +1251,15 @@ impl RuleSet {
         }
     }
 
+    /// The types whose definitions hold type names in the same way, right below their own key:
+    /// `my_tech = { infantry = { ... } }`.
+    pub fn types_that_list_names(&self) -> impl Iterator<Item = &TypeDefinition> {
+        self.type_list_definitions
+            .iter()
+            .map(|&idx| &self.types[idx])
+    }
+
     fn type_list_key_definitions(&self) -> rustc_hash::FxHashSet<String> {
-        fn lists_types(rules: &[NewRule]) -> bool {
-            rules.iter().any(|(rule, _)| match rule {
-                RuleType::LeafValueRule {
-                    right: NewField::TypeField(TypeType::Simple(_)),
-                } => true,
-                RuleType::SubtypeRule { rules, .. } => lists_types(rules),
-                _ => rule.is_open_key_type_reference(),
-            })
-        }
         fn read(key: Option<&str>, rule: &RuleType, out: &mut rustc_hash::FxHashSet<String>) {
             let (key, rules) = match rule {
                 RuleType::NodeRule {
@@ -1238,7 +1273,7 @@ impl RuleSet {
                 RuleType::LeafRule { .. } | RuleType::LeafValueRule { .. } => return,
             };
             if let Some(key) = key
-                && lists_types(rules)
+                && body_lists_type_names(rules)
             {
                 out.insert(key.to_ascii_lowercase());
             }
@@ -1263,43 +1298,73 @@ impl RuleSet {
         out
     }
 
-    /// The instance name in a text that starts with the prefix of a link into
-    /// types, with those types: `sp:my_project` names the `special_project`
-    /// `my_project`. A link such as `token:` takes names of several types.
-    pub fn linked_instance<'r, 't>(&'r self, text: &'t str) -> Option<(&'t str, &'r [String])> {
-        self.type_links.iter().find_map(|(prefix, types)| {
-            let head = text.get(..prefix.len())?;
-            let name = &text[prefix.len()..];
-            (head.eq_ignore_ascii_case(prefix) && !name.is_empty())
-                .then_some((name, types.as_slice()))
+    /// The name that `text` has behind a [`NamePrefix`]: `my_project` in `sp:my_project`, and
+    /// `communism` in `ROOT.party_popularity@communism`.
+    pub fn prefixed_name<'r, 't>(&'r self, text: &'t str) -> Option<PrefixedName<'r, 't>> {
+        if !text.contains([':', '@']) {
+            return None;
+        }
+        let links = text.match_indices(['.', ':']).map(|(at, _)| at + 1);
+        std::iter::once(0).chain(links).find_map(|at| {
+            let prefix = self.name_prefixes.iter().find(|prefix| {
+                text[at..]
+                    .get(..prefix.text.len())
+                    .is_some_and(|head| head.eq_ignore_ascii_case(&prefix.text))
+            })?;
+            let start = at + prefix.text.len();
+            let name = text[start..].split(['.', '?', '^', '|']).next()?;
+            (!name.is_empty()).then_some(PrefixedName {
+                prefix,
+                name,
+                start,
+            })
         })
     }
 
-    /// Every link prefix that takes a type's instance names, with the types.
-    pub fn type_links(&self) -> &[(String, Vec<String>)] {
+    pub fn name_prefixes(&self) -> &[NamePrefix] {
         self.assert_reindexed();
-        &self.type_links
+        &self.name_prefixes
     }
 
-    fn type_link_definitions(&self) -> Vec<(String, Vec<String>)> {
-        let mut out: Vec<(String, Vec<String>)> = Vec::new();
-        for link in &self.link_inputs {
-            let Some(prefix) = link.prefix.as_deref().filter(|prefix| !prefix.is_empty()) else {
-                continue;
-            };
+    fn name_prefix_definitions(&self) -> Vec<NamePrefix> {
+        let of_links = self.link_inputs.iter().flat_map(|link| {
             let types = link
                 .data_source
                 .iter()
-                .filter_map(|source| source.strip_prefix('<')?.strip_suffix('>'))
-                .map(str::to_string)
-                .collect::<Vec<_>>();
-            if types.is_empty() {
-                continue;
+                .filter_map(|source| source.strip_prefix('<')?.strip_suffix('>'));
+            let prefix = link.prefix.as_deref().filter(|prefix| !prefix.is_empty());
+            types.filter_map(move |kind| Some((prefix?.to_string(), Some(kind.to_string()))))
+        });
+        let variables = self.values.get("variable").into_iter().flatten();
+        let of_variables = variables.filter_map(|member| {
+            let pattern = ParsedAliasPattern::parse(member, 0)
+                .filter(|pattern| pattern.prefix.ends_with([':', '@']))?;
+            let has_names_in_it = || {
+                self.enum_by_name
+                    .get(&pattern.placeholder_name)
+                    .is_some_and(|&idx| self.enums[idx].values.iter().any(|v| v.contains('<')))
+            };
+            match pattern.kind {
+                PatternKind::Type => Some((pattern.prefix, Some(pattern.placeholder_name))),
+                PatternKind::Enum if has_names_in_it() => Some((pattern.prefix, None)),
+                _ => None,
             }
-            match out.iter_mut().find(|(known, _)| known == prefix) {
-                Some((_, known)) => known.extend(types),
-                None => out.push((prefix.to_string(), types)),
-            }
+        });
+        let mut out: Vec<NamePrefix> = Vec::new();
+        for (text, kind) in of_links.chain(of_variables) {
+            let known = out.iter().position(|prefix| prefix.text == text);
+            let known = known.unwrap_or_else(|| {
+                out.push(NamePrefix {
+                    text,
+                    types: Vec::new(),
+                    takes_keys: false,
+                });
+                out.len() - 1
+            });
+            let prefix = &mut out[known];
+            prefix.takes_keys |= kind.is_none();
+            let new = kind.filter(|kind| !prefix.types.contains(kind));
+            prefix.types.extend(new);
         }
         out
     }
@@ -1555,18 +1620,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn list_keys_and_link_prefixes_that_take_type_names() {
+    fn list_keys_that_take_type_names() {
         let table = cwtools_string_table::string_table::StringTable::new();
         let ruleset = crate::rules_converter::ast_to_ruleset(
             &cwtools_parser::parser::parse_string(
                 r#"
-                links = {
-                    owner = { output_scope = country }
-                    sp = { from_data = yes prefix = sp: data_source = <project> }
-                    token = { from_data = yes prefix = token: data_source = <idea> data_source = <project> }
-                    flag = { from_data = yes prefix = flag: data_source = value[flag] }
-                    state = { from_data = yes data_source = <state> }
-                }
                 leader = {
                     Traits = {
                         ## cardinality = 0..inf
@@ -1577,10 +1635,13 @@ mod tests {
                     random_events = { int = 0 int = <event> }
                     colors = { int }
                     fields = { trait = <trait> }
+                    wings = { int = { <plane> = { amount = int } } }
+                    places = { int = { size = int } }
                 }
                 alias[effect:add_ideas] = <idea>
                 alias[effect:add_ideas] = { <idea> }
                 alias[effect:remove_idea] = <idea>
+                alias[effect:set_technology] = { <tech> = int }
                 single_alias[named] = { modules = { <module> } }
                 "#,
                 &table,
@@ -1595,6 +1656,9 @@ mod tests {
             ("random_events", true),
             ("add_ideas", true),
             ("modules", true),
+            ("set_technology", true),
+            ("wings", true),
+            ("places", false),
             ("slots", false),
             ("colors", false),
             ("fields", false),
@@ -1602,16 +1666,75 @@ mod tests {
         ] {
             assert_eq!(ruleset.lists_type_names(key), expected, "{key}");
         }
-        let linked = |text| {
-            ruleset
-                .linked_instance(text)
-                .map(|(name, types)| (name, types.join(" ")))
-        };
-        assert_eq!(linked("sp:laser"), Some(("laser", "project".to_string())));
-        assert_eq!(linked("SP:laser"), Some(("laser", "project".to_string())));
-        assert_eq!(linked("token:a"), Some(("a", "idea project".to_string())));
-        for text in ["sp:", "sp", "laser", "flag:a", "état:x", "owner"] {
-            assert_eq!(linked(text), None, "{text}");
+    }
+
+    #[test]
+    fn a_name_behind_a_prefix_is_found_with_its_types() {
+        let table = cwtools_string_table::string_table::StringTable::new();
+        let ruleset = crate::rules_converter::ast_to_ruleset(
+            &cwtools_parser::parser::parse_string(
+                r#"
+                links = {
+                    owner = { output_scope = country }
+                    sp = { from_data = yes prefix = sp: data_source = <project> }
+                    token = { from_data = yes prefix = token: data_source = <idea> data_source = <project> }
+                    flag = { from_data = yes prefix = flag: data_source = value[flag] }
+                    state = { from_data = yes data_source = <state> }
+                }
+                enums = {
+                    enum[modifier] = { stability_factor production_speed_<building>_factor }
+                    enum[slot] = { economy }
+                }
+                values = {
+                    value[variable] = {
+                        popularity@<ideology>
+                        popularity@ruling_party
+                        opinion@enum[slot]
+                        modifier@enum[modifier]
+                        modifier@enum[slot]_cost_factor
+                        modifier@<modifier_definition>
+                        constant:<constant>
+                        constant:<constant>.enum[slot]
+                        sabotaged_<resource>
+                    }
+                }
+                "#,
+                &table,
+            ),
+            &table,
+        );
+        for (text, name, start, types, takes_keys) in [
+            ("sp:laser", "laser", 3, "project", false),
+            ("SP:laser", "laser", 3, "project", false),
+            ("token:a", "a", 6, "idea project", false),
+            ("ROOT.sp:laser.size", "laser", 8, "project", false),
+            ("popularity@left", "left", 11, "ideology", false),
+            ("GER.Popularity@left?0", "left", 15, "ideology", false),
+            ("var:popularity@left^1", "left", 15, "ideology", false),
+            ("état.popularity@left", "left", 17, "ideology", false),
+            ("modifier@a", "a", 9, "modifier_definition", true),
+            ("constant:xp.economy", "xp", 9, "constant", false),
+        ] {
+            let found = ruleset.prefixed_name(text).expect(text);
+            assert_eq!((found.name, found.start), (name, start), "{text}");
+            assert_eq!(found.prefix.types.join(" "), types, "{text}");
+            assert_eq!(found.prefix.takes_keys, takes_keys, "{text}");
+        }
+        for text in [
+            "sp:",
+            "sp",
+            "laser",
+            "flag:a",
+            "état:x",
+            "owner",
+            "popularity",
+            "popularity@",
+            "my_popularity@left",
+            "opinion@economy",
+            "sabotaged_oil",
+            "a.b:c",
+        ] {
+            assert_eq!(ruleset.prefixed_name(text), None, "{text}");
         }
     }
 
@@ -2218,9 +2341,55 @@ impl RuleType {
             RuleType::LeafRule {
                 left,
                 right: NewField::TypeField(TypeType::Simple(_)),
-            } if !matches!(left, NewField::SpecificField(_) | NewField::AliasField(_))
+            } if left.is_open_key()
         )
     }
+
+    /// The type whose names this takes as keys, as in `<technology> = int`.
+    pub fn key_type(&self) -> Option<&str> {
+        match self {
+            RuleType::LeafRule {
+                left: NewField::TypeField(TypeType::Simple(name)),
+                ..
+            }
+            | RuleType::NodeRule {
+                left: NewField::TypeField(TypeType::Simple(name)),
+                ..
+            } => Some(name),
+            _ => None,
+        }
+    }
+
+    /// Whether this is a block under an open key that lists type names, as
+    /// `<state> = { <equipment> = { ... } }` is.
+    pub fn is_open_key_type_list(&self) -> bool {
+        matches!(
+            self,
+            RuleType::NodeRule { left, rules } if left.is_open_key() && body_lists_type_names(rules)
+        )
+    }
+}
+
+impl NewField {
+    fn is_open_key(&self) -> bool {
+        !matches!(self, NewField::SpecificField(_) | NewField::AliasField(_))
+    }
+}
+
+/// Whether a block with these rules has type names anywhere but in a field of its own, such as
+/// `trait = <trait>`.
+pub fn body_lists_type_names(rules: &[NewRule]) -> bool {
+    rules.iter().any(|(rule, _)| match rule {
+        RuleType::LeafValueRule {
+            right: NewField::TypeField(TypeType::Simple(_)),
+        } => true,
+        RuleType::SubtypeRule { rules, .. } => body_lists_type_names(rules),
+        _ => {
+            rule.key_type().is_some()
+                || rule.is_open_key_type_reference()
+                || rule.is_open_key_type_list()
+        }
+    })
 }
 
 /// The `key = <type>` rules anywhere inside `rule`'s blocks, its subtypes
@@ -2653,8 +2822,8 @@ pub enum RootRule {
 #[cfg(test)]
 mod alias_pattern_index_tests {
     use super::{
-        AliasPatternBuckets, LinkInput, NewField, Options, ParsedAliasPattern, PatternKind,
-        RULE_BODY_INDEX_MIN_RULES, RootRule, RuleBody, RuleSet, RuleType,
+        AliasPatternBuckets, LinkInput, NamePrefix, NewField, Options, ParsedAliasPattern,
+        PatternKind, RULE_BODY_INDEX_MIN_RULES, RootRule, RuleBody, RuleSet, RuleType,
     };
     use std::sync::Arc;
 
@@ -2821,11 +2990,12 @@ mod alias_pattern_index_tests {
         ];
         ruleset.reindex();
         assert_eq!(
-            ruleset.type_links(),
-            [(
-                "sp:".to_string(),
-                vec!["special_project".to_string(), "raid".to_string()]
-            )]
+            ruleset.name_prefixes(),
+            [NamePrefix {
+                text: "sp:".to_string(),
+                types: vec!["special_project".to_string(), "raid".to_string()],
+                takes_keys: false,
+            }]
         );
     }
 

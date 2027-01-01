@@ -10,6 +10,7 @@
 * Script files over 2 MB are checked. They were left out without a word, so a sprite in Millennium Dawn's `MD_goals_shine.gfx` (9 MB) counted as missing and nothing in that file was checked. A file over 64 MB is still left out, but a warning names it. (#2051)
 * `cwtools validate`, `fix` and `format` skip a top folder such as `events` or `common` when `--ignore-dir` or `ignore-dirs` names it. Only the folders inside it could be skipped. (#2044)
 * Navigation and workspace edits share document snapshot preparation. (#2029)
+* Rename, "Find all references" and the reference counts catch a name that stands as a key or inside a longer name: `set_technology = { my_tech = 1 }`, the units of a division template, `communism_drift`, `party_popularity@communism`, and other spellings such as `has_government = Communism`. A rename used to leave those places behind. Where names would be left without a definition, such as the copies that `duplicate_archetypes` makes, the rename stops and says why. (#2046)
 
 ### 4.2.3
 

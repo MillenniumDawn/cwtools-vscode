@@ -152,14 +152,17 @@ validation. Same sequence, different ownership.
 
 The LSP finds the uses of a name through `UseIndex` in `cwtools_info`. Each file
 keeps one packed list of its uses, and the index holds only which files have a
-name. A value that the rules read as a `<type>` is stored under that type. A key
-that no rule names, such as the call of a scripted effect, can be an instance of
-several types or of none, and that changes as definitions come and go. It is
-stored as it stands and compared with the type index when someone asks for the
-uses, so neither an edit nor a scan has anything to classify again. Only open
-buffers keep settled references, for CodeLens. `TypeIndex` records the instance
-names that come and go, and those references are renewed when some key has one of
-these names.
+name. A value or a key that the rules read as a `<type>` is stored under that type,
+and so is a name behind a prefix such as `sp:my_project` or
+`party_popularity@communism`, whatever the rules take in its place. A key that no
+rule names, such as the call of a scripted effect or `communism_drift`, can be an
+instance of several types or of none, and that changes as definitions come and go.
+It is stored as it stands and compared with the type index when someone asks for the
+uses, so neither an edit nor a scan has anything to classify again. The uses in open
+buffers are read from their text when someone asks, because the index can be behind
+it. CodeLens asks too often for that: open buffers keep settled references for it.
+`TypeIndex` records the instance names that come and go, and those references are
+renewed when some key has one of these names.
 
 Both front ends read the same base-game cache, and both have to consume all of
 it. `vanilla_cache::load` returns the type instances plus a `VanillaCacheAux`,
@@ -211,6 +214,17 @@ quoted type names are supported, and edits replace the whole quoted token at
 quoted targets. Names that script sets, such as variables and flags, accept
 letters, digits and underscores, and a flag also dots. Invalid replacement names
 return `RequestFailed` (-32803) without a workspace edit.
+
+### Rename of definitions
+
+The index says which files use a name. Rename parses each of them as it is now and
+collects its uses again, so every edit comes from the current text. It changes a
+place only where the rules take the type of the name, which is where Go to
+Definition leads to it. One definition can have several names: the sprite
+`GFX_idea_gold` is the idea picture `gold` too, and a rename of one changes both.
+Rename answers `RequestFailed` when names would be left without a definition: the
+name comes from a `duplicate_archetypes` entry, copies that such an entry makes out
+of it are in use, or the new name loses a prefix that its other name needs.
 
 ### Rename of names that script sets
 
@@ -355,7 +369,7 @@ The largest areas are directory modules, each a thin `mod`/`lib` over focused fi
 - `lsp/src/navigation/`: `goto`, `set_names` (goto, references and rename for
   variables, flags and other names that script sets), `references`, `rename`,
   `symbols`, `structure`
-  (folding/selection), `use_sites` (the use-site scan) and `helpers` (the shared
+  (folding/selection), `use_sites` (the uses in open files) and `helpers` (the shared
   range/symbol utilities), over a thin `mod`.
 - `lsp/src/state.rs`: `Backend`, `DocumentState` and the document store — the
   server-wide state `main` used to carry inline.

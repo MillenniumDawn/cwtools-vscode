@@ -21,6 +21,6 @@ pub(crate) use helpers::{
     value_col_in_line, value_start_after_eq, word_at_position,
 };
 pub(crate) use script_filter::{FileStamp, ScriptWordFilters, WordFilter};
+pub(crate) use use_sites::OpenUses;
 #[cfg(test)]
-pub(crate) use use_sites::{GRAPH_PREPARATIONS, ast_leaf_visits, reset_ast_leaf_visits};
-pub(crate) use use_sites::{PreparedOpenSites, scan_use_sites};
+pub(crate) use use_sites::READ_FILES;

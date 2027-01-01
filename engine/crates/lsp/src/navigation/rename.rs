@@ -7,19 +7,20 @@ use std::sync::Arc;
 use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::*;
 
-use cwtools_info::{SourceLocation, TypePatternAlias};
-use cwtools_parser::ast::{Child, Leaf, ParsedFile, SourceRange, Value};
-use cwtools_rules::rules_types::{NewField, RuleType, TypeDefinition};
+use cwtools_info::FileCollector;
+use cwtools_parser::ast::{Child, Leaf, ParsedFile, SourcePos, SourceRange, Value};
+use cwtools_rules::rules_types::{NewField, RuleSet, RuleType, TypeDefinition};
 use cwtools_string_table::string_table::StringTable;
 use cwtools_validation::position::{FilePositionResolver, rules_at_pos_with_resolver};
 
 use crate::Backend;
+use crate::cursor::{outermost_block_rule, refers_to};
 use crate::lines::{DocLines, index_snapshots};
 use crate::paths::logical_path_from_uri;
 
 use super::references::has_ascii_case_insensitive_substring;
 use super::{
-    at_var_at_cursor, code_token_cols_in_line, prepare_rename_range, rename_refused,
+    OpenUses, at_var_at_cursor, code_token_cols_in_line, prepare_rename_range, rename_refused,
     word_at_position,
 };
 use crate::navigation::helpers::{REQUEST_FAILED, TokenCase, loc_ref_key_cols_in_line, loc_root};
@@ -273,28 +274,76 @@ fn valid_type_replacement(name: &str) -> bool {
         && usize::from(leaf.value_pos.end.col) == len * 2 + 3
 }
 
-/// Where the key at `(line, col)` has `instance_name`, when an alias such as
-/// `repair_<building>_speed` or a link such as `sp:` puts it there.
-fn name_in_key(
+/// Where the text at `(line, col)` has the instance `name`, when that is what it names by
+/// itself: `radar` in `repair_radar_speed`, `sp:radar` or `building_level@radar`.
+fn name_in_text(
     ast: &ParsedFile,
     table: &StringTable,
     (line, col): (u32, u16),
-    patterns: &[TypePatternAlias],
-    type_name: &str,
-    instance_name: &str,
-) -> Option<SourceLocation> {
+    names: &FileCollector,
+    ruleset: &RuleSet,
+    (type_name, name): (&str, &str),
+) -> Option<SourcePos> {
     let (leaf, _) = cwtools_info::leaf_at_position(ast, line, col)?;
-    if (line, col) >= (leaf.value_pos.start.line, leaf.value_pos.start.col) {
-        return None;
-    }
-    let key = table.get_string(leaf.key.normal)?;
-    let SourceRange { start, end } = leaf.pos;
-    let at = SourceLocation {
-        line: start.line,
-        col: start.col,
-        end: (end.line, end.col),
+    let is_key = (line, col) < (leaf.value_pos.start.line, leaf.value_pos.start.col);
+    let (token, start) = match &leaf.value {
+        _ if is_key => (&leaf.key, leaf.pos.start),
+        Value::String(text) | Value::QString(text) => (text, leaf.value_pos.start),
+        _ => return None,
     };
-    cwtools_info::name_in_type_pattern(patterns, type_name, instance_name, &key, at)
+    let raw = table.get_string(token.normal)?;
+    let found = names
+        .names_in_text(ruleset, &raw, is_key)
+        .find(|found| found.type_name == type_name && found.name.eq_ignore_ascii_case(name))?;
+    Some(SourcePos {
+        line: start.line,
+        col: start.col.saturating_add(found.start as u16),
+    })
+}
+
+/// One name of the definition to rename, as an instance of `type_name`.
+struct RenamedAs {
+    type_name: String,
+    old: String,
+    new: String,
+}
+
+/// Where a file defines an instance under one of `names`, each definition once.
+fn definitions_in<'a>(
+    ast: &ParsedFile,
+    table: &StringTable,
+    ruleset: &RuleSet,
+    logical_path: &str,
+    names: &'a [RenamedAs],
+) -> Result<Vec<((u32, u16), &'a RenamedAs)>> {
+    let not_located = || rename_error("an entity definition could not be located in text");
+    let instances = cwtools_info::collect_type_instances(ruleset, ast, logical_path, table);
+    let mut seen = HashSet::new();
+    let mut found = Vec::new();
+    for name in names {
+        let Some(&td) = ruleset.type_by_name().get(&name.type_name) else {
+            continue;
+        };
+        for instance in instances.get(&name.type_name).into_iter().flatten() {
+            let at = (instance.location.line, instance.location.col);
+            if !instance.name.eq_ignore_ascii_case(&name.old) || !seen.insert(at) {
+                continue;
+            }
+            // One instance a file is the usual case, so a scan beats building a map.
+            let node = ast
+                .arena
+                .leaves
+                .iter()
+                .find(|leaf| (leaf.pos.start.line, leaf.pos.start.col) == at);
+            let span = definition_span(ast, node, table, &ruleset.types[td], instance)
+                .ok_or_else(not_located)?;
+            found.push(((span.start.line, span.start.col), name));
+        }
+    }
+    if found.is_empty() {
+        return Err(not_located());
+    }
+    Ok(found)
 }
 
 // Definitions point at the opening quote, whereas resolved references point
@@ -439,24 +488,23 @@ impl Backend {
         tokio::task::block_in_place(|| {
             let type_ref = self.type_ref_at_cursor(&uri, pos, &logical_path);
             if let Some((type_name, instance_name)) = type_ref {
-                self.refuse_copied_name(&type_name, &instance_name)?;
-                let in_key = lines.as_ref().and_then(|lines| {
+                self.refuse_copies(&type_name, &instance_name)?;
+                let in_text = lines.as_ref().and_then(|lines| {
                     let (ast, line, col) = self.ast_at_cursor(&uri, pos)?;
-                    let patterns = cwtools_info::build_type_patterns(
-                        self.state.rules.read().ruleset.as_ref()?,
-                    );
-                    let name = name_in_key(
+                    let ruleset = self.state.rules.read().ruleset.clone()?;
+                    let names = self.state.info_service.read().file_collector(&ruleset);
+                    let name = name_in_text(
                         &ast,
                         &self.state.string_table,
                         (line, col),
-                        &patterns,
-                        &type_name,
-                        &instance_name,
+                        &names,
+                        &ruleset,
+                        (&type_name, &instance_name),
                     )?;
                     let line = name.line.saturating_sub(1);
                     Some(lines.token_range(line, u32::from(name.col), &instance_name))
                 });
-                let range = in_key.unwrap_or_else(|| {
+                let range = in_text.unwrap_or_else(|| {
                     prepare_rename_range(text.as_deref(), pos, &instance_name, &position_encoding)
                 });
                 return Ok(Some(PrepareRenameResponse::Range(range)));
@@ -1269,7 +1317,7 @@ impl Backend {
             Some(r) => r,
             None => return Ok(None),
         };
-        self.refuse_copied_name(&type_name, &instance_name)?;
+        self.refuse_copies(&type_name, &instance_name)?;
         validate_replacement_name(&new_name, RenameNameKind::Type)?;
         if let Some((key, new_key)) = self.coupled_loc_key(&type_name, &instance_name, &new_name)
             && let Some(edit) = self.rename_loc(&uri, &key, &new_key, &snapshot).await?
@@ -1288,22 +1336,35 @@ impl Backend {
         Ok(Some(self.build_workspace_edit(by_uri, &snapshot)?))
     }
 
-    /// Refuse to rename a name that HOI4's `duplicate_archetypes` makes: only its uses could
-    /// change, and none of them would name anything any more.
-    fn refuse_copied_name(&self, type_name: &str, name: &str) -> Result<()> {
-        let type_name = type_name.split('.').next().unwrap_or(type_name);
+    /// Refuse to rename a name that HOI4's `duplicate_archetypes` makes, because only its uses
+    /// could change, and one that it makes used names out of. Either way those uses would name
+    /// nothing any more.
+    fn refuse_copies(&self, type_name: &str, name: &str) -> Result<()> {
+        let type_name = cwtools_info::base_type_name(type_name);
         let info = self.state.info_service.read();
         let index = &info.type_index;
-        match index.copied_from(type_name, name).last() {
-            Some(entry) if index.instances_named(type_name, name).is_empty() => {
-                Err(rename_error(format!(
-                    "the game makes '{name}' for the duplicate_archetypes entry '{}', so there is \
-                     no definition to rename",
-                    entry.name
-                )))
-            }
-            _ => Ok(()),
+        if let Some(entry) = index.copied_from(type_name, name).last()
+            && index.instances_named(type_name, name).is_empty()
+        {
+            return Err(rename_error(format!(
+                "the game makes '{name}' for the duplicate_archetypes entry '{}', so there is \
+                 no definition to rename",
+                entry.name
+            )));
         }
+        let mut copies = index.copies_of(type_name, name);
+        copies.retain(|copy| info.uses_of(type_name, copy).next().is_some());
+        let Some(copy) = copies.first() else {
+            return Ok(());
+        };
+        let uses = copies
+            .iter()
+            .map(|copy| info.uses_of(type_name, copy).count());
+        Err(rename_error(format!(
+            "duplicate_archetypes makes names such as '{copy}' out of '{name}', and {} \
+             reference(s) to them would be left without a definition",
+            uses.sum::<usize>()
+        )))
     }
 
     /// The first existing localisation key the rules derive from the instance
@@ -1329,13 +1390,59 @@ impl Backend {
             })
     }
 
+    /// The names that change with an instance: its own, and those that its definitions have
+    /// as other types.
+    fn renamed_as(
+        &self,
+        ruleset: &RuleSet,
+        type_name: &str,
+        name: &str,
+        new_name: &str,
+    ) -> Result<Vec<RenamedAs>> {
+        let prefix_of = |type_name: &str| {
+            let idx = ruleset.type_by_name().get(type_name);
+            let prefix = idx.and_then(|&idx| ruleset.types[idx].name_prefix.as_deref());
+            prefix.unwrap_or_default()
+        };
+        let bare = cwtools_parser::unquote(new_name);
+        let written = [prefix_of(type_name), bare].concat();
+        let mut names = Vec::new();
+        for (type_name, old) in self.names_of_definition(type_name, name) {
+            let prefix = prefix_of(&type_name);
+            let new = cwtools_info::strip_prefix_ignore_case(&written, prefix)
+                .filter(|new| !new.is_empty());
+            let Some(new) = new else {
+                let info = self.state.info_service.read();
+                if info.uses_of(&type_name, &old).next().is_some() {
+                    return Err(rename_error(format!(
+                        "it is used as the {type_name} '{old}' too, so the new name has to start \
+                         with '{prefix}'"
+                    )));
+                }
+                continue;
+            };
+            let is_quoted = bare.len() != new_name.len();
+            names.push(RenamedAs {
+                type_name,
+                old,
+                new: if is_quoted {
+                    format!("\"{new}\"")
+                } else {
+                    new.to_string()
+                },
+            });
+        }
+        Ok(names)
+    }
+
+    /// Every edit that renames an instance: where files define it, and where they use it, as
+    /// they are now. The index only says which files that are not open to read.
     async fn collect_type_rename_edits(
         &self,
         type_name: &str,
         instance_name: &str,
         new_name: &str,
     ) -> Result<Vec<(String, Vec<TextEdit>)>> {
-        let mut edits: Vec<(String, u32, u32)> = Vec::new();
         let (ruleset, modifier_keys, registry) = {
             let rules = self.state.rules.read();
             (
@@ -1344,243 +1451,122 @@ impl Backend {
                 rules.scope_registry.clone(),
             )
         };
-        let definitions = self
-            .state
-            .info_service
-            .read()
-            .type_index
-            .instances(type_name)
-            .iter()
-            .filter(|(_, instance)| instance.name.eq_ignore_ascii_case(instance_name))
-            .map(|(uri, instance)| (uri.to_string(), instance.location))
-            .collect::<Vec<_>>();
-        let (open_matches, mut sites) = self.type_rename_candidates(type_name, instance_name);
-        let mut text_uris: Vec<String> = definitions.iter().map(|(uri, _)| uri.clone()).collect();
-        text_uris.extend(sites.iter().map(|site| site.file.to_string()));
-        text_uris.extend(open_matches.iter().cloned());
-        let texts = self.file_text_snapshots_for_navigation(&text_uris).await?;
-        if let Some(ruleset) = &ruleset {
-            let prefix = self.state.config.read().workspace_prefix.clone();
-            for uri in open_matches {
-                let text = texts
-                    .get(&uri)
-                    .ok_or_else(|| rename_error("an open reference could not be read"))?;
-                let table = self.state.string_table.with_overlay();
-                let ast = Arc::new(cwtools_parser::parser::parse_string(&text.text, &table));
-                let docs = [(uri, ast)];
-                sites.extend(super::scan_use_sites(
-                    type_name,
-                    instance_name,
-                    &docs,
-                    ruleset,
-                    &prefix,
-                    &table,
-                    &definitions,
-                ));
+        let ruleset = ruleset.ok_or_else(|| rename_error("entity rules are not loaded"))?;
+        let names = self.renamed_as(&ruleset, type_name, instance_name, new_name)?;
+        for name in &names {
+            self.refuse_copies(&name.type_name, &name.old)?;
+        }
+        let old_names: Vec<&str> = names.iter().map(|name| &*name.old).collect();
+        let (open, open_scripts) = self.open_scripts_with(&old_names);
+        let mut defining = HashSet::new();
+        let mut closed_uses: HashMap<String, usize> = HashMap::new();
+        {
+            let info = self.state.info_service.read();
+            for name in &names {
+                let definitions = info.type_index.instances_named(&name.type_name, &name.old);
+                defining.extend(definitions.into_iter().map(|(uri, _)| uri.to_string()));
+                for site in info.uses_of(&name.type_name, &name.old) {
+                    if !open.contains(&*site.file) {
+                        *closed_uses.entry(site.file.to_string()).or_default() += 1;
+                    }
+                }
             }
         }
-        let mut definition_files = HashSet::new();
-        for (uri, _) in definitions {
-            if !definition_files.insert(uri.clone()) {
-                continue;
-            }
-            let text = texts
-                .get(&uri)
-                .ok_or_else(|| rename_error("an entity definition could not be read"))?;
+        let uris: Vec<String> = defining
+            .iter()
+            .chain(closed_uses.keys())
+            .chain(&open_scripts)
+            .cloned()
+            .collect();
+        let texts = self.file_text_snapshots_for_navigation(&uris).await?;
+        if defining.iter().any(|uri| !texts.contains_key(uri)) {
+            return Err(rename_error("an entity definition could not be read"));
+        }
+        if open_scripts.iter().any(|uri| !texts.contains_key(uri)) {
+            return Err(rename_error("an open reference could not be read"));
+        }
+        let unread: usize = closed_uses
+            .iter()
+            .filter(|(uri, _)| !texts.contains_key(*uri))
+            .map(|(_, uses)| uses)
+            .sum();
+        if unread > 0 {
+            return Err(rename_error(format!(
+                "{unread} reference(s) to '{instance_name}' could not be located in text; \
+                 rename is limited to indexed references."
+            )));
+        }
+
+        let (prefix, game) = {
+            let config = self.state.config.read();
+            (config.workspace_prefix.clone(), config.game())
+        };
+        let (type_index, collector) = {
+            let info = self.state.info_service.read();
+            (Arc::clone(&info.type_index), info.file_collector(&ruleset))
+        };
+        let mut by_uri = Vec::new();
+        for (uri, lines) in index_snapshots(&texts, &self.position_encoding()) {
             let table = self.state.string_table.with_overlay();
-            let ast = cwtools_parser::parser::parse_string(&text.text, &table);
-            let ruleset = ruleset
-                .as_ref()
-                .ok_or_else(|| rename_error("entity rules are not loaded"))?;
-            let td = ruleset
-                .types
-                .iter()
-                .find(|td| td.name == type_name)
-                .ok_or_else(|| rename_error("entity rules could not be located"))?;
-            let prefix = self.state.config.read().workspace_prefix.clone();
-            let logical_path = logical_path_from_uri(&uri, &prefix);
-            let instances =
-                cwtools_info::collect_type_instances(ruleset, &ast, &logical_path, &table);
-            let mut found = false;
-            for instance in instances
-                .get(type_name)
-                .into_iter()
-                .flatten()
-                .filter(|instance| instance.name.eq_ignore_ascii_case(instance_name))
-            {
-                // One instance a file is the usual case, so a scan beats building a map.
-                let node = ast.arena.leaves.iter().find(|leaf| {
-                    leaf.pos.start.line == instance.location.line
-                        && leaf.pos.start.col == instance.location.col
-                });
-                let span = definition_span(&ast, node, &table, td, instance).ok_or_else(|| {
-                    rename_error("an entity definition could not be located in text")
-                })?;
-                edits.push((
-                    uri.to_string(),
-                    span.start.line.saturating_sub(1),
-                    u32::from(span.start.col),
-                ));
-                found = true;
+            let ast = cwtools_parser::parser::parse_string(&texts[uri].text, &table);
+            let logical_path = logical_path_from_uri(uri, &prefix);
+            let mut places = Vec::new();
+            if defining.contains(uri) {
+                places = definitions_in(&ast, &table, &ruleset, &logical_path, &names)?;
             }
-            if !found {
-                return Err(rename_error(
-                    "an entity definition could not be located in text",
-                ));
-            }
-        }
-        let indexed = index_snapshots(&texts, &self.position_encoding());
-        let mut resolved = sites
-            .iter()
-            .filter(|site| !texts.contains_key(site.file.as_ref()))
-            .map(|site| {
-                (
-                    site.file.to_string(),
-                    site.value.line.saturating_sub(1),
-                    u32::from(site.value.col),
-                    false,
-                )
-            })
-            .collect::<Vec<_>>();
-        if let Some(ruleset) = &ruleset {
-            let (prefix, game) = {
-                let cfg = self.state.config.read();
-                (cfg.workspace_prefix.clone(), cfg.game())
+            let prepared = crate::validate::make_prepared(
+                &ruleset,
+                &table,
+                game,
+                &type_index,
+                &modifier_keys,
+                None,
+                None,
+                None,
+                registry.as_ref(),
+                false,
+                false,
+            );
+            let resolver = FilePositionResolver::new(&logical_path, &prepared);
+            // A key can have the name and be something else, going by the rules around it.
+            let is_reference = |at: (u32, u16), type_name: &str| {
+                rules_at_pos_with_resolver(&ast, &resolver, &prepared, at.0, at.1, false)
+                    .or_else(|| outermost_block_rule(&ast, &table, &ruleset, &logical_path, at))
+                    .is_some_and(|context| refers_to(&context, type_name, &collector, &ruleset))
             };
-            let type_index = Arc::clone(&self.state.info_service.read().type_index);
-            let patterns = cwtools_info::build_type_patterns(ruleset);
-            for (uri, text) in &texts {
-                let file_sites = sites
-                    .iter()
-                    .filter(|site| site.file.as_ref() == uri)
-                    .collect::<Vec<_>>();
-                if file_sites.is_empty() {
-                    continue;
-                }
-                let table = self.state.string_table.with_overlay();
-                let ast = cwtools_parser::parser::parse_string(&text.text, &table);
-                let logical_path = logical_path_from_uri(uri, &prefix);
-                let prepared = crate::validate::make_prepared(
-                    ruleset,
-                    &table,
-                    game,
-                    &type_index,
-                    &modifier_keys,
-                    None,
-                    None,
-                    None,
-                    registry.as_ref(),
-                    false,
-                    false,
+            let info = self.state.info_service.read();
+            let mut open = OpenUses::new(HashSet::new(), info.current_uses(&ruleset));
+            open.add(uri, &ast, &table, &ruleset, &prefix);
+            for name in &names {
+                let uses = info.current_uses_of(open.uses(), &name.type_name, &name.old);
+                let uses = uses.map(|site| (site.value.line, site.value.col));
+                places.extend(
+                    uses.filter(|at| is_reference(*at, &name.type_name))
+                        .map(|at| (at, name)),
                 );
-                let resolver = FilePositionResolver::new(&logical_path, &prepared);
-                for site in file_sites {
-                    let line = site.value.line.saturating_sub(1);
-                    let col = u32::from(site.value.col);
-                    // `bunker_max_level` names the building `bunker` where a rule says so.
-                    let at = (site.value.line, site.value.col);
-                    let in_longer_key = || {
-                        name_in_key(&ast, &table, at, &patterns, type_name, instance_name)
-                            .is_some_and(|name| (name.line, name.col) == at)
-                    };
-                    let matches = indexed.get(uri.as_str()).is_some_and(|lines| {
-                        let mut rest = lines.line(line).chars().skip(col as usize);
-                        let token: String =
-                            rest.by_ref().take(instance_name.chars().count()).collect();
-                        token.eq_ignore_ascii_case(instance_name)
-                            && (!rest.next().is_some_and(super::helpers::is_ident_char)
-                                || in_longer_key())
-                    });
-                    if !matches {
-                        resolved.push((uri.clone(), line, col, false));
-                        continue;
-                    }
-                    let Some(context) =
-                        rules_at_pos_with_resolver(&ast, &resolver, &prepared, at.0, at.1, false)
-                            .or_else(|| {
-                                crate::cursor::outermost_block_rule(
-                                    &ast,
-                                    &table,
-                                    ruleset,
-                                    &logical_path,
-                                    at,
-                                )
-                            })
-                    else {
-                        continue;
-                    };
-                    let Some(leaf) = &context.leaf else { continue };
-                    let text = if leaf.in_value {
-                        &leaf.value
-                    } else {
-                        &leaf.key
-                    };
-                    let is_linked = ruleset
-                        .linked_instance(cwtools_parser::unquote(text))
-                        .is_some_and(|(_, types)| types.iter().any(|linked| linked == type_name));
-                    let is_reference = is_linked || context.value_rules.iter().any(|(rule, _)| {
-                        let hint = if leaf.in_value {
-                            crate::cursor::hint_from_rule_right(rule, &leaf.value, ruleset)
-                        } else {
-                            crate::cursor::hint_from_rule_left(rule, &leaf.key)
-                        };
-                        matches!(hint, cwtools_info::ReferenceHint::TypeRef { type_name: reference_type, .. }
-                            if reference_type.split('.').next() == Some(type_name))
-                    });
-                    if is_reference {
-                        resolved.push((uri.clone(), line, col, true));
-                    }
+            }
+            drop(info);
+            let mut edits = Vec::new();
+            for ((line, col), RenamedAs { old, new, .. }) in places {
+                let (line, col) = (line.saturating_sub(1), u32::from(col));
+                if new.starts_with('"') && is_part_of_a_word(&lines, line, col, old) {
+                    return Err(rename_error(format!(
+                        "'{old}' is part of a longer word in places, where a quoted name \
+                         cannot stand"
+                    )));
                 }
+                edits.push(TextEdit {
+                    range: type_rename_range(&lines, line, col, old),
+                    new_text: new.clone(),
+                });
+            }
+            edits.sort_by_key(|edit| (edit.range.start, edit.range.end));
+            edits.dedup_by_key(|edit| edit.range);
+            if !edits.is_empty() {
+                by_uri.push((uri.to_string(), edits));
             }
         }
-        let unresolved = resolved.iter().filter(|(_, _, _, ok)| !ok).count();
-        if unresolved > 0 {
-            return Err(tower_lsp::jsonrpc::Error {
-                code: tower_lsp::jsonrpc::ErrorCode::ServerError(REQUEST_FAILED),
-                message: format!(
-                    "Rename cancelled: {} reference(s) to '{}' could not be located in text; \
-                     rename is limited to indexed references.",
-                    unresolved, instance_name
-                )
-                .into(),
-                data: None,
-            });
-        }
-        for (file_uri, line0, col, _) in resolved {
-            edits.push((file_uri, line0, col));
-        }
-
-        if edits.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        let mut seen: HashSet<(String, u32, u32)> = HashSet::new();
-        let mut by_uri: HashMap<String, Vec<TextEdit>> = HashMap::new();
-        for (file_uri, line0, col) in edits {
-            if !seen.insert((file_uri.clone(), line0, col)) {
-                continue;
-            }
-            if new_name.starts_with('"')
-                && indexed
-                    .get(file_uri.as_str())
-                    .is_some_and(|lines| is_part_of_a_word(lines, line0, col, instance_name))
-            {
-                return Err(rename_error(format!(
-                    "'{instance_name}' is part of a longer word in places, where a quoted name \
-                     cannot stand"
-                )));
-            }
-            let edit = TextEdit {
-                range: indexed.get(file_uri.as_str()).map_or_else(
-                    || self.source_range_with_lines(None, line0, col, instance_name),
-                    |lines| type_rename_range(lines, line0, col, instance_name),
-                ),
-                new_text: new_name.to_string(),
-            };
-            by_uri.entry(file_uri).or_default().push(edit);
-        }
-
-        Ok(by_uri.into_iter().collect())
+        Ok(by_uri)
     }
 }
 
