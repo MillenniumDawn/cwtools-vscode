@@ -14,6 +14,11 @@
 * The language server can no longer hang when an editor changes hundreds of files at once.
 * `cwtools validate --directory` uses `folders.cwt` and type paths to find scripts when pointed at a mod's subfolder, including nested siblings when a child happens to share the name of a game folder. (#2019)
 * After a `git pull` or a branch switch, closed files no longer show errors for names that another file of the same change defines. They stayed until the next full scan, up to 30 minutes later. (#2045)
+* Ordinary YAML files keep your own settings. The extension gave every `.yml` file in every project the settings for localisation, so new files were saved with a BOM and Enter no longer kept the indentation. (#2064)
+* A Hearts of Iron IV mod without AI files is recognized by its focuses, characters, decision categories, equipment or states, also outside the game's mod folder. Before, it was checked without any rules unless the folder's name said which game it is for. Stellaris and Europa Universalis IV mods are recognized by more of their folders too. (#2070)
+* The snippets `event_show` and `event_hidden` insert an event that fits every game. They wrote a Stellaris event with fields that Hearts of Iron IV does not have. (#2068)
+* "Show graph from here" and "Reveal active file in loaded-files tree" are only offered where the extension runs. In other projects they failed with "command not found". (#2067)
+* The text of `cwtools.trace.server` says that nothing is written until the log level of the CWTools output channel is Trace. (#2065)
 * The diagnostics guard shares report preparation between current and comparison runs. (#2030)
 * Script files over 2 MB are checked. They were left out without a word, so a sprite in Millennium Dawn's `MD_goals_shine.gfx` (9 MB) counted as missing and nothing in that file was checked. A file over 64 MB is still left out, but a warning names it. (#2051)
 * `cwtools validate`, `fix` and `format` skip a top folder such as `events` or `common` when `--ignore-dir` or `ignore-dirs` names it. Only the folders inside it could be skipped. (#2044)

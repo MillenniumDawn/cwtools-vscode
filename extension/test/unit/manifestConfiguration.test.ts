@@ -16,6 +16,8 @@ const manifest = JSON.parse(
 				{ scope?: string; type?: string; default?: unknown }
 			>;
 		}>;
+		configurationDefaults: Record<string, unknown>;
+		languages: Array<{ id: string }>;
 	};
 };
 
@@ -57,5 +59,16 @@ suite("manifest — configuration scopes", () => {
 			default: true,
 			description: "%configuration.cwtools.rules.autoReload.description%",
 		});
+	});
+});
+
+suite("manifest — configuration defaults", () => {
+	// They hold in every project, also where the extension does not start.
+	test("only the extension's own languages get other defaults", () => {
+		const own = manifest.contributes.languages.map(({ id }) => `[${id}]`);
+		const others = Object.keys(manifest.contributes.configurationDefaults).filter(
+			(key) => !own.includes(key),
+		);
+		assert.deepStrictEqual(others, []);
 	});
 });

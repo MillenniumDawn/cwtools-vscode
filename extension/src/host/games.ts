@@ -16,6 +16,8 @@ export interface GameDef {
 	vanillaFolders: string[];
 	// A content marker for opaque folder names.
 	contentHint: string;
+	// More of them, for a smaller mod without that one. Only this game has these folders.
+	moreContentHints: string[];
 }
 
 export const RULES_MANIFEST_REVISION = 13;
@@ -31,6 +33,12 @@ export const GAMES: GameDef[] = [
 		folderHint: /stellaris/,
 		vanillaFolders: ["stellaris"],
 		contentHint: "common/species_classes",
+		moreContentHints: [
+			"common/ascension_perks",
+			"common/governments/civics",
+			"common/pop_jobs",
+			"common/ship_sizes",
+		],
 	},
 	{
 		id: "hoi4",
@@ -49,6 +57,13 @@ export const GAMES: GameDef[] = [
 		folderHint: /(hoi4|hearts)/,
 		vanillaFolders: ["hearts of iron iv"],
 		contentHint: "common/ai_strategy",
+		moreContentHints: [
+			"common/national_focus",
+			"common/decisions/categories",
+			"common/characters",
+			"common/units/equipment",
+			"history/states",
+		],
 	},
 	{
 		id: "eu4",
@@ -60,6 +75,12 @@ export const GAMES: GameDef[] = [
 		folderHint: /eu4|europa(?! universalis v\b)/,
 		vanillaFolders: ["europa universalis iv"],
 		contentHint: "common/great_projects",
+		moreContentHints: [
+			"common/estate_privileges",
+			"common/government_reforms",
+			"common/province_triggered_modifiers",
+			"common/trade_companies",
+		],
 	},
 ];
 
