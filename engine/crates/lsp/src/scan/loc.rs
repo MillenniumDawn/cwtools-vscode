@@ -14,7 +14,7 @@ use crate::validate::{loc_diag_to_validation_error, validation_error_to_diagnost
 use crate::{Backend, LocLocations, LocText};
 
 use super::vanilla::VanillaLocKey;
-use super::{VanillaLoc, stat_signature_for, stat_signature_for_paths};
+use super::{VanillaLoc, stat_signature_for_paths};
 
 /// Discovery may return files alongside a walk failure. None of that partial
 /// result is safe to use for a signature, cached layer or published index.
@@ -83,47 +83,46 @@ fn localisation_paths(
 }
 
 /// Parent-mod loc files the workspace does not shadow (#786), in load order.
-fn parent_localisation_paths(
+fn parent_localisation_files(
     parent_roots: &[std::path::PathBuf],
     root_path: &std::path::Path,
     primary: &[DiscoveredPath],
     ignore_files: &[String],
     ignore_dirs: &[String],
     budget: ScanBudget,
-) -> Result<Vec<std::path::PathBuf>, FileError> {
+) -> Result<Vec<DiscoveredPath>, FileError> {
     if parent_roots.is_empty() {
         return Ok(Vec::new());
     }
-    Ok(
-        cwtools_driver::discover_parent_localisation_files_with_budget(
-            parent_roots,
-            root_path,
-            primary,
-            ignore_files,
-            ignore_dirs,
-            budget,
-        )?
-        .into_iter()
-        .map(|file| file.path)
-        .collect(),
+    cwtools_driver::discover_parent_localisation_files_with_budget(
+        parent_roots,
+        root_path,
+        primary,
+        ignore_files,
+        ignore_dirs,
+        budget,
     )
 }
 
 /// Complete discovery snapshot for one workspace scan, including parent shadowing.
 pub(crate) struct LocDiscovery {
-    workspace_paths: Vec<std::path::PathBuf>,
-    parent_paths: Vec<std::path::PathBuf>,
+    workspace: Vec<DiscoveredPath>,
+    parents: Vec<DiscoveredPath>,
     parent_roots: Vec<std::path::PathBuf>,
 }
 
 impl LocDiscovery {
+    fn files(&self) -> impl Iterator<Item = &DiscoveredPath> {
+        self.workspace.iter().chain(&self.parents)
+    }
+
     pub(crate) fn signature(&self) -> u64 {
-        stat_signature_for_paths(
-            self.workspace_paths
-                .iter()
-                .chain(&self.parent_paths)
-                .map(|path| path.as_path()),
-        )
+        stat_signature_for_paths(self.files().map(|file| file.path.as_path()))
+    }
+
+    /// The path of each file as the game sees it.
+    pub(crate) fn game_paths(&self) -> impl Iterator<Item = &str> {
+        self.files().map(|file| file.root_relative_path.as_str())
     }
 }
 
@@ -203,24 +202,24 @@ impl Backend {
                 config.ignore_dir_patterns.clone(),
             )
         };
-        let primary = localisation_files(
+        let workspace = localisation_files(
             &[root_path.to_path_buf()],
             &ignore_files,
             &ignore_dirs,
             cwtools_driver::DiscoveryPolicy::Workspace,
             budget,
         )?;
-        let parent_paths = parent_localisation_paths(
+        let parents = parent_localisation_files(
             &parent_roots,
             root_path,
-            &primary,
+            &workspace,
             &ignore_files,
             &ignore_dirs,
             budget,
         )?;
         Ok(LocDiscovery {
-            workspace_paths: primary.into_iter().map(|file| file.path).collect(),
-            parent_paths,
+            workspace,
+            parents,
             parent_roots,
         })
     }
@@ -247,8 +246,8 @@ impl Backend {
         cached: &mut LocCache<ParentLocKey>,
     ) -> Result<Option<Arc<VanillaLoc>>, FileError> {
         let parent_roots = discovery.parent_roots.clone();
-        let paths = &discovery.parent_paths;
-        if paths.is_empty() {
+        let paths = discovery.parents.iter().map(|file| file.path.as_path());
+        if discovery.parents.is_empty() {
             *cached = None;
             return Ok(None);
         }
@@ -257,7 +256,7 @@ impl Backend {
             loc_languages.map(<[_]>::to_vec),
             primary_lang,
             hover_all,
-            stat_signature_for(paths),
+            stat_signature_for_paths(paths.clone()),
         );
         if let Some((cached_key, loc)) = cached.as_ref()
             && *cached_key == key
@@ -265,7 +264,7 @@ impl Backend {
             return Ok(Some(Arc::clone(loc)));
         }
         let service = cwtools_localization::LocService::from_paths(
-            paths.to_vec(),
+            paths.map(std::path::Path::to_path_buf).collect(),
             cwtools_file_manager::file_manager::ScanBudget::default(),
             loc_languages,
         );
@@ -291,23 +290,20 @@ impl Backend {
         cached: &mut LocCache<VanillaLocKey>,
         budget: ScanBudget,
     ) -> Result<Option<Arc<VanillaLoc>>, FileError> {
-        let (dir, replacement_shadow) = {
-            let config = self.state.config.read();
-            let dir = config.vanilla_dir.clone();
-            let shadow = config.workspace_roots.first().map(|primary| {
-                cwtools_driver::vanilla_replacement_shadow(primary, &config.parent_roots)
-            });
-            (dir, shadow)
-        };
-        let Some(dir) = dir else {
+        let Some(dir) = self.state.config.read().vanilla_dir.clone() else {
             *cached = None;
             return Ok(None);
         };
+        let (shadow, view) = {
+            let vanilla = self.state.vanilla_state.lock();
+            (
+                Arc::clone(&vanilla.shadow),
+                vanilla.view_under(&vanilla.shadow),
+            )
+        };
         let key = (
             dir,
-            replacement_shadow
-                .as_ref()
-                .map_or_else(String::new, |shadow| shadow.replacement_fingerprint()),
+            view,
             loc_languages.map(<[_]>::to_vec),
             primary_lang,
             hover_all,
@@ -325,11 +321,7 @@ impl Backend {
             budget,
         )?
         .into_iter()
-        .filter(|path| {
-            !replacement_shadow
-                .as_ref()
-                .is_some_and(|shadow| shadow.hides_file_under(&key.0, path))
-        })
+        .filter(|path| !shadow.hides_file_under(&key.0, path))
         .collect();
         let service = cwtools_localization::LocService::from_paths(
             vanilla_paths,
@@ -367,6 +359,7 @@ impl Backend {
                 return false;
             }
         };
+        self.note_replaced_files(root_path, &discovery.parent_roots, discovery.game_paths());
         self.rebuild_and_publish_discovered_loc(&discovery, budget)
             .await
     }
@@ -438,8 +431,9 @@ impl Backend {
             let (service, source_metadata) =
                 cwtools_localization::LocService::from_paths_with_source(
                     discovery
-                        .workspace_paths
+                        .workspace
                         .iter()
+                        .map(|file| &file.path)
                         .filter(|&path| !baseline_files.contains(path))
                         .cloned()
                         .collect(),

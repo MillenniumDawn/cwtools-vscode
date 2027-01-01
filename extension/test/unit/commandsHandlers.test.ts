@@ -1,4 +1,6 @@
 import * as assert from "assert";
+import * as fs from "fs";
+import * as os from "os";
 import * as path from "path";
 import { beforeEach, suite, test, vi } from "vitest";
 import { LSPErrorCodes } from "vscode-languageserver-protocol";
@@ -116,6 +118,7 @@ import {
 	publishCommandAvailability,
 	registerCommands,
 } from "../../src/host/commands";
+import { GAMES } from "../../src/host/games";
 import { GraphPanel } from "../../src/host/graphPanel";
 import { hostTimings, webviewTimings } from "../../src/host/hostTimings";
 import { initializeLogger } from "../../src/host/logger";
@@ -264,6 +267,7 @@ suite("registered workspace commands", () => {
 		state.showInputBox.mockReset();
 		state.showQuickPick.mockReset();
 		state.showOpenDialog.mockReset();
+		state.showWarningMessage.mockReset();
 		state.updateConfiguration.mockReset();
 		state.findVanillaInstallations.mockReset();
 		state.readFile.mockReset();
@@ -273,8 +277,22 @@ suite("registered workspace commands", () => {
 	});
 
 	suite("selectBaseGame", () => {
+		let steam: string;
+		beforeEach(() => {
+			steam = fs.mkdtempSync(path.join(os.tmpdir(), "cwtools-base-game-"));
+			return () => {
+				fs.rmSync(steam, { recursive: true, force: true });
+			};
+		});
+		// A folder of `game` as the store installs it, with what tells the game apart.
+		const installed = (display: string): string => {
+			const { contentHint } = GAMES.find((game) => game.display === display)!;
+			fs.mkdirSync(path.join(steam, display, contentHint), { recursive: true });
+			return path.join(steam, display);
+		};
+
 		test("writes a discovered installation to the active game's global setting", async () => {
-			const install = path.join("steam", "common", "Hearts of Iron IV");
+			const install = installed("Hearts of Iron IV");
 			state.findVanillaInstallations.mockResolvedValue([install]);
 			state.showQuickPick.mockImplementation(
 				(items: Array<{ folder?: string }>) => Promise.resolve(items[0]),
@@ -294,7 +312,7 @@ suite("registered workspace commands", () => {
 			state.showQuickPick.mockImplementation(
 				(items: Array<{ folder?: string }>) => Promise.resolve(items[0]),
 			);
-			const folder = path.join("games", "Europa Universalis IV");
+			const folder = installed("Europa Universalis IV");
 			state.showOpenDialog.mockResolvedValue([{ fsPath: folder }]);
 			register(fakeClient([]), "", "eu4");
 
@@ -303,6 +321,31 @@ suite("registered workspace commands", () => {
 			assert.deepStrictEqual(state.updateConfiguration.mock.calls, [
 				["cache.eu4", folder, ConfigurationTarget.Global],
 			]);
+			assert.equal(state.showWarningMessage.mock.calls.length, 0);
+		});
+
+		test("a folder that is not the game's own is not stored", async () => {
+			state.findVanillaInstallations.mockResolvedValue([]);
+			state.showQuickPick.mockImplementation(
+				(items: Array<{ folder?: string }>) => Promise.resolve(items[0]),
+			);
+			register(fakeClient([]), "", "hoi4");
+			const game = installed("Hearts of Iron IV");
+			for (const wrong of [
+				steam,
+				path.join(game, "common"),
+				installed("Stellaris"),
+				path.join(steam, "no such folder"),
+			]) {
+				state.showWarningMessage.mockReset();
+				state.showOpenDialog.mockResolvedValue([{ fsPath: wrong }]);
+
+				await handler("cwtools.selectBaseGame")();
+
+				const [[message]] = state.showWarningMessage.mock.calls as [[string]];
+				assert.ok(message.includes(`"${wrong}"`), message);
+			}
+			assert.deepStrictEqual(state.updateConfiguration.mock.calls, []);
 		});
 	});
 

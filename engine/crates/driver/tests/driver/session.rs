@@ -1,10 +1,10 @@
-use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use cwtools_driver::{Session, index_game_dir};
-use cwtools_file_manager::file_manager::FileError;
+use cwtools_driver::{Session, index_base_game};
+use cwtools_file_manager::file_manager::{FileError, LayerShadow};
 use cwtools_game::constants::Game;
-use cwtools_index::variable_defining_effects;
+use cwtools_index::BaseGameFiles;
+use cwtools_rules::rules_types::RuleSet;
 use cwtools_rules::ruleset_loader::load_ruleset_from_dir;
 use cwtools_string_table::string_table::StringTable;
 
@@ -13,62 +13,57 @@ use crate::common::{
     perf_rules, session_config, workspace_config, write_tree,
 };
 
-// ── index_game_dir ───────────────────────────────────────────────────────────
+// ── index_base_game ──────────────────────────────────────────────────────────
 
-fn total_instances(index: &cwtools_index::TypeIndex) -> usize {
-    index.map().values().map(|v| v.len()).sum()
+fn index(dir: &Path, ruleset: &RuleSet, table: &StringTable) -> Result<BaseGameFiles, FileError> {
+    index_base_game(dir, ruleset, table, None, &LayerShadow::default())
 }
 
 /// Indexing a fixture dir parses + collects type instances, and the instance
 /// count is stable across two runs (the merge order is deterministic).
 #[test]
-fn index_game_dir_is_populated_and_stable() {
+fn index_base_game_is_populated_and_stable() {
     let table = StringTable::new();
     let (ruleset, _errors) = load_ruleset_from_dir(
         &perf_rules(),
         &table,
         cwtools_file_manager::file_manager::ScanBudget::default(),
     );
-    let var_effects = variable_defining_effects(&ruleset);
 
-    let first = index_game_dir(&perf_mod(), &ruleset, &table, &var_effects).unwrap();
-    let second = index_game_dir(&perf_mod(), &ruleset, &table, &var_effects).unwrap();
+    let first = index(&perf_mod(), &ruleset, &table).unwrap();
+    let second = index(&perf_mod(), &ruleset, &table).unwrap();
 
-    let n1 = total_instances(&first);
+    let n1 = first.instance_count();
     assert!(n1 > 0, "expected the fixture to yield type instances");
     assert_eq!(
         n1,
-        total_instances(&second),
+        second.instance_count(),
         "instance count must be deterministic across runs"
     );
     // Events are the largest type in the fixture; the config defines `event`.
+    let per_type = first.visible(|_| false).per_type;
     assert!(
-        first.map().contains_key("event"),
+        per_type.contains_key("event"),
         "expected `event` instances, got types: {:?}",
-        first.map().keys().collect::<Vec<_>>()
+        per_type.keys().collect::<Vec<_>>()
     );
 }
 
 /// Missing rules degrade gracefully: an empty ruleset yields an empty index,
 /// not a panic.
 #[test]
-fn index_game_dir_empty_ruleset_yields_empty_index() {
-    let table = StringTable::new();
-    let ruleset = cwtools_rules::rules_types::RuleSet::new();
-    let index = index_game_dir(&perf_mod(), &ruleset, &table, &HashSet::new()).unwrap();
-    assert_eq!(total_instances(&index), 0);
+fn index_base_game_empty_ruleset_yields_empty_index() {
+    let base_game = index(&perf_mod(), &RuleSet::new(), &StringTable::new()).unwrap();
+    assert_eq!(base_game.instance_count(), 0);
 }
 
 #[test]
-fn index_game_dir_missing_root_returns_an_error() {
+fn index_base_game_missing_root_returns_an_error() {
     let tmp = tempfile::tempdir().unwrap();
     let missing = tmp.path().join("no_such_vanilla");
-    let table = StringTable::new();
-    let ruleset = cwtools_rules::rules_types::RuleSet::new();
-    let result = index_game_dir(&missing, &ruleset, &table, &HashSet::new());
 
     assert!(matches!(
-        result,
+        index(&missing, &RuleSet::new(), &StringTable::new()),
         Err(FileError::MissingRoot(path)) if path == missing
     ));
 }
@@ -607,7 +602,7 @@ fn primary_replace_path_hides_parent_resources_from_file_references() {
     let primary = tmp.path().join("mod");
     let parent = tmp.path().join("parent");
     let vanilla = tmp.path().join("vanilla");
-    std::fs::create_dir_all(&vanilla).unwrap();
+    std::fs::create_dir_all(vanilla.join("common")).unwrap();
 
     assert!(
         cwtools_driver::vanilla_replacement_shadow(&primary, &[]).hides("gfx/hidden.dds"),

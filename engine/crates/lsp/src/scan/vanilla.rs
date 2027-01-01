@@ -7,7 +7,10 @@ use std::sync::atomic::Ordering;
 
 use tower_lsp::lsp_types::*;
 
-use cwtools_file_manager::file_manager::FileError;
+use cwtools_driver::index_base_game;
+use cwtools_file_manager::file_manager::{FileError, LayerShadow};
+use cwtools_info::BaseGameFiles;
+use cwtools_info::vanilla_cache::{VanillaCacheAux, VanillaCacheData};
 use cwtools_localization::Lang;
 use cwtools_rules::rules_types::RuleSet;
 
@@ -17,21 +20,15 @@ use crate::{Backend, LocLocations, LocText};
 
 use super::loc::collect_loc_display;
 
-type VanillaIndexPayload = (
-    HashMap<String, Vec<(Arc<str>, cwtools_info::TypeInstance)>>,
-    cwtools_info::vanilla_cache::VanillaCacheAux,
-);
-type VanillaIndexResult = Result<VanillaIndexPayload, FileError>;
 /// Test override for the base-game index load (`vanilla_loader_override`).
 #[cfg(test)]
 pub(crate) type VanillaLoader = fn(
     &std::path::Path,
     &RuleSet,
     &cwtools_string_table::string_table::StringTable,
-    Option<&std::path::Path>,
-    &str,
-    Option<&cwtools_file_manager::file_manager::LayerShadow>,
-) -> VanillaIndexResult;
+    Option<(&std::path::Path, &str)>,
+    &LayerShadow,
+) -> Result<BaseGameFiles, FileError>;
 
 /// Test override for the merge's file-index walk (`file_index_builder_override`).
 #[cfg(test)]
@@ -44,55 +41,6 @@ pub(crate) type FileIndexBuilder = fn(
     Option<&cwtools_file_manager::file_manager::LayerShadow>,
 ) -> Result<cwtools_info::FileIndex, FileError>;
 
-pub(crate) fn index_vanilla_dir(
-    dir: &std::path::Path,
-    ruleset: &RuleSet,
-    table: &cwtools_string_table::string_table::StringTable,
-    parse_cache_dir: Option<&std::path::Path>,
-    game: &str,
-) -> VanillaIndexResult {
-    index_vanilla_dir_with_shadow(dir, ruleset, table, parse_cache_dir, game, None)
-}
-
-pub(super) fn index_vanilla_dir_with_shadow(
-    dir: &std::path::Path,
-    ruleset: &RuleSet,
-    table: &cwtools_string_table::string_table::StringTable,
-    parse_cache_dir: Option<&std::path::Path>,
-    game: &str,
-    replacement_shadow: Option<&cwtools_file_manager::file_manager::LayerShadow>,
-) -> VanillaIndexResult {
-    let var_effects = cwtools_info::variable_defining_effects(ruleset);
-    let index = match (parse_cache_dir, replacement_shadow) {
-        (Some(cache_dir), Some(shadow)) => {
-            cwtools_driver::index_game_dir_with_parse_cache_and_shadow(
-                dir,
-                ruleset,
-                table,
-                &var_effects,
-                cache_dir,
-                game,
-                shadow,
-            )
-        }
-        (None, Some(shadow)) => {
-            cwtools_driver::index_game_dir_with_shadow(dir, ruleset, table, &var_effects, shadow)
-        }
-        (Some(cache_dir), None) => cwtools_driver::index_game_dir_with_parse_cache(
-            dir,
-            ruleset,
-            table,
-            &var_effects,
-            cache_dir,
-            game,
-        ),
-        (None, None) => cwtools_driver::index_game_dir(dir, ruleset, table, &var_effects),
-    }?;
-    let aux = cwtools_driver::build_vanilla_cache_aux(dir, &index, replacement_shadow)?;
-    let per_type = index.into_map().into_iter().collect();
-    Ok((per_type, aux))
-}
-
 // The driver has its own budgeted auxiliary-discovery tests. This private loader
 // injects the same failure at the LSP acquisition boundary to test both callers.
 #[cfg(test)]
@@ -100,10 +48,9 @@ pub(crate) fn test_capped_vanilla_loader(
     dir: &std::path::Path,
     ruleset: &RuleSet,
     table: &cwtools_string_table::string_table::StringTable,
-    parse_cache_dir: Option<&std::path::Path>,
-    game: &str,
-    shadow: Option<&cwtools_file_manager::file_manager::LayerShadow>,
-) -> VanillaIndexResult {
+    parse_cache: Option<(&std::path::Path, &str)>,
+    shadow: &LayerShadow,
+) -> Result<BaseGameFiles, FileError> {
     use cwtools_file_manager::file_manager::{FileKind, FileManagerConfig, ScanBudget};
     let config = FileManagerConfig {
         include_dirs: vec![".".into()],
@@ -126,7 +73,7 @@ pub(crate) fn test_capped_vanilla_loader(
     {
         return Err(FileError::FileCountBudget(failure.path.clone()));
     }
-    index_vanilla_dir_with_shadow(dir, ruleset, table, parse_cache_dir, game, shadow)
+    index_base_game(dir, ruleset, table, parse_cache, shadow)
 }
 
 pub(crate) struct VanillaLoc {
@@ -135,19 +82,7 @@ pub(crate) struct VanillaLoc {
     pub(crate) locations: LocLocations,
 }
 
-pub(crate) type VanillaLocKey = (std::path::PathBuf, String, Option<Vec<Lang>>, Lang, bool);
-
-/// The fingerprint the editor keys its base-game cache by, for the install at `dir`.
-pub(crate) fn vanilla_fingerprint(
-    dir: &std::path::Path,
-    ruleset: &RuleSet,
-    shadow: Option<&cwtools_file_manager::file_manager::LayerShadow>,
-) -> String {
-    shadow.map_or_else(
-        || cwtools_info::vanilla_cache::combined_fingerprint(dir, ruleset),
-        |shadow| cwtools_driver::replacement_aware_vanilla_fingerprint(dir, ruleset, shadow),
-    )
-}
+pub(crate) type VanillaLocKey = (std::path::PathBuf, u64, Option<Vec<Lang>>, Lang, bool);
 
 impl VanillaLoc {
     pub(crate) fn build(
@@ -194,22 +129,42 @@ impl Backend {
         self.bump_info_revision();
     }
 
-    /// Stage the index and its auxiliary payload together so concurrent cache
-    /// loads cannot interleave their two halves (#283).
-    pub(crate) fn stage_vanilla_payload(
+    /// Keep what hides base-game files: the `replace_path`s, and `files`, the game paths of the
+    /// mod's and its parents' own files.
+    pub(super) fn note_replaced_files<'a>(
         &self,
-        data: cwtools_info::vanilla_cache::VanillaCacheData,
-    ) -> usize {
-        self.stage_vanilla_payload_transaction(data, None)
+        root: &std::path::Path,
+        parent_roots: &[std::path::PathBuf],
+        files: impl IntoIterator<Item = &'a str>,
+    ) {
+        let shadow = cwtools_driver::base_game_shadow(root, parent_roots, files);
+        self.state.vanilla_state.lock().shadow = Arc::new(shadow);
     }
 
+    #[cfg(test)]
+    pub(crate) fn stage_vanilla_payload(&self, data: VanillaCacheData) -> usize {
+        let shadow = Arc::clone(&self.state.vanilla_state.lock().shadow);
+        self.stage_vanilla_payload_transaction(data, None, &shadow)
+    }
+
+    /// Stage what the mod leaves of `base_game`. `rules_shape` is of the rules it was built
+    /// under, so a later scan can tell a reload made it stale.
+    fn stage_base_game(&self, base_game: BaseGameFiles, rules_shape: Option<&str>) -> usize {
+        let shadow = Arc::clone(&self.state.vanilla_state.lock().shadow);
+        let data = base_game.visible(|game_path| shadow.hides(game_path));
+        self.stage_vanilla_payload_transaction(data, rules_shape, &shadow)
+    }
+
+    /// Stage the index and its auxiliary payload together so concurrent cache
+    /// loads cannot interleave their two halves (#283).
     fn stage_vanilla_payload_transaction(
         &self,
-        data: cwtools_info::vanilla_cache::VanillaCacheData,
+        data: VanillaCacheData,
         rules_shape: Option<&str>,
+        shadow: &LayerShadow,
     ) -> usize {
-        let cwtools_info::vanilla_cache::VanillaCacheData { per_type, aux } = data;
-        let cwtools_info::vanilla_cache::VanillaCacheAux {
+        let VanillaCacheData { per_type, aux } = data;
+        let VanillaCacheAux {
             loc_keys,
             file_paths,
             var_names,
@@ -224,9 +179,7 @@ impl Backend {
         vanilla.publication_revision = vanilla.publication_revision.wrapping_add(1);
         *self.state.last_scan_fingerprint.lock() = None;
         vanilla.index = Some(per_type);
-        if !loc_keys.is_empty() {
-            vanilla.loc_keys = Some(loc_keys);
-        }
+        vanilla.loc_keys = Some(loc_keys);
         vanilla.file_paths = Some(Arc::new(file_paths));
         vanilla.var_names = Some(Arc::new(var_names));
         vanilla.scripted_loc_names = Some(Arc::new(scripted_loc_names));
@@ -234,25 +187,20 @@ impl Backend {
         #[cfg(test)]
         self.hold(crate::state::HoldPoint::VanillaStageAfterPayload);
         vanilla.rules_shape = rules_shape.map(str::to_owned);
+        vanilla.view = vanilla.view_under(shadow);
         self.merge_vanilla_dynamic_values(complex_enum_values, value_set_values);
         drop(vanilla);
         total
     }
 
-    /// Stage a payload built under `rules_shape`, so a later scan can tell a reload made it stale.
-    fn stage_vanilla_payload_under(
-        &self,
-        data: cwtools_info::vanilla_cache::VanillaCacheData,
-        rules_shape: &str,
-    ) -> usize {
-        self.stage_vanilla_payload_transaction(data, Some(rules_shape))
-    }
-
-    /// Whether the held base-game data exists and was not built under another ruleset shape.
+    /// Whether the held base-game data exists, was not built under another ruleset shape, and
+    /// lacks just the files that the mod replaces now.
     fn base_game_is_current(&self, ruleset: Option<&RuleSet>) -> bool {
         let built_shape = {
             let vanilla = self.state.vanilla_state.lock();
-            if vanilla.index.is_none() && !self.state.vanilla_merged.load(Ordering::SeqCst) {
+            if vanilla.index.is_none() && !self.state.vanilla_merged.load(Ordering::SeqCst)
+                || vanilla.view != vanilla.view_under(&vanilla.shadow)
+            {
                 return false;
             }
             vanilla.rules_shape.clone()
@@ -425,11 +373,9 @@ impl Backend {
         // The result is only used if the revisions below still match; the staged
         // index stays in `vanilla_state` until then, so a lost race loses nothing.
         let resolved = sources.map(|sources| {
-            resolve_vanilla_sources(
-                &sources,
-                vanilla_dir.as_deref(),
-                replacement_shadow.as_ref(),
-            )
+            let root = vanilla_dir.as_deref();
+            let root = root.and_then(|root| std::fs::canonicalize(root).ok());
+            resolve_source_uris(&sources.iter().collect(), root.as_deref())
         });
         #[cfg(test)]
         self.hold(crate::state::HoldPoint::VanillaMergeIo);
@@ -466,28 +412,20 @@ impl Backend {
             && file_paths.is_some()
             && file_index.is_some()
             && !self.state.vanilla_merged.load(Ordering::SeqCst);
-        if let (Some(per_type), Some((uri_cache, filtered))) = (per_type, resolved) {
+        if let (Some(per_type), Some(uri_cache)) = (per_type, resolved) {
             // Convert raw source paths to `file://` URIs, as workspace files are keyed, so goto
             // lands in the real base-game file; paths outside the install root are dropped. The
             // old "<vanilla-cache>" sentinel silently fell back to the open document (#62).
-            // A source missing from `uri_cache` is hidden by a `replace_path`.
             let mut converted: HashMap<String, Vec<(Arc<str>, cwtools_info::TypeInstance)>> =
                 HashMap::with_capacity(per_type.len());
             for (type_name, instances) in per_type {
                 let mut out = Vec::with_capacity(instances.len());
-                let mut any_visible = false;
                 for (path, inst) in instances {
-                    let Some(uri) = uri_cache.get(&path) else {
-                        continue;
-                    };
-                    any_visible = true;
-                    if let Some(uri) = uri {
+                    if let Some(Some(uri)) = uri_cache.get(&path) {
                         out.push((Arc::clone(uri), inst));
                     }
                 }
-                if !filtered || any_visible {
-                    converted.insert(type_name, out);
-                }
+                converted.insert(type_name, out);
             }
             let uris: HashSet<Arc<str>> = uri_cache.into_values().flatten().collect();
             let old = std::mem::replace(&mut vanilla.merged_uris, uris);
@@ -541,35 +479,80 @@ impl Backend {
         Ok(revision)
     }
 
+    /// Stage the base game, unless what is held still fits. Nothing gets staged without a base
+    /// game, or without rules to read it by.
     pub(crate) async fn ensure_vanilla_index(
         &self,
         progress: Option<&CommandProgress>,
         force_rebuild: bool,
         quiet: bool,
     ) -> Result<(), FileError> {
+        loop {
+            let configured = self.state.config.read().vanilla_dir.is_some();
+            let loaded = self
+                .load_vanilla_index(progress, force_rebuild, quiet)
+                .await;
+            let Err(FileError::MissingRoot(dir) | FileError::NoGameFiles(dir)) = loaded else {
+                return loaded;
+            };
+            // Without this folder, one that is found on its own can still do.
+            self.reject_vanilla_dir(&dir, configured).await;
+            if !configured {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Go on as if `dir`, which does not hold the game, were not set.
+    async fn reject_vanilla_dir(&self, dir: &std::path::Path, configured: bool) {
+        let setting = {
+            let mut config = self.state.config.write();
+            config.vanilla_dir = None;
+            config.refresh_roots();
+            format!("cwtools.cache.{}", config.language)
+        };
+        let message = cwtools_i18n::format(
+            cwtools_i18n::Key::NoticeWrongBaseGameFolder,
+            &[&dir.display().to_string(), &setting],
+        );
+        if configured {
+            self.client
+                .show_message(MessageType::WARNING, message.clone())
+                .await;
+        }
+        self.client.log_message(MessageType::WARNING, message).await;
+    }
+
+    async fn load_vanilla_index(
+        &self,
+        progress: Option<&CommandProgress>,
+        force_rebuild: bool,
+        quiet: bool,
+    ) -> Result<(), FileError> {
         let ruleset_opt = self.state.rules.read().ruleset.clone();
-        if !force_rebuild && self.base_game_is_current(ruleset_opt.as_deref()) {
-            return Ok(());
+        if !force_rebuild {
+            if self.base_game_is_current(ruleset_opt.as_deref()) {
+                return Ok(());
+            }
+            if self.stage_supplied_vanilla_cache().await {
+                return Ok(());
+            }
         }
         let (explicit_dir, game, replacement_shadow) = {
             let cfg = self.state.config.read();
             (
                 cfg.vanilla_dir.clone(),
                 cfg.language.clone(),
-                cfg.workspace_roots.first().map(|primary| {
-                    cwtools_driver::vanilla_replacement_shadow(primary, &cfg.parent_roots)
-                }),
+                cfg.replacement_shadow(),
             )
         };
-        let has_vanilla_replacements = replacement_shadow
-            .as_ref()
-            .is_some_and(cwtools_file_manager::file_manager::LayerShadow::has_replace_paths);
         let was_explicit = explicit_dir.is_some();
-        let dir = explicit_dir.or_else(|| discover_vanilla_dir(&game));
-        let dir = match dir {
-            Some(d) if d.is_dir() => d,
-            _ => return Ok(()),
+        let Some(dir) = explicit_dir.or_else(|| discover_vanilla_dir(&game)) else {
+            return Ok(());
         };
+        if !dir.is_dir() {
+            return Err(FileError::MissingRoot(dir));
+        }
         if !was_explicit {
             let mut cfg = self.state.config.write();
             cfg.vanilla_dir = Some(dir.clone());
@@ -590,7 +573,11 @@ impl Backend {
         };
 
         let rules_shape = cwtools_info::vanilla_cache::ruleset_shape_hash(&ruleset);
-        let fingerprint = vanilla_fingerprint(&dir, &ruleset, replacement_shadow.as_ref());
+        let fingerprint = cwtools_driver::replacement_aware_vanilla_fingerprint(
+            &dir,
+            &ruleset,
+            &replacement_shadow,
+        );
         let cache_path = self.vanilla_cache_path(&game, &fingerprint);
 
         if !force_rebuild
@@ -610,10 +597,10 @@ impl Backend {
             && cp.exists()
         {
             match cwtools_info::vanilla_cache::load(cp) {
-                Ok((cache_game, cache_fp, data))
+                Ok((cache_game, cache_fp, base_game))
                     if cache_game == game && cache_fp == fingerprint =>
                 {
-                    let total = self.stage_vanilla_payload_under(data, &rules_shape);
+                    let total = self.stage_base_game(base_game, Some(&rules_shape));
                     self.client
                         .log_message(
                             MessageType::INFO,
@@ -675,49 +662,23 @@ impl Backend {
         let table = self.state.string_table.clone();
         let index_dir = dir.clone();
         let cache_game = game.clone();
-        let shadow = replacement_shadow.clone();
+        #[cfg(not(test))]
+        let index = index_base_game;
         #[cfg(test)]
-        let loader = *self.state.vanilla_loader_override.lock();
+        let index = (*self.state.vanilla_loader_override.lock()).unwrap_or(index_base_game);
         let join_result = tokio::task::spawn_blocking(move || {
-            let shadow = if has_vanilla_replacements {
-                shadow.as_ref()
-            } else {
-                None
-            };
-            #[cfg(test)]
-            if let Some(loader) = loader {
-                return loader(
-                    &index_dir,
-                    &ruleset,
-                    &table,
-                    parse_cache_dir.as_deref(),
-                    &cache_game,
-                    shadow,
-                );
-            }
-            if let Some(shadow) = shadow {
-                index_vanilla_dir_with_shadow(
-                    &index_dir,
-                    &ruleset,
-                    &table,
-                    parse_cache_dir.as_deref(),
-                    &cache_game,
-                    Some(shadow),
-                )
-            } else {
-                index_vanilla_dir(
-                    &index_dir,
-                    &ruleset,
-                    &table,
-                    parse_cache_dir.as_deref(),
-                    &cache_game,
-                )
-            }
+            let parse_cache = parse_cache_dir.as_deref().map(|dir| (dir, &*cache_game));
+            index(
+                &index_dir,
+                &ruleset,
+                &table,
+                parse_cache,
+                &replacement_shadow,
+            )
         })
         .await;
-        let (per_type, aux) = match join_result {
-            Ok(Ok(result)) => result,
-            Ok(Err(error)) => return Err(error),
+        let base_game = match join_result {
+            Ok(result) => result?,
             Err(error) => {
                 tracing::error!("spawn_blocking vanilla index failed: {}", error);
                 return Err(FileError::Io(std::io::Error::other(format!(
@@ -727,13 +688,7 @@ impl Backend {
         };
 
         if let Some(cp) = &cache_path {
-            match cwtools_info::vanilla_cache::save_per_type(
-                &per_type,
-                &game,
-                &fingerprint,
-                cp,
-                aux.clone(),
-            ) {
+            match cwtools_info::vanilla_cache::save(&base_game, &game, &fingerprint, cp) {
                 Ok(n) => {
                     self.client
                         .log_message(
@@ -758,10 +713,7 @@ impl Backend {
             }
         }
 
-        let total = self.stage_vanilla_payload_under(
-            cwtools_info::vanilla_cache::VanillaCacheData { per_type, aux },
-            &rules_shape,
-        );
+        let total = self.stage_base_game(base_game, Some(&rules_shape));
         self.client
             .log_message(
                 MessageType::INFO,
@@ -769,6 +721,33 @@ impl Backend {
             )
             .await;
         Ok(())
+    }
+
+    /// Stage the cache file that the client names in `vanillaCache`. The rules it was made with
+    /// are not known, so a rules reload keeps it.
+    async fn stage_supplied_vanilla_cache(&self) -> bool {
+        let Some(path) = self.state.config.read().vanilla_cache.clone() else {
+            return false;
+        };
+        let (kind, message) = match cwtools_info::vanilla_cache::load(&path) {
+            Ok((game, _, base_game)) => (
+                MessageType::INFO,
+                format!(
+                    "Loaded {} base-game instances from vanilla cache {} (game {game})",
+                    self.stage_base_game(base_game, None),
+                    path.display(),
+                ),
+            ),
+            Err(error) => {
+                self.state.config.write().vanilla_cache = None;
+                (
+                    MessageType::WARNING,
+                    format!("Could not load vanilla cache {}: {error}", path.display()),
+                )
+            }
+        };
+        self.client.log_message(kind, message).await;
+        kind == MessageType::INFO
     }
 
     pub(crate) fn vanilla_cache_path(
@@ -796,61 +775,6 @@ fn distinct_sources(
 ) -> Vec<Arc<str>> {
     let distinct: HashSet<&Arc<str>> = index.values().flatten().map(|(path, _)| path).collect();
     distinct.into_iter().map(Arc::clone).collect()
-}
-
-/// The URI of each source the staged index names, or `None` outside the install
-/// root. A source a `replace_path` hides has no entry. The flag is set when that
-/// filter applied, so a type left with no visible instance is dropped. All the
-/// filesystem work of a merge is here, so it runs before the publication locks.
-fn resolve_vanilla_sources(
-    sources: &[Arc<str>],
-    vanilla_dir: Option<&std::path::Path>,
-    shadow: Option<&cwtools_file_manager::file_manager::LayerShadow>,
-) -> (HashMap<Arc<str>, Option<Arc<str>>>, bool) {
-    let hiding = vanilla_dir
-        .zip(shadow)
-        .filter(|(_, shadow)| shadow.has_replace_paths());
-    let visible = match hiding {
-        Some((root, shadow)) => visible_sources(sources, root, shadow),
-        None => sources.to_vec(),
-    };
-    let root = vanilla_dir.and_then(|root| std::fs::canonicalize(root).ok());
-    let distinct: HashSet<&Arc<str>> = visible.iter().collect();
-    (
-        resolve_source_uris(&distinct, root.as_deref()),
-        hiding.is_some(),
-    )
-}
-
-/// The sources `replace_path` leaves visible. This runs `filter_vanilla_index`
-/// over one probe instance per source, so the checks stay the driver's own.
-fn visible_sources(
-    sources: &[Arc<str>],
-    root: &std::path::Path,
-    shadow: &cwtools_file_manager::file_manager::LayerShadow,
-) -> Vec<Arc<str>> {
-    let probe = cwtools_info::TypeInstance {
-        name: String::new(),
-        location: cwtools_info::SourceLocation {
-            line: 0,
-            col: 0,
-            end: (0, 0),
-        },
-        primary_loc_key: None,
-        required_loc_keys: Vec::new(),
-    };
-    let probes = HashMap::from([(
-        String::new(),
-        sources
-            .iter()
-            .map(|source| (Arc::clone(source), probe.clone()))
-            .collect(),
-    )]);
-    cwtools_driver::filter_vanilla_index(probes, root, shadow)
-        .into_values()
-        .flatten()
-        .map(|(source, _)| source)
-        .collect()
 }
 
 /// A merge that lost a race with a newer stage, settings change or merge. The

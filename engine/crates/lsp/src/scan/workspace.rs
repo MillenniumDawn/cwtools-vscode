@@ -739,6 +739,12 @@ impl Backend {
                 (None, None)
             }
         };
+        tokio::task::block_in_place(|| {
+            let scripts = primary_files.iter().chain(&parent_files);
+            let scripts = scripts.map(|file| file.logical_path.as_str());
+            let loc_files = loc.iter().flat_map(LocDiscovery::game_paths);
+            self.note_replaced_files(&root_path, &parent_roots, scripts.chain(loc_files));
+        });
         let files_to_validate: Vec<std::path::PathBuf> =
             primary_files.into_iter().map(|f| f.path).collect();
         let primary_len = files_to_validate.len();
@@ -1178,7 +1184,7 @@ impl Backend {
         let discovered_uris: HashSet<String> =
             scan_files.iter().map(|file| file.uri.clone()).collect();
         // A walk that skipped files cannot say which indexed files are gone, so nothing is pruned.
-        let removed_uris: Vec<String> = if scan_files.is_empty() || scripts_incomplete {
+        let removed_uris: Vec<String> = if scripts_incomplete {
             Vec::new()
         } else {
             let mut info = self.state.info_service.write();

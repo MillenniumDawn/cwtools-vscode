@@ -18,7 +18,8 @@ Source: `extension/package/package.json` `contributes.commands`.
 - `cwtools.selectBaseGame` (`Select base game installation`)
   - Lists the active game's Steam installs from every library in
     `libraryfolders.vdf`, or browses for a folder, and saves the choice to
-    `cwtools.cache.<game>`. The usual reload prompt applies it.
+    `cwtools.cache.<game>`. The usual reload prompt applies it. A folder that is
+    not the game's own gets a warning and is not saved.
 
 - `clearAllCaches` (`Clear all caches and reindex`)
   - Clears internal caches and triggers a full reindex.
@@ -174,6 +175,10 @@ Source: `extension/package/package.json` `contributes.configuration`.
 
 - `cwtools.cache.stellaris` (string)
   - Path to vanilla Stellaris install.
+
+  A folder without the game's `common` folder in it gets a warning. The server
+  then goes on with an install that it finds through Steam, or without the base
+  game.
 
 - `cwtools.parentMods` (array of strings)
   - Default: `[]`

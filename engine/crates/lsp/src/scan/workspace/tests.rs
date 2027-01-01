@@ -273,6 +273,7 @@ async fn failed_rebuild_after_vanilla_merge_fences_scan_success() {
     let vanilla = tempfile::tempdir().unwrap();
     let resources = vanilla.path().join("gfx");
     std::fs::create_dir_all(&resources).unwrap();
+    std::fs::create_dir_all(vanilla.path().join("common")).unwrap();
     for name in ["one.dds", "two.dds"] {
         std::fs::write(resources.join(name), b"").unwrap();
     }

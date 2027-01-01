@@ -22,7 +22,7 @@ pub(crate) use loc::ParentLocKey;
 pub(crate) use loc::{collect_loc_display, collect_loc_display_with};
 #[cfg(test)]
 pub(crate) use vanilla::{FileIndexBuilder, VanillaLoader, test_capped_vanilla_loader};
-pub(crate) use vanilla::{VanillaLoc, VanillaLocKey, vanilla_fingerprint};
+pub(crate) use vanilla::{VanillaLoc, VanillaLocKey};
 pub use vanilla::{resolve_source_uris, source_uri};
 
 #[derive(Debug, Clone, Default)]
@@ -650,11 +650,13 @@ pub(crate) fn watched_stat_sig(path: &std::path::Path) -> Option<(u64, u128)> {
 
 #[cfg(test)]
 mod tests {
-    use super::vanilla::index_vanilla_dir;
     use super::*;
     use crate::paths::discover_vanilla_dir;
     use crate::state::{HoldGate, HoldPoint};
     use crate::testing::test_backend;
+    use cwtools_driver::index_base_game;
+    use cwtools_file_manager::file_manager::{FileError, LayerShadow};
+    use cwtools_info::vanilla_cache::VanillaCacheData;
     use cwtools_rules::rules_types::{PathOptions, RuleSet, TypeDefinition};
     use cwtools_string_table::string_table::StringTable;
 
@@ -1366,6 +1368,18 @@ mod tests {
         path.join("vanilla")
     }
 
+    fn index_vanilla_dir(
+        root: &std::path::Path,
+        rs: &RuleSet,
+        parse_cache: Option<&std::path::Path>,
+    ) -> VanillaCacheData {
+        let parse_cache = parse_cache.map(|dir| (dir, "hoi4"));
+        let shadow = LayerShadow::default();
+        index_base_game(root, rs, &StringTable::new(), parse_cache, &shadow)
+            .unwrap()
+            .visible(|_| false)
+    }
+
     #[test]
     fn test_index_vanilla_dir_collects_instances() {
         let rs = ruleset_with_type("foo", "common/foos", None);
@@ -1375,9 +1389,7 @@ mod tests {
         std::fs::create_dir_all(&foos).unwrap();
         std::fs::write(foos.join("a.txt"), "foo_one = { }\nfoo_two = { }\n").unwrap();
 
-        let table = StringTable::new();
-        let (per_type, _aux) = index_vanilla_dir(&root, &rs, &table, None, "hoi4").unwrap();
-
+        let per_type = index_vanilla_dir(&root, &rs, None).per_type;
         let names: Vec<&str> = per_type
             .get("foo")
             .map(|v| v.iter().map(|(_, i)| i.name.as_str()).collect())
@@ -1394,9 +1406,8 @@ mod tests {
         std::fs::create_dir_all(&foos).unwrap();
         std::fs::write(foos.join("a.txt"), "foo_one = { }\n").unwrap();
         let cache = tempfile::tempdir().unwrap();
-        let table = StringTable::new();
 
-        let (first, _) = index_vanilla_dir(&root, &rs, &table, Some(cache.path()), "hoi4").unwrap();
+        let first = index_vanilla_dir(&root, &rs, Some(cache.path())).per_type;
         assert!(first.get("foo").is_some_and(|entries| !entries.is_empty()));
 
         let namespace = std::fs::read_dir(cache.path().join("parse-cache"))
@@ -1412,8 +1423,7 @@ mod tests {
                 .any(|entry| entry.path().extension().is_some_and(|ext| ext == "cwb"))
         );
 
-        let (second, _) =
-            index_vanilla_dir(&root, &rs, &table, Some(cache.path()), "hoi4").unwrap();
+        let second = index_vanilla_dir(&root, &rs, Some(cache.path())).per_type;
         assert!(second.get("foo").is_some_and(|entries| !entries.is_empty()));
     }
 
@@ -1430,9 +1440,7 @@ mod tests {
         )
         .unwrap();
 
-        let table = StringTable::new();
-        let (per_type, _aux) = index_vanilla_dir(&root, &rs, &table, None, "hoi4").unwrap();
-
+        let per_type = index_vanilla_dir(&root, &rs, None).per_type;
         let names: Vec<&str> = per_type
             .get("foo")
             .map(|v| v.iter().map(|(_, i)| i.name.as_str()).collect())
@@ -1455,19 +1463,15 @@ mod tests {
     }
 
     #[test]
-    fn test_index_vanilla_dir_no_matching_path_is_empty() {
+    fn test_index_vanilla_dir_without_the_game_is_refused() {
         let rs = ruleset_with_type("foo", "common/foos", None);
 
         let root = vanilla_root();
         std::fs::create_dir_all(root.join("other")).unwrap();
 
-        let table = StringTable::new();
-        let (per_type, _aux) = index_vanilla_dir(&root, &rs, &table, None, "hoi4").unwrap();
-        assert!(
-            per_type.is_empty(),
-            "no matching path should yield an empty index, got: {:?}",
-            per_type
-        );
+        let shadow = LayerShadow::default();
+        let indexed = index_base_game(&root, &rs, &StringTable::new(), None, &shadow);
+        assert!(matches!(indexed, Err(FileError::NoGameFiles(dir)) if dir == root));
     }
 
     #[test]
@@ -1480,9 +1484,7 @@ mod tests {
         std::fs::write(foos.join("good.txt"), "foo_one = { }\n").unwrap();
         std::fs::write(foos.join("bad.txt"), "}\n").unwrap();
 
-        let table = StringTable::new();
-        let (per_type, _aux) = index_vanilla_dir(&root, &rs, &table, None, "hoi4").unwrap();
-
+        let per_type = index_vanilla_dir(&root, &rs, None).per_type;
         let entries = per_type.get("foo").cloned().unwrap_or_default();
         let names: Vec<&str> = entries.iter().map(|(_, i)| i.name.as_str()).collect();
         assert!(
@@ -1508,8 +1510,7 @@ mod tests {
         std::fs::create_dir_all(&foos).unwrap();
         std::fs::write(foos.join("a.txt"), "foo_one = { }\n").unwrap();
 
-        let table = StringTable::new();
-        let (_per_type, aux) = index_vanilla_dir(&root, &rs, &table, None, "hoi4").unwrap();
+        let aux = index_vanilla_dir(&root, &rs, None).aux;
         let logical = aux
             .file_paths
             .iter()
@@ -1575,9 +1576,7 @@ mod tests {
         std::fs::write(foos.join("a.txt"), "foo_one = { }\n").unwrap();
         std::fs::write(sibling.join("b.txt"), "foo_two = { }\n").unwrap();
 
-        let table = StringTable::new();
-        let (per_type, _aux) = index_vanilla_dir(&root, &rs, &table, None, "hoi4").unwrap();
-
+        let per_type = index_vanilla_dir(&root, &rs, None).per_type;
         let names: Vec<&str> = per_type
             .get("foo")
             .map(|v| v.iter().map(|(_, i)| i.name.as_str()).collect())

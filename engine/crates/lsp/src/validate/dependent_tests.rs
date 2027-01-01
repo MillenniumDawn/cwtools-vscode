@@ -123,39 +123,6 @@ async fn renaming_out_of_a_type_path_publishes_missing_references() {
     drain.abort();
 }
 
-/// Run `step` to its end and return the diagnostics `uri` shows then.
-async fn shown_after(
-    socket: &mut tower_lsp::ClientSocket,
-    uri: &str,
-    step: impl Future<Output = ()>,
-) -> Vec<Diagnostic> {
-    let mut shown = None;
-    let mut keep = |message: tower_lsp::jsonrpc::Request| {
-        if message.method() == "textDocument/publishDiagnostics" {
-            let params: PublishDiagnosticsParams =
-                serde_json::from_value(message.params().cloned().unwrap()).unwrap();
-            if params.uri.as_str() == uri {
-                shown = Some(params.diagnostics);
-            }
-        }
-    };
-    tokio::pin!(step);
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        loop {
-            tokio::select! {
-                () = &mut step => break,
-                message = socket.next() => keep(message.unwrap()),
-            }
-        }
-    })
-    .await
-    .expect("the step must finish");
-    while let Some(Some(message)) = socket.next().now_or_never() {
-        keep(message);
-    }
-    shown.expect("the step must publish diagnostics")
-}
-
 /// As after a `git pull`: a file that is not open starts to define a name that an open file uses.
 /// The open file must then show what an edit of it would show.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

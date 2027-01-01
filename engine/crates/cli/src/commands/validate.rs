@@ -428,12 +428,11 @@ fn analyze(job: &Job, first_run: bool) -> Analysis {
                             cache_game, game
                         );
                     }
-                    let total: usize = data.per_type.values().map(|v| v.len()).sum();
                     note(format!(
                         "  Loaded {} base-game instances, {} loc languages, {} files from cache {} (fp: {})",
-                        total,
-                        data.aux.loc_keys.len(),
-                        data.aux.file_paths.len(),
+                        data.instance_count(),
+                        data.loc_language_count(),
+                        data.file_paths.len(),
                         cache_path.display(),
                         cached_fp,
                     ));

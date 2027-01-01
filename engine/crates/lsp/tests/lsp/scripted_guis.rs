@@ -309,7 +309,8 @@ fn the_window_of_the_mod_replaces_the_one_of_the_base_game() {
         containerWindowType = { name = "main_window" gridBoxType = { name = "old" } }
         containerWindowType = { name = "game_window" gridBoxType = { name = "new" } }
     }"#;
-    let builder = feature_builder(RULES, FILES, json!({})).vanilla_file(WINDOWS, base_game);
+    let builder = feature_builder(RULES, FILES, json!({}));
+    let builder = builder.vanilla_file("interface/game_windows.gui", base_game);
     let server = feature_start(builder, FILES, &[]);
     let mut session = Session { server, opened: 0 };
     let mut offers =

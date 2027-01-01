@@ -1,4 +1,5 @@
-use crate::common::{cwtools, fix_mod, fixtures_dir, write_tree};
+use crate::common::{cached_names, cwtools, fix_mod, fixtures_dir, write_tree};
+use cwtools_info::{BaseGameFiles, vanilla_cache};
 use predicates::prelude::*;
 
 const THING_RULES: &str = r#"
@@ -127,12 +128,11 @@ fn test_validate_warns_and_skips_unfilterable_explicit_vanilla_cache_without_van
     let cache = tmp.path().join("vanilla.cwv");
     let vanilla = tmp.path().join("vanilla");
     std::fs::create_dir_all(&vanilla).unwrap();
-    cwtools_info::vanilla_cache::save_per_type(
-        &std::collections::HashMap::new(),
+    vanilla_cache::save(
+        &BaseGameFiles::default(),
         "hoi4",
         "test-fingerprint",
         &cache,
-        Default::default(),
     )
     .unwrap();
 
@@ -192,7 +192,7 @@ fn test_validate_warns_and_rebuilds_replace_path_cache_with_vanilla() {
         .assert()
         .success()
         .stdout(predicate::str::contains("Wrote 2 base-game instances"));
-    let (_, cache_fp, cache_data) = cwtools_info::vanilla_cache::load(&cache).unwrap();
+    let (cache_fp, cache_data) = cached_names(&cache);
     assert!(
         cache_data.per_type["thing"]
             .iter()
@@ -234,7 +234,7 @@ fn test_validate_warns_and_rebuilds_replace_path_cache_with_vanilla() {
 
     // The rebuilt file carries the filtered view under the replacement-aware
     // fingerprint: not an unfiltered index labelled as one.
-    let (_, rebuilt_fp, rebuilt) = cwtools_info::vanilla_cache::load(&cache).unwrap();
+    let (rebuilt_fp, rebuilt) = cached_names(&cache);
     assert!(
         rebuilt_fp.contains("|rp:"),
         "the rebuilt cache is replacement-scoped"
@@ -294,6 +294,7 @@ fn test_validate_first_run_cannot_resolve_loc_key_hidden_by_replace_path() {
             "vanilla/localisation/kept_l_english.yml",
             "l_english:\n kept_key:0 \"Kept\"\n",
         ),
+        ("vanilla/common/things/x.txt", "vanilla_thing = { }\n"),
     ]);
     let mod_dir = tmp.path().join("mod");
     let rules_dir = tmp.path().join("rules");
@@ -315,7 +316,7 @@ fn test_validate_first_run_cannot_resolve_loc_key_hidden_by_replace_path() {
         ])
         .assert()
         .success();
-    let (_, cache_fp, cache_data) = cwtools_info::vanilla_cache::load(&cache).unwrap();
+    let (cache_fp, cache_data) = cached_names(&cache);
     assert!(
         cache_data
             .aux
@@ -351,7 +352,7 @@ fn test_validate_first_run_cannot_resolve_loc_key_hidden_by_replace_path() {
 
     // The same first run rewrites the explicit file as the filtered view:
     // the hidden key leaves the auxiliary loc index too.
-    let (_, rebuilt_fp, rebuilt) = cwtools_info::vanilla_cache::load(&cache).unwrap();
+    let (rebuilt_fp, rebuilt) = cached_names(&cache);
     assert!(rebuilt_fp.contains("|rp:"));
     assert!(
         !rebuilt
@@ -457,15 +458,8 @@ fn test_validate_warns_when_vanilla_cache_has_unknown_game_identifier() {
     let vanilla = fixtures_dir().join("discover").join("mod_a");
     let rules_dir = fixtures_dir().join("rules");
     let cache = tmp.path().join("unknown.cwv");
-    let empty_index = std::collections::HashMap::new();
-    cwtools_info::vanilla_cache::save_per_type(
-        &empty_index,
-        "not_a_real_game",
-        "test-fingerprint",
-        &cache,
-        Default::default(),
-    )
-    .unwrap();
+    let game = "not_a_real_game";
+    vanilla_cache::save(&BaseGameFiles::default(), game, "test-fingerprint", &cache).unwrap();
 
     cwtools()
         .args([
@@ -619,4 +613,46 @@ fn cache_vanilla_refuses_a_missing_mod_directory() {
         .assert()
         .code(3);
     assert!(!tmp.path().join("base.cwv").exists());
+}
+
+/// #2052: any folder made a cache, and a check without the names of the base game looks like a
+/// mod full of errors.
+#[test]
+fn a_folder_without_the_game_is_refused() {
+    let tmp = write_tree(&[
+        ("rules/things.cwt", THING_RULES),
+        ("mod/common/things/m.txt", "my_thing = { }\n"),
+        ("vanilla/common/things/x.txt", "vanilla_thing = { }\n"),
+        ("empty/readme.txt", ""),
+    ]);
+    for (folder, ok) in [
+        ("vanilla", true),
+        ("empty", false),
+        ("vanilla/common", false),
+    ] {
+        let mut cache = cwtools();
+        cache
+            .current_dir(tmp.path())
+            .args(["cache-vanilla", "--game", "hoi4", "--vanilla", folder])
+            .args(["--rules", "rules", "-o", "base.cwv"]);
+        let mut validate = cwtools();
+        validate
+            .current_dir(tmp.path())
+            .args(["validate", "--game", "hoi4", "--directory", "mod"])
+            .args(["--rules", "rules", "--vanilla", folder]);
+        for mut command in [cache, validate] {
+            let run = command.assert().code(if ok { 0 } else { 3 });
+            let refused = predicate::str::contains("no base game files in");
+            assert_eq!(
+                refused.eval(&String::from_utf8_lossy(&run.get_output().stderr)),
+                !ok,
+                "{folder}"
+            );
+        }
+        let output = tmp.path().join("base.cwv");
+        assert_eq!(output.exists(), ok, "{folder}");
+        if ok {
+            std::fs::remove_file(output).unwrap();
+        }
+    }
 }

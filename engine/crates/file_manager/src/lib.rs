@@ -1,7 +1,7 @@
 mod dlc;
 pub mod file_manager;
 
-pub use dlc::{dlc_archives, dlc_folders, split_packed_path};
+pub use dlc::{dlc_archives, dlc_folders, name_in_pack, split_packed_path};
 pub use file_manager::{
     DirectoryType, DiscoveredPath, DiscoveryFailure, DiscoveryReport, FileEncoding, FileError,
     FileKind, FileManager, FileManagerConfig, ModDescriptor, ParsedFile, ResolvedMod,
