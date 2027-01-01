@@ -8,11 +8,14 @@ body,
 	display: flex;
 	flex: 1; /* no need anymore to deal with height/width */
 	flex-direction: column;
+	min-height: 0;
 }
 
 .viewport {
 	display: flex;
 	flex: 1;
+	flex-direction: column;
+	min-height: 0;
 }
 /* Wrapping element */
 /* Set some basic padding to keep content from hitting the edges */
@@ -34,6 +37,7 @@ text {
 	margin: 0.25em;
 	position: relative;
 	flex: 1;
+	min-width: 0;
 }
 #graph-notice:not([hidden]) {
 	padding: 0.5em 0.75em;
@@ -50,6 +54,9 @@ text {
 #graph-node-details {
 	max-height: 8rem;
 	overflow-y: auto;
+}
+#graph-node-details p {
+	margin: 0.25em 0;
 }
 .graph-accessible label,
 .graph-accessible select,
@@ -74,6 +81,7 @@ text {
 	flex: 1;
 	flex-direction: row;
 	display: flex;
+	min-height: 0;
 }
 .cwtools-text-center {
 	text-align: center;

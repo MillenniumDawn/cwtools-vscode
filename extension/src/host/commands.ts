@@ -7,6 +7,7 @@ import {
 	getGraphData,
 	type GraphData,
 	type GraphPanelState,
+	type GraphStart,
 } from "../common/graphTypes";
 import { serverCommand, type ServerCommandName } from "../common/serverCommandContract";
 import {
@@ -27,6 +28,7 @@ import { showServerBlockedDialog } from "./serverBlockedDialog";
 import { GAMES } from "./games";
 import { findVanillaInstallations } from "./baseGame";
 import { ignoreDiagnosticCode } from "./ignoreDiagnostic";
+import type { InitialScanOutcome } from "./serverNotifications";
 import { applyCodeAction } from "./codeActionEdit";
 // Type-only: the commands reach the graph panel through `import()`, never a
 // static import. `registerCommands` still loads it on every activation (for
@@ -231,6 +233,7 @@ export function registerCommands(
 	tracker: EditorTracker,
 	serverExe: string | undefined,
 	activeGame: string,
+	initialScanDone: () => Promise<InitialScanOutcome>,
 	workspaceFolder?: vscode.WorkspaceFolder,
 ): void {
 	context.subscriptions.push(
@@ -362,8 +365,8 @@ export function registerCommands(
 		}),
 	);
 	let currentGraphDepth = 3;
-	let currentGraphRoot: string | undefined;
-	let currentGraphEntityType: string | undefined;
+	// The server graph in the panel, for drawing it at another depth.
+	let currentGraph: GraphStart | undefined;
 	// Show graph, JSON imports and reload restoration share this generation.
 	// Imports commit on file selection, before reading; cancelled dialogs leave
 	// pending work eligible to finish. Only the latest committed request may
@@ -374,10 +377,12 @@ export function registerCommands(
 	const reportNoGraph = (): void => {
 		window.showInformationMessage(l10n.t("CWTools: no graph for this file."));
 	};
-	const showGraph = async function (
-		rootInstance?: string,
-		rootEntityType?: string,
-	) {
+	const activeFile = (): GraphStart | undefined => {
+		const entityType = tracker.getLatestType();
+		const file = window.activeTextEditor?.document.uri.toString();
+		return entityType && file ? { entityType, file } : undefined;
+	};
+	const showGraph = async function (start: GraphStart | undefined) {
 		if (!requireRunningServer(client)) {
 			return;
 		}
@@ -389,20 +394,17 @@ export function registerCommands(
 			);
 			return;
 		}
-		const entityType = rootEntityType ?? tracker.getLatestType();
-		if (!entityType) {
+		if (!start) {
 			reportNoGraph();
 			return;
 		}
 		const depth = currentGraphDepth;
-		currentGraphRoot = rootInstance;
-		currentGraphEntityType = rootInstance ? entityType : undefined;
 		const requestId = ++latestGraphRequest;
 		let loaded: [GraphPanelModule, GraphData];
 		try {
 			loaded = await Promise.all([
 				import("./graphPanel"),
-				getGraphData(entityType, depth, currentGraphRoot),
+				getGraphData(start, depth),
 			]);
 		} catch (err) {
 			if (requestId !== latestGraphRequest) {
@@ -424,17 +426,21 @@ export function registerCommands(
 			return;
 		}
 		const [gp, graphData] = loaded;
+		if (graphData.length === 0) {
+			reportNoGraph();
+			return;
+		}
+		currentGraph = start;
 		gp.GraphPanel.create(context.extensionPath);
 		gp.GraphPanel.currentPanel!.initialiseGraph(graphData, wheelSensitivity(), {
 			source: "server",
-			entityType,
+			start,
 			depth,
-			...(currentGraphRoot ? { rootInstance: currentGraphRoot } : {}),
 		});
 	};
 	context.subscriptions.push(
 		commands.registerCommand("cwtools.showGraph", async () => {
-			await showGraph();
+			await showGraph(activeFile());
 		}),
 	);
 	context.subscriptions.push(
@@ -477,7 +483,7 @@ export function registerCommands(
 				reportNoGraph();
 				return;
 			}
-			await showGraph(root, rootType);
+			await showGraph({ entityType: rootType, rootInstance: root });
 		}),
 	);
 	context.subscriptions.push(
@@ -509,7 +515,7 @@ export function registerCommands(
 			const depth = parseGraphDepth(res);
 			if (depth !== undefined) {
 				currentGraphDepth = depth;
-				await showGraph(currentGraphRoot, currentGraphEntityType);
+				await showGraph(currentGraph ?? activeFile());
 			}
 		}),
 	);
@@ -528,8 +534,7 @@ export function registerCommands(
 			if (requestId !== latestGraphRequest) {
 				return;
 			}
-			currentGraphRoot = undefined;
-			currentGraphEntityType = undefined;
+			currentGraph = undefined;
 			gp.GraphPanel.create(context.extensionPath);
 			gp.GraphPanel.currentPanel!.initialiseGraph(data, wheelSensitivity(), {
 				source: "json",
@@ -551,33 +556,7 @@ export function registerCommands(
 								context.extensionPath,
 								webviewPanel,
 							);
-							let requestId = persisted?.source === "json"
-								? latestGraphRequest
-								: ++latestGraphRequest;
-							if (persisted?.source === "server" && persisted.entityType) {
-								if (!serverProvidesGraphData(client)) {
-									window.showWarningMessage(
-										l10n.t(
-											"CWTools: this language server doesn't provide graph data, so the graph can't be restored.",
-										),
-									);
-									return;
-								}
-								const depth = persisted.depth ?? currentGraphDepth;
-								const data = await getGraphData(persisted.entityType, depth, persisted.rootInstance);
-								if (requestId !== latestGraphRequest) {
-									return;
-								}
-								currentGraphDepth = depth;
-								currentGraphRoot = persisted.rootInstance;
-								currentGraphEntityType = currentGraphRoot ? persisted.entityType : undefined;
-								panel.initialiseGraph(data, wheelSensitivity(), {
-									source: "server",
-									entityType: persisted.entityType,
-									depth,
-									...(currentGraphRoot ? { rootInstance: currentGraphRoot } : {}),
-								});
-							} else if (persisted?.source === "json") {
+							if (persisted?.source === "json") {
 								const uri = await window.showOpenDialog({
 									filters: { Json: ["json"] },
 								});
@@ -590,14 +569,13 @@ export function registerCommands(
 									return;
 								}
 								// Restoration uses the same file-selection commitment point.
-								requestId = ++latestGraphRequest;
+								const requestId = ++latestGraphRequest;
 								const bytes = await vscode.workspace.fs.readFile(uri[0]);
 								const data = new TextDecoder("utf-8").decode(bytes);
 								if (requestId !== latestGraphRequest) {
 									return;
 								}
-								currentGraphRoot = undefined;
-								currentGraphEntityType = undefined;
+								currentGraph = undefined;
 								// Render in place: create() would reveal the revived panel in
 								// the active editor's column. Use it only once the panel is gone.
 								if (gp.GraphPanel.currentPanel !== panel) {
@@ -607,30 +585,43 @@ export function registerCommands(
 									source: "json",
 									fileName: path.basename(uri[0].fsPath),
 								});
-							} else if (serverProvidesGraphData(client)) {
-								// No persisted state (e.g. a reload before the first render):
-								// fall back to the last active entity type.
-								const entityType = tracker.getLatestType();
-								if (!entityType) {
-									reportNoGraph();
-									return;
-								}
-								const data = await getGraphData(entityType, currentGraphDepth);
-								if (requestId !== latestGraphRequest) {
-									return;
-								}
-								panel.initialiseGraph(data, wheelSensitivity(), {
-									source: "server",
-									entityType,
-									depth: currentGraphDepth,
-								});
-							} else {
-								window.showInformationMessage(
+								return;
+							}
+							const requestId = ++latestGraphRequest;
+							const superseded = () =>
+								requestId !== latestGraphRequest ||
+								gp.GraphPanel.currentPanel !== panel;
+							// VS Code revives the panel while the server still starts.
+							const scan = await initialScanDone();
+							if (scan.kind !== "ready" || superseded()) {
+								return;
+							}
+							if (!serverProvidesGraphData(client)) {
+								window.showWarningMessage(
 									l10n.t(
-										"CWTools: graph data isn't persisted across reloads. Run 'CWTools: Show graph' to rebuild the graph.",
+										"CWTools: this language server doesn't provide graph data, so the graph can't be restored.",
 									),
 								);
+								return;
 							}
+							// A reload before the first render leaves no state.
+							const start = persisted?.start ?? activeFile();
+							if (!start) {
+								reportNoGraph();
+								return;
+							}
+							const depth = persisted?.depth ?? currentGraphDepth;
+							const data = await getGraphData(start, depth);
+							if (superseded()) {
+								return;
+							}
+							currentGraphDepth = depth;
+							currentGraph = start;
+							panel.initialiseGraph(data, wheelSensitivity(), {
+								source: "server",
+								start,
+								depth,
+							});
 						} catch (err) {
 							logError("graph panel restore failed", err);
 						}

@@ -55,6 +55,11 @@ const vscodeBg = () =>
 const SHADOW_NODE_LIMIT = 300;
 const SHADOW_MIN_ZOOM = 0.4;
 const SHADOW_BLUR = 25;
+// Pixels per layout unit of an exported image. A node is 30 units wide.
+const IMAGE_SCALE = 2;
+// Half of what a canvas can hold in Chromium. A larger one stays empty.
+const IMAGE_MAX_PIXELS = 2 ** 27;
+const IMAGE_MAX_SIDE = 32_767;
 const GRAPH_LAYOUT_TIMEOUT_MS = 60_000;
 const HOVER_CLEAR_DELAY_MS = 100;
 
@@ -947,6 +952,23 @@ function reportLayoutError(error: unknown) {
 	});
 }
 
+// The part of Cytoscape's canvas renderer that an export needs.
+interface CanvasRenderer {
+	getCachedZSortedEles(): ArrayLike<cytoscape.SingularElementReturnValue>;
+	drawElements(
+		ctx: OffscreenCanvasRenderingContext2D,
+		elements: ArrayLike<cytoscape.SingularElementReturnValue>,
+	): void;
+}
+
+function imageScale(width: number, height: number): number {
+	return Math.min(
+		IMAGE_SCALE,
+		IMAGE_MAX_SIDE / Math.max(width, height),
+		Math.sqrt(IMAGE_MAX_PIXELS / (width * height)),
+	);
+}
+
 function reportImageExportError(error: unknown) {
 	const detail = error instanceof Error ? error.message : String(error);
 	vscode.postMessage({
@@ -955,42 +977,31 @@ function reportImageExportError(error: unknown) {
 	});
 }
 
-export async function exportImage(pixelRatio: number) {
+export async function exportImage() {
 	const cy = _cy;
 	if (!cy) {
 		reportUnavailableExport("an image");
 		return;
 	}
 
-	// Cytoscape's full PNG exporter renders every element at device scale. Its
-	// public renderTo() uses the current viewport, which can omit off-screen
-	// elements. Take the same unencoded canvas that the pinned renderer uses.
-	const graph = (cy as cytoscape.Core & {
-		renderer(): { bufferCanvasImage(options: { full: true; scale: number }): HTMLCanvasElement };
-	}).renderer().bufferCanvasImage({ full: true, scale: pixelRatio });
-	const bb = cy.elements().boundingBox({});
-	const width = Math.trunc(Math.ceil(bb.w) * pixelRatio);
-	const height = Math.trunc(Math.ceil(bb.h) * pixelRatio);
-	const canvas = new OffscreenCanvas(
-		Math.max(graph.width, width),
-		Math.max(graph.height, height),
-	);
+	// The shadows of the outer nodes reach past the box.
+	const box = cy.elements().boundingBox({});
+	const width = box.w + 2 * SHADOW_BLUR;
+	const height = box.h + 2 * SHADOW_BLUR;
+	const scale = imageScale(width, height);
+	const canvas = new OffscreenCanvas(Math.ceil(width * scale), Math.ceil(height * scale));
 	const ctx = canvas.getContext("2d");
 	if (!ctx) throw new Error("couldn't create an export canvas context");
+	ctx.scale(scale, scale);
+	ctx.translate(SHADOW_BLUR - box.x1, SHADOW_BLUR - box.y1);
 
-	// Keep the overlay's logical size and transparent background, even on a
-	// high-DPI or zoomed-out display where the two layers have different sizes.
+	// What Cytoscape's own full PNG export draws. Its public renderTo() uses the
+	// current viewport, which can omit off-screen elements, and png() encodes.
+	const renderer = (cy as cytoscape.Core & { renderer(): CanvasRenderer }).renderer();
 	ctx.save();
-	ctx.beginPath();
-	ctx.rect(0, 0, width, height);
-	ctx.clip();
-	ctx.scale(pixelRatio, pixelRatio);
-	ctx.translate(-bb.x1, -bb.y1);
-	drawExtra(cy.nodes(), ctx, 1 / pixelRatio);
+	renderer.drawElements(ctx, renderer.getCachedZSortedEles());
 	ctx.restore();
-
-	ctx.globalCompositeOperation = "destination-over";
-	ctx.drawImage(graph, 0, 0);
+	drawExtra(cy.nodes(), ctx, scale);
 	const image = await blobToDataURL(await canvas.convertToBlob({ type: "image/png" }));
 	vscode.postMessage({
 		command: "saveImage",
@@ -1113,7 +1124,7 @@ window.addEventListener("message", (event) => {
 			break;
 		}
 		case "exportImage":
-			void exportImage(1).catch(reportImageExportError);
+			void exportImage().catch(reportImageExportError);
 			break;
 		case "exportJson":
 			exportJson();

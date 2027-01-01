@@ -344,6 +344,49 @@ fn test_get_graph_data_optional_root_returns_only_reachable_subset() {
     );
 }
 
+/// The names in the graph of a file, those that it defines with a star.
+fn file_graph(server: &mut TestServer, rel: &str) -> Vec<String> {
+    let uri = client_spelling(&server.uri(rel)).replace("national_focus", "%6eational_focus");
+    let response = server.call(
+        "workspace/executeCommand",
+        json!({ "command": "getGraphData", "arguments": ["focus", 1, null, uri] }),
+    );
+    let Some(nodes) = response["result"].as_array() else {
+        panic!("no graph for {rel}: {response}");
+    };
+    let names = nodes.iter().map(|node| {
+        let mark = if node["isPrimary"] == true { "*" } else { "" };
+        format!("{}{mark}", node["id"].as_str().unwrap())
+    });
+    names.collect()
+}
+
+#[test]
+fn test_get_graph_data_starts_from_a_file() {
+    const MORE: &str = "common/national_focus/more.txt";
+    const EMPTY: &str = "common/national_focus/empty.txt";
+    let more = |used: &str| format!("focus = {{ id = FOCUS_D relative_position_id = {used} }}\n");
+    let mut builder = storm_builder()
+        .rules_file("r.cwt", GRAPH_RULES)
+        .file(MORE, more("FOCUS_C"))
+        .file(EMPTY, "# nothing\n");
+    for (rel, content) in GRAPH_FILES {
+        builder = builder.file(rel, *content);
+    }
+    let mut server = storm_start(builder);
+
+    assert_eq!(
+        file_graph(&mut server, "common/national_focus/tree.txt"),
+        ["FOCUS_A*", "FOCUS_B*", "FOCUS_C*", "my_decision", "FOCUS_D"]
+    );
+    assert_eq!(file_graph(&mut server, MORE), ["FOCUS_D*", "FOCUS_C"]);
+    assert_eq!(file_graph(&mut server, EMPTY), [""; 0]);
+
+    server.open_and_wait(MORE, &more("FOCUS_A"));
+    assert_eq!(file_graph(&mut server, MORE), ["FOCUS_D*", "FOCUS_A"]);
+    server.stop();
+}
+
 #[test]
 fn test_get_graph_data_rejects_bad_requests() {
     let mut builder = storm_builder().rules_file("r.cwt", GRAPH_RULES);
@@ -353,7 +396,7 @@ fn test_get_graph_data_rejects_bad_requests() {
     let mut server = storm_start(builder);
 
     // (arguments, a phrase the error message must name)
-    let cases: [(Value, &str); 9] = [
+    let cases: [(Value, &str); 10] = [
         (json!([]), "entity type"),
         (json!([42, 3]), "entity type"),
         (json!(["focus"]), "missing depth"),
@@ -363,6 +406,7 @@ fn test_get_graph_data_rejects_bad_requests() {
         (json!(["focus", 3, "NO_SUCH_FOCUS"]), "no instance named"),
         (json!(["focus", 3, ""]), "non-empty string"),
         (json!(["focus", 3, 42]), "non-empty string"),
+        (json!(["focus", 3, null, 42]), "must be a URI"),
     ];
     for (arguments, phrase) in &cases {
         let resp = server.call(

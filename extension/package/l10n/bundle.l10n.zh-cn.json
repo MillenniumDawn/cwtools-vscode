@@ -38,7 +38,6 @@
   "Please enter a whole number of at least 1": "请输入不小于 1 的整数",
   "CWTools: this language server doesn't provide graph data, so the graph can't be restored.": "CWTools：此语言服务器不提供图数据，因此无法恢复图。",
   "CWTools: graph data from a JSON export isn't persisted across reloads. Run 'CWTools: Recreate graph from json' to rebuild it.": "CWTools：来自 JSON 导出的图数据不会在重新加载后保留。请运行“CWTools: 从 JSON 重新创建图”重新生成。",
-  "CWTools: graph data isn't persisted across reloads. Run 'CWTools: Show graph' to rebuild the graph.": "CWTools：图数据不会在重新加载后保留。请运行“CWTools: 显示图”重新生成。",
   "CWTools: Export profiling log": "CWTools：导出性能分析日志",
   "CWTools: could not fetch profiling log: {0}": "CWTools：无法获取性能分析日志：{0}",
   "CWTools: profiling log is empty. Turn on 'cwtools.profiling', reload the window, reproduce the slowdown, then export.": "CWTools：性能分析日志为空。请开启“cwtools.profiling”，重新加载窗口，复现卡顿后再导出。",

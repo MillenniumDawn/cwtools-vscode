@@ -15,6 +15,13 @@
 * Navigation and workspace edits share document snapshot preparation. (#2029)
 * Rename, "Find all references" and the reference counts catch a name that stands as a key or inside a longer name: `set_technology = { my_tech = 1 }`, the units of a division template, `communism_drift`, `party_popularity@communism`, and other spellings such as `has_government = Communism`. A rename used to leave those places behind. Where names would be left without a definition, such as the copies that `duplicate_archetypes` makes, the rename stops and says why. (#2046)
 
+#### Graph
+
+* **Show graph** starts from the open file. It follows links in both directions up to the chosen depth, even when two events fire each other. It used to draw the first 500 things of the same kind in the whole mod, and the open file was usually not among them. **Set graph depth** redraws that graph. It used to say that there is no graph for the file. (#2072)
+* An open graph comes back after a window reload. The panel used to stay empty, with a message that the language server has no graph data. (#2061)
+* **Save graph as image** makes an image twice as large, with a margin, so that small graphs can be read. A very large graph is scaled down until it fits. It used to fail with "The size of the OffscreenCanvas is zero". (#2062)
+* The graph has the whole width of its panel, below the notice and the node list. Opening a node puts the cursor on its definition. (#2073)
+
 ### 4.2.3
 
 * The Hearts of Iron IV rules update on their own. The extension looks for new rules at each start and downloads them, instead of waiting until someone moves a pinned version. Without a connection it keeps the ones it has. The Stellaris and Europa Universalis IV rules stay on a reviewed version.

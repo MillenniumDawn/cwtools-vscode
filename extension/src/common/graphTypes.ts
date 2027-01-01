@@ -81,6 +81,13 @@ export function graphTruncationNotice(data: GraphData): string | undefined {
 		: undefined;
 }
 
+/** Where a graph from the server starts. */
+export type GraphStart =
+	/** The definition of one name. */
+	| { entityType: string; rootInstance: string }
+	/** Every definition in a file, given as its URI and first type. */
+	| { entityType: string; file: string };
+
 /**
  * State the graph webview persists across window reloads via setState.
  * Only the request parameters are kept: the graph data itself is re-requested
@@ -91,12 +98,10 @@ export interface GraphPanelState {
 	source: "server" | "json";
 	/** Name of the JSON export selected by the user, when applicable. */
 	fileName?: string;
-	/** Entity type the graph was requested for. */
-	entityType?: string;
+	/** Where a server graph starts. */
+	start?: GraphStart;
 	/** Connection depth the graph was requested at. */
 	depth?: number;
-	/** Root instance for a cursor-rooted server graph. */
-	rootInstance?: string;
 }
 
 /** How one webview layout run ended. */
@@ -119,20 +124,19 @@ export interface GraphLayoutTiming {
 
 /**
  * Wrapper function for getGraphData command
- * @param entityType The type of entity to get graph data for
+ * @param start Where the graph starts
  * @param depth The depth of connections to include
  * @returns Promise with the graph data
  */
 export async function getGraphData(
-	entityType: string,
+	start: GraphStart,
 	depth: number,
-	rootInstance?: string,
 ): Promise<GraphData> {
 	const result = await commands.executeCommand<unknown[]>(
 		serverCommand("getGraphData"),
-		entityType,
+		start.entityType,
 		depth,
-		...(rootInstance === undefined ? [] : [rootInstance]),
+		...("file" in start ? [null, start.file] : [start.rootInstance]),
 	);
 	return result as GraphData;
 }

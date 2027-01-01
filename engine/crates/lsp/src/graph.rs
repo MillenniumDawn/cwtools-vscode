@@ -151,6 +151,8 @@ trait GraphSource {
     fn instances_named(&self, type_name: &str, name: &str) -> Vec<GraphEntity>;
     fn use_sites(&self, type_name: &str, name: &str, limit: usize) -> GraphUseSites;
     fn instances_in_file(&self, file_uri: &str) -> Vec<GraphEntity>;
+    /// The names that a file uses: type, name and place.
+    fn names_used_in_file(&self, file_uri: &str) -> Vec<(String, String, SourceLocation)>;
 }
 
 #[derive(Debug, Clone, Default)]
@@ -163,6 +165,8 @@ pub(crate) struct GraphUseSites {
 pub(crate) struct GraphRequest {
     pub(crate) entity_type: String,
     pub(crate) root_instance: Option<String>,
+    /// Start from the definitions in this file, whatever their type.
+    pub(crate) file: Option<String>,
     pub(crate) depth: u32,
     pub(crate) related_types: Vec<String>,
     pub(crate) max_nodes: usize,
@@ -188,14 +192,18 @@ impl GraphBuild {
         self.omitted > 0 || self.omitted_use_sites > 0 || self.edge_cap_reached
     }
 
-    pub(crate) fn add_truncation_notice(&mut self, entity_type: &str) {
+    pub(crate) fn add_truncation_notice(&mut self, req: &GraphRequest) {
         if !self.truncated() {
             return;
         }
         let mut values = Vec::new();
         if self.omitted > 0 {
+            let seeds = match &req.file {
+                Some(_) => "definition(s) in the file".to_string(),
+                None => format!("{} instance(s) matched", req.entity_type),
+            };
             values.push(format!(
-                "showing {} of {} nodes (cap {}); {} {entity_type} instance(s) matched",
+                "showing {} of {} nodes (cap {}); {} {seeds}",
                 self.nodes.len(),
                 self.nodes.len() + self.omitted,
                 self.cap,
@@ -226,7 +234,7 @@ impl GraphBuild {
 
 enum Slot {
     New(usize),
-    Existing,
+    Existing(usize),
     Full,
 }
 
@@ -312,8 +320,8 @@ impl GraphBuilder {
 
     fn push(&mut self, entity: GraphEntity, req: &GraphRequest, limit: usize) -> Slot {
         let key = entity.name.to_ascii_lowercase();
-        if self.by_id.contains_key(&key) {
-            return Slot::Existing;
+        if let Some(&idx) = self.by_id.get(&key) {
+            return Slot::Existing(idx);
         }
         if self.nodes.len() >= limit {
             self.dropped.insert(key);
@@ -326,6 +334,10 @@ impl GraphBuilder {
     /// has checked is not already a node and fits the node budget.
     fn insert(&mut self, key: String, entity: GraphEntity, req: &GraphRequest) -> usize {
         let idx = self.nodes.len();
+        let is_primary = match &req.file {
+            Some(file) => entity.file_uri == *file,
+            None => entity.type_name.eq_ignore_ascii_case(&req.entity_type),
+        };
         self.by_id.insert(key, idx);
         self.nodes.push(GraphNode {
             id: entity.name.clone(),
@@ -343,7 +355,7 @@ impl GraphBuilder {
                     &req.workspace_prefix,
                 )],
             }],
-            is_primary: entity.type_name.eq_ignore_ascii_case(&req.entity_type),
+            is_primary,
             entity_type: entity.type_name.clone(),
             entity_type_display_name: Some(humanize_type_name(&entity.type_name)),
             abbreviation: Some(abbreviate_type_name(&entity.type_name)),
@@ -459,35 +471,47 @@ impl OwnerIndex {
 
 fn build_graph<S: GraphSource + ?Sized>(src: &S, req: &GraphRequest) -> GraphBuild {
     let mut builder = GraphBuilder::new(req.max_edges);
-    let mut queue: VecDeque<(usize, u32)> = VecDeque::new();
     let mut seed_total = 0;
     let mut omitted_use_sites = 0;
-    let seed_budget = req.max_nodes.div_ceil(2).max(1);
 
-    let mut seed_types = vec![req.entity_type.clone()];
-    if req.root_instance.is_none() {
-        seed_types.extend(
-            req.related_types
-                .iter()
-                .filter(|t| !t.eq_ignore_ascii_case(&req.entity_type))
-                .cloned(),
-        );
-    }
-
-    for type_name in &seed_types {
-        let (total, instances) = if let Some(root) = &req.root_instance {
-            let seed = rooted_seed(src, type_name, root);
-            (usize::from(seed.is_some()), seed.into_iter().collect())
-        } else {
-            src.unrooted_seeds(type_name, &mut builder, seed_budget)
-        };
-        seed_total += total;
-        for entity in instances {
-            if let Slot::New(idx) = builder.push(entity, req, seed_budget) {
-                queue.push_back((idx, 0));
+    if let Some(file) = &req.file {
+        let mut seeds = src.instances_in_file(file);
+        seeds.sort_by(seed_order);
+        seed_total = seeds.len();
+        for entity in seeds {
+            builder.push(entity, req, req.max_nodes);
+        }
+    } else {
+        let seed_budget = req.max_nodes.div_ceil(2).max(1);
+        let mut seed_types = vec![req.entity_type.clone()];
+        if req.root_instance.is_none() {
+            seed_types.extend(
+                req.related_types
+                    .iter()
+                    .filter(|t| !t.eq_ignore_ascii_case(&req.entity_type))
+                    .cloned(),
+            );
+        }
+        for type_name in &seed_types {
+            let (total, instances) = if let Some(root) = &req.root_instance {
+                let seed = rooted_seed(src, type_name, root);
+                (usize::from(seed.is_some()), seed.into_iter().collect())
+            } else {
+                src.unrooted_seeds(type_name, &mut builder, seed_budget)
+            };
+            seed_total += total;
+            for entity in instances {
+                builder.push(entity, req, seed_budget);
             }
         }
     }
+    let seeds = builder.nodes.len();
+    if req.file.is_some() {
+        add_used(src, req, &mut builder);
+    }
+    // A dependency can also be a caller. Walk its users only when reached as a caller.
+    let mut outgoing_only: HashSet<_> = (seeds..builder.nodes.len()).collect();
+    let mut queue: VecDeque<_> = (0..seeds).map(|idx| (idx, 0)).collect();
 
     let mut file_cache: HashMap<String, OwnerIndex> = HashMap::new();
     'walk: while let Some((idx, level)) = queue.pop_front() {
@@ -507,15 +531,18 @@ fn build_graph<S: GraphSource + ?Sized>(src: &S, req: &GraphRequest) -> GraphBui
             let Some(owner) = owners.innermost_owner(site) else {
                 continue;
             };
-            if !type_allowed(req, &owner.type_name) {
-                continue;
-            }
             // Borrowed from the file's owner index until it becomes a new node.
             let key = owner.name.to_ascii_lowercase();
             if let Some(&owner_idx) = builder.by_id.get(&key) {
                 if builder.add_edge(owner_idx, idx) == EdgeResult::Full {
                     break 'walk;
                 }
+                if outgoing_only.remove(&owner_idx) {
+                    queue.push_back((owner_idx, level + 1));
+                }
+                continue;
+            }
+            if !type_allowed(req, &owner.type_name) {
                 continue;
             }
             if !builder.has_edge_capacity() {
@@ -544,6 +571,56 @@ fn build_graph<S: GraphSource + ?Sized>(src: &S, req: &GraphRequest) -> GraphBui
         use_site_cap: req.max_use_sites_per_node,
         edge_cap_reached: builder.edge_cap_reached,
         edge_cap: req.max_edges,
+    }
+}
+
+/// Add what the definitions of the file use, and what those use in turn. The walk goes from a
+/// name to its users and finds none of these. Only the types that the file defines count, or
+/// the events of a file would bring in every picture and idea.
+fn add_used<S: GraphSource + ?Sized>(src: &S, req: &GraphRequest, builder: &mut GraphBuilder) {
+    let types: HashSet<String> = builder
+        .entities
+        .iter()
+        .map(|seed| &seed.type_name)
+        .chain(&req.related_types)
+        .cloned()
+        .collect();
+    // By file, what each definition in it uses.
+    let mut files: HashMap<String, HashMap<String, Vec<(String, String)>>> = HashMap::new();
+    let mut level = 0..0;
+    for _ in 0..req.depth {
+        level = level.end..builder.nodes.len();
+        if level.is_empty() {
+            return;
+        }
+        for user in level.clone() {
+            let GraphEntity { name, file_uri, .. } = &builder.entities[user];
+            let used_by = files.entry(file_uri.clone()).or_insert_with(|| {
+                let owners = OwnerIndex::new(src.instances_in_file(file_uri));
+                let mut used_by: HashMap<String, Vec<(String, String)>> = HashMap::new();
+                for (type_name, name, site) in src.names_used_in_file(file_uri) {
+                    if types.contains(&type_name)
+                        && let Some(owner) = owners.innermost_owner(site)
+                    {
+                        let used = used_by.entry(owner.name.to_ascii_lowercase()).or_default();
+                        used.push((type_name, name));
+                    }
+                }
+                used_by
+            });
+            let used = used_by.get(&name.to_ascii_lowercase());
+            for (type_name, name) in used.into_iter().flatten() {
+                let Some(entity) = rooted_seed(src, type_name, name) else {
+                    continue;
+                };
+                if let Slot::New(idx) | Slot::Existing(idx) =
+                    builder.push(entity, req, req.max_nodes)
+                    && builder.add_edge(user, idx) == EdgeResult::Full
+                {
+                    return;
+                }
+            }
+        }
     }
 }
 
@@ -675,9 +752,8 @@ impl GraphSource for BackendGraphSource<'_> {
     fn instances_named(&self, type_name: &str, name: &str) -> Vec<GraphEntity> {
         let info = self.backend.state.info_service.read();
         info.type_index
-            .instances(type_name)
-            .iter()
-            .filter(|(_, inst)| inst.name.eq_ignore_ascii_case(name))
+            .instances_named(type_name, name)
+            .into_iter()
             .map(|(file_uri, inst)| GraphEntity {
                 type_name: type_name.to_string(),
                 name: inst.name.clone(),
@@ -719,6 +795,14 @@ impl GraphSource for BackendGraphSource<'_> {
             })
             .collect()
     }
+
+    fn names_used_in_file(&self, file_uri: &str) -> Vec<(String, String, SourceLocation)> {
+        let info = self.backend.state.info_service.read();
+        info.file_reference_sites(file_uri)
+            .into_iter()
+            .map(|used| (used.type_name, used.name, used.site.key))
+            .collect()
+    }
 }
 
 /// Flat, use-site-free source of one type, for `benches/` to time seeding alone.
@@ -758,6 +842,7 @@ impl BenchGraph {
         let req = GraphRequest {
             entity_type: self.type_name.clone(),
             root_instance: root.map(str::to_string),
+            file: None,
             depth: 1,
             related_types: Vec::new(),
             max_nodes: MAX_GRAPH_NODES,
@@ -816,6 +901,10 @@ impl GraphSource for BenchGraph {
             .filter(|entity| entity.file_uri == file_uri)
             .cloned()
             .collect()
+    }
+
+    fn names_used_in_file(&self, _file_uri: &str) -> Vec<(String, String, SourceLocation)> {
+        Vec::new()
     }
 }
 
@@ -1002,7 +1091,7 @@ impl Backend {
             )));
         }
         let root_instance = match arguments.get(2) {
-            None => None,
+            None | Some(Value::Null) => None,
             Some(value) => Some(
                 value
                     .as_str()
@@ -1014,6 +1103,14 @@ impl Backend {
                             "getGraphData: root instance must be a non-empty string",
                         )
                     })?,
+            ),
+        };
+        let file = match arguments.get(3) {
+            None => None,
+            Some(uri) => Some(
+                uri.as_str()
+                    .map(crate::paths::canonical_uri)
+                    .ok_or_else(|| Error::invalid_params("getGraphData: file must be a URI"))?,
             ),
         };
 
@@ -1064,6 +1161,7 @@ impl Backend {
         let req = GraphRequest {
             entity_type,
             root_instance,
+            file,
             depth: u32::try_from(depth).unwrap_or(u32::MAX),
             related_types: rule.map_or_else(Vec::new, |t| t.graph_related_types.clone()),
             max_nodes: MAX_GRAPH_NODES,
@@ -1101,7 +1199,8 @@ impl Backend {
             self.fill_display_names(&mut build.nodes, &ruleset, &info.type_index);
         }
 
-        if build.nodes.is_empty() {
+        // A file may define nothing, which is no mistake in the request.
+        if build.nodes.is_empty() && req.file.is_none() {
             if let Some(root) = &req.root_instance {
                 return Err(Error::invalid_params(format!(
                     "getGraphData: no instance named '{root}' of entity type '{}' in the workspace",
@@ -1114,7 +1213,7 @@ impl Backend {
             )));
         }
 
-        build.add_truncation_notice(&req.entity_type);
+        build.add_truncation_notice(&req);
         if build.truncated() {
             self.client
                 .log_message(

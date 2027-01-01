@@ -166,7 +166,7 @@ takes effect immediately.
 
 ### Graph view
 
-The graph view draws entity references as a node graph you can pan, zoom, and click through to the source. **cwtools: Show graph** loads graph data from the bundled server, **Set graph depth** controls how many reference hops are included, and **cwtools: Recreate graph from json** opens a saved export. The live commands appear only when the running server advertises graph support.
+The graph view draws entity references as a node graph you can pan, zoom, and click through to the source. **cwtools: Show graph** starts from the definitions in the open file, **Show graph from here** from the one under the cursor, **Set graph depth** controls how many reference hops are included, and **cwtools: Recreate graph from json** opens a saved export. The live commands appear only when the running server advertises graph support.
 
 ### Reporting a slow session
 

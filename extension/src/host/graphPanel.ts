@@ -210,9 +210,9 @@ export class GraphPanel {
 					// Clamped so a defensive 0 can't go negative.
 					const line = Math.max(0, message.line - 1);
 					const column = Math.max(0, message.column - 1);
-					const range = new vscode.Range(line, column, line, column);
-					const texteditor = await vscode.window.showTextDocument(uri);
-					texteditor.revealRange(range, vscode.TextEditorRevealType.AtTop);
+					const selection = new vscode.Range(line, column, line, column);
+					const texteditor = await vscode.window.showTextDocument(uri, { selection });
+					texteditor.revealRange(selection, vscode.TextEditorRevealType.AtTop);
 					return;
 				}
 				case "saveImage": {

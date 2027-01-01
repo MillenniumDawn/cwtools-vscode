@@ -89,12 +89,21 @@ impl GraphSource for FakeSource {
             .cloned()
             .collect()
     }
+
+    fn names_used_in_file(&self, file_uri: &str) -> Vec<(String, String, SourceLocation)> {
+        let names = self.sites.iter().flat_map(|((type_name, name), sites)| {
+            let here = sites.iter().filter(|(file, _)| file == file_uri);
+            here.map(|(_, site)| (type_name.clone(), name.clone(), *site))
+        });
+        names.collect()
+    }
 }
 
 fn request(entity_type: &str, depth: u32) -> GraphRequest {
     GraphRequest {
         entity_type: entity_type.to_string(),
         root_instance: None,
+        file: None,
         depth,
         related_types: Vec::new(),
         max_nodes: MAX_GRAPH_NODES,
@@ -216,6 +225,149 @@ fn test_rooted_graph_seeds_one_instance_and_uses_the_full_walk_budget() {
     assert!(capped.truncated());
 }
 
+/// Events that fire each other: `one` in a.txt, `two` in b.txt, `three` in c.txt. `other` in
+/// d.txt fires `three` too, and `one` has a picture.
+fn event_chain() -> FakeSource {
+    let mut src = FakeSource::with_entities(vec![
+        entity("event", "one", "file:///a.txt", loc(1, 0, 10, 1)),
+        entity("event", "two", "file:///b.txt", loc(1, 0, 10, 1)),
+        entity("event", "three", "file:///c.txt", loc(1, 0, 10, 1)),
+        entity("event", "other", "file:///d.txt", loc(1, 0, 10, 1)),
+        entity("sprite", "picture", "file:///p.gfx", loc(1, 0, 10, 1)),
+    ]);
+    src.add_site("event", "two", "file:///a.txt", loc(5, 4, 5, 9));
+    src.add_site("event", "three", "file:///b.txt", loc(5, 4, 5, 9));
+    src.add_site("event", "three", "file:///d.txt", loc(5, 4, 5, 9));
+    src.add_site("sprite", "picture", "file:///a.txt", loc(2, 4, 2, 9));
+    src
+}
+
+fn of_file(file: &str, depth: u32) -> GraphRequest {
+    GraphRequest {
+        file: Some(file.to_string()),
+        ..request("event", depth)
+    }
+}
+
+/// The names in the graph, those of the file with a star.
+fn names(build: &GraphBuild) -> Vec<String> {
+    let mut names: Vec<String> = build
+        .nodes
+        .iter()
+        .map(|node| format!("{}{}", node.id, if node.is_primary { "*" } else { "" }))
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+#[test]
+fn a_file_graph_follows_names_both_ways_from_the_file() {
+    let src = event_chain();
+    let from = |file: &str, depth| build_graph(&src, &of_file(file, depth));
+
+    assert_eq!(names(&from("file:///a.txt", 1)), ["one*", "two"]);
+    let all = from("file:///a.txt", u32::MAX);
+    assert_eq!(
+        names(&all),
+        ["one*", "three", "two"],
+        "not what else uses it"
+    );
+    let chain = [("one", "two"), ("two", "three")].map(|(a, b)| (a.to_string(), b.to_string()));
+    assert_eq!(edges(&all), chain);
+    assert_eq!(edges(&from("file:///b.txt", 1)), chain);
+
+    let users = from("file:///c.txt", 2);
+    assert_eq!(names(&users), ["one", "other", "three*", "two"]);
+    assert_eq!(names(&from("file:///nothing.txt", 3)), [""; 0]);
+
+    // `two` and `three` are both in the graph before the link between them.
+    let mut src = event_chain();
+    src.add_site("event", "three", "file:///a.txt", loc(6, 4, 6, 9));
+    let all = build_graph(&src, &of_file("file:///a.txt", 2));
+    let triangle = [("one", "three"), ("one", "two"), ("two", "three")];
+    assert_eq!(
+        edges(&all),
+        triangle.map(|(a, b)| (a.to_string(), b.to_string()))
+    );
+}
+
+#[test]
+fn a_file_graph_follows_users_through_a_cycle() {
+    let mut src = event_chain();
+    // one -> two <-> three <- other
+    src.add_site("event", "two", "file:///c.txt", loc(5, 4, 5, 9));
+    let from_three = |depth| build_graph(&src, &of_file("file:///c.txt", depth));
+    assert_eq!(names(&from_three(1)), ["other", "three*", "two"]);
+
+    let build = from_three(2);
+    assert_eq!(names(&build), ["one", "other", "three*", "two"]);
+    assert!(edges(&build).contains(&("one".to_string(), "two".to_string())));
+}
+
+#[test]
+fn a_file_graph_has_every_definition_of_the_file_and_only_related_types_else() {
+    let mut src = event_chain();
+    let own = "file:///a.txt";
+    src.entities
+        .push(entity("news", "extra", own, loc(11, 0, 20, 1)));
+    src.add_site("event", "one", own, loc(12, 4, 12, 9));
+
+    let mut req = of_file(own, 1);
+    req.related_types = vec!["sprite".to_string()];
+    let build = build_graph(&src, &req);
+    assert_eq!(names(&build), ["extra*", "one*", "picture", "two"]);
+    let used = edges(&build);
+    for (from, to) in [("extra", "one"), ("one", "picture"), ("one", "two")] {
+        assert!(
+            used.contains(&(from.to_string(), to.to_string())),
+            "{from} to {to}: {used:?}"
+        );
+    }
+
+    // `two` is not of a related type, but it is in the graph as well.
+    let mut req = of_file(own, 1);
+    req.entity_type = "news".to_string();
+    req.related_types = vec!["sprite".to_string()];
+    src.add_site("event", "one", "file:///b.txt", loc(6, 4, 6, 9));
+    let used = edges(&build_graph(&src, &req));
+    assert!(used.contains(&("two".to_string(), "one".to_string())));
+}
+
+#[test]
+fn a_file_graph_keeps_the_first_definitions_and_says_what_is_left_out() {
+    let mut src = event_chain();
+    for (name, line) in [("late", 31), ("early", 11), ("middle", 21)] {
+        let at = loc(line, 0, line + 9, 1);
+        src.entities
+            .push(entity("event", name, "file:///a.txt", at));
+    }
+    let mut req = of_file("file:///a.txt", 1);
+    req.max_nodes = 3;
+    let mut build = build_graph(&src, &req);
+    let ids: Vec<&str> = build.nodes.iter().map(|node| node.id.as_str()).collect();
+    assert_eq!(ids, ["one", "early", "middle"]);
+    build.add_truncation_notice(&req);
+    let notice = build.nodes[0].details.last().unwrap();
+    assert_eq!(
+        notice.values,
+        ["showing 3 of 5 nodes (cap 3); 4 definition(s) in the file"]
+    );
+
+    let mut req = of_file("file:///b.txt", 1);
+    req.max_edges = 1;
+    let build = build_graph(&src, &req);
+    assert_eq!(edges(&build), [("two".to_string(), "three".to_string())]);
+    assert!(build.edge_cap_reached);
+
+    // One link is enough to see that the limit is reached.
+    for name in ["early", "middle", "late"] {
+        src.add_site("event", name, "file:///b.txt", loc(6, 4, 6, 9));
+    }
+    let build = build_graph(&src, &req);
+    assert_eq!((build.nodes.len(), edges(&build).len()), (3, 1));
+    assert!(build.edge_cap_reached);
+}
+
 #[test]
 fn test_graph_node_conforms_to_wire_format() {
     let src = prereq_chain();
@@ -322,7 +474,7 @@ fn test_graph_node_cap_truncates_and_reports() {
     let ids: Vec<&str> = build.nodes.iter().map(|n| n.id.as_str()).collect();
     assert_eq!(ids, ["focus_00", "focus_01"]);
 
-    build.add_truncation_notice("focus");
+    build.add_truncation_notice(&req);
     for node in &build.nodes {
         let notice = node
             .details
@@ -669,7 +821,7 @@ fn test_graph_bounds_dense_use_sites_and_reports_truncation() {
     assert!(!build.edge_cap_reached);
     assert!(build.truncated());
 
-    build.add_truncation_notice("focus");
+    build.add_truncation_notice(&req);
     let Some(notice) = build.nodes[0]
         .details
         .iter()
@@ -698,7 +850,7 @@ fn test_graph_edge_budget_stops_dense_walk_and_reports_truncation() {
     assert!(build.edge_cap_reached);
     assert!(build.truncated());
 
-    build.add_truncation_notice("focus");
+    build.add_truncation_notice(&req);
     let Some(notice) = build.nodes[0]
         .details
         .iter()
@@ -829,6 +981,10 @@ impl<S: GraphSource + ?Sized> GraphSource for LegacySource<'_, S> {
 
     fn instances_in_file(&self, file_uri: &str) -> Vec<GraphEntity> {
         self.0.instances_in_file(file_uri)
+    }
+
+    fn names_used_in_file(&self, file_uri: &str) -> Vec<(String, String, SourceLocation)> {
+        self.0.names_used_in_file(file_uri)
     }
 }
 
