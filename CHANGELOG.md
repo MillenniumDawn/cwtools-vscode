@@ -5,6 +5,7 @@
 * Keep comments inside empty `if` and `limit` blocks. Quick fixes, "Fix all" and `cwtools fix` skip deletions that would remove a comment. (#2084)
 * The suggestion for a misspelled field is one that still fits into the block. For `set_variable = { var = my_var val = 5 }` it is `value`, not `var` a second time. (#2049)
 * `cwtools validate --directory` uses `folders.cwt` and type paths to find scripts when pointed at a mod's subfolder, including nested siblings when a child happens to share the name of a game folder. (#2019)
+* After a `git pull` or a branch switch, closed files no longer show errors for names that another file of the same change defines. They stayed until the next full scan, up to 30 minutes later. (#2045)
 * The diagnostics guard shares report preparation between current and comparison runs. (#2030)
 * Navigation and workspace edits share document snapshot preparation. (#2029)
 

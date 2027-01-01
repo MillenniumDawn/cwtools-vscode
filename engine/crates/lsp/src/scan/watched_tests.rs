@@ -4,6 +4,8 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use crate::state::ParsedDoc;
+use cwtools_parser::parser::parse_string;
+use futures_util::FutureExt;
 use futures_util::stream::StreamExt;
 use parking_lot::Mutex;
 use tower_lsp::LanguageServer;
@@ -1147,4 +1149,112 @@ async fn watched_batch_does_not_starve_keystroke_validation() {
     keystroke.await.expect("keystroke validation task");
     batch.await.expect("watched batch task");
     drain.abort();
+}
+
+/// A server after its workspace scan, with two types whose instances name each other. A `thing`
+/// also has to be used somewhere.
+async fn scanned_backend(workspace: &std::path::Path) -> (Backend, tower_lsp::ClientSocket) {
+    let workspace_uri = crate::paths::path_to_uri(workspace);
+    let (backend, socket) = handshaken_backend_with_workspace(&workspace_uri).await;
+    let rules = r#"
+        types = {
+            type[item] = { path = "game/common/items" }
+            type[thing] = { path = "game/common/things" should_be_used = yes }
+        }
+        item = { uses = <item> }
+        thing = { uses = <thing> }
+    "#;
+    let rules = parse_string(rules, &backend.state.string_table);
+    backend.state.rules.write().ruleset = Some(Arc::new(
+        cwtools_rules::rules_converter::ast_to_ruleset(&rules, &backend.state.string_table),
+    ));
+    Arc::make_mut(&mut backend.state.info_service.write().type_index).complete = true;
+    backend.state.index_ready.store(true, Ordering::Relaxed);
+    (backend, socket)
+}
+
+fn write_file(workspace: &std::path::Path, rel: &str, text: &str) -> String {
+    let path = workspace.join(rel);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, text).unwrap();
+    crate::paths::path_to_uri(&path)
+}
+
+/// Every report that `step` publishes, in order, as its codes.
+async fn published_during(
+    socket: &mut tower_lsp::ClientSocket,
+    step: impl Future<Output = ()>,
+) -> Vec<(String, Vec<String>)> {
+    let mut shown = Vec::new();
+    let mut keep = |message: tower_lsp::jsonrpc::Request| {
+        if message.method() == "textDocument/publishDiagnostics" {
+            let params: PublishDiagnosticsParams =
+                serde_json::from_value(message.params().cloned().unwrap()).unwrap();
+            let codes = params
+                .diagnostics
+                .into_iter()
+                .filter_map(|d| match d.code? {
+                    NumberOrString::String(code) => Some(code),
+                    NumberOrString::Number(_) => None,
+                });
+            shown.push((params.uri.to_string(), codes.collect()));
+        }
+    };
+    tokio::pin!(step);
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            tokio::select! {
+                () = &mut step => break,
+                message = socket.next() => keep(message.unwrap()),
+            }
+        }
+    })
+    .await
+    .expect("the step must finish");
+    while let Some(Some(message)) = socket.next().now_or_never() {
+        keep(message);
+    }
+    shown
+}
+
+/// As after a `git pull`: new files that use each other. Whichever the batch takes first, what
+/// it needs from the others has to be known, or it shows a false error until the next scan.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn files_that_arrive_together_know_each_other() {
+    let workspace = tempfile::tempdir().unwrap();
+    let (backend, mut socket) = scanned_backend(workspace.path()).await;
+    let open = crate::paths::path_to_uri(&workspace.path().join("common/items/open.txt"));
+    open_stale_publication_doc(&backend, &open, "item_open = { uses = item_a }");
+    let cancel = CancelFlag::default();
+    let opened = crate::ValidateTrigger::DidOpen;
+    let opening = backend.debounced_validate(open.clone(), 1, 0, opened, &cancel);
+    let shown = published_during(&mut socket, opening).await;
+    assert_eq!(shown.last().unwrap().1, ["CW500"], "item_a does not exist");
+
+    let files = [
+        ("common/items/a.txt", "item_a = { uses = item_b }"),
+        ("common/items/b.txt", "item_b = { uses = item_a }"),
+        ("common/things/a.txt", "thing_a = { uses = thing_b }"),
+        ("common/things/b.txt", "thing_b = { uses = thing_a }"),
+        (
+            "localisation/a_l_english.yml",
+            "\u{feff}l_english:\n a_key: \"see $b_key$\"\n",
+        ),
+        (
+            "localisation/b_l_english.yml",
+            "\u{feff}l_english:\n b_key: \"see $a_key$\"\n",
+        ),
+    ];
+    let changes: HashSet<String> = files
+        .into_iter()
+        .map(|(rel, text)| write_file(workspace.path(), rel, text))
+        .collect();
+    let batch = backend.process_watched_batch(changes.clone(), Vec::new());
+    let mut shown = published_during(&mut socket, batch).await;
+
+    shown.sort();
+    let mut expected: Vec<_> = changes.into_iter().map(|uri| (uri, Vec::new())).collect();
+    expected.push((open, Vec::new()));
+    expected.sort();
+    assert_eq!(shown, expected, "every file has one report without errors");
 }
