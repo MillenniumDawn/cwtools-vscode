@@ -326,9 +326,10 @@ The LSP workspace walk consults three lists, layered in this order:
 
 1. **Engine baseline (always on)**: toolchain junk (`.git`, `.claude`, `target`, `.vs`,
    `node_modules`, `bin`, `obj`, `out`, `dist`, `.idea`, `.vscode`, plus `resources`
-   at the workspace root only, since a nested `common/resources/` is game content)
-   and free-form text files (`Changelog.txt`, `README.txt`, `LICENSE.txt`,
-   `README.md`, `LICENSE.md`, `*.md`). These are hard-coded and cannot be
+   at the workspace root only, since a nested `common/resources/` is game content),
+   free-form text files (`Changelog.txt`, `README.txt`, `LICENSE.txt`,
+   `README.md`, `LICENSE.md`, `*.md`) and HOI4's coordinate lists
+   (`map/buildings.txt`, `map/unitstacks.txt`). These are hard-coded and cannot be
    disabled per-workspace — they exist because matching them otherwise
    wastes validator time on files that almost never contain script.
 2. **User file globs**: forwarded by the extension from `cwtools.ignore_patterns`
@@ -351,7 +352,11 @@ covers everything below. Windows separators are accepted in a pattern and read
 the same way.
 
 The CLI exposes the same two lists as repeatable flags:
-`--ignore-file GLOB` and `--ignore-dir GLOB`, on `validate` and on `loc`.
+`--ignore-file GLOB` and `--ignore-dir GLOB`, on `validate`, `fix`, `format` and
+`loc`.
+
+A script over 64 MB is not read. The CLI names it in a warning and exits with 3, the
+server names it in its log.
 
 ## Workspace parse cache (status)
 

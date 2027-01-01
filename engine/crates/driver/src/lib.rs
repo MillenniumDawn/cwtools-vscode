@@ -320,7 +320,7 @@ fn parse_discovered_files_for_index(
     let bytes = ScanBytes::new();
     let exhausted = AtomicBool::new(false);
     let read_budget = ParseReadBudget {
-        max_file_size: config.read_cap(),
+        max_file_size: config.scan_budget.read_cap(),
         max_scan_bytes: config.scan_budget.max_bytes,
         bytes: &bytes,
         incomplete: &exhausted,
@@ -506,7 +506,7 @@ impl Session {
         let script_bytes = ScanBytes::new();
         let script_incomplete = AtomicBool::new(false);
         let script_read_budget = ParseReadBudget {
-            max_file_size: fm_config.read_cap(),
+            max_file_size: fm_config.scan_budget.read_cap(),
             max_scan_bytes: fm_config.scan_budget.max_bytes,
             bytes: &script_bytes,
             incomplete: &script_incomplete,
@@ -2342,7 +2342,10 @@ mod tests {
         let cache = open_parse_cache(&cache_dir, "hoi4", &root).expect("parse cache");
         let config = FileManagerConfig {
             root: root.clone(),
-            max_file_size: 0,
+            scan_budget: ScanBudget {
+                max_file_size: 0,
+                ..Default::default()
+            },
             ..Default::default()
         };
         let parsed = parse_discovered_files_for_index(
@@ -2376,7 +2379,10 @@ mod tests {
         let cache = open_parse_cache(&cache_dir, "hoi4", &root).expect("parse cache");
         let config = FileManagerConfig {
             root: root.clone(),
-            max_file_size: 2,
+            scan_budget: ScanBudget {
+                max_file_size: 2,
+                ..Default::default()
+            },
             ..Default::default()
         };
         let parsed = parse_discovered_files_for_index(

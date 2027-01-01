@@ -21,11 +21,6 @@ use crate::file_manager::parse_mod_descriptor;
 /// The folders with packs. `builtin_dlc` is Europa Universalis IV's.
 const PACK_FOLDERS: [&str; 3] = ["dlc", "integrated_dlc", "builtin_dlc"];
 
-pub(crate) struct PackedFile {
-    pub(crate) name: String,
-    pub(crate) size: u64,
-}
-
 fn packs(root: &Path) -> impl Iterator<Item = PathBuf> {
     PACK_FOLDERS
         .iter()
@@ -116,16 +111,13 @@ fn is_dlc_archive(path: &Path) -> bool {
             .is_some_and(is_pack_folder)
 }
 
-pub(crate) fn packed_files(archive: &Path) -> io::Result<Vec<PackedFile>> {
-    let mut files = Vec::new();
-    visit_files(archive, |_, record, name| {
-        files.push(PackedFile {
-            name: name.to_string(),
-            size: record.uncompressed_size_hint(),
-        });
+pub(crate) fn packed_files(archive: &Path) -> io::Result<Vec<String>> {
+    let mut names = Vec::new();
+    visit_files(archive, |_, _, name| {
+        names.push(name.to_string());
         Ok(None::<()>)
     })?;
-    Ok(files)
+    Ok(names)
 }
 
 /// The first `limit` bytes of a file in an archive, or `None` for a path outside of one.

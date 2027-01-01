@@ -507,6 +507,44 @@ fn session_load_merges_base_game_value_set_members() {
     );
 }
 
+/// Its names count as defined and its own mistakes are reported (#2051).
+#[test]
+fn a_script_of_several_megabytes_is_indexed_and_checked() {
+    let large = format!(
+        "{}large_thing = {{ uses = missing_from_large }}\n",
+        "# more than two megabytes\n".repeat(100_000)
+    );
+    let tmp = write_tree(&[
+        (
+            "rules/things.cwt",
+            "types = { type[thing] = { path = \"game/common/things\" } }\n\
+             thing = { uses = <thing> }\n",
+        ),
+        ("vanilla/common/things/v.txt", "vanilla_thing = { }\n"),
+        ("mod/common/things/large.txt", &large),
+        (
+            "mod/common/things/small.txt",
+            "small_thing = { uses = large_thing }\n",
+        ),
+    ]);
+    let mut config = workspace_config(tmp.path());
+    config.vanilla = Some(tmp.path().join("vanilla"));
+
+    let session = Session::load(config);
+
+    assert!(!session.is_incomplete());
+    let reports: Vec<_> = session
+        .validate_all()
+        .into_iter()
+        .flat_map(|(path, errors)| errors.into_iter().map(move |error| (path.clone(), error)))
+        .collect();
+    let [(path, error)] = &reports[..] else {
+        panic!("one mistake: {reports:?}");
+    };
+    assert!(path.ends_with("large.txt"), "{path:?}");
+    assert!(error.message.contains("missing_from_large"), "{error:?}");
+}
+
 // ── CW113 case-sensitive filepath check ─────────────────────────────────────
 
 /// A mod whose `ref.gfx` references `gfx/test/button.dds` while the on-disk file

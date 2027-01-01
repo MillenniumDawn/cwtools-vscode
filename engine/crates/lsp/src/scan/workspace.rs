@@ -10,6 +10,7 @@ use std::sync::atomic::Ordering;
 use tower_lsp::lsp_types::*;
 
 use cwtools_cache::workspace as workspace_cache;
+use cwtools_file_manager::file_manager::{DiscoveryFailure, FileError};
 use cwtools_parser::parser::parse_string_without_comments;
 use cwtools_rules::rules_types::RuleSet;
 use cwtools_validation::inline_ignore::{InlineIgnoreMap, extract_inline_ignored_codes};
@@ -292,10 +293,8 @@ type ValidationOutcome = (
     InlineIgnoreMap,
 );
 
-/// One line for a walk's failures: how many it skipped, and the first.
-fn summarize_failures(
-    failures: &[cwtools_file_manager::file_manager::DiscoveryFailure],
-) -> Option<String> {
+/// One line for the files a scan left out: how many, and the first.
+fn summarize_failures(failures: &[DiscoveryFailure]) -> Option<String> {
     let first = failures.first()?;
     Some(format!(
         "{} skipped, first {}: {}",
@@ -541,7 +540,7 @@ impl Backend {
         publish_throttle: WorkspacePublishThrottle,
     ) -> PhaseResult<()> {
         let mut discovery = self.discover_phase(run).await?;
-        let mut parsed = self.parse_phase(run, &discovery).await?;
+        let mut parsed = self.parse_phase(run, &mut discovery).await?;
         let vanilla_revision = self
             .vanilla_phase(run, &mut discovery.scripts_incomplete)
             .await?;
@@ -855,7 +854,7 @@ impl Backend {
     async fn parse_phase(
         &self,
         run: &mut ScanRun<'_>,
-        discovery: &Discovery,
+        discovery: &mut Discovery,
     ) -> PhaseResult<ParsedScan> {
         let scan_files = &discovery.files;
         self.enter_phase(run, Phase::Parse, scan_files.len()).await;
@@ -867,7 +866,8 @@ impl Backend {
         };
 
         let workspace_prefix = self.state.config.read().workspace_prefix.clone();
-        let outcomes = self.parse_scan_files(run, discovery, &open_uris, &workspace_prefix);
+        let (outcomes, skipped) =
+            self.parse_scan_files(run, discovery, &open_uris, &workspace_prefix);
         cwtools_profiling::log_rss("parse_collect_done");
         // Before the cancel check, so a cancelled scan still prunes what it wrote.
         let wrote_cache = outcomes
@@ -947,6 +947,10 @@ impl Backend {
 
         self.prune_missing_files(scan_files, &open_uris, discovery.scripts_incomplete)
             .await;
+        if let Some(problem) = summarize_failures(&skipped) {
+            discovery.scripts_incomplete = true;
+            self.warn_incomplete("script scan", &problem).await;
+        }
         run.stop_if_cancelled()?;
 
         ControlFlow::Continue(ParsedScan {
@@ -960,14 +964,15 @@ impl Backend {
     }
 
     /// Load, or parse and cache, each file in parallel and collect its index entry. `None`
-    /// for a file that is open in a buffer, could not be read, or came after a cancel.
+    /// for a file that is open in a buffer, was left out, or came after a cancel. The second
+    /// list says why files were left out.
     fn parse_scan_files(
         &self,
         run: &ScanRun<'_>,
         discovery: &Discovery,
         open_uris: &HashSet<String>,
         workspace_prefix: &Option<Arc<str>>,
-    ) -> Vec<Option<ParseOutcome>> {
+    ) -> (Vec<Option<ParseOutcome>>, Vec<DiscoveryFailure>) {
         use rayon::prelude::*;
         type LoadedFile = (
             bool,
@@ -1026,7 +1031,17 @@ impl Backend {
             .workspace_scan_budget_override
             .lock()
             .unwrap_or(max_scan_bytes);
-        tokio::task::block_in_place(|| {
+        let skipped = parking_lot::Mutex::new(Vec::new());
+        let skip = |file: &ScannedFile, error: &dyn std::fmt::Display| {
+            tracing::warn!(path = %file.path.display(), %error, "scan: skipping file");
+            skipped.lock().push(DiscoveryFailure {
+                path: file.path.clone(),
+                error: error.to_string(),
+            });
+            None
+        };
+        let over_budget = "scan byte budget exceeded";
+        let outcomes = tokio::task::block_in_place(|| {
             hold_parse_blocking_for_tests();
             discovery
                 .files
@@ -1041,21 +1056,8 @@ impl Backend {
                     }
                     let metadata = match std::fs::metadata(&file.path) {
                         Ok(metadata) if metadata.is_file() => metadata,
-                        Ok(_) => {
-                            tracing::warn!(
-                                path = %file.path.display(),
-                                "scan: skipping non-regular file"
-                            );
-                            return None;
-                        }
-                        Err(error) => {
-                            tracing::warn!(
-                                path = %file.path.display(),
-                                error = %error,
-                                "scan: skipping unreadable file"
-                            );
-                            return None;
-                        }
+                        Ok(_) => return skip(file, &"not a regular file"),
+                        Err(error) => return skip(file, &error),
                     };
                     let source_size = metadata.len();
                     let source_key = workspace_cache::PATH_METADATA_CACHE_SUPPORTED.then(|| {
@@ -1063,18 +1065,14 @@ impl Backend {
                     });
                     let use_content_cache = source_key.is_none();
                     if source_size > crate::access::MAX_URI_READ_BYTES {
-                        tracing::warn!(
-                            path = %file.path.display(),
-                            "scan: skipping file, read cap exceeded"
-                        );
-                        return None;
+                        let error = FileError::OverLimit {
+                            path: file.path.clone(),
+                            limit: crate::access::MAX_URI_READ_BYTES,
+                        };
+                        return skip(file, &error);
                     }
                     if !scan_bytes.try_reserve(source_size, max_scan_bytes) {
-                        tracing::warn!(
-                            path = %file.path.display(),
-                            "scan: skipping file, byte budget exceeded"
-                        );
-                        return None;
+                        return skip(file, &over_budget);
                     }
                     if let Some((cd, fp)) = discovery.cache.as_ref()
                         && let Some(key) = source_key.as_ref()
@@ -1102,27 +1100,16 @@ impl Backend {
                             if n > source_size
                                 && !scan_bytes.try_reserve(n - source_size, max_scan_bytes)
                             {
-                                tracing::warn!(
-                                    path = %file.path.display(),
-                                    "scan: skipping file, byte budget exceeded"
-                                );
-                                return None;
+                                return skip(file, &over_budget);
                             }
                             t
                         }
-                        Err(e) => {
-                            tracing::warn!(path = %file.path.display(), error = %e, "scan: skipping unreadable file");
-                            return None;
-                        }
+                        Err(error) => return skip(file, &error),
                     };
                     if use_content_cache
                         && let Some((cd, fp)) = discovery.cache.as_ref()
-                        && let Some(parsed) = workspace_cache::load(
-                            cd,
-                            *fp,
-                            &text,
-                            &self.state.string_table,
-                        )
+                        && let Some(parsed) =
+                            workspace_cache::load(cd, *fp, &text, &self.state.string_table)
                     {
                         return finish(
                             file,
@@ -1173,7 +1160,12 @@ impl Backend {
                     )
                 })
                 .collect()
-        })
+        });
+        let mut skipped = skipped.into_inner();
+        // A file deleted since the walk leaves no gap.
+        skipped.retain(|failure| failure.path.try_exists().unwrap_or(true));
+        skipped.sort_by(|a, b| a.path.cmp(&b.path));
+        (outcomes, skipped)
     }
 
     /// Drop the index entries, overlays and diagnostics of files the walk no longer found.
@@ -1886,7 +1878,7 @@ impl Backend {
     pub(super) fn read_scan_source(
         &self,
         path: &std::path::Path,
-    ) -> Result<(String, u64), cwtools_file_manager::file_manager::FileError> {
+    ) -> Result<(String, u64), FileError> {
         #[cfg(test)]
         self.state.scan_source_reads.fetch_add(1, Ordering::Relaxed);
         cwtools_file_manager::file_manager::read_text_capped(
