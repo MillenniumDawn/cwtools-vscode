@@ -1,3 +1,5 @@
+use cwtools_parser::fix::{SpanEdit, line_start_bytes, pos_to_byte};
+use std::cell::LazyCell;
 use std::collections::{HashMap, HashSet};
 
 const IGNORE_DIRECTIVE: &str = "cwtools-ignore";
@@ -9,6 +11,38 @@ fn inline_directive_codes(line: &str) -> Option<Vec<String>> {
     // the final quote, unlike script tokens. Recognize only an entry prefix,
     // excluding script operators, and keep ambiguous quoted notes literal.
     let line = localization_literal_end(line).map_or(line, |end| &line[end..]);
+    let comment = &line[script_code_end(line)?..];
+    // A later hash in the same comment can introduce a directive.
+    let tokens = comment.split('#').skip(1).find_map(after_directive)?;
+    Some(
+        tokens
+            .split_whitespace()
+            .map(str::to_ascii_lowercase)
+            .collect(),
+    )
+}
+
+/// Check the source at edit time: cached and batch parses can omit comments entirely.
+pub fn preserves_comments(text: &str) -> impl Fn(&SpanEdit) -> bool + '_ {
+    let starts = LazyCell::new(|| line_start_bytes(text));
+    move |edit| {
+        if !edit.replacement.is_empty() {
+            return true;
+        }
+        let start = pos_to_byte(text, &starts, edit.range.start);
+        let end = pos_to_byte(text, &starts, edit.range.end);
+        text.get(start..end).is_some_and(|deleted| {
+            // A quote spanning lines makes a line-local hash ambiguous. Keep the block.
+            !deleted.contains('#')
+                || deleted
+                    .lines()
+                    .all(|line| script_code_end(line) == Some(line.len()))
+        })
+    }
+}
+
+/// Byte offset of the first comment or line end. An open quote makes it uncertain.
+fn script_code_end(line: &str) -> Option<usize> {
     let mut quoted = false;
     let mut chars = line.char_indices();
     while let Some((idx, ch)) = chars.next() {
@@ -26,27 +60,11 @@ fn inline_directive_codes(line: &str) -> Option<Vec<String>> {
                 }
             }
             '"' => quoted = !quoted,
-            '#' if !quoted => {
-                // Everything after the first real hash is comment text. Keep
-                // accepting a directive after a later hash within that comment.
-                for (offset, _) in line[idx..].match_indices('#') {
-                    let Some(tokens) = after_directive(&line[idx + offset + 1..]) else {
-                        continue;
-                    };
-                    let tokens = tokens.split('#').next().unwrap_or("");
-                    return Some(
-                        tokens
-                            .split_whitespace()
-                            .map(|c| c.to_ascii_lowercase())
-                            .collect(),
-                    );
-                }
-                return None;
-            }
+            '#' if !quoted => return Some(idx),
             _ => {}
         }
     }
-    None
+    (!quoted).then_some(line.len())
 }
 
 /// What follows the directive name when `comment`, the text after a `#`, starts

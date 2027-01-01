@@ -32,7 +32,7 @@ use super::matching::{
     is_uncollected_enum_value, rule_matches_keeping_alias, scan_candidates, takes_any_name,
 };
 use super::subtype_merge::flattened_subtype_rules;
-use super::suggest::{best_suggestion, did_you_mean};
+use super::suggest::{best_suggestion, did_you_mean, guess};
 
 fn rule_left_is_ignore(rule_type: &RuleType) -> bool {
     matches!(
@@ -694,14 +694,36 @@ pub(crate) fn unexpected_property(
     let Some(name) = suggestion else {
         return err;
     };
-    err.with_fix(cwtools_parser::fix::SuggestedFix::replace(
-        cwtools_i18n::format(cwtools_i18n::Key::ActionDidYouMean, &[name]),
-        cwtools_parser::ast::SourceRange {
-            start: leaf.pos.start,
-            end: key_end,
-        },
-        name,
-    ))
+    let key_range = SourceRange {
+        start: leaf.pos.start,
+        end: key_end,
+    };
+    err.with_fix(guess(name, key_range, name))
+}
+
+/// Suggests for each of the `unknown` fields, which are errors at the given places, the most
+/// similar one that the block still has room for. `block` has counted all of its fields.
+fn suggest_fields<'r>(
+    ctx: &ValidationCtx,
+    rules: &'r [(RuleType, Options)],
+    block: &BlockRules<'r>,
+    unknown: Vec<(usize, &Leaf)>,
+    errors: &mut [ValidationError],
+) {
+    let has_room = |name: &str| {
+        let card = block.card_index(rules, name);
+        card.is_none_or(|i| block.counts[i] < block.card(rules, i).max)
+    };
+    let names = rules.iter().filter_map(|(rule, _)| get_rule_key(rule));
+    let names: Vec<&str> = names.filter(|name| has_room(name)).collect();
+    for (error, leaf) in unknown {
+        let text = ctx.table.get_string(leaf.key.normal).unwrap_or_default();
+        let key = unquote(&text);
+        let suggestion = best_suggestion(key, names.iter().copied());
+        if suggestion.is_some() {
+            errors[error] = unexpected_property(ctx, leaf, key, suggestion);
+        }
+    }
 }
 
 #[tracing::instrument(level = "trace", skip_all)]
@@ -762,6 +784,7 @@ fn count_and_validate_children<'r>(
     };
 
     let mut names_taken = 0;
+    let mut unknown = Vec::new();
 
     for child in children {
         if ctx.stop_traversal() {
@@ -844,11 +867,8 @@ fn count_and_validate_children<'r>(
                     }
                     let is_placeholder = key.starts_with('@') || key.contains('$');
                     if !is_placeholder && !*is_modifier {
-                        let suggestion = best_suggestion(
-                            key,
-                            rules.iter().filter_map(|(rt, _)| get_rule_key(rt)),
-                        );
-                        errors.push(unexpected_property(ctx, leaf, key, suggestion));
+                        unknown.push((errors.len(), leaf));
+                        errors.push(unexpected_property(ctx, leaf, key, None));
                     }
                 } else if !value_is_filled_in(ctx, &leaf.value) {
                     if value_is_zero(&leaf.value)
@@ -1052,6 +1072,9 @@ fn count_and_validate_children<'r>(
             }
             _ => {}
         }
+    }
+    if !unknown.is_empty() {
+        suggest_fields(ctx, rules, block, unknown, errors);
     }
 
     (leafvalue_counts, valueclause_counts)

@@ -47,15 +47,27 @@ fn bounded_distance(
     Some(prev[m]).filter(|&d| d <= max)
 }
 
-/// A fix that writes `name` in place of `text`, in quotes where either of them has or needs them.
-pub(super) fn did_you_mean(text: &str, name: &str, pos: SourceRange) -> SuggestedFix {
-    let replacement = if text.starts_with('"') || name.contains(' ') {
-        format!("\"{name}\"")
-    } else {
-        name.to_string()
-    };
+/// The fix for the case that `name` was meant. Only a person can tell whether it was.
+pub(crate) fn guess(
+    name: &str,
+    range: SourceRange,
+    replacement: impl Into<String>,
+) -> SuggestedFix {
     let title = cwtools_i18n::format(cwtools_i18n::Key::ActionDidYouMean, &[name]);
-    SuggestedFix::replace(title, pos, replacement)
+    SuggestedFix {
+        by_hand: true,
+        ..SuggestedFix::replace(title, range, replacement)
+    }
+}
+
+/// A [`guess`] that writes `name` in place of `text`, in quotes where either of them has or
+/// needs them.
+pub(super) fn did_you_mean(text: &str, name: &str, pos: SourceRange) -> SuggestedFix {
+    if text.starts_with('"') || name.contains(' ') {
+        guess(name, pos, format!("\"{name}\""))
+    } else {
+        guess(name, pos, name)
+    }
 }
 
 pub(crate) fn best_suggestion<'a, I>(key: &str, candidates: I) -> Option<&'a str>

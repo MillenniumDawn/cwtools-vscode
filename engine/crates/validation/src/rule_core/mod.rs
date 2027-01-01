@@ -24,7 +24,7 @@ pub(crate) use scope_variables::unset_variables;
 pub(crate) use subtype_merge::{
     flattened_subtype_rules, merged_rules_for_type, validate_with_type,
 };
-pub(crate) use suggest::best_suggestion;
+pub(crate) use suggest::{best_suggestion, guess};
 
 #[cfg(test)]
 mod tests {

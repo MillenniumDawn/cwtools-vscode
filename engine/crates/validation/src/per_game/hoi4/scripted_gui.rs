@@ -2,11 +2,11 @@
 
 use crate::ctx::ValidationCtx;
 use crate::per_game::common::under_common_txt;
-use crate::rule_core::best_suggestion;
+use crate::rule_core::{best_suggestion, guess};
 use crate::{ValidationError, error_codes};
 use cwtools_index::TypeIndex;
 use cwtools_parser::ast::{Arena, Child, KeyedClause, Value};
-use cwtools_parser::fix::{SuggestedFix, key_token_range};
+use cwtools_parser::fix::key_token_range;
 use cwtools_parser::unquote;
 
 const WINDOW: &str = "containerWindowType";
@@ -163,11 +163,9 @@ fn unknown_element_error(
     )
     .with_end(range.end);
     match suggestion {
-        Some((_, candidate)) => error.with_fix(SuggestedFix::replace(
-            cwtools_i18n::format(cwtools_i18n::Key::ActionDidYouMean, &[candidate]),
-            range,
-            key.replacen(element, candidate, 1),
-        )),
+        Some((_, candidate)) => {
+            error.with_fix(guess(candidate, range, key.replacen(element, candidate, 1)))
+        }
         None => error,
     }
 }

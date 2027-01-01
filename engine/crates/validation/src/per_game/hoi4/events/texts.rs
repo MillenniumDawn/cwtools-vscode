@@ -2,12 +2,12 @@
 //! behind (CW123).
 
 use cwtools_parser::ast::{Child, SourceRange, Value};
-use cwtools_parser::fix::SuggestedFix;
 use cwtools_parser::unquote;
 
 use super::event_id;
 use crate::ctx::ValidationCtx;
 use crate::per_game::common::{as_block, assigned_leaf, child_key_eq};
+use crate::rule_core::guess;
 use crate::{ValidationError, error_codes};
 
 /// Where an event shows a text.
@@ -57,7 +57,6 @@ pub(super) fn check(ctx: &ValidationCtx, errors: &mut Vec<ValidationError>) {
             };
             let meant = &mistake.meant;
             let start = text.range.start;
-            let title = cwtools_i18n::format(cwtools_i18n::Key::ActionDidYouMean, &[meant]);
             let replacement = text.written.replace(text.name(), meant);
             let mut error = ValidationError::from_code(
                 &error_codes::CW123_WRONG_EVENT_TEXT,
@@ -67,7 +66,7 @@ pub(super) fn check(ctx: &ValidationCtx, errors: &mut Vec<ValidationError>) {
                 &[mistake.problem, meant],
             )
             .with_end(text.range.end)
-            .with_fix(SuggestedFix::replace(title, text.range, replacement));
+            .with_fix(guess(meant, text.range, replacement));
             if let Some(same) = mistake.same {
                 error = error.with_related("the same text", same.range);
             }

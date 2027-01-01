@@ -98,6 +98,30 @@ fn test_fix_apply_preserves_a_leading_bom_and_surrounding_text() {
 }
 
 #[test]
+fn test_fix_keeps_comments_inside_deletions() {
+    let annotated = "x = { if = { # TODO\n } limit = # keep\n { } }\n\
+                     y = { if = { limit = { # nested\n tag = GER } } }\n\
+                     w = { if = { limit = { name = \"one\ntwo\" # note\n } } }\n";
+    let plain = "z = { if = { limit = { name = \"#1\" } } } # outside\n";
+    let tmp = write_tree(&[("common/hint.txt", &format!("{annotated}{plain}"))]);
+    cwtools()
+        .args(["fix", "--game", "stellaris", "--directory"])
+        .arg(tmp.path())
+        .arg("--rules")
+        .arg(fixtures_dir().join("rules"))
+        .args(["--apply", "--suggestions"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "Applied 1 fix(es) across 1 file(s)",
+        ));
+    assert_eq!(
+        std::fs::read_to_string(tmp.path().join("common/hint.txt")).expect("fixed script"),
+        format!("{annotated}z = {{ }} # outside\n")
+    );
+}
+
+#[test]
 fn test_fix_apply_read_failure_exits_two() {
     let tmp = fix_mod();
     let rules_dir = fixtures_dir().join("rules");
@@ -265,6 +289,45 @@ fn test_fix_adds_a_missing_bom() {
     );
     assert_eq!(std::fs::read(&windows).unwrap(), windows_text);
     fix(&[]).stdout(predicate::str::contains("0 fix(es)"));
+}
+
+/// "Did you mean" can name the wrong thing, so `fix` writes it only when asked (#2048).
+#[test]
+fn test_fix_writes_a_suggestion_only_when_asked() {
+    let rules = "types = { type[thing] = { path = \"game/common/things\" } }\n\
+                 thing = {\n\tname = scalar\n}\n";
+    let text = "x = {\n\tnaem = y\n}\nz = { limit = { } }\n";
+    let tmp = write_tree(&[("rules/r.cwt", rules), ("mod/common/things/a.txt", text)]);
+    let file = tmp.path().join("mod/common/things/a.txt");
+    let fix = |extra: &[&str]| {
+        cwtools()
+            .args(["fix", "--game", "hoi4", "--directory"])
+            .arg(tmp.path().join("mod"))
+            .arg("--rules")
+            .arg(tmp.path().join("rules"))
+            .args(extra)
+            .assert()
+            .success()
+    };
+
+    fix(&[])
+        .stdout(predicate::str::contains("1 fix(es) across 1 file(s)"))
+        .stdout(predicate::str::contains("naem").not())
+        .stderr(predicate::str::contains("left out 1 suggestion(s)"));
+    fix(&["--suggestions"])
+        .stdout(predicate::str::contains("-\tnaem = y\n+\tname = y\n"))
+        .stdout(predicate::str::contains("2 fix(es) across 1 file(s)"))
+        .stderr(predicate::str::contains("left out").not());
+    fix(&["--apply"]);
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "x = {\n\tnaem = y\n}\nz = { }\n"
+    );
+    fix(&["--apply", "--suggestions"]);
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "x = {\n\tname = y\n}\nz = { }\n"
+    );
 }
 
 #[test]
