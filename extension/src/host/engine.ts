@@ -52,8 +52,10 @@ export async function detectFromFolder(
 ): Promise<string | null> {
 	// Inspect only the fixed set of content markers, never the whole tree.
 	// Content is stronger than names; mixed trees use GAMES order.
-	for (const { contentHint, id } of GAMES) {
-		if (await fileExists(path.join(root, contentHint))) return id;
+	for (const { contentHint, moreContentHints, id } of GAMES) {
+		for (const hint of [contentHint, ...moreContentHints]) {
+			if (await fileExists(path.join(root, hint))) return id;
+		}
 	}
 	// The root name is relevant. Ancestors count only in the conventional
 	// <game>/mod/<mod> layout, with an exact game folder name. That exact game

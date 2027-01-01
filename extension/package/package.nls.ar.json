@@ -36,7 +36,7 @@
   "configuration.title.graph": "CWTools: المخطط",
   "configuration.title.advanced": "CWTools: خيارات متقدمة",
   // Trace here refers to very detailed logs
-  "configuration.cwtools.trace.server.description": "تتبّع الاتصال بين VSCode وخادم اللغة.",
+  "configuration.cwtools.trace.server.description": "مقدار ما يُكتب من الاتصال بين VSCode وخادم اللغة في قناة إخراج CWTools. لا يُكتب شيء حتى يصبح مستوى السجل لهذه القناة Trace: شغّل \"Developer: Set Log Level...\".",
   "configuration.cwtools.localisation.languages.description": "اللغات التي يجري التحقق من الترجمة مقابلها. تُفحص اللغات المذكورة فقط، حتى لا يُنبَّه تعديل بالإنجليزية وحدها إلى نقص الترجمات الفرنسية/الألمانية/… التي تأتي مع اللعبة الأساسية. الافتراضي: English.",
   "configuration.cwtools.localisation.hoverShowAllLanguages.description": "إظهار الترجمة عند التحويم بكل اللغات المضبوطة بدلًا من اللغة الأولى فقط.",
   "configuration.cwtools.errors.ignore.description": "رموز التشخيص التي تُكتَم في كل مكان، مثل `CW100` (قائمة معرّفات الأخطاء والتحذيرات).",

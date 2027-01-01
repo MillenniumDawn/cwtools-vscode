@@ -36,7 +36,7 @@
   "configuration.title.graph": "CWTools : graphe",
   "configuration.title.advanced": "CWTools : avancé",
   // Trace here refers to very detailed logs
-  "configuration.cwtools.trace.server.description": "Trace les échanges entre VSCode et le serveur de langage.",
+  "configuration.cwtools.trace.server.description": "Part des échanges entre VSCode et le serveur de langage à écrire dans le canal de sortie CWTools. Rien n'est écrit tant que le niveau de journalisation de ce canal n'est pas Trace : exécutez « Developer: Set Log Level... ».",
   "configuration.cwtools.localisation.languages.description": "Langues sur lesquelles valider la localisation. Seules les langues listées sont vérifiées, ainsi un mod uniquement anglais n'est pas signalé pour les traductions française/allemande/… que le jeu de base fournit. Par défaut : English.",
   "configuration.cwtools.localisation.hoverShowAllLanguages.description": "Afficher la localisation au survol dans toutes les langues configurées et pas seulement dans la première.",
   "configuration.cwtools.errors.ignore.description": "Codes de diagnostic à supprimer partout, par ex. `CW100` (liste d'identifiants d'erreur/avertissement).",
