@@ -1,5 +1,8 @@
 ### Unreleased
 
+* `cwtools validate --file` finds the file when a path holds `..`, as in `validate -d .. --file ideas/i.txt`, and warns about a file that the run doesn't check. Such a run used to report nothing and pass. (#2050)
+* `cwtools validate` and `cwtools fix` accept a mod that holds only localisation, such as a translation. (#2054)
+* A localisation folder can be checked on its own: `cwtools loc my_mod/localisation`, or a language folder in it. It used to count as a folder without localisation. (#2055)
 * Validation and editor completion share one modifier name expansion. (#2028)
 * "Fix all" and `cwtools fix` no longer write "Did you mean" suggestions. A suggestion is only the most similar name, so it could put another country or ship into your files. It stays a quick fix that you pick yourself, and `cwtools fix --suggestions` includes them. (#2048)
 * Keep comments inside empty `if` and `limit` blocks. Quick fixes, "Fix all" and `cwtools fix` skip deletions that would remove a comment. (#2084)

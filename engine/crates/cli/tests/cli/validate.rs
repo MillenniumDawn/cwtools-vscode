@@ -409,6 +409,32 @@ fn test_validate_empty_directory_fails() {
         .stderr(predicate::str::contains(empty_mod.path().to_str().unwrap()));
 }
 
+/// A translation mod has no scripts, and its texts are checked like those of any other mod.
+/// The folder with the texts can be given alone, as `common` can.
+#[test]
+fn test_validate_and_loc_check_a_mod_with_only_localisation() {
+    let translation = write_tree(&[(
+        "localisation/german/a_l_german.yml",
+        "\u{feff}l_german:\n good: \"Gut\"\n bad: \"Schlecht\n",
+    )]);
+    let rules_dir = fixtures_dir().join("rules");
+    let rules = rules_dir.to_str().unwrap();
+
+    for folder in ["", "localisation", "localisation/german"] {
+        let directory = translation.path().join(folder);
+        let directory = directory.to_str().unwrap();
+        let validate = ["validate", "--directory", directory, "--rules", rules];
+        for args in [&validate[..], &["loc", directory]] {
+            cwtools()
+                .args(args)
+                .args(["--game", "stellaris"])
+                .assert()
+                .success()
+                .stdout(predicate::str::contains("CW268").count(1));
+        }
+    }
+}
+
 #[test]
 fn test_validate_empty_directory_allowed_with_flag() {
     let empty_mod = tempfile::tempdir().unwrap();

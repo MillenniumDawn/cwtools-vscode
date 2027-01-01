@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use cwtools_file_manager::{FileKind, FileManagerConfig, ScanBudget, discover_paths};
+use cwtools_test_support::write_tree;
 
 fn localisation_paths(roots: &[&Path], config: &FileManagerConfig) -> Vec<PathBuf> {
     let report = discover_paths(roots, config, &[FileKind::Localisation]).unwrap();
@@ -140,6 +141,53 @@ fn filtered_discovery_matches_root_relative_file_and_directory_globs() {
     };
     let files = localisation_paths(&[tmp.path()], &config);
     assert_eq!(files, vec![tmp.path().join("localisation/keep.yml")]);
+}
+
+/// The localisation of a mod can be checked alone. The files keep their place in the mod, and a
+/// pattern stays relative to the folder.
+#[test]
+fn a_localisation_folder_can_be_the_root() {
+    let tmp = write_tree(&[
+        ("localisation/a/localisation/german/.hidden/skip.yml", ""),
+        ("localisation/a/localisation/german/replace/keep.yml", ""),
+        ("localisation/a/localisation/german/skip.yml", ""),
+    ]);
+    for (folder, pattern) in [
+        ("localisation", "german/skip.yml"),
+        ("localisation/german", "skip.yml"),
+        ("localisation/german", "**/skip.yml"),
+    ] {
+        let config = FileManagerConfig {
+            exclude_patterns: vec![pattern.to_string()],
+            ..FileManagerConfig::default()
+        };
+        let root = tmp.path().join("localisation/a").join(folder);
+        let report = discover_paths(&[&root], &config, &[FileKind::Localisation]).unwrap();
+        let found: Vec<_> = (report.files.iter())
+            .map(|file| file.root_relative_path.as_str())
+            .collect();
+        let kept = ["localisation/german/replace/keep.yml"];
+        assert_eq!(found, kept, "{pattern} in {folder}");
+    }
+}
+
+/// A mod can be kept in a folder called `localisation`. Its own folders say what is what.
+#[test]
+fn a_mod_in_a_localisation_folder_is_still_a_mod() {
+    let tmp = write_tree(&[
+        ("localisation/a/common/ideas/a.txt", ""),
+        ("localisation/a/docs/site.yml", ""),
+        ("localisation/b/descriptor.mod", ""),
+        ("localisation/b/docs/site.yml", ""),
+        ("localisation/c/docs/site.yml", ""),
+        ("localisation/c/localization/keep.yml", ""),
+    ]);
+    let roots = ["a", "b", "c"].map(|name| tmp.path().join("localisation").join(name));
+    let files = localisation_paths(
+        &roots.each_ref().map(|root| root.as_path()),
+        &FileManagerConfig::default(),
+    );
+    assert_eq!(files, [roots[2].join("localization/keep.yml")]);
 }
 
 #[cfg(unix)]

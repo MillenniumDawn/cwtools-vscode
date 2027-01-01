@@ -141,14 +141,51 @@ fn test_validate_file_scopes_the_report() {
 
 /// A relative `--file` and an absolute one name the same file: the diagnostic's
 /// own path spelling follows `--directory`, so the two sides have to be
-/// normalised before they are compared.
+/// normalised before they are compared. A script that starts in a subfolder has
+/// `..` on either side.
 #[test]
 fn test_validate_file_matches_across_path_spellings() {
     let mod_dir = fixtures_dir().join("discover").join("mod_a");
-    let noisy = mod_dir.join("events").join(".").join("test.txt");
-    validate_dir(&mod_dir, &["--file", noisy.to_str().unwrap()])
+    let events = mod_dir.join("events");
+    for (directory, file) in [
+        (mod_dir.clone(), events.join(".").join("test.txt")),
+        (mod_dir.clone(), mod_dir.join("../mod_a/events/test.txt")),
+        (events.join(".."), events.join("test.txt")),
+    ] {
+        validate_dir(&directory, &["--file", file.to_str().unwrap()])
+            .success()
+            .stderr(predicate::str::contains("Reporting on 1 of them"))
+            .stdout(predicate::str::contains("CW107"));
+    }
+}
+
+/// A `--file` that the run does not check reports nothing, which looks like a pass. The
+/// localisation of the mod is checked too, and so are the rules.
+#[test]
+fn test_validate_file_that_is_not_checked_warns() {
+    let files = [
+        ("events/test.txt", "namespace = test\n"),
+        (
+            "localisation/english/a_l_english.yml",
+            "\u{feff}l_english:\n key: \"open\n",
+        ),
+        ("README.md", "# Mod\n"),
+    ];
+    let mod_dir = write_tree(&files);
+    let mut paths = files.map(|(file, _)| mod_dir.path().join(file)).to_vec();
+    paths.push(fixtures_dir().join("rules/test.cwt"));
+    let args = paths
+        .iter()
+        .flat_map(|path| ["--file", path.to_str().unwrap()]);
+
+    validate_dir(mod_dir.path(), &args.collect::<Vec<_>>())
         .success()
-        .stdout(predicate::str::contains("CW107"));
+        .stderr(predicate::str::contains("Reporting on 2 of them"))
+        .stderr(predicate::str::contains(
+            "README.md is not checked by this run",
+        ))
+        .stderr(predicate::str::contains("is not checked").count(1))
+        .stdout(predicate::str::contains("CW268"));
 }
 
 /// A typo'd `--file` is named rather than silently scoping the run to nothing.
@@ -169,6 +206,7 @@ fn test_validate_file_that_is_not_on_disk_warns_and_still_runs() {
     )
     .success()
     .stderr(predicate::str::contains("nope.txt is not on disk"))
+    .stderr(predicate::str::contains("nope.txt").count(1))
     .stdout(predicate::str::contains("CW107"));
 }
 
@@ -264,14 +302,22 @@ fn test_validate_since_covers_untracked_files() {
 /// 8.3 short path (`RUNNER~1`) that git reports long, and on macOS `/var` is a
 /// symlink git reports as `/private/var`.
 ///
-/// A `..` component reproduces the same class on every platform: `absolute()`
-/// keeps it, git resolves it away.
+/// Elsewhere a symlink to the repo reproduces it: discovery keeps the link, git
+/// resolves it away.
 #[test]
 fn test_validate_since_matches_an_unresolved_directory_spelling() {
     let repo = git_repo_mod();
     let event = repo.path().join("events").join("test.txt");
-    // `<repo>/events/..` names `<repo>` without being spelled like it.
-    let indirect = repo.path().join("events").join("..");
+    #[cfg(unix)]
+    let links = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
+    let indirect = {
+        let link = links.path().join("mod");
+        std::os::unix::fs::symlink(repo.path(), &link).unwrap();
+        link
+    };
+    #[cfg(not(unix))]
+    let indirect = repo.path().to_path_buf();
 
     let mut text = std::fs::read_to_string(&event).unwrap();
     text.push_str("# touched\n");
